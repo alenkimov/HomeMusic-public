@@ -1,4 +1,5 @@
 import type { ShuffleMode } from '../api/types';
+import { pauseHeard } from './heard';
 import {
   because,
   getListenState,
@@ -29,6 +30,7 @@ function applyActiveShuffle(mode: ShuffleMode) {
   const s = getListenState();
   const policy = listPolicy(s.listId, s.context);
   if (!policy.allowShuffle) return;
+  pauseHeard(10_000);
   const wasSmart = s.smart;
   const wasShuffle = s.shuffle;
 

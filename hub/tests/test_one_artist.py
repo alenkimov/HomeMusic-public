@@ -47,3 +47,33 @@ async def test_a_file_of_another_name_of_the_artist_goes_into_their_album(env):
     async with session_scope() as s:
         found = await importer.find_album(s, title="Мечты", album_artist="Auktyon", deezer_album_id=None)
     assert found is not None and found.id == album_id
+
+
+async def test_add_name_updates_letter_case_of_existing_spelling_and_main(env):
+    from sqlalchemy import select
+
+    from app.db import session_scope
+    from app.library import artists
+    from app.models.artists import Artist, ArtistName
+
+    async with session_scope() as s:
+        a = await artists.who(s, "Вышел покурить")
+        other = await artists.who(s, "Другой артист")
+        aid = a.id
+        oid = other.id
+
+    async with session_scope() as s:
+        a = await s.get(Artist, aid)
+        await artists.add_name(s, None, a, "вышел покурить")
+        row = (await s.execute(select(ArtistName).where(ArtistName.artist_id == aid))).scalar_one()
+        assert row.name == "вышел покурить"
+        assert a.name == "вышел покурить"
+
+    async with session_scope() as s:
+        other = await s.get(Artist, oid)
+        try:
+            await artists.add_name(s, None, other, "ВЫШЕЛ ПОКУРИТЬ")
+        except artists.Taken as exc:
+            assert exc.artist_id == aid
+        else:
+            raise AssertionError("Expected Taken for another artist's spelling")

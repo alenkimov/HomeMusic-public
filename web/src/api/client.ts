@@ -276,8 +276,11 @@ export const api = {
   // listening before download: picks the file (may take seconds), `stream_url` plays it
   /** `ahead`: the queue plays the track soon — the Hub opens its file and copies it to its disk now: 'whole' for
    * the track that plays next, 'head' (its start only) for the ones after it. */
-  listen: (ref: string, signal?: AbortSignal, ahead?: 'whole' | 'head') =>
-    request<ListenOut>('GET', withQuery('/api/listen', ahead ? { ref, ahead, ...formats() } : { ref }), { signal }),
+  listen: (ref: string, signal?: AbortSignal, ahead?: 'whole' | 'head', background?: boolean) =>
+    request<ListenOut>('GET', withQuery('/api/listen', ahead ? { ref, ahead, ...formats() } : { ref }), {
+      signal,
+      background: background ?? Boolean(ahead),
+    }),
   // the catalog tracks on screen, top first: the Hub picks their files in the background (replaces the last list)
   /** these artists' pages are likely opened soon (of what plays now and next): the Hub puts them together beforehand */
   warmArtists: (refs: string[]) => request<void>('POST', '/api/catalog/artists/warm', { json: { refs } }),

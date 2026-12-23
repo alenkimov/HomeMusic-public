@@ -107,6 +107,7 @@ export interface RequestOpts {
   json?: unknown;
   form?: FormData;
   signal?: AbortSignal;
+  background?: boolean;
 }
 
 export async function request<T>(method: string, path: string, opts: RequestOpts = {}): Promise<T> {
@@ -121,7 +122,7 @@ export async function request<T>(method: string, path: string, opts: RequestOpts
   }
   let res: Response;
   try {
-    res = await hubFetch(path, { method, headers, body, credentials: 'include', signal });
+    res = await hubFetch(path, { method, headers, body, credentials: 'include', signal, background: opts.background });
   } catch (e) {
     signal.throwIfAborted();
     if ((e as Error).name === 'AbortError') throw e;

@@ -134,7 +134,7 @@ export function Link({ to, replace, overlay, onClick, ...rest }: LinkProps) {
   const eligible = /^\/(?:(?:playlist|(?:lib\/)?(?:artist|album))\/[^/?#]+|liked|playlists)$/.test(to);
   const warm = () => {
     cancel();
-    if (eligible) void import('./prefetch').then((m) => m.warmRoute(to));
+    if (eligible) void import('./prefetch').then((m) => m.warmRoute(to), (e) => console.debug('route prefetch skipped', e));
   };
   const schedule = () => {
     cancel();

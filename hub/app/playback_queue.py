@@ -10,6 +10,7 @@ from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.catalog.models import TRACK_REF_PATTERN
 from app.events import bus
 from app.library.cards import track_with_file
 from app.models.base import utcnow
@@ -29,7 +30,7 @@ class Credit(Schema):
 
 
 class QueueTrack(Schema):
-    ref: str = Field(max_length=512, pattern=r"^(?:(?:dz|ym|sp|hm|mb|nd|file):.+|lib:[1-9][0-9]{0,15})$")
+    ref: str = Field(max_length=512, pattern=TRACK_REF_PATTERN)
     title: str = Field(max_length=1024)
     artist: str = Field(max_length=2048)
     library_track_id: QueueId | None = None

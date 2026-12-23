@@ -4,7 +4,7 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type R
 import { api, errorMessage } from '../api/client';
 import { getListenState, seek, useListen } from '../lib/listen';
 import { translationKey } from '../lib/offline';
-import { KIND_LABEL, activeLine, breakAt, setLyricsLook, setTranslatePrefs, useLyricsLook, useTranslatePrefs, type LyricsLine, type LyricsLook, type LyricsOut, type LyricsReading, type LyricsTranslation, type LyricsTranslators, type TranslatePrefs } from '../lib/lyrics';
+import { KIND_LABEL, activeLine, breakAt, extrapolatedMs, isAfterLastLine, meaningfulTranslation, setLyricsLook, setTranslatePrefs, useLyricsLook, useTranslatePrefs, type LyricsLine, type LyricsLook, type LyricsOut, type LyricsReading, type LyricsTranslation, type LyricsTranslators, type TranslatePrefs } from '../lib/lyrics';
 import { attempt, toast } from '../lib/ui';
 import { copyText } from '../lib/share';
 import { navigate } from '../lib/router';
@@ -45,7 +45,7 @@ function ActiveWords({ line, ms, playing, clock, offset }: {
     let raf = 0;
     const tick = (now: number) => {
       const { pos, at } = clock.current;
-      setFrame(pos * 1000 + Math.max(0, now - at) - offset);
+      setFrame(extrapolatedMs(pos, at, now) - offset);
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
@@ -132,7 +132,7 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
   // the player reports the position a few times a second: between the reports the clock runs on its own
   useEffect(() => {
     clock.current = { pos: position, at: performance.now() };
-  }, [position]);
+  }, [position, playing]);
   const timed = !!data?.lines?.length;
   const wordy = data?.kind === 'word';
   useEffect(() => {
@@ -143,7 +143,7 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
       // Only the active words animate every frame.
       if (now - last >= (wordy ? 60 : 120)) {
         last = now;
-        setMs((clock.current.pos + (now - clock.current.at) / 1000) * 1000);
+        setMs(extrapolatedMs(clock.current.pos, clock.current.at, now));
       }
       raf = requestAnimationFrame(tick);
     };
@@ -183,6 +183,7 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
   const now = aiming ? seekAim * 1000 : ms;
   const at = timed ? activeLine(lines, now - offset) : -1;
   const pause = timed ? breakAt(lines, at, now - offset) : null;
+  const outro = timed && isAfterLastLine(lines, at, now - offset);
   const reading = data?.reading ?? null;
   const latin = look.reading ? reading?.lines : undefined;
   const ruby = look.furigana ? reading?.ruby : undefined;
@@ -279,17 +280,17 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
 
   const buildMenuEntries = (index: number): LyricFocusEntry[] => {
     const orig = (sourceLines[index] ?? '').trim();
-    const trans = (tl?.[index] ?? '').trim();
-    const hasLineTrans = Boolean(orig && trans && trans !== orig);
-    const hasAnyTrans = Boolean(tl?.some((x) => x.trim()));
+    const trans = meaningfulTranslation(orig, tl?.[index]);
+    const hasLineTrans = Boolean(orig && trans);
+    const hasAnyTrans = Boolean(sourceLines.some((s, i) => meaningfulTranslation(s, tl?.[i])));
     const fullOrig = sourceLines.join('\n').trim();
     const fullWithTrans = () => {
       const blocks: string[] = [];
       for (let i = 0; i < sourceLines.length; i++) {
         const o = (sourceLines[i] ?? '').trim();
-        const t = (tl?.[i] ?? '').trim();
+        const t = meaningfulTranslation(o, tl?.[i]);
         if (!o && !t) continue;
-        blocks.push(o && t && t !== o ? `${o}\n${t}` : o || t);
+        blocks.push(o && t ? `${o}\n${t}` : o || t || '');
       }
       return blocks.join('\n\n');
     };
@@ -393,7 +394,7 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
     </div>
   );
   const blurStep = (i: number) =>
-    look.blur && !holding && !lineMenu && !shownPreview && at >= 0 && i !== at ? Math.min(3, Math.abs(i - at)) : undefined;
+    look.blur && !holding && !lineMenu && !shownPreview && !outro && at >= 0 && i !== at ? Math.min(3, Math.abs(i - at)) : undefined;
 
   return (
     <div className="flex h-full flex-col">
@@ -449,21 +450,24 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
           ) : null}
         </Blank>
       ) : (
-        <div
-          ref={box}
-          onWheel={hold}
-          onTouchMove={hold}
-          className={cx(
-            'no-scrollbar min-h-0 flex-1 overflow-y-auto px-1 [mask-image:linear-gradient(transparent,black_16%,black_84%,transparent)]',
-            showControls ? 'py-[24%]' : 'py-[20%]',
-          )}
-        >
-          {timed ? (
+        <div className="min-h-0 flex-1 [mask-image:linear-gradient(transparent,black_16%,black_84%,transparent)]">
+          <div
+            ref={box}
+            data-pull-ignore
+            onWheel={hold}
+            onTouchMove={hold}
+            className={cx(
+              'no-scrollbar h-full overflow-y-auto px-1',
+              showControls ? 'py-[24%]' : 'py-[20%]',
+            )}
+          >
+            {timed ? (
             <>
               {pause && at < 0 && <InterludeDots left={pause.left} total={pause.total} opposite={lines[0]?.opposite} />}
               {lines.map((ln, i) => {
                 const opp = Boolean(ln.opposite);
-                const isActive = i === at && !pause;
+                const isActive = i === at && !pause && !outro;
+                const trans = meaningfulTranslation(ln.text, tl?.[i]);
                 const isPressing = pressing === i;
                 const isFocused = lineMenu?.index === i;
                 return (
@@ -479,17 +483,17 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
                         seek(Math.max(0, (ln.t + offset) / 1000));
                       }}
                       className={cx(
-                        'block min-w-0 select-none rounded-lg px-3 py-1.5 text-2xl font-bold leading-snug transition-[color,text-shadow,opacity,transform,background-color] duration-300 hover:bg-fg/5 [-webkit-touch-callout:none] lg:py-2 lg:text-[clamp(1.625rem,2.1vw,2.125rem)] lg:leading-[1.32]',
+                        'hm-lyric-line block min-w-0 select-none rounded-lg px-3 py-1.5 text-2xl font-bold leading-snug transition-[color,text-shadow,opacity,transform,background-color] duration-300 hover:bg-fg/5 [-webkit-touch-callout:none] lg:py-2 lg:text-[clamp(1.625rem,2.1vw,2.125rem)] lg:leading-[1.32]',
                         opp ? 'ml-auto w-[92%] origin-right text-right' : 'w-full origin-left text-left',
                         isActive ? (aiming ? 'scale-100 text-accent' : 'scale-100 text-fg') : 'scale-[0.97] text-fg/40 hover:text-fg/70',
                         isPressing && '!scale-[0.985] bg-fg/[0.09] !text-fg',
                         isFocused && 'opacity-0',
                       )}
                     >
-                      {fixes.has(i) && !(replace && tl?.[i]) ? (
+                      {fixes.has(i) && !(replace && trans) ? (
                         <FixedLine text={ln.text} fix={fixes.get(i)!} preview={shownPreview} />
-                      ) : replace && tl?.[i] ? (
-                        tl[i]
+                      ) : replace && trans ? (
+                        trans
                       ) : isActive && ln.words ? (
                         aiming ? (
                           <AimedLine line={ln} ms={now - offset} dim="text-accent/45" bright="text-accent" />
@@ -501,11 +505,11 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
                       ) : (
                         ln.text || '♪'
                       )}
-                      {ln.bg && ln.bg.length > 0 && !(replace && tl?.[i]) && (
+                      {ln.bg && ln.bg.length > 0 && !(replace && trans) && (
                         <BackgroundVocals items={ln.bg} ms={now - offset} active={isActive} opposite={opp} />
                       )}
                       {latin?.[i] && <span className="hm-lyric-sub mt-0.5 block text-sm font-medium leading-snug tracking-wide text-fg/55">{latin[i]}</span>}
-                      {!replace && tl?.[i] && <span className="hm-lyric-sub mt-0.5 block text-base font-semibold leading-snug text-fg/60">{tl[i]}</span>}
+                      {!replace && trans && <span className="hm-lyric-sub mt-0.5 block text-base font-semibold leading-snug text-fg/60">{trans}</span>}
                     </button>
                     {fixes.has(i) && !shownPreview && <TidyMarkButton proposals={[fixes.get(i)!.p]} size="md" className="mr-2" />}
                     {pause && i === at && <InterludeDots left={pause.left} total={pause.total} opposite={lines[i + 1]?.opposite} />}
@@ -517,7 +521,7 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
             <div className="px-3 text-lg leading-relaxed text-fg/85 lg:text-[clamp(1.125rem,1.4vw,1.375rem)] lg:leading-[1.6]">
               {plainLines.map((line, i) => {
                 const hasFix = fixes.has(i);
-                const trans = tl?.[i];
+                const trans = meaningfulTranslation(line, tl?.[i]);
                 const body = hasFix && !(replace && trans) ? (
                   <FixedLine text={line} fix={fixes.get(i)!} preview={shownPreview} />
                 ) : replace && trans ? (
@@ -534,7 +538,7 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
                     key={i}
                     {...pressProps(i)}
                     className={cx(
-                      'min-h-[1.2em] select-none rounded-lg px-2 py-0.5 transition-[opacity,transform,background-color] duration-200 hover:bg-fg/5 [-webkit-touch-callout:none]',
+                      'hm-lyric-line min-h-[1.2em] select-none rounded-lg px-2 py-0.5 transition-[opacity,transform,background-color] duration-200 hover:bg-fg/5 [-webkit-touch-callout:none]',
                       hasFix && 'flex items-center gap-2',
                       isPressing && 'scale-[0.985] bg-fg/[0.09]',
                       isFocused && 'opacity-0',
@@ -551,6 +555,7 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
               })}
             </div>
           )}
+          </div>
         </div>
       )}
       {shownPreview && (
@@ -606,11 +611,7 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
           rect={lineMenu.rect}
           line={(sourceLines[lineMenu.index] ?? '').trim()}
           reading={latin?.[lineMenu.index]?.trim() || undefined}
-          translation={(() => {
-            const o = (sourceLines[lineMenu.index] ?? '').trim();
-            const t = (tl?.[lineMenu.index] ?? '').trim();
-            return t && t !== o ? t : undefined;
-          })()}
+          translation={meaningfulTranslation(sourceLines[lineMenu.index], tl?.[lineMenu.index]) ?? undefined}
           timeMs={timed && lines[lineMenu.index] ? Math.max(0, lines[lineMenu.index].t + offset) : null}
           entries={buildMenuEntries(lineMenu.index)}
           onClose={() => setLineMenu(null)}

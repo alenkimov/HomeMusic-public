@@ -8,10 +8,11 @@ import { useTidyMarksSync } from './lib/tidyMarks';
 import { setListeningAccount } from './lib/plays';
 import { hydrateCoreSnapshots, resetQueryCache, setQueryAccount } from './lib/queryClient';
 import { startQuerySync } from './lib/querySync';
-import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
+import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ApiError, UNAUTHORIZED_EVENT, api, errorMessage, isAbort, setApiAccount } from './api/client';
 import { clearAccountMessages, toastError } from './lib/ui';
 import type { MeOut } from './api/types';
+import { lazyNamed } from './components/ErrorBoundary';
 import { DesktopPlayer } from './components/DesktopPlayer';
 import { PlaybackTransferOffer } from './components/PlaybackDevices';
 import { ScrobblerBridge } from './components/ScrobblerBridge';
@@ -23,7 +24,7 @@ import { TabBar, type Tab } from './components/TabBar';
 import { ErrorState, Spinner, cx } from './components/ui';
 import { useDesktop } from './lib/desktop';
 import { installHorizontalWheel } from './lib/horizontalWheel';
-import { useMobileSearchActive } from './lib/mobileSearch';
+import { useMobileKeyboardOpen, useMobileSearchActive } from './lib/mobileSearch';
 import { hubEvents } from './lib/events';
 import { isDismissEntry } from './lib/backDismiss';
 import { getListenState } from './lib/listenState';
@@ -60,11 +61,6 @@ const searchTab = (v: string | null): 'catalog' | 'files' | 'reuploads' =>
   v === 'files' || v === 'reuploads' ? v : 'catalog';
 
 // Route screens and platform-only overlays are code-split so cold start only parses the shell + active route.
-const lazyNamed = <M, K extends keyof M>(load: () => Promise<M>, key: K) =>
-  lazy(async () => ({
-    default: (await load())[key] as M[K] extends ComponentType<infer P> ? ComponentType<P> : never,
-  }));
-
 const AndroidUpdateSheet = lazyNamed(() => import('./components/AndroidUpdateSheet'), 'AndroidUpdateSheet');
 const HomePage = lazyNamed(() => import('./pages/Home'), 'HomePage');
 const AlbumPage = lazyNamed(() => import('./pages/Album'), 'AlbumPage');
@@ -459,8 +455,10 @@ export function App() {
   const fullPlayer = route.path === '/player';
   const mobilePlayer = !desktop && fullPlayer;
   const mobileSearch = useMobileSearchActive();
+  const mobileKeyboard = useMobileKeyboardOpen();
+  const hideMobileDock = mobileSearch || mobileKeyboard;
   const page = useRef<HTMLElement>(null);
-  usePagePull(page, me != null && !desktop && !fullPlayer && !mobileSearch, route.full);
+  usePagePull(page, me != null && !desktop && !fullPlayer && !hideMobileDock, route.full);
   const background = mobilePlayer ? backgroundRoute() ?? parseHash(START) : null;
   // Keep the previous screen mounted so it shows through as the mobile player slides away.
   const resolved = background ? resolve(background) ?? resolve(parseHash(START)) : resolve(route);
@@ -588,7 +586,7 @@ export function App() {
               {panel && <Sidebar active={resolved?.tab ?? null} last={lastByTab} />}
               <DesktopPlayer />
             </>
-          ) : !mobileSearch ? (
+          ) : !hideMobileDock ? (
             <>
               <MiniPlayer />
               <TabBar active={resolved?.tab ?? null} last={lastByTab} />

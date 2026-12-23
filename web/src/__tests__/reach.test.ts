@@ -51,15 +51,48 @@ describe('reach.noteAnswer', () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
-  it('distinguishes gateway 502 from a Hub-marked 502', async () => {
-    fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
+  it('verifies unmarked gateway 502 via /api/ping before dropping offline while trusting Hub-marked 502', async () => {
+    fetchMock
+      .mockResolvedValueOnce(new Response(null, { status: 204 })) // initial startup ping
+      .mockResolvedValueOnce(new Response(null, { status: 204 })) // ping after single stalled gateway 502
+      .mockResolvedValueOnce(new Response(null, { status: 502 })) // first failed ping when gateway really cannot reach Hub
+      .mockResolvedValueOnce(new Response(null, { status: 502 })); // retry failed ping -> offline
     const reach = await import('../lib/reach');
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
 
     reach.noteAnswer(502, headerOf({}));
-    expect(reach.hubReachable()).toBe(false);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(reach.hubReachable()).toBe(true);
+
+    reach.noteAnswer(502, headerOf({}));
+    await vi.waitFor(() => expect(reach.hubReachable()).toBe(false));
+    expect(fetchMock).toHaveBeenCalledTimes(4);
 
     reach.noteAnswer(502, headerOf({ 'x-homemusic-hub': '1' }));
     expect(reach.hubReachable()).toBe(true);
+  });
+
+  it('does not trigger SLOW_MS /api/ping probes for background hubFetch calls', async () => {
+    vi.useFakeTimers();
+    try {
+      let resolveSlow!: (r: Response) => void;
+      fetchMock
+        .mockResolvedValueOnce(new Response(null, { status: 204 })) // initial startup ping
+        .mockImplementationOnce(() => new Promise<Response>((r) => { resolveSlow = r; }));
+
+      const reach = await import('../lib/reach');
+      await Promise.resolve();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      const pending = reach.hubFetch('/api/listen?ref=lib:323&ahead=head', { background: true });
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(fetchMock).toHaveBeenCalledTimes(2); // only startup ping + the background fetch itself (no /api/ping)
+
+      resolveSlow(new Response('{}', { status: 200, headers: { 'x-homemusic-hub': '1' } }));
+      await pending;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

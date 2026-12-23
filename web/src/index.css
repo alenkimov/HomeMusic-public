@@ -317,7 +317,7 @@ html[data-mobile-search='1'] {
   animation: hm-fade-in 180ms ease-out both;
 }
 .hm-fs-lyrics {
-  animation: hm-fade-in 180ms ease-out both;
+  animation: hm-fade-in 180ms ease-out backwards;
 }
 @media (prefers-reduced-motion: no-preference) {
   .hm-lyric-focus-card {
@@ -329,7 +329,7 @@ html[data-mobile-search='1'] {
     animation-timing-function: linear(0, 0.5 18%, 1.04 46%, 0.99 72%, 1);
   }
   .hm-fs-lyrics {
-    animation: hm-fs-lyrics-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: hm-fs-lyrics-in 240ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
   }
 }
 
@@ -499,6 +499,15 @@ html[data-mobile-search='1'] {
  * On iOS WebKit, `filter: blur()` allocates an offscreen GPU filter texture per line and bleeds 1px magenta/purple
  * edge artifacts when combined with `mask-image` and `transform: scale()` inside a scrolling container. A `text-shadow`
  * blur radius of `2r` matches Gaussian `filter: blur(r)` (sigma = r) with zero offscreen filter layers. */
+/* Prevent iOS Safari native text-selection handles and Copy/Look Up/Translate callout on interactive lyric lines
+ * and all child spans (word-by-word karaoke, ruby reading, translations) without blocking vertical scrolling. */
+.hm-lyric-line,
+.hm-lyric-line * {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
 [data-lyric-blur] {
   color: transparent;
   text-shadow: 0 0 var(--hm-lyric-blur) color-mix(in srgb, var(--color-fg) 42%, transparent);

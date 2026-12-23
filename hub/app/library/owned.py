@@ -5,6 +5,7 @@ Match by known external reference, corroborated ISRC, or the same name and durat
 
 from __future__ import annotations
 
+import asyncio
 import re
 from collections.abc import Iterable
 from typing import Any
@@ -22,6 +23,7 @@ from app.library.artists import key
 from app.library.artwork import album_cover_url
 from app.library.credits import split_artists
 from app.library.files import mains
+from app.library.layout import library_abs
 from app.library.tracks import by_ref as track_by_ref
 from app.library.tracks import tracks_by_refs
 from app.listen_picks import recording_checks
@@ -122,15 +124,22 @@ async def with_recording_availability(s: AsyncSession, tracks: Iterable[TrackOut
         track.unavailable = latest is not None and not latest[1]
 
 
+async def _local_album_cover_exists(album: Album) -> bool:
+    if not album.cover_path:
+        return False
+    return await asyncio.to_thread(library_abs(album.cover_path).is_file)
+
+
 async def with_cover_fallbacks(s: AsyncSession, pairs: list[tuple[TrackOut, Track]]) -> None:
-    """A track's picture, the same everywhere: its own, else its album's, else the catalog's, else Navidrome's of
-    its file."""
+    """A track's picture, the same everywhere: its own, else its album's (when present on disk), else the catalog's."""
     album_ids = list({t.album_id for _, t in pairs if t.album_id is not None and not t.cover_key})
     covered: dict[int, str] = {}
     for i in range(0, len(album_ids), 500):
         rows = (await s.execute(select(Album).where(
             Album.id.in_(album_ids[i:i + 500]), Album.cover_path.is_not(None)))).scalars()
-        covered.update((a.id, url) for a in rows if (url := album_cover_url(a)))
+        for a in rows:
+            if (url := album_cover_url(a)) and await _local_album_cover_exists(a):
+                covered[a.id] = url
     for out, track in pairs:
         if track.cover_key:
             out.cover_url = out.cover_small_url = f"/api/library/tracks/{track.id}/cover?v={track.cover_key}"
@@ -528,7 +537,10 @@ async def annotate_albums(
             o.alternate_titles = merged_records.alternate_titles(o.title, [
                 a.title, *o.alternate_titles, *(row.name for row in names.get(local.id, [])),
             ])
-            if cover := album_cover_url(local):
+            if (local_cover := album_cover_url(local)) and (
+                not (o.cover_url or o.cover_small_url) or await _local_album_cover_exists(local)
+            ):
+                cover = local_cover
                 o.cover_url, o.cover_small_url = cover, f"{cover}&size=300"
         elif local:
             local = None

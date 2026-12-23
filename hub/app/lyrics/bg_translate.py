@@ -22,6 +22,7 @@ from typing import Literal
 from sqlalchemy import and_, exists, func, not_, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app import activity, background_policy, relay
 from app.ai import llm as ai_llm
@@ -164,12 +165,12 @@ async def set_live(
     bus.broadcast(EVENT, payload)
 
 
-def _fresh_filter(target: str, model: str):
+def _fresh_filter(target: str, model: str, tbl: type[LyricsTranslation] = LyricsTranslation):
     return and_(
-        LyricsTranslation.lang == target,
-        LyricsTranslation.provider == "llm",
-        LyricsTranslation.model == model,
-        LyricsTranslation.prompt_ver >= translate.PROMPT_VERSION,
+        tbl.lang == target,
+        tbl.provider == "llm",
+        tbl.model == model,
+        tbl.prompt_ver >= translate.PROMPT_VERSION,
     )
 
 
@@ -288,10 +289,11 @@ async def _pick_next(s: AsyncSession, target: str, model: str) -> tuple[int, boo
     )
 
     # 1. Existing outdated translations first (liked / recently played at the top).
+    lt_fresh = aliased(LyricsTranslation)
     has_fresh = exists(
-        select(LyricsTranslation.track_id).where(
-            LyricsTranslation.track_id == Lyrics.track_id,
-            _fresh_filter(target, model),
+        select(lt_fresh.track_id).where(
+            lt_fresh.track_id == Lyrics.track_id,
+            _fresh_filter(target, model, lt_fresh),
         )
     )
     stale_rows = (

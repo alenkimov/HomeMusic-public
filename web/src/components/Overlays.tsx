@@ -1,4 +1,5 @@
-import { Suspense, lazy } from 'react';
+import { Suspense } from 'react';
+import { lazyNamed } from './ErrorBoundary';
 import { useBackDismiss } from '../lib/backDismiss';
 import { Notices } from './Notices';
 import { useDialog } from '../lib/ui';
@@ -23,18 +24,18 @@ import { closeTrackEdit, useTrackEdit } from '../lib/trackEdit';
 import { closeVersions, useVersions } from '../lib/versions';
 
 // Modal editors and rare sheets are code-split and only loaded/mounted when opened.
-const LazyTrackEdit = lazy(() => import('./TrackEdit').then((m) => ({ default: m.TrackEdit })));
-const LazyCoverPicker = lazy(() => import('./CoverPicker').then((m) => ({ default: m.CoverPicker })));
-const LazyFindFile = lazy(() => import('./FindFile').then((m) => ({ default: m.FindFile })));
-const LazyVersions = lazy(() => import('./Versions').then((m) => ({ default: m.Versions })));
-const LazyShareSheet = lazy(() => import('./ShareSheet').then((m) => ({ default: m.ShareSheet })));
-const LazySharePlaylistSheet = lazy(() => import('./SharePlaylistSheet').then((m) => ({ default: m.SharePlaylistSheet })));
-const LazyTagsSheet = lazy(() => import('./Tags').then((m) => ({ default: m.TagsSheet })));
-const LazyTelegramSetup = lazy(() => import('./TelegramSetup').then((m) => ({ default: m.TelegramSetup })));
-const LazyBulkPlaylists = lazy(() => import('./PlaylistsButton').then((m) => ({ default: m.BulkPlaylists })));
-const LazyPlaylistMenu = lazy(() => import('./PlaylistMenu').then((m) => ({ default: m.PlaylistMenu })));
-const LazyEqualizerSheet = lazy(() => import('./EqualizerSheet').then((m) => ({ default: m.EqualizerSheet })));
-const LazyReportModal = lazy(() => import('./ReportModal').then((m) => ({ default: m.ReportModal })));
+const LazyTrackEdit = lazyNamed(() => import('./TrackEdit'), 'TrackEdit');
+const LazyCoverPicker = lazyNamed(() => import('./CoverPicker'), 'CoverPicker');
+const LazyFindFile = lazyNamed(() => import('./FindFile'), 'FindFile');
+const LazyVersions = lazyNamed(() => import('./Versions'), 'Versions');
+const LazyShareSheet = lazyNamed(() => import('./ShareSheet'), 'ShareSheet');
+const LazySharePlaylistSheet = lazyNamed(() => import('./SharePlaylistSheet'), 'SharePlaylistSheet');
+const LazyTagsSheet = lazyNamed(() => import('./Tags'), 'TagsSheet');
+const LazyTelegramSetup = lazyNamed(() => import('./TelegramSetup'), 'TelegramSetup');
+const LazyBulkPlaylists = lazyNamed(() => import('./PlaylistsButton'), 'BulkPlaylists');
+const LazyPlaylistMenu = lazyNamed(() => import('./PlaylistMenu'), 'PlaylistMenu');
+const LazyEqualizerSheet = lazyNamed(() => import('./EqualizerSheet'), 'EqualizerSheet');
+const LazyReportModal = lazyNamed(() => import('./ReportModal'), 'ReportModal');
 
 export function closeAccountOverlays() {
   closeAndroidUpdate();

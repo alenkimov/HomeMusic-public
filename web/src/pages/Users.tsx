@@ -298,16 +298,6 @@ export function UsersPage({ defaultTab = 'all' }: { defaultTab?: UsersTab }) {
               ИИ 30 дн: <strong className="font-semibold tabular-nums text-fg">{fmtUsd(adminSummary.ai_cost_30d_usd)}</strong>
               <span className="text-dim"> (всего {fmtUsd(adminSummary.ai_cost_usd)})</span>
             </span>
-            <div className="ml-auto flex flex-wrap items-center gap-3">
-              <Link to="/admin/insights" className="inline-flex items-center gap-1 font-semibold text-accent hover:underline">
-                <Icon name="history" size={13} />
-                Аналитика
-              </Link>
-              <Link to="/admin/taste" className="inline-flex items-center gap-1 font-semibold text-accent hover:underline">
-                <Icon name="heart" size={13} />
-                Веса песен
-              </Link>
-            </div>
           </div>
         )}
 

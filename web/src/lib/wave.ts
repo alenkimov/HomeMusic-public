@@ -226,11 +226,12 @@ export async function startWave(seed: WaveSeedIn | null | undefined, origin: Wav
 /** The events since the last call and the refs still ahead go to the Hub; its picks replace them. */
 async function ask() {
   const s = session;
-  if (!s || !hubReachable() || s.usingReserve) return;
+  if (!s || !hubReachable()) return;
   if (s.busy) {
     s.again = true;
     return;
   }
+  const wasReserve = s.usingReserve;
   s.busy = true;
   const played = s.pending.splice(0);
   s.inFlight = played;
@@ -243,7 +244,11 @@ async function ask() {
     s.personal = !w.seed;
     remember(s, w);
     if (s.personal) notePersonalWave(s.id);
-    if (s.usingReserve) return;
+    if (s.usingReserve && (!wasReserve || !hubReachable())) return;
+    if (s.usingReserve) {
+      s.usingReserve = false;
+      emit();
+    }
     const after = getListenState();
     const stillQueued = new Set(after.queue.slice(after.index + 1).map((t) => t.ref));
     const removed = new Set(queued.filter((ref) => !stillQueued.has(ref)));
@@ -323,10 +328,6 @@ onHubReach((reachable) => { if (!reachable && session) playFromReserve(session);
 const reconnectWave = () => {
   const s = session;
   if (!s || getListenState().context !== s.context || !hubReachable()) return;
-  if (s.usingReserve) {
-    s.usingReserve = false;
-    emit();
-  }
   void ask();
 };
 onHubBack(reconnectWave);

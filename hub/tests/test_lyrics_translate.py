@@ -48,6 +48,16 @@ def test_needs_retranslate_catches_missed_english_lines_only():
     assert translate._needs_retranslate("Louis Vuitton", "Louis Vuitton", "ru") is False
     # Non-Cyrillic target doesn't run the Cyrillic check
     assert translate._needs_retranslate("Just promise me that it won't be slow", "Just promise me that it won't be slow", "en") is False
+    # CJK lines without spaces must also be detected when echoed verbatim
+    assert translate._needs_retranslate("溺れそうな夜も一人じゃないから", "溺れそうな夜も一人じゃないから", "ru") is True
+    assert translate._needs_retranslate("溺れそうな夜も一人じゃないから", "Даже в ночь, когда тонешь, ты не один", "ru") is False
+
+
+def test_strip_untranslated_blanks_echoed_foreign_lines_but_keeps_edits():
+    src = ["溺れそうな夜も一人じゃないから", "Just be by your side", "Ooh, yeah"]
+    dst = ["溺れそうな夜も一人じゃないから", "Just be by your side", "Ooh, yeah"]
+    assert translate.strip_untranslated(src, dst, "ru") == ["", "", "Ooh, yeah"]
+    assert translate.strip_untranslated(src, dst, "ru", edited=frozenset({1})) == ["", "Just be by your side", "Ooh, yeah"]
 
 
 @pytest.mark.asyncio
@@ -141,3 +151,13 @@ async def test_gpu_guard_waits_for_embedder_and_yields_to_games(monkeypatch):
         state, note = await bg_translate.check_gpu_ready("http://ollama:11434/v1", "gemma4:12b")
         assert (state, note) == (None, None)
         assert unload.await_count == 0
+
+
+@pytest.mark.asyncio
+async def test_bg_translate_pick_next_compiles_with_aliased_exists(hub_env):
+    """Regression: _pick_next must not raise SQLAlchemy auto-correlation InvalidRequestError."""
+    from app.db import session_scope
+
+    async with session_scope() as s:
+        picked = await bg_translate._pick_next(s, "ru", "gemma4-12b-uncensored:latest")
+    assert picked is None

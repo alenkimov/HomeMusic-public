@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from typing import Literal
 from urllib.parse import urlsplit
 
-import httpx
 from mutagen import MutagenError
 from PIL import Image
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -29,7 +28,7 @@ from app.catalog.track_records import remember_track
 from app.config import get_settings
 from app.covers import fetch_cover
 from app.db import session_scope
-from app.errors import ServiceError
+from app.errors import EXTERNAL_ERRORS, ServiceError
 from app.library import album_names, artist_cards, covers_kept, song_search, tagger, versions
 from app.library import artists as artist_names
 from app.library.artwork import cover_info
@@ -72,7 +71,7 @@ COVER_MAX_BYTES = 20 * 1024 * 1024
 _COVER_PREFIX = "cover-search:"
 
 SearchScope = Literal["catalog", "sources", "reuploads"]
-_SERVICE_ERRORS = (ServiceError, DeezerError, ProviderError, httpx.HTTPError, TimeoutError, OSError, LookupError, ValueError, RuntimeError)
+_SERVICE_ERRORS = (*EXTERNAL_ERRORS, ServiceError, DeezerError, ProviderError, LookupError, ValueError, RuntimeError)
 PROVIDER_MIN_TITLE_RATIO = 0.55
 PROVIDER_FALLBACK_TITLE_RATIO = 0.65
 PROVIDER_FALLBACK_ARTIST_RATIO = 0.50
