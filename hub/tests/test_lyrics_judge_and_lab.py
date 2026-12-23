@@ -1,0 +1,421 @@
+"""Tests for decoupled lyrics clustering, edge ad stripping, vocal timing judge, and Admin Lyrics Lab stand."""
+
+from __future__ import annotations
+
+import uuid
+
+import httpx
+import pytest
+from sqlalchemy import select
+
+from tests.support import app_client, filed_track, offline_respx
+
+
+async def _add_track(artist: str, title: str, *, song_id: str) -> int:
+    from app.db import session_scope
+    from app.matching.normalize import fingerprint
+
+    async with session_scope() as s:
+        t = filed_track(
+            uid=str(uuid.uuid4()),
+            path=f"{artist}/{song_id}.mp3",
+            nd_song_id=song_id,
+            chroma=b"AQAA",
+            artist=artist,
+            title=title,
+            duration_s=210,
+            fingerprint=fingerprint(artist, song_id),
+        )
+        s.add(t)
+        await s.flush()
+        return t.id
+
+
+def test_clean_lyrics_strips_ads_and_preserves_repeated_chorus():
+    from app.lyrics import clean
+
+    raw_lines = [
+        {"t": 0, "text": "Lyrics: Ivan Petrov"},
+        {"t": 500, "text": "Подпишись на наш телеграм @muz_spam"},
+        {"t": 12000, "text": "В моём сердце горит огонь"},
+        {"t": 16000, "text": "Пиши мне в @night_radio каждую ночь"},
+        {"t": 20000, "text": "В моём сердце горит огонь"},
+        {"t": 24000, "text": "Пиши мне в @night_radio каждую ночь"},
+        {"t": 60000, "text": "You might also like"},
+        {"t": 61000, "text": "14 Contributors"},
+        {"t": 62000, "text": "https://t.me/free_mp3_bot"},
+    ]
+    res = clean.clean_lyrics_payload(raw_lines, None)
+    assert res.lines_text == [
+        "В моём сердце горит огонь",
+        "Пиши мне в @night_radio каждую ночь",
+        "В моём сердце горит огонь",
+        "Пиши мне в @night_radio каждую ночь",
+    ]
+    assert len(res.stripped_ads) == 5
+    assert "Lyrics: Ivan Petrov" in res.stripped_ads
+    assert "Подпишись на наш телеграм @muz_spam" in res.stripped_ads
+    assert "https://t.me/free_mp3_bot" in res.stripped_ads
+
+
+def test_censor_clustering_and_uncensored_word_grafting():
+    from app.lyrics import judge
+
+    censored_timed = [
+        {
+            "t": 10000,
+            "end": 13000,
+            "text": "Ты такой б*** смелый сегодня",
+            "opposite": True,
+            "words": [
+                {"t": 10000, "end": 10500, "text": "Ты "},
+                {"t": 10500, "end": 11100, "text": "такой "},
+                {"t": 11100, "end": 11600, "text": "б*** "},
+                {"t": 11600, "end": 12300, "text": "смелый "},
+                {"t": 12300, "end": 13000, "text": "сегодня"},
+            ],
+        },
+        {
+            "t": 14000,
+            "end": 17000,
+            "text": "What the f*** is going on",
+            "words": [
+                {"t": 14000, "end": 14400, "text": "What "},
+                {"t": 14400, "end": 14800, "text": "the "},
+                {"t": 14800, "end": 15300, "text": "f*** "},
+                {"t": 15300, "end": 15700, "text": "is "},
+                {"t": 15700, "end": 16300, "text": "going "},
+                {"t": 16300, "end": 17000, "text": "on"},
+            ],
+        },
+    ]
+    clean_lines = [
+        "Ты такой блин смелый сегодня",
+        "What the fuck is going on",
+    ]
+    sim = judge.cluster_similarity([str(x["text"]) for x in censored_timed], clean_lines)
+    assert sim >= 95.0
+
+    grafted = judge.graft_clean_words_onto_timing(censored_timed, clean_lines)
+    assert grafted[0]["text"] == "Ты такой блин смелый сегодня"
+    assert grafted[0]["opposite"] is True
+    words0 = grafted[0]["words"]
+    assert isinstance(words0, list)
+    assert words0[2] == {"t": 11100, "end": 11600, "text": "блин "}
+    words1 = grafted[1]["words"]
+    assert isinstance(words1, list)
+    assert words1[2] == {"t": 14800, "end": 15300, "text": "fuck "}
+
+
+def test_whisper_timing_drift_iqr_distinguishes_tight_vs_drifted():
+    from app.lyrics import judge
+
+    whisper_words = [
+        judge.WhisperWord(start_ms=10000 + i * 2000, end_ms=10500 + i * 2000, norm=f"слово{i}")
+        for i in range(12)
+    ]
+    tight_lines = [
+        {"t": 10000 + i * 2000, "text": f"слово{i}"}
+        for i in range(12)
+    ]
+    drifted_lines = [
+        {"t": 10000 + i * 2000 + (i * 900 if i >= 5 else 0), "text": f"слово{i}"}
+        for i in range(12)
+    ]
+    tight_m = judge.evaluate_timing_against_whisper(tight_lines, whisper_words)
+    drift_m = judge.evaluate_timing_against_whisper(drifted_lines, whisper_words)
+    assert tight_m.drift_iqr_ms is not None and tight_m.drift_iqr_ms <= 50
+    assert drift_m.drift_iqr_ms is not None and drift_m.drift_iqr_ms >= 2500
+
+
+async def test_tidy_edge_junk_double_space_boundary_fix(lab_env, monkeypatch):
+    from app.db import session_scope
+    from app.lyrics import archive
+    from app.lyrics.providers import Found
+    from app.models.lyrics import Lyrics
+    from app.models.tidy import TidyProposal
+    from app.tidy import ai, scan_lyrics
+
+    answers: dict[str, object] = lab_env["answers"]
+    tid = await _add_track("Артист", "Краевая реклама", song_id="nd-edge-fix")
+    answers["genius"] = Found(
+        source="genius",
+        lines=None,
+        plain="Первая настоящая строка куплета\nВторая настоящая строка куплета",
+    )
+
+    async def fake_ask(_s, _budget, _task, items):
+        return [{"id": x["id"], "sure": True, "drop": x["suspects"], "why": "реклама на краях"} for x in items]
+
+    monkeypatch.setattr(ai, "ask", fake_ask)
+
+    async with session_scope() as s:
+        v = await archive.keep(
+            s,
+            tid,
+            "lrclib",
+            "synced",
+            [
+                {"t": 500, "text": "Смотрите наш TikTok"},
+                {"t": 12000, "text": "Первая настоящая строка куплета"},
+                {"t": 16000, "text": "Вторая настоящая строка куплета"},
+                {"t": 95000, "text": "Реклама в конце трека"},
+            ],
+            None,
+        )
+        lyr = Lyrics(track_id=tid, kind="none")
+        s.add(lyr)
+        archive.activate(lyr, v)
+        await s.flush()
+
+        created = await scan_lyrics.find_lyrics(s, ai.Budget(limit=5, spent=0), track_ids={tid})
+        assert created == 1
+        prop = (await s.scalars(select(TidyProposal).where(TidyProposal.subject_id == tid, TidyProposal.kind == "lyrics"))).one()
+        assert prop.to_json == {"drop": [0, 3]}
+
+
+@pytest.fixture
+async def lab_env(hub_env, monkeypatch):
+    from app.lyrics import providers
+    from app.main import create_app
+
+    answers: dict[str, object] = {}
+
+    def fake(source: str):
+        async def ask(_q):
+            a = answers.get(source)
+            if isinstance(a, Exception):
+                raise a
+            return a
+        return ask
+
+    monkeypatch.setattr(providers, "PROVIDERS", {s: fake(s) for s in providers.ORDER})
+    app = create_app()
+    async with app.router.lifespan_context(app):
+        with offline_respx() as mock:
+            mock.route(host="navidrome.test").mock(return_value=httpx.Response(200, json={"subsonic-response": {
+                "status": "ok", "version": "1.16.1", "user": {"adminRole": True}}}))
+            async with app_client(app) as client:
+                yield {"client": client, "answers": answers}
+
+
+async def test_decoupled_judge_and_shadow_lab_stand(lab_env):
+    from app.db import session_scope
+    from app.lyrics import archive, lab
+    from app.lyrics.providers import Found
+    from app.models.library import TrackAudioAnalysis, TrackFile
+    from app.models.lyrics import Lyrics, LyricText, LyricTiming
+
+    client: httpx.AsyncClient = lab_env["client"]
+    answers: dict[str, object] = lab_env["answers"]
+
+    tid = await _add_track("Тестовый Исполнитель", "Песня для Стенда", song_id="nd-lab-1")
+
+    # Seed initial polluted & drifted active lyrics + Whisper vocal ground truth
+    async with session_scope() as s:
+        tf = (await s.scalars(select(TrackFile).where(TrackFile.track_id == tid, TrackFile.main.is_(True)))).one()
+        polluted = await archive.keep(
+            s,
+            tid,
+            "lyricsplus",
+            "synced",
+            [
+                {"t": 200, "text": "Synced by @spam_channel"},
+                {"t": 50000, "text": "Ночной вокзал встречает нас огнями"},
+                {"t": 54000, "text": "И б*** ветер дует нам в лицо"},
+                {"t": 58000, "text": "Мы уезжаем далеко за облаками"},
+                {"t": 62000, "text": "Пока рассвет не постучал в крыльцо"},
+            ],
+            None,
+        )
+        lyr = Lyrics(track_id=tid, kind="none")
+        s.add(lyr)
+        archive.activate(lyr, polluted)
+
+        whisper_transcript = [
+            {
+                "t": 16000,
+                "text": "Ночной вокзал встречает нас огнями",
+                "words": [
+                    {"t": 16000, "end": 16600, "text": "Ночной "},
+                    {"t": 16600, "end": 17300, "text": "вокзал "},
+                    {"t": 17300, "end": 18100, "text": "встречает "},
+                    {"t": 18100, "end": 18500, "text": "нас "},
+                    {"t": 18500, "end": 19200, "text": "огнями"},
+                ],
+            },
+            {
+                "t": 20000,
+                "text": "И блин ветер дует нам в лицо",
+                "words": [
+                    {"t": 20000, "end": 20200, "text": "И "},
+                    {"t": 20200, "end": 20700, "text": "блин "},
+                    {"t": 20700, "end": 21300, "text": "ветер "},
+                    {"t": 21300, "end": 21800, "text": "дует "},
+                    {"t": 21800, "end": 22200, "text": "нам "},
+                    {"t": 22200, "end": 22400, "text": "в "},
+                    {"t": 22400, "end": 23000, "text": "лицо"},
+                ],
+            },
+            {
+                "t": 24000,
+                "text": "Мы уезжаем далеко за облаками",
+                "words": [
+                    {"t": 24000, "end": 24400, "text": "Мы "},
+                    {"t": 24400, "end": 25200, "text": "уезжаем "},
+                    {"t": 25200, "end": 26000, "text": "далеко "},
+                    {"t": 26000, "end": 26300, "text": "за "},
+                    {"t": 26300, "end": 27200, "text": "облаками"},
+                ],
+            },
+            {
+                "t": 28000,
+                "text": "Пока рассвет не постучал в крыльцо",
+                "words": [
+                    {"t": 28000, "end": 28500, "text": "Пока "},
+                    {"t": 28500, "end": 29200, "text": "рассвет "},
+                    {"t": 29200, "end": 29500, "text": "не "},
+                    {"t": 29500, "end": 30300, "text": "постучал "},
+                    {"t": 30300, "end": 30500, "text": "в "},
+                    {"t": 30500, "end": 31200, "text": "крыльцо"},
+                ],
+            },
+        ]
+        s.add(TrackAudioAnalysis(
+            file_uid=tf.uid,
+            track_id=tid,
+            vocal_ratio=0.62,
+            language="ru",
+            transcript_json=whisper_transcript,
+            lyrics_match_ratio=0.88,
+            aligner_ver=1,
+        ))
+
+    # Karalyr provides word-level timing (with censor mask), Genius provides uncensored plain text + watermark
+    answers["karalyr"] = Found(
+        source="karalyr",
+        lines=[
+            {
+                "t": 16000,
+                "end": 19200,
+                "text": "Ночной вокзал встречает нас огнями",
+                "words": [
+                    {"t": 16000, "end": 16600, "text": "Ночной "},
+                    {"t": 16600, "end": 17300, "text": "вокзал "},
+                    {"t": 17300, "end": 18100, "text": "встречает "},
+                    {"t": 18100, "end": 18500, "text": "нас "},
+                    {"t": 18500, "end": 19200, "text": "огнями"},
+                ],
+            },
+            {
+                "t": 20000,
+                "end": 23000,
+                "text": "И б*** ветер дует нам в лицо",
+                "words": [
+                    {"t": 20000, "end": 20200, "text": "И "},
+                    {"t": 20200, "end": 20700, "text": "б*** "},
+                    {"t": 20700, "end": 21300, "text": "ветер "},
+                    {"t": 21300, "end": 21800, "text": "дует "},
+                    {"t": 21800, "end": 22200, "text": "нам "},
+                    {"t": 22200, "end": 22400, "text": "в "},
+                    {"t": 22400, "end": 23000, "text": "лицо"},
+                ],
+            },
+            {
+                "t": 24000,
+                "end": 27200,
+                "text": "Мы уезжаем далеко за облаками",
+                "words": [
+                    {"t": 24000, "end": 24400, "text": "Мы "},
+                    {"t": 24400, "end": 25200, "text": "уезжаем "},
+                    {"t": 25200, "end": 26000, "text": "далеко "},
+                    {"t": 26000, "end": 26300, "text": "за "},
+                    {"t": 26300, "end": 27200, "text": "облаками"},
+                ],
+            },
+            {
+                "t": 28000,
+                "end": 31200,
+                "text": "Пока рассвет не постучал в крыльцо",
+                "words": [
+                    {"t": 28000, "end": 28500, "text": "Пока "},
+                    {"t": 28500, "end": 29200, "text": "рассвет "},
+                    {"t": 29200, "end": 29500, "text": "не "},
+                    {"t": 29500, "end": 30300, "text": "постучал "},
+                    {"t": 30300, "end": 30500, "text": "в "},
+                    {"t": 30500, "end": 31200, "text": "крыльцо"},
+                ],
+            },
+        ],
+        plain=None,
+    )
+    answers["genius"] = Found(
+        source="genius",
+        lines=None,
+        plain=(
+            "5 Contributors\n"
+            "Ночной вокзал встречает нас огнями\n"
+            "И блин ветер дует нам в лицо\n"
+            "Мы уезжаем далеко за облаками\n"
+            "Пока рассвет не постучал в крыльцо\n"
+            "You might also like"
+        ),
+    )
+
+    # Search track via Lab endpoint and enqueue into Shadow Stand
+    sr = await client.get("/api/lyrics/lab/search-tracks", params={"q": "Песня для Стенда"})
+    assert sr.status_code == 200
+    assert any(h["track_id"] == tid for h in sr.json())
+
+    async with session_scope() as s:
+        await lab.enqueue_custom_track(s, tid)
+    await lab.process_lab_track(tid)
+
+    # Verify Shadow Mode: live listener endpoint STILL sees old `synced` lyrics untouched!
+    live_before = await client.get("/api/lyrics", params={"nd_song_id": "nd-lab-1"})
+    assert live_before.status_code == 200
+    assert live_before.json()["kind"] == "synced"
+    assert live_before.json()["auto_v2"] is False
+
+    # Verify Stand Overview shows decoupled clean word karaoke with uncensored word grafted + ad stripped!
+    ov = await client.get("/api/lyrics/lab")
+    assert ov.status_code == 200
+    body = ov.json()
+    item = next(x for x in body["items"] if x["track_id"] == tid)
+    assert item["status"] == "ready"
+    assert item["before_kind"] == "synced"
+    assert item["after_kind"] == "word"
+    assert "Synced by @spam_channel" in item["stripped_ads"]
+    assert set(item["after_text_sources"]) >= {"lyricsplus", "karalyr", "genius"}
+    assert item["after_lines"][1]["text"] == "И блин ветер дует нам в лицо"
+    assert item["after_lines"][1]["words"][1]["text"] == "блин "
+    assert item["applied"] is False
+
+    # Verify 1 canonical LyricText row in PostgreSQL linked to 2 LyricTiming rows
+    async with session_scope() as s:
+        texts = list((await s.scalars(select(LyricText).where(LyricText.track_id == tid))).all())
+        timings = list((await s.scalars(select(LyricTiming).where(LyricTiming.track_id == tid))).all())
+        assert len(texts) == 1
+        assert texts[0].has_censor_masks is False
+        assert len(timings) == 2
+
+    # Record ear verdict & apply to live player
+    vr = await client.post("/api/lyrics/lab/verdict", json={"track_id": tid, "verdict": "good"})
+    assert vr.status_code == 200
+    ar = await client.post("/api/lyrics/lab/apply", json={"track_id": tid})
+    assert ar.status_code == 200
+    applied_item = next(x for x in ar.json()["items"] if x["track_id"] == tid)
+    assert applied_item["applied"] is True
+
+    live_after = await client.get("/api/lyrics", params={"nd_song_id": "nd-lab-1"})
+    assert live_after.status_code == 200
+    live_json = live_after.json()
+    assert live_json["kind"] == "word"
+    assert len(live_json["lines"]) == 4
+    assert live_json["lines"][1]["text"] == "И блин ветер дует нам в лицо"
+
+    # Toggle global auto_v2 switch and ensure saving regular settings preserves auto_v2
+    tr = await client.put("/api/lyrics/lab/auto-v2", json={"enabled": True})
+    assert tr.status_code == 200 and tr.json()["auto_v2"] is True
+    st = await client.get("/api/lyrics/settings")
+    assert st.status_code == 200 and st.json()["auto_v2"] is True

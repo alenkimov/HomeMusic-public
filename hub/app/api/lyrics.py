@@ -63,6 +63,8 @@ class LyricsOut(Schema):
     plain: str | None = None
     offset_ms: int = 0
     pinned: bool = False
+    text_pinned: bool = False
+    auto_v2: bool = False
     reading: Reading | None = None  # how the text is read, for a Japanese, Chinese or Korean one
 
 
@@ -116,6 +118,7 @@ class SettingsIn(Schema):
     sources: list[SourceIn]
     retry_days: int = 7
     on_add: bool = True
+    auto_v2: bool | None = None
 
 
 class SourceSwitchOut(Schema):
@@ -136,15 +139,19 @@ class SettingsOut(Schema):
     sources: list[SourceSwitchOut]  # in the order they are asked
     retry_days: int
     on_add: bool
+    auto_v2: bool = False
     stats: dict[str, int]
 
 
-def _out(row: Lyrics) -> LyricsOut:
+def _out(row: Lyrics, *, auto_v2: bool = False) -> LyricsOut:
     text = translations.source_lines(row)
-    return LyricsOut(track_id=row.track_id, variant_id=row.variant_id, kind=row.kind, source=row.source,
-                     source_title=_source_title(row.source) if row.source else None,
-                     lines=row.lines_json, plain=row.plain, offset_ms=row.offset_ms, pinned=row.pinned,
-                     reading=reading.of(text, translate.detect("\n".join(text))) if text else None)
+    return LyricsOut(
+        track_id=row.track_id, variant_id=row.variant_id, kind=row.kind, source=row.source,
+        source_title=_source_title(row.source) if row.source else None,
+        lines=row.lines_json, plain=row.plain, offset_ms=row.offset_ms,
+        pinned=row.pinned, text_pinned=bool(row.text_pinned), auto_v2=auto_v2,
+        reading=reading.of(text, translate.detect("\n".join(text))) if text else None,
+    )
 
 
 async def _own(s: AsyncSession, track_id: int) -> Track:
@@ -163,8 +170,9 @@ async def get(nd_song_id: str | None = None, ref: str | None = None, user: User 
     if track is None:
         return LyricsOut()
     row = await service.ensure(s, track)
+    auto_v2 = bool((await service.get_settings_row(s)).get("auto_v2"))
     await s.commit()
-    return _out(row)
+    return _out(row, auto_v2=auto_v2)
 
 
 @router.get("/search", response_model=list[LyricsHitOut])
@@ -262,8 +270,9 @@ async def choose(body: ChooseIn, user: User = Depends(require_perm("edit_lyrics"
             row = await service.choose(s, await _own(s, body.track_id), body.source, variant_id=body.variant_id)
     except LookupError as e:
         raise HTTPException(404, str(e)) from e
+    auto_v2 = bool((await service.get_settings_row(s)).get("auto_v2"))
     await s.commit()
-    return _out(row)
+    return _out(row, auto_v2=auto_v2)
 
 
 @router.post("/manual", response_model=LyricsOut)
@@ -276,10 +285,11 @@ async def save_manual(body: ManualLyricsIn, user: User = Depends(require_perm("e
             row = await service.save_manual(s, track, body.text, user_id=user.id)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
+    auto_v2 = bool((await service.get_settings_row(s)).get("auto_v2"))
     await s.commit()
     vocal.request_wake()
     bg_translate.request_wake()
-    return _out(row)
+    return _out(row, auto_v2=auto_v2)
 
 
 class ResetIn(Schema):
@@ -294,8 +304,9 @@ async def reset(body: ResetIn, user: User = Depends(require_perm("edit_lyrics"))
     track = await _own(s, body.track_id)
     with audit.as_actor("user", user_id=user.id):
         row = await service.ensure(s, track, force=True)
+    auto_v2 = bool((await service.get_settings_row(s)).get("auto_v2"))
     await s.commit()
-    return _out(row)
+    return _out(row, auto_v2=auto_v2)
 
 
 @router.post("/offset", response_model=LyricsOut)
@@ -317,8 +328,9 @@ async def offset(body: OffsetIn, user: User = Depends(require_perm("edit_lyrics"
                 kind="lyrics.offset",
                 diff={"offset_ms": [prev, body.offset_ms]},
             )
+    auto_v2 = bool((await service.get_settings_row(s)).get("auto_v2"))
     await s.commit()
-    return _out(row)
+    return _out(row, auto_v2=auto_v2)
 
 
 class TranslationOut(Schema):
@@ -497,6 +509,7 @@ async def _settings_out(s: AsyncSession) -> SettingsOut:
         sources=[SourceSwitchOut(**x, title=TITLES[x["id"]], unavailable=unavail.get(x["id"])) for x in v["sources"]],
         retry_days=v["retry_days"],
         on_add=v["on_add"],
+        auto_v2=bool(v.get("auto_v2", False)),
         stats=await service.stats(s),
     )
 

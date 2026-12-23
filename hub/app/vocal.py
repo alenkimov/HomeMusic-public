@@ -20,7 +20,7 @@ import re
 from dataclasses import dataclass
 from datetime import timedelta
 
-from sqlalchemy import exists, select
+from sqlalchemy import exists, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,7 +30,8 @@ from app.db import session_scope
 from app.events import bus
 from app.library import versions
 from app.library.layout import library_abs
-from app.lyrics import archive, parse, translate
+from app.lyrics import archive, judge, parse, translate
+from app.lyrics import service as lyrics_service
 from app.mixes import embedder
 from app.models.base import utcnow
 from app.models.library import SongTrack, Track, TrackAudioAnalysis, TrackFile
@@ -42,6 +43,7 @@ from app.tidy.scan_subjects import albums_of, track_show, with_open_proposal
 log = logging.getLogger(__name__)
 
 VOCAL_INSTRUMENTAL_MAX = 0.04
+CURRENT_ALIGNER_VER = 2
 MIN_WHISPER_WORDS = 20
 WRONG_LYRICS_MAX_MATCH = 0.25
 ALIGN_MIN_MATCH = 0.55
@@ -253,27 +255,19 @@ async def apply_vocal_result(
         for h in filtered_hits
     ]
     stmt = insert(TrackAudioAnalysis).values(
-        file_uid=file.uid,
-        track_id=track.id,
-        vocal_ratio=float(res.vocal_ratio),
-        language=res.language,
-        transcript_json=transcript_lines,
-        lyrics_hash=lhash,
+        file_uid=file.uid, track_id=track.id, vocal_ratio=float(res.vocal_ratio), language=res.language,
+        transcript_json=transcript_lines, lyrics_hash=lhash,
         lyrics_match_ratio=float(res.match_ratio) if res.match_ratio is not None else None,
-        suggested_offset_ms=res.suggested_offset_ms,
-        censor_hits_json=censor_dicts,
-        checked_at=now,
+        suggested_offset_ms=res.suggested_offset_ms, censor_hits_json=censor_dicts,
+        aligner_ver=CURRENT_ALIGNER_VER, checked_at=now,
     ).on_conflict_do_update(
         index_elements=[TrackAudioAnalysis.file_uid],
         set_={
-            "vocal_ratio": float(res.vocal_ratio),
-            "language": res.language,
-            "transcript_json": transcript_lines,
-            "lyrics_hash": lhash,
+            "vocal_ratio": float(res.vocal_ratio), "language": res.language,
+            "transcript_json": transcript_lines, "lyrics_hash": lhash,
             "lyrics_match_ratio": float(res.match_ratio) if res.match_ratio is not None else None,
-            "suggested_offset_ms": res.suggested_offset_ms,
-            "censor_hits_json": censor_dicts,
-            "checked_at": now,
+            "suggested_offset_ms": res.suggested_offset_ms, "censor_hits_json": censor_dicts,
+            "aligner_ver": CURRENT_ALIGNER_VER, "checked_at": now,
         },
     )
     await s.execute(stmt)
@@ -326,11 +320,12 @@ async def apply_vocal_result(
 
     # 3. Existing lyrics verified against vocals.
     elif has_lyrics and lyr is not None:
+        auto_v2 = bool((await lyrics_service.get_settings_row(s)).get("auto_v2"))
         mratio = float(res.match_ratio) if res.match_ratio is not None else None
-        is_manual = lyr.source == archive.MANUAL_SOURCE
+        is_manual = lyr.source == archive.MANUAL_SOURCE or bool(lyr.text_pinned)
         min_match = MANUAL_ALIGN_MIN_MATCH if is_manual else ALIGN_MIN_MATCH
         if mratio is not None and mratio >= min_match:
-            if (not lyr.pinned or is_manual) and lyr.source not in ("aligned", "whisper"):
+            if (not lyr.pinned or is_manual or auto_v2) and lyr.source not in ("aligned", "whisper"):
                 iqr = res.offset_iqr_ms
                 off = res.suggested_offset_ms
                 non_uniform = iqr is not None and iqr >= TIMING_DRIFT_IQR_MS
@@ -339,9 +334,8 @@ async def apply_vocal_result(
                 can_upgrade = bool(res.aligned_lines) and (res.forced_aligned or mratio >= SYNCED_UPGRADE_MIN_MATCH)
                 pct = round(mratio * 100)
 
-                # 3.0 Cut/shortened version -> trim lyrics ONLY when file is genuinely shorter than catalog duration.
                 full_length = matches_catalog_duration(track)
-                if res.trimmed and res.aligned_lines and not full_length:
+                if res.trimmed and res.aligned_lines and not full_length and not is_manual:
                     where = _trim_where(res.trimmed_start_lines, res.trimmed_end_lines)
                     diff_key = "lyrics_source" if lyr.kind == "word" else "lyrics_kind"
                     diff_was = lyr.source if lyr.kind == "word" else lyr.kind
@@ -522,6 +516,13 @@ async def apply_vocal_result(
                     ),
                 )
 
+    if lyr is not None and lyr.kind != "none":
+        await judge.sync_track_layers(s, track.id, file_uid=file.uid)
+        if bool((await lyrics_service.get_settings_row(s)).get("auto_v2")):
+            sel = await judge.judge_track(s, track.id, file_uid=file.uid)
+            if sel.kind != "none":
+                await judge.apply_selection_to_row(s, lyr, sel)
+
     if tags_dirty:
         await s.flush()
         await tags.sync(s, [track.id])
@@ -630,13 +631,18 @@ async def process_batch(limit: int = 16) -> int:
         return 0
     now = utcnow()
     stale = now - REFRESH
-    already = exists(
-        select(TrackAudioAnalysis.file_uid).where(
-            TrackAudioAnalysis.file_uid == TrackFile.uid,
-            TrackAudioAnalysis.checked_at > stale,
-        )
-    )
     async with session_scope() as s:
+        auto_v2 = bool((await lyrics_service.get_settings_row(s)).get("auto_v2"))
+        already = exists(
+            select(TrackAudioAnalysis.file_uid).where(
+                TrackAudioAnalysis.file_uid == TrackFile.uid,
+                TrackAudioAnalysis.checked_at > stale,
+                *(
+                    [or_(TrackAudioAnalysis.aligner_ver >= CURRENT_ALIGNER_VER, Lyrics.kind.is_(None), Lyrics.kind.in_(("word", "none")))]
+                    if auto_v2 else []
+                ),
+            )
+        )
         rows = (await s.execute(
             select(Track.id, TrackFile.id)
             .join(TrackFile, (TrackFile.track_id == Track.id) & TrackFile.main.is_(True))

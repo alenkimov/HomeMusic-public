@@ -34,6 +34,14 @@ export function putLyrics(ref: string, songId: string | null | undefined, text: 
   subs.forEach((f) => f());
 }
 
+/** Clear cached in-memory lyrics so the player refetches updated texts immediately after Lab actions. */
+export function invalidateLyrics() {
+  texts.clear();
+  asked.clear();
+  version++;
+  subs.forEach((f) => f());
+}
+
 // what a list kept on the device has of a track's text (`lib/offline.ts`): shown at once, the Hub asked only to bring
 // it up to date — a kept track never waits for «Ищу текст»
 type DeviceText = (ref: string, songId?: string | null) => LyricsOut | null | undefined;

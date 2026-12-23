@@ -596,7 +596,7 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
         <LyricsVariants
           key={`${data.track_id}:${picking}`}
           trackId={data.track_id}
-          current={variantId}
+          current={variantId} autoV2={Boolean(data.auto_v2)}
           initialText={sourceLines.join('\n').trim()}
           startManual={picking === 'manual'}
           onClose={() => setPicking(false)}

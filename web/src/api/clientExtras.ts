@@ -1,4 +1,13 @@
-import type { LyricsBgTranslateStatus, LyricsOut, LyricsSettings, LyricsTranslation, LyricsTranslators, LyricsVariant } from '../lib/lyrics';
+import type {
+  LabSearchHit,
+  LyricLabOverview,
+  LyricsBgTranslateStatus,
+  LyricsOut,
+  LyricsSettings,
+  LyricsTranslation,
+  LyricsTranslators,
+  LyricsVariant,
+} from '../lib/lyrics';
 import type {
   AdminUserDetailOut,
   Answer,
@@ -151,9 +160,24 @@ export const clientExtras = {
   lyricsManual: (track_id: number, text: string) => request<LyricsOut>('POST', '/api/lyrics/manual', { json: { track_id, text } }),
   lyricsOffset: (track_id: number, offset_ms: number) => request<LyricsOut>('POST', '/api/lyrics/offset', { json: { track_id, offset_ms } }),
   lyricsSettings: (signal?: AbortSignal) => request<LyricsSettings>('GET', '/api/lyrics/settings', { signal }),
-  lyricsSaveSettings: (body: { sources: { id: string; on: boolean }[]; retry_days: number; on_add: boolean }) =>
+  lyricsSaveSettings: (body: { sources: { id: string; on: boolean }[]; retry_days: number; on_add: boolean; auto_v2?: boolean }) =>
     request<LyricsSettings>('PUT', '/api/lyrics/settings', { json: body }),
   lyricsScan: () => request<LyricsSettings>('POST', '/api/lyrics/scan'),
+  lyricsLab: (signal?: AbortSignal) => request<LyricLabOverview>('GET', '/api/lyrics/lab', { signal }),
+  lyricsLabSearchTracks: (q: string, signal?: AbortSignal) =>
+    request<LabSearchHit[]>('GET', withQuery('/api/lyrics/lab/search-tracks', { q }), { signal }),
+  lyricsLabRun: (body: { per_bucket?: number; reset?: boolean } = {}) =>
+    request<LyricLabOverview>('POST', '/api/lyrics/lab/run', { json: body }),
+  lyricsLabAddTrack: (track_id: number) =>
+    request<LyricLabOverview>('POST', '/api/lyrics/lab/add-track', { json: { track_id } }),
+  lyricsLabVerdict: (track_id: number, verdict: 'good' | 'bad' | null) =>
+    request<LyricLabOverview>('POST', '/api/lyrics/lab/verdict', { json: { track_id, verdict } }),
+  lyricsLabApply: (track_id: number) =>
+    request<LyricLabOverview>('POST', '/api/lyrics/lab/apply', { json: { track_id } }),
+  lyricsLabApplyBatch: (include_unreviewed = false) =>
+    request<LyricLabOverview>('POST', '/api/lyrics/lab/apply-batch', { json: { include_unreviewed } }),
+  lyricsLabAutoV2: (enabled: boolean) =>
+    request<LyricLabOverview>('PUT', '/api/lyrics/lab/auto-v2', { json: { enabled } }),
   imports: (signal?: AbortSignal) => request<ImportOut[]>('GET', '/api/imports', { signal }),
   importAccounts: (source: ImportSource, signal?: AbortSignal) => request<Answer<'/api/imports/accounts/{source}', 'get'>>('GET', `/api/imports/accounts/${source}`, { signal }),
   disconnectVk: (id: number) => request<OkOut>('DELETE', `/api/imports/accounts/${id}`),

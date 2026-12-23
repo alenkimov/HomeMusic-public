@@ -33,7 +33,7 @@ from app.library import catalog_tracks
 from app.library.files import main_of
 from app.library.tracks import dz_id
 from app.library.versions import label_of
-from app.lyrics import archive, parse, providers, similarity
+from app.lyrics import archive, clean, judge, parse, providers, similarity
 from app.lyrics.providers import ORDER, TITLES, Found, Query
 from app.matching.search_keys import normalize_lyrics_search
 from app.models.base import utcnow
@@ -72,8 +72,12 @@ def _clean(value: dict[str, Any] | None) -> dict[str, Any]:
             sources.append({"id": sid, "on": bool(s.get("on", True))})
     sources += [{"id": sid, "on": True} for sid in ORDER if sid not in seen]  # a source added by an update
     retry = v.get("retry_days", DEFAULT_RETRY_DAYS)
-    return {"sources": sources, "retry_days": retry if retry in (0, 7, 30) else DEFAULT_RETRY_DAYS,
-            "on_add": bool(v.get("on_add", True))}
+    return {
+        "sources": sources,
+        "retry_days": retry if retry in (0, 7, 30) else DEFAULT_RETRY_DAYS,
+        "on_add": bool(v.get("on_add", True)),
+        "auto_v2": bool(v.get("auto_v2", False)),
+    }
 
 
 async def get_settings_row(s: AsyncSession) -> dict[str, Any]:
@@ -82,13 +86,15 @@ async def get_settings_row(s: AsyncSession) -> dict[str, Any]:
 
 
 async def save_settings(s: AsyncSession, value: dict[str, Any]) -> dict[str, Any]:
-    clean = _clean(value)
     row = await s.get(AppSetting, SETTINGS_KEY)
+    prev = row.value_json if (row is not None and isinstance(row.value_json, dict)) else {}
+    merged = {**prev, **{k: v for k, v in value.items() if v is not None}}
+    clean_val = _clean(merged)
     if row is None:
-        s.add(AppSetting(key=SETTINGS_KEY, value_json=clean))
+        s.add(AppSetting(key=SETTINGS_KEY, value_json=clean_val))
     else:
-        row.value_json = clean
-    return clean
+        row.value_json = clean_val
+    return clean_val
 
 
 def enabled(settings: dict[str, Any]) -> list[str]:
@@ -216,15 +222,42 @@ async def ensure(s: AsyncSession, track: Track, *, force: bool = False) -> Lyric
         stale = row.kind == "none" and not row.pinned and retry and utcnow() - row.fetched_at > timedelta(days=retry)
         if not stale:
             return row
-    variant, instrumental = await find(s, track, enabled(settings), refresh=force)
+    auto_v2 = bool(settings.get("auto_v2", False))
+    active_sources = enabled(settings)
+    if auto_v2:
+        q = await query_of(s, track)
+        top_sources = active_sources[:4]
+        if "genius" in active_sources and "genius" not in top_sources:
+            top_sources = [*top_sources, "genius"]
+        instrumental = False
+        for src in top_sources:
+            rd = await read_source(s, track, q, src, refresh=force)
+            if rd.variant is None and rd.status == "instrumental":
+                instrumental = True
+        variant = None
+    else:
+        variant, instrumental = await find(s, track, active_sources, refresh=force)
     await ensure_row(s, track.id)
     row = await s.get_one(Lyrics, track.id, with_for_update=True, populate_existing=True)
     if not force and (row.pinned or row.kind != "none"):
         return row
     was_kind = row.kind
-    archive.activate(row, variant, empty_source=INSTRUMENTAL if instrumental else None)
     if force:
         row.pinned = False
+        row.text_pinned = False
+    if auto_v2:
+        main_file = await main_of(s, track.id)
+        sel = await judge.judge_track(s, track.id, file_uid=main_file.uid if main_file else None)
+        if sel.kind == "none" and instrumental:
+            archive.activate(row, None, empty_source=INSTRUMENTAL)
+            row.text_id = None
+            row.timing_id = None
+        else:
+            variant = await judge.apply_selection_to_row(s, row, sel)
+    else:
+        archive.activate(row, variant, empty_source=INSTRUMENTAL if instrumental else None)
+        if variant is not None:
+            await judge.sync_track_layers(s, track.id)
     await s.flush()
     await similarity.sync_signatures(s, {track.id})
     if variant is not None and (was_kind != variant.kind or force):
@@ -260,7 +293,7 @@ async def candidates(s: AsyncSession, track: Track) -> list[Found]:
     for source in sources:
         key = await source_key(s, track, q, source)
         saved = cache.get(source)
-        if fresh(saved, key):
+        if saved is not None and fresh(saved, key):
             if saved.variant_id and (variant := await s.get(LyricsVariant, saved.variant_id)):
                 variants.append(variant)
         else:
@@ -333,8 +366,14 @@ async def record_source(s: AsyncSession, track_id: int, source: str, key: str, s
                         started: datetime, saved: LyricsSourceRead | None) -> LyricsVariant | None:
     variant = None
     if found is not None:
-        variant = await archive.keep(s, track_id, source, found.kind, found.lines, None if found.lines else found.plain,
-                                     taken_at=started)
+        cleaned = clean.clean_lyrics_payload(found.lines, found.plain)
+        c_lines = cleaned.lines_json
+        c_plain = None if c_lines else cleaned.plain
+        c_kind = parse.kind_of(c_lines, c_plain)
+        if c_kind != "none":
+            variant = await archive.keep(s, track_id, source, c_kind, c_lines, c_plain, taken_at=started)
+        else:
+            status = "none"
     elif status in ("error", "timeout") and saved and saved.query_key == key and saved.variant_id:
         variant = await s.get(LyricsVariant, saved.variant_id)
     stmt = insert(LyricsSourceRead).values(track_id=track_id, source=source, query_key=key,
@@ -350,7 +389,7 @@ async def record_source(s: AsyncSession, track_id: int, source: str, key: str, s
 async def read_source(s: AsyncSession, track: Track, q: Query, source: str, *, refresh: bool = False) -> SourceResult:
     key = await source_key(s, track, q, source)
     saved = await s.get(LyricsSourceRead, (track.id, source))
-    if not refresh and fresh(saved, key):
+    if not refresh and saved is not None and fresh(saved, key):
         return SourceResult(saved.status, await s.get(LyricsVariant, saved.variant_id) if saved.variant_id else None,
                             cached=True)
     started = utcnow()
@@ -384,6 +423,12 @@ async def choose(s: AsyncSession, track: Track, source: str | None, *, variant_i
         row.offset_ms = 0
     archive.activate(row, variant)
     row.pinned = True
+    row.text_pinned = bool(variant is not None and variant.source == archive.MANUAL_SOURCE)
+    if variant is None:
+        row.text_id = None
+        row.timing_id = None
+    else:
+        await judge.sync_track_layers(s, track.id)
     await s.flush()
     await similarity.sync_signatures(s, {track.id})
     if changed:
@@ -405,17 +450,16 @@ async def choose(s: AsyncSession, track: Track, source: str | None, *, variant_i
 
 async def save_manual(s: AsyncSession, track: Track, raw_text: str, *, user_id: int | None = None) -> Lyrics:
     """Save user-supplied lyrics (plain text or LRC) and queue background GPU alignment & translation."""
-    clean = raw_text.replace("\r\n", "\n").replace("\r", "\n").strip()
-    if not clean:
+    raw_norm = raw_text.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not raw_norm:
         raise ValueError("Текст не может быть пустым")
-    lines = parse.parse_lrc(clean) if parse.has_timestamps(clean) else []
-    if lines:
-        kind = parse.kind_of(lines, None)
-        plain = parse.plain_of(lines, None)
-    else:
-        lines = None
-        kind = "plain"
-        plain = clean
+    parsed_lines = parse.parse_lrc(raw_norm) if parse.has_timestamps(raw_norm) else None
+    cleaned = clean.clean_lyrics_payload(parsed_lines or None, None if parsed_lines else raw_norm)
+    lines = cleaned.lines_json
+    plain = None if lines else (cleaned.plain or raw_norm)
+    kind = parse.kind_of(lines, plain)
+    if kind == "none":
+        raise ValueError("Текст не может быть пустым")
     details = {"user_id": user_id} if user_id is not None else None
     variant = await archive.keep(s, track.id, archive.MANUAL_SOURCE, kind, lines, plain, details=details)
     await ensure_row(s, track.id)
@@ -428,6 +472,11 @@ async def save_manual(s: AsyncSession, track: Track, raw_text: str, *, user_id: 
     row.offset_ms = 0
     archive.activate(row, variant)
     row.pinned = True
+    row.text_pinned = True
+    texts, timings, _ = await judge.sync_track_layers(s, track.id)
+    manual_lt = next((t for t in texts if t.is_manual), None)
+    row.text_id = manual_lt.id if manual_lt else None
+    row.timing_id = next((tm.id for tm in timings if manual_lt and tm.text_id == manual_lt.id), None)
     await s.flush()
     await similarity.sync_signatures(s, {track.id})
     if changed or was_source != archive.MANUAL_SOURCE:

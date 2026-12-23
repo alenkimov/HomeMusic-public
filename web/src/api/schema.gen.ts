@@ -7098,6 +7098,142 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/lyrics/lab": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Lab Overview */
+        get: operations["get_lab_overview_api_lyrics_lab_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/lyrics/lab/search-tracks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Search Lab Tracks */
+        get: operations["search_lab_tracks_api_lyrics_lab_search_tracks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/lyrics/lab/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run Lab Stand */
+        post: operations["run_lab_stand_api_lyrics_lab_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/lyrics/lab/add-track": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add Track To Lab */
+        post: operations["add_track_to_lab_api_lyrics_lab_add_track_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/lyrics/lab/verdict": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Save Lab Verdict */
+        post: operations["save_lab_verdict_api_lyrics_lab_verdict_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/lyrics/lab/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Apply Lab Track */
+        post: operations["apply_lab_track_api_lyrics_lab_apply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/lyrics/lab/apply-batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Apply Lab Batch */
+        post: operations["apply_lab_batch_api_lyrics_lab_apply_batch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/lyrics/lab/auto-v2": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Toggle Auto V2 */
+        put: operations["toggle_auto_v2_api_lyrics_lab_auto_v2_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -12650,6 +12786,86 @@ export interface components {
              */
             key: string;
         };
+        /** LabAddTrackIn */
+        LabAddTrackIn: {
+            /** Track Id */
+            track_id: number;
+        };
+        /** LabApplyBatchIn */
+        LabApplyBatchIn: {
+            /**
+             * Include Unreviewed
+             * @default false
+             */
+            include_unreviewed?: boolean;
+        };
+        /** LabApplyIn */
+        LabApplyIn: {
+            /** Track Id */
+            track_id: number;
+        };
+        /** LabAutoV2In */
+        LabAutoV2In: {
+            /** Enabled */
+            enabled: boolean;
+        };
+        /** LabRunIn */
+        LabRunIn: {
+            /**
+             * Per Bucket
+             * @default 10
+             */
+            per_bucket?: number;
+            /**
+             * Reset
+             * @default false
+             */
+            reset?: boolean;
+        };
+        /** LabSearchHitOut */
+        LabSearchHitOut: {
+            /** Track Id */
+            track_id: number;
+            /** Artist */
+            artist: string;
+            /** Title */
+            title: string;
+            /** Album */
+            album: string | null;
+            /**
+             * Kind
+             * @default none
+             * @enum {string}
+             */
+            kind: "word" | "synced" | "plain" | "none";
+            /**
+             * In Lab
+             * @default false
+             */
+            in_lab: boolean;
+        };
+        /** LabStatsOut */
+        LabStatsOut: {
+            /** Total Filed */
+            total_filed: number;
+            /** Word Count */
+            word_count: number;
+            /** Synced Count */
+            synced_count: number;
+            /** Plain Count */
+            plain_count: number;
+            /** None Count */
+            none_count: number;
+            /** Locked Synced Count */
+            locked_synced_count: number;
+        };
+        /** LabVerdictIn */
+        LabVerdictIn: {
+            /** Track Id */
+            track_id: number;
+            /** Verdict */
+            verdict?: ("good" | "bad") | null;
+        };
         /** LangOut */
         LangOut: {
             /** Code */
@@ -12983,6 +13199,122 @@ export interface components {
             /** Password */
             password: string;
         };
+        /** LyricLabItemOut */
+        LyricLabItemOut: {
+            /** Track Id */
+            track_id: number;
+            /** Bucket */
+            bucket: string;
+            /** Bucket Title */
+            bucket_title: string;
+            /** Status */
+            status: string;
+            /**
+             * Applied
+             * @default false
+             */
+            applied: boolean;
+            card: components["schemas"]["NdSongOut"];
+            /**
+             * Before Kind
+             * @default none
+             * @enum {string}
+             */
+            before_kind: "word" | "synced" | "plain" | "none";
+            /** Before Source */
+            before_source: string | null;
+            /**
+             * Before Source Title
+             * @default —
+             */
+            before_source_title: string;
+            /**
+             * Before Offset Ms
+             * @default 0
+             */
+            before_offset_ms: number;
+            /** Before Vocal Match */
+            before_vocal_match: number | null;
+            /** Before Drift Iqr Ms */
+            before_drift_iqr_ms: number | null;
+            /** Before Lines */
+            before_lines: components["schemas"]["LyricsLine"][] | null;
+            /** Before Plain */
+            before_plain: string | null;
+            /**
+             * After Kind
+             * @default none
+             * @enum {string}
+             */
+            after_kind: "word" | "synced" | "plain" | "none";
+            /**
+             * After Text Sources
+             * @default []
+             */
+            after_text_sources: string[];
+            /** After Timing Source */
+            after_timing_source: string | null;
+            /**
+             * After Timing Title
+             * @default —
+             */
+            after_timing_title: string;
+            /**
+             * After Offset Ms
+             * @default 0
+             */
+            after_offset_ms: number;
+            /** After Vocal Match */
+            after_vocal_match: number | null;
+            /** After Drift Iqr Ms */
+            after_drift_iqr_ms: number | null;
+            /** After Lines */
+            after_lines: components["schemas"]["LyricsLine"][] | null;
+            /** After Plain */
+            after_plain: string | null;
+            /**
+             * Stripped Ads
+             * @default []
+             */
+            stripped_ads: string[];
+            /**
+             * Preview Ms
+             * @default 0
+             */
+            preview_ms: number;
+            /**
+             * Summary
+             * @default
+             */
+            summary: string;
+            /** Verdict */
+            verdict: ("good" | "bad") | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** LyricLabOverviewOut */
+        LyricLabOverviewOut: {
+            /** Auto V2 */
+            auto_v2: boolean;
+            /** Running */
+            running: boolean;
+            /** Current Track Id */
+            current_track_id: number | null;
+            /** Queued Count */
+            queued_count: number;
+            /** Ready Count */
+            ready_count: number;
+            /** Good Count */
+            good_count: number;
+            /** Bad Count */
+            bad_count: number;
+            stats: components["schemas"]["LabStatsOut"];
+            /** Items */
+            items: components["schemas"]["LyricLabItemOut"][];
+        };
         /**
          * LyricsBg
          * @description Timed background/harmony vocal line attached to a lead line.
@@ -13066,6 +13398,16 @@ export interface components {
              * @default false
              */
             pinned: boolean;
+            /**
+             * Text Pinned
+             * @default false
+             */
+            text_pinned: boolean;
+            /**
+             * Auto V2
+             * @default false
+             */
+            auto_v2: boolean;
             reading: components["schemas"]["Reading"] | null;
         };
         /**
@@ -15728,6 +16070,8 @@ export interface components {
              * @default true
              */
             on_add?: boolean;
+            /** Auto V2 */
+            auto_v2?: boolean | null;
         };
         /** SettingsOut */
         SettingsOut: {
@@ -15737,6 +16081,11 @@ export interface components {
             retry_days: number;
             /** On Add */
             on_add: boolean;
+            /**
+             * Auto V2
+             * @default false
+             */
+            auto_v2: boolean;
             /** Stats */
             stats: {
                 [key: string]: number;
@@ -31577,6 +31926,255 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CommunityMapOut"];
+                };
+            };
+        };
+    };
+    get_lab_overview_api_lyrics_lab_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LyricLabOverviewOut"];
+                };
+            };
+        };
+    };
+    search_lab_tracks_api_lyrics_lab_search_tracks_get: {
+        parameters: {
+            query: {
+                q: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabSearchHitOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_lab_stand_api_lyrics_lab_run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LabRunIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LyricLabOverviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_track_to_lab_api_lyrics_lab_add_track_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LabAddTrackIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LyricLabOverviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_lab_verdict_api_lyrics_lab_verdict_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LabVerdictIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LyricLabOverviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    apply_lab_track_api_lyrics_lab_apply_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LabApplyIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LyricLabOverviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    apply_lab_batch_api_lyrics_lab_apply_batch_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LabApplyBatchIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LyricLabOverviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    toggle_auto_v2_api_lyrics_lab_auto_v2_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LabAutoV2In"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LyricLabOverviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

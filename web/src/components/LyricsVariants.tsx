@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api/client';
 import { KIND_LABEL, type LyricsOut, type LyricsVariant } from '../lib/lyrics';
+import { useSession } from '../lib/session';
 import { attempt, confirmDialog, toast } from '../lib/ui';
 import { Icon } from './Icon';
 import { MainStar } from './MainStar';
@@ -39,6 +40,7 @@ const secs = (n: number) => `${n.toFixed(1).replace('.', ',')} с`;
 export function LyricsVariants({
   trackId,
   current,
+  autoV2 = false,
   initialText = '',
   startManual = false,
   onClose,
@@ -46,15 +48,22 @@ export function LyricsVariants({
 }: {
   trackId: number;
   current?: number | null;
+  autoV2?: boolean;
   initialText?: string;
   startManual?: boolean;
   onClose: () => void;
   onPicked: (r: LyricsOut) => void;
 }) {
-  const [rows, setRows] = useState<Asked[] | null>(null);
+  const { me } = useSession();
+  const isAdmin = Boolean(me.is_admin || me.role === 'admin');
+  const simplifiedUserMode = autoV2 && !isAdmin;
+  const [adminDiagOpen, setAdminDiagOpen] = useState(!autoV2);
+  const shouldProbeSources = !simplifiedUserMode && adminDiagOpen;
+
+  const [rows, setRows] = useState<Asked[] | null>(() => (shouldProbeSources ? null : []));
   const [saved, setSaved] = useState<LyricsVariant[]>([]);
-  const [busy, setBusy] = useState<number | 'none' | 'manual' | null>(null);
-  const [manualOpen, setManualOpen] = useState(startManual);
+  const [busy, setBusy] = useState<number | 'none' | 'manual' | 'reset' | null>(null);
+  const [manualOpen, setManualOpen] = useState(startManual || simplifiedUserMode);
   const [manualText, setManualText] = useState('');
   const [now, setNow] = useState(() => performance.now());
   const alive = useRef(true);
@@ -76,6 +85,11 @@ export function LyricsVariants({
 
   useEffect(() => {
     alive.current = true;
+    if (!shouldProbeSources) {
+      return () => {
+        alive.current = false;
+      };
+    }
     api.lyricsVariants(trackId)
       .then((variants) => alive.current && setSaved(variants))
       .catch((e) => console.debug('lyrics variants load failed', e));
@@ -96,7 +110,7 @@ export function LyricsVariants({
     return () => {
       alive.current = false;
     };
-  }, [trackId, ask]);
+  }, [trackId, ask, shouldProbeSources]);
 
   const waiting = rows?.filter((r) => !r.answer).length ?? 0;
   useEffect(() => {
@@ -129,23 +143,61 @@ export function LyricsVariants({
       onPicked(r);
     }
   };
+  const resetAuto = async () => {
+    setBusy('reset');
+    const r = await attempt(() => api.lyricsReset(trackId));
+    setBusy(null);
+    if (r) {
+      toast('Текст пересобран автоматически', 'success');
+      onPicked(r);
+    }
+  };
   const found = rows?.filter((r) => r.answer?.status === 'found').length ?? 0;
   const listed = new Set(rows?.map((row) => row.answer?.variant_id));
   const archived = saved.filter((v) => !listed.has(v.variant_id));
 
   return (
-    <Sheet open onClose={onClose} title="Варианты текста">
+    <Sheet open onClose={onClose} title={simplifiedUserMode ? 'Исправить текст песни' : 'Варианты текста'}>
       {!rows ? (
         <Loading />
       ) : (
         <div className="-mx-4 -my-3">
           <div className="flex flex-wrap items-center justify-between gap-2 px-4 pb-2 pt-3">
             <p className="text-xs text-muted" aria-live="polite">
-              {waiting ? `Опрашиваю одновременно · осталось ${waiting} из ${rows.length}` : found ? `Готово: текст есть в ${found} из ${rows.length}` : 'Готово: текста нет ни в одном источнике'}
+              {!shouldProbeSources
+                ? 'Хаб сам выбирает эталонный текст и синхронизирует караоке по голосу в записи.'
+                : waiting
+                  ? `Опрашиваю одновременно · осталось ${waiting} из ${rows.length}`
+                  : found
+                    ? `Готово: текст есть в ${found} из ${rows.length}`
+                    : 'Готово: текста нет ни в одном источнике'}
             </p>
-            <Button small icon="edit" disabled={busy !== null} onClick={() => setManualOpen((v) => !v)}>
-              {manualOpen ? 'Скрыть' : 'Свой текст'}
-            </Button>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {autoV2 && (
+                <Button small icon="refresh" busy={busy === 'reset'} disabled={busy !== null} onClick={() => void resetAuto()}>
+                  Автоэталон
+                </Button>
+              )}
+              {!simplifiedUserMode && (
+                <Button small icon="edit" disabled={busy !== null} onClick={() => setManualOpen((v) => !v)}>
+                  {manualOpen ? 'Скрыть' : 'Свой текст'}
+                </Button>
+              )}
+              {autoV2 && isAdmin && (
+                <Button
+                  small
+                  variant="ghost"
+                  disabled={busy !== null}
+                  onClick={() => {
+                    const next = !adminDiagOpen;
+                    setAdminDiagOpen(next);
+                    setRows(next ? null : []);
+                  }}
+                >
+                  {adminDiagOpen ? 'Скрыть источники' : 'Диагностика'}
+                </Button>
+              )}
+            </div>
           </div>
           {manualOpen && (
             <div className="space-y-2.5 border-t border-line/60 bg-raised/50 px-4 py-3">
