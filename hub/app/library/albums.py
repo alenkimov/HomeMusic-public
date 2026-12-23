@@ -69,7 +69,7 @@ async def catalog_cover_url(s: AsyncSession, album_id: int) -> str | None:
         select(CatalogReleaseRef.album_json)
         .join(CatalogRelease, CatalogRelease.id == CatalogReleaseRef.release_id)
         .where(CatalogRelease.album_id == album_id, CatalogReleaseRef.album_json.is_not(None))
-        .order_by(CatalogReleaseRef.id.desc())
+        .order_by(CatalogRelease.id.desc(), CatalogReleaseRef.ref.desc())
     ))
     for snap in snapshots:
         if isinstance(snap, dict) and (url := snap.get("cover_url") or snap.get("cover_small_url")):

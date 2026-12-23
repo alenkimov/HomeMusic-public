@@ -6,7 +6,8 @@ from datetime import date
 
 from app.catalog.models import CatalogAlbum, CatalogTrack
 from app.db import session_scope
-from app.library import owned
+from app.library import albums, owned
+from app.models.catalog import CatalogRelease, CatalogReleaseRef
 from app.models.library import Album, Track
 from tests.test_flow import env as env  # DB fixture
 from tests.test_flow import src_mp3 as src_mp3  # required by env fixture
@@ -51,3 +52,20 @@ async def test_missing_local_cover_file_does_not_clobber_catalog_album_or_track_
     assert out.tracks is not None
     assert out.tracks[0].cover_url == "https://cdn.example/t1.jpg"
     assert out.tracks[1].cover_url == "https://cdn.example/t2.jpg"
+
+
+async def test_catalog_cover_url_reads_release_ref_snapshot(env):
+    async with session_scope() as s:
+        album = Album(uid="ref-cover-album", title="Ref Album", album_artist="Artist", year=2024)
+        s.add(album)
+        await s.flush()
+        rel = CatalogRelease(album_id=album.id)
+        s.add(rel)
+        await s.flush()
+        s.add(CatalogReleaseRef(
+            ref="dz:777888",
+            release_id=rel.id,
+            album_json={"cover_url": "https://cdn.example/ref-cover.jpg"},
+        ))
+        await s.flush()
+        assert await albums.catalog_cover_url(s, album.id) == "https://cdn.example/ref-cover.jpg"
