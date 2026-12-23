@@ -156,30 +156,76 @@ async function trimCache(cacheName, max, pinned) {
 }
 
 /* Clean up retired Cache Storage buckets (hm-img-v1, hm-audio-v1, hm-heard-v1, hm-wave-audio-v1, old shells)
-   and trim hm-api-v1 and hm-covers-v1 once per worker waking, after startup settles. */
+   and trim hm-api-v1 and hm-covers-v1 once per worker waking, after startup settles.
+   Hashed /assets/* from a previous build stay in hm-assets-v1 while any open tab is still running that older build
+   (e.g. music is playing with UpdateBanner visible) so tab switches in that session keep working from cache. */
 let housekept = false;
-function housekeeping(event) {
-  if (housekept) return;
-  housekept = true;
-  event.waitUntil(new Promise((resolve) => setTimeout(resolve, 15000)).then(async () => {
-    const used = new Set([SHELL, ASSETS, API, COVERS]);
-    for (const key of await caches.keys()) if (!used.has(key)) await caches.delete(key);
-    if (BUILD_ASSETS && BUILD_ASSETS.size > 0) {
-      const assets = await safeOpen(ASSETS);
-      if (assets) {
+let assetsPruned = false;
+let assetsPruneInFlight = false;
+
+async function hasOlderOpenClient() {
+  if (!self.clients || typeof self.clients.matchAll !== 'function' || typeof MessageChannel !== 'function') return false;
+  try {
+    const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const client of list) {
+      const b = await new Promise((resolve) => {
+        const ch = new MessageChannel();
+        const t = setTimeout(() => resolve(null), 250);
+        ch.port1.onmessage = (e) => {
+          clearTimeout(t);
+          resolve(e.data);
+        };
         try {
-          for (const req of await assets.keys()) {
-            const p = new URL(req.url).pathname;
-            if (p.startsWith('/assets/') && !BUILD_ASSETS.has(p)) await assets.delete(req);
-          }
-        } catch (e) {
-          /* ignore broken storage */
+          client.postMessage({ type: 'hm-client-build' }, [ch.port2]);
+        } catch (err) {
+          clearTimeout(t);
+          resolve(null);
         }
-      }
+      });
+      if (typeof b === 'string' && b !== BUILD_ID) return true;
     }
-    await trimCache(API, API_MAX, PINNED_API);
-    await trimCache(COVERS, COVERS_MAX);
-  }).catch(() => {}));
+  } catch (e) {
+    return false;
+  }
+  return false;
+}
+
+async function pruneObsoleteAssets() {
+  if (assetsPruned || !BUILD_ASSETS || BUILD_ASSETS.size === 0) return;
+  if (await hasOlderOpenClient()) return;
+  const assets = await safeOpen(ASSETS);
+  if (assets) {
+    try {
+      for (const req of await assets.keys()) {
+        const p = new URL(req.url).pathname;
+        if (p.startsWith('/assets/') && !BUILD_ASSETS.has(p)) await assets.delete(req);
+      }
+      assetsPruned = true;
+    } catch (e) {
+      /* ignore broken storage */
+    }
+  }
+}
+
+function housekeeping(event) {
+  if (!housekept) {
+    housekept = true;
+    assetsPruneInFlight = true;
+    event.waitUntil(new Promise((resolve) => setTimeout(resolve, 15000)).then(async () => {
+      const used = new Set([SHELL, ASSETS, API, COVERS]);
+      for (const key of await caches.keys()) if (!used.has(key)) await caches.delete(key);
+      await pruneObsoleteAssets();
+      await trimCache(API, API_MAX, PINNED_API);
+      await trimCache(COVERS, COVERS_MAX);
+    }).catch(() => {}).finally(() => { assetsPruneInFlight = false; }));
+    return;
+  }
+  if (!assetsPruned && !assetsPruneInFlight && BUILD_ASSETS && BUILD_ASSETS.size > 0) {
+    assetsPruneInFlight = true;
+    event.waitUntil(new Promise((resolve) => setTimeout(resolve, 15000)).then(pruneObsoleteAssets).catch(() => {}).finally(() => {
+      assetsPruneInFlight = false;
+    }));
+  }
 }
 
 let coverWrites = 0;

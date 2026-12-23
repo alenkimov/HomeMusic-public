@@ -230,6 +230,11 @@ export function startUpdateWatcher() {
     if (document.visibilityState === 'visible') void checkAndReload();
   }, POLL_EVERY_MS);
   const sw = 'serviceWorker' in navigator ? navigator.serviceWorker : null;
+  sw?.addEventListener('message', (e) => {
+    if ((e.data as { type?: unknown } | null)?.type === 'hm-client-build' && e.ports[0]) {
+      e.ports[0].postMessage(BUILD);
+    }
+  });
   if (sw?.controller) {
     sw.addEventListener('controllerchange', () => void checkAndReload());
   }
