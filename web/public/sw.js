@@ -22,6 +22,7 @@ const COVERS = 'hm-covers-v1'; // bounded hot cache for playlist/home/track cove
 /* A network that is there but does not carry (a VPN that does not connect, a train): what a page lists is shown as it
    was last answered after this long, the network's answer still taken when it comes. */
 const SLOW_NETWORK_MS = 3000;
+const SHELL_NETWORK_MS = 1500; // fresh index.html on launch when online; embedded SHELL_HTML offline / on slow links
 /* Caps keep iOS WebKit Cache Storage fast and well below the thousands-of-entries threshold that triggers Internal error. */
 const API_MAX = 400;
 const COVERS_MAX = 1000;
@@ -214,6 +215,25 @@ async function cover(event, req, url) {
 async function shell(req) {
   const asked = Date.now();
   if (BUILT) {
+    // Prefer a fresh index.html when online (1.5 s cap) so a rebuilt Hub reaches APK/PWA on first launch;
+    // fall back straight to the embedded SHELL_HTML offline or on a slow/failing network.
+    const ac = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = ac ? setTimeout(() => ac.abort(), SHELL_NETWORK_MS) : null;
+    try {
+      const net = await fetch(req.url, {
+        cache: 'no-store',
+        credentials: 'same-origin',
+        signal: ac ? ac.signal : undefined,
+      });
+      if (net.ok && !fromGateway(net) && (net.headers.get('content-type') || '').includes('text/html')) {
+        opened = { woke: WOKE, asked, open: asked, found: Date.now(), hit: false };
+        return net;
+      }
+    } catch (e) {
+      /* offline or slow: fall back to embedded shell */
+    } finally {
+      if (timer !== null) clearTimeout(timer);
+    }
     opened = { woke: WOKE, asked, open: asked, found: Date.now(), hit: true };
     return new Response(SHELL_HTML, { headers: { 'content-type': 'text/html; charset=utf-8' } });
   }

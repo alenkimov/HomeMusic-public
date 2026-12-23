@@ -15,6 +15,7 @@ import type { MeOut } from './api/types';
 import { DesktopPlayer } from './components/DesktopPlayer';
 import { PlaybackTransferOffer } from './components/PlaybackDevices';
 import { ScrobblerBridge } from './components/ScrobblerBridge';
+import { UpdateBanner } from './components/UpdateBanner';
 import { MiniPlayer, PlayerSpacer } from './components/MiniPlayer';
 import { Sidebar } from './components/Sidebar';
 import { closeAccountOverlays, Overlays } from './components/Overlays';
@@ -604,6 +605,7 @@ export function App() {
       )}
       <PlaybackTransferOffer />
       <ScrobblerBridge />
+      <UpdateBanner />
       <AndroidUpdateHost />
       <Overlays />
     </SessionContext.Provider>

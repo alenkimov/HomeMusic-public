@@ -1,29 +1,85 @@
+import { useSyncExternalStore } from 'react';
 import { listenBusy } from './listen';
 import { ROUTE_EVENT } from './router';
 import { hubFetch } from './reach';
 
-/** Picks up a new PWA build without the user doing anything: an installed app stays open for days, so a rebuilt
- * Hub would otherwise never reach it.
+/** Picks up a new web build reliably even when an installed PWA/APK stays open for days:
  *
  * `__HM_BUILD__` is this bundle's build id; the Hub reports the one it serves in `/healthz` (`web_build`, read from
- * index.html). Checked when the page comes back on screen (`visibilitychange`) and on route changes (at most once a minute). A page with another build reloads
- * itself, keeping its route (the hash):
- * - right away, if it is idle: no sheet or dialog open, no field holding typed text, not on the
- *   upload/share/login screens, the page's own player not playing;
- * - otherwise on the next move to another screen (a new route path; a query rewritten by typing in the search box
- *   does not count), unless the page's player plays. */
+ * index.html). Checked at startup, on `visibilitychange`, on route changes (at most once a minute), and every
+ * 10 minutes while visible:
+ * - when idle (no sheet/dialog, no typed text, not on upload/share/login, player not busy) it reloads quietly;
+ * - otherwise (e.g. music is playing) it exposes `available` so `UpdateBanner` offers a one-tap «Обновить». */
 
 const BUILD: string = __HM_BUILD__;
 const CHECK_EVERY_MS = 60_000;
+const POLL_EVERY_MS = 10 * 60_000;
 /** sessionStorage: the build a reload was already made for (a page still old after it does not reload again). */
 const RELOADED_FOR = 'hm-reloaded-for';
+/** sessionStorage: the build the user dismissed from the update banner in this session. */
+const DISMISSED_FOR = 'hm-update-dismissed';
 /** Routes whose state lives only in the page (files picked, a share being handled, typing a password). */
 const HOLD_ROUTES = ['/upload', '/share', '/login', '/invite'];
 
+export interface UpdateState {
+  available: string | null;
+  dismissedFor: string | null;
+  applying: boolean;
+}
+
+const subs = new Set<() => void>();
 let lastCheck = 0;
 let checking: Promise<void> | null = null;
 /** The build the Hub serves, once it is not ours. */
 let newer: string | null = null;
+let applying = false;
+let dismissedFor: string | null = readSession(DISMISSED_FOR);
+let snapshot: UpdateState = { available: null, dismissedFor, applying: false };
+
+function readSession(key: string): string | null {
+  try {
+    return typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(key) : null;
+  } catch (e) {
+    console.debug('update sessionStorage read failed', e);
+    return null;
+  }
+}
+
+function writeSession(key: string, value: string): void {
+  try {
+    if (typeof sessionStorage !== 'undefined') sessionStorage.setItem(key, value);
+  } catch (e) {
+    console.debug('update sessionStorage write failed', e);
+  }
+}
+
+function emit(): void {
+  snapshot = { available: newer, dismissedFor, applying };
+  for (const fn of subs) fn();
+}
+
+export function getUpdateState(): UpdateState {
+  return snapshot;
+}
+
+export function useUpdateState(): UpdateState {
+  return useSyncExternalStore(
+    (cb) => {
+      subs.add(cb);
+      return () => { subs.delete(cb); };
+    },
+    () => snapshot,
+    () => ({ available: null, dismissedFor: null, applying: false }),
+  );
+}
+
+/** Hide the update banner for the current target build until a newer build arrives or the session restarts. */
+export function dismissUpdate(): void {
+  if (!newer) return;
+  dismissedFor = newer;
+  writeSession(DISMISSED_FOR, newer);
+  emit();
+}
 
 /** Asks the Hub which build it serves; `throttled` skips it when asked less than a minute ago. */
 async function check(throttled: boolean): Promise<void> {
@@ -35,9 +91,13 @@ async function check(throttled: boolean): Promise<void> {
       if (!res.ok) return;
       const build = ((await res.json()) as { web_build?: string | null }).web_build;
       lastCheck = Date.now();
-      newer = build && build !== BUILD ? build : null;
-    } catch {
-      /* offline: try again on the next resume */
+      const next = build && build !== BUILD ? build : null;
+      if (next !== newer) {
+        newer = next;
+        emit();
+      }
+    } catch (e) {
+      console.debug('update check failed', e);
     } finally {
       checking = null;
     }
@@ -48,7 +108,7 @@ async function check(throttled: boolean): Promise<void> {
 /** The screen shown: the route without its query (search and filters keep what is typed in the query). */
 const routePath = () => (window.location.hash.replace(/^#/, '') || '/').split('?')[0];
 /** The screen the last route event was for. */
-let shownPath = routePath();
+let shownPath = typeof window !== 'undefined' ? routePath() : '/';
 
 function onHoldRoute(): boolean {
   const path = routePath();
@@ -77,12 +137,8 @@ function holdsState(): boolean {
 
 function canReload(): boolean {
   if (!newer || listenBusy()) return false;
-  try {
-    if (sessionStorage.getItem(RELOADED_FOR) === newer) return false;
-    sessionStorage.setItem(RELOADED_FOR, newer);
-  } catch {
-    /* no storage: reload anyway, the Hub serves the new build */
-  }
+  if (readSession(RELOADED_FOR) === newer) return false;
+  writeSession(RELOADED_FOR, newer);
   return true;
 }
 
@@ -90,12 +146,13 @@ function canReload(): boolean {
  * is let in first — fetched, installed with the new build's files, in control — and only then is the page reloaded,
  * or it would open the old build again. Not waited for long: the network may be gone in between. */
 async function reload(): Promise<void> {
+  const target = newer;
   const sw = 'serviceWorker' in navigator ? navigator.serviceWorker : null;
   const registration = await sw?.getRegistration().catch((e) => {
     console.debug('service worker registration lookup failed', e);
     return undefined;
   });
-  if (sw && registration && newer && (await workerBuild(sw)) !== newer) {
+  if (sw && registration && target && (await workerBuild(sw)) !== target) {
     let changed = false;
     const taken = new Promise<void>((resolve) =>
       sw.addEventListener('controllerchange', () => {
@@ -105,10 +162,25 @@ async function reload(): Promise<void> {
     );
     await Promise.race([
       registration.update().then(() => (!changed && (registration.installing || registration.waiting) ? taken : undefined)),
-      new Promise((r) => setTimeout(r, 15_000)),
+      new Promise((r) => setTimeout(r, 10_000)),
     ]).catch((e) => console.debug('service worker update failed', e));
   }
   window.location.reload();
+}
+
+/** User-initiated reload from the update banner: bypasses `listenBusy()` and `RELOADED_FOR`, waits for the new SW,
+ * then reloads cleanly. */
+export async function applyUpdateNow(): Promise<void> {
+  if (applying) return;
+  applying = true;
+  if (newer) writeSession(RELOADED_FOR, newer);
+  emit();
+  try {
+    await reload();
+  } finally {
+    applying = false;
+    emit();
+  }
 }
 
 /** The build whose shell the worker in control opens (`public/sw.js`); null: none answers. */
@@ -154,6 +226,9 @@ export function startUpdateWatcher() {
   document.addEventListener('visibilitychange', () => void onResume());
   window.addEventListener('hashchange', onRouteChange);
   window.addEventListener(ROUTE_EVENT, onRouteChange);
+  window.setInterval(() => {
+    if (document.visibilityState === 'visible') void checkAndReload();
+  }, POLL_EVERY_MS);
   const sw = 'serviceWorker' in navigator ? navigator.serviceWorker : null;
   if (sw?.controller) {
     sw.addEventListener('controllerchange', () => void checkAndReload());

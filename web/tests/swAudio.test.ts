@@ -372,4 +372,51 @@ describe('service worker', () => {
     expect(assetsMap.has(`${origin}/assets/index-new.js`)).toBe(true);
     expect(assetsMap.has(`${origin}/assets/Player-new.js`)).toBe(true);
   });
+
+  it('prefers fresh index.html from network for built shell navigation and falls back to embedded SHELL_HTML offline', async () => {
+    const builtWorker = worker.replace("'__SHELL_HTML__'", JSON.stringify('<html><meta name="hm-build" content="old"></html>'));
+    let onFetch: ((event: { request: Request; respondWith: (p: Promise<Response>) => void; waitUntil: (p: Promise<unknown>) => void }) => void) | undefined;
+    let online = true;
+    runInNewContext(builtWorker, {
+      Request,
+      Response,
+      Headers,
+      URL,
+      AbortController,
+      setTimeout,
+      clearTimeout,
+      self: {
+        location: { origin },
+        addEventListener(name: string, callback: unknown) {
+          if (name === 'fetch') onFetch = callback as typeof onFetch;
+        },
+      },
+      caches: {
+        open: async () => ({ match: async () => undefined, put: async () => {}, keys: async () => [], delete: async () => true }),
+        keys: async () => [],
+        delete: async () => true,
+      },
+      fetch: async () => {
+        if (!online) throw new TypeError('Failed to fetch');
+        return new Response('<html><meta name="hm-build" content="new"></html>', {
+          status: 200,
+          headers: { 'content-type': 'text/html; charset=utf-8' },
+        });
+      },
+    });
+
+    const nav = () => {
+      let resP: Promise<Response> | undefined;
+      onFetch?.({
+        request: new Request(`${origin}/`, { headers: { accept: 'text/html' } }),
+        respondWith: (p) => { resP = p; },
+        waitUntil: () => {},
+      });
+      return resP!;
+    };
+
+    expect(await (await nav()).text()).toContain('content="new"');
+    online = false;
+    expect(await (await nav()).text()).toContain('content="old"');
+  });
 });
