@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import hashlib
 import logging
+import weakref
 
 from sqlalchemy.exc import IntegrityError
 
@@ -22,6 +23,17 @@ from app.providers.base import TrackQuery
 log = logging.getLogger(__name__)
 
 PARALLEL = 4
+GLOBAL_PARALLEL = 12
+_global_sems: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = weakref.WeakKeyDictionary()
+
+
+def _global_sem() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    sem = _global_sems.get(loop)
+    if sem is None:
+        sem = asyncio.Semaphore(GLOBAL_PARALLEL)
+        _global_sems[loop] = sem
+    return sem
 
 
 def library_track(t) -> CatalogTrack:
@@ -73,11 +85,12 @@ async def resolve_hits(source: str, hits: list[Hit]) -> list[CatalogTrack | None
     """Each hit's catalog track (None: not found or not sure), in order. A catalog error fails one hit, not all.
     A source id given twice (two seeds' lists share a track) is looked up once."""
     sem = asyncio.Semaphore(PARALLEL)
+    gsem = _global_sem()
 
     async def one(h: Hit) -> CatalogTrack | None:
         if not h.artist or not h.title:
             return None
-        async with sem:
+        async with sem, gsem:
             try:
                 return await resolve_hit(source, h)
             except (CatalogNotFound, *EXTERNAL_ERRORS, ValueError) as e:

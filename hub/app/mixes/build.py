@@ -20,7 +20,7 @@ import hashlib
 import logging
 import math
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -208,6 +208,33 @@ async def deezer_radio(p: Profile) -> list[CatalogTrack]:
     return interleave(list(lists))
 
 
+CATALOG_PARALLEL = 4
+
+
+async def _map_limited[T, R](
+    items: Sequence[T], fn: Callable[[T], Awaitable[R]], *, limit: int = CATALOG_PARALLEL
+) -> list[R]:
+    sem = asyncio.Semaphore(limit)
+
+    async def one(item: T) -> R:
+        async with sem:
+            return await fn(item)
+
+    return list(await asyncio.gather(*(one(x) for x in items)))
+
+
+async def _map_limited_safe[T, R](
+    items: Sequence[T], fn: Callable[[T], Awaitable[R]], *, limit: int = CATALOG_PARALLEL
+) -> list[R | BaseException]:
+    sem = asyncio.Semaphore(limit)
+
+    async def one(item: T) -> R:
+        async with sem:
+            return await fn(item)
+
+    return list(await asyncio.gather(*(one(x) for x in items), return_exceptions=True))
+
+
 async def similar_artists(p: Profile) -> list[CatalogTrack]:
     """Top tracks of artists similar to the favourite ones that the user has not listened to."""
     refs = await _artist_refs(p, 3)
@@ -237,8 +264,8 @@ async def similar_artists(p: Profile) -> list[CatalogTrack]:
         picked.append(name)
         if len(picked) >= 15:
             break
-    found = await asyncio.gather(*(artist_by_name(n) for n in picked), return_exceptions=True)
-    pages = await asyncio.gather(*(lookup.artist_page([ref]) for ref in found if isinstance(ref, str)))
+    found = await _map_limited_safe(picked, artist_by_name)
+    pages = await _map_limited([ref for ref in found if isinstance(ref, str)], lambda ref: lookup.artist_page([ref]))
     return interleave([page.top_tracks[:3] for page in pages if page])
 
 
@@ -246,10 +273,10 @@ async def new_releases(p: Profile) -> list[CatalogTrack]:
     """Releases of the favourite artists of the last 30 days."""
     since = (p.now - timedelta(days=30)).date()
     refs = await _artist_refs(p, 10)
-    pages = await asyncio.gather(*(lookup.artist_page([ref]) for ref in refs))
+    pages = await _map_limited(refs, lambda ref: lookup.artist_page([ref]))
     fresh = sorted((album for page in pages if page for album in page.albums
                     if album.release_date and album.release_date >= since), key=lambda a: a.release_date, reverse=True)
-    albums = await asyncio.gather(*(svc.album(a.ref) for a in fresh[:10]), return_exceptions=True)
+    albums = await _map_limited_safe(fresh[:10], lambda a: svc.album(a.ref))
     return interleave([list(a.tracks or [])[:3] for a in albums if not isinstance(a, BaseException)])
 
 

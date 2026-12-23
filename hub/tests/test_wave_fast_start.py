@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 from types import SimpleNamespace
@@ -150,3 +151,30 @@ async def test_schedule_clear_old_is_throttled(wave_db, monkeypatch: pytest.Monk
     if wave._clear_task is not None:
         await wave._clear_task
     assert ran == 1
+
+
+async def test_resolve_hits_global_semaphore_caps_cross_generator_burst(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.mixes import resolve
+    from app.mixes.sources import Hit
+
+    active = 0
+    peak = 0
+
+    async def fake_resolve_hit(source: str, hit: Hit):
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0.01)
+        active -= 1
+        return _track(int(hit.source_id or "1"))
+
+    monkeypatch.setattr(resolve, "resolve_hit", fake_resolve_hit)
+    batches = [
+        [Hit(artist=f"A{g}_{i}", title=f"T{g}_{i}", source_id=str(g * 100 + i + 1)) for i in range(8)]
+        for g in range(6)
+    ]
+    results = await asyncio.gather(*(resolve.resolve_hits(f"src{idx}", b) for idx, b in enumerate(batches)))
+    assert len(results) == 6
+    assert all(len(r) == 8 for r in results)
+    assert peak <= resolve.GLOBAL_PARALLEL
+
