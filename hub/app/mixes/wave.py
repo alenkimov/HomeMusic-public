@@ -27,6 +27,7 @@ import asyncio
 import logging
 import math
 import random
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
@@ -48,11 +49,21 @@ from app.errors import EXTERNAL_ERRORS
 from app.library.tracks import by_ref
 from app.listen import ahead
 from app.matching.normalize import fingerprint
-from app.mixes import build, candidates, context_seed, embedder, smart_order, taste_select, wave_pool, wave_sources
+from app.mixes import (
+    build,
+    candidates,
+    context_seed,
+    embedder,
+    smart_order,
+    sources,
+    taste_select,
+    wave_pool,
+    wave_sources,
+)
 from app.mixes.core import settings_of
 from app.mixes.resolve import library_track
 from app.mixes.taste import TasteTrack, artist_key
-from app.mixes.taste_build import build_profile
+from app.mixes.taste_build import build_cached_profile
 from app.mixes.taste_math import V2Profile
 from app.mixes.taste_select import prepare
 from app.mixes.taste_select import seeds as select_seeds
@@ -87,6 +98,29 @@ from app.models.plays import PlayEvent
 from app.services import svc
 
 log = logging.getLogger(__name__)
+CLEAR_OLD_EVERY_S = 3600.0
+_last_clear_at = 0.0
+_clear_task: asyncio.Task[None] | None = None
+
+
+def _schedule_clear_old() -> None:
+    """Run old-session cleanup in the background at most once an hour instead of blocking every wave start."""
+    global _last_clear_at, _clear_task
+    now_m = time.monotonic()
+    if _last_clear_at and now_m - _last_clear_at < CLEAR_OLD_EVERY_S:
+        return
+    if _clear_task is not None and not _clear_task.done():
+        return
+    _last_clear_at = now_m
+
+    async def _run() -> None:
+        try:
+            async with session_scope() as s:
+                await clear_old(s)
+        except (SQLAlchemyError, OSError, RuntimeError):
+            log.exception("wave: background clear_old failed")
+
+    _clear_task = asyncio.create_task(_run())
 
 
 def title_of(seed: dict[str, Any] | None) -> str:
@@ -423,8 +457,8 @@ async def start(user: User, seed: dict[str, Any] | None, mode: str | None, *, au
     analytics only."""
 
     cfg = get_settings().cfg.mixes
+    _schedule_clear_old()
     async with session_scope() as s:
-        await clear_old(s)
         mode = mode or (await settings_of(s, user.id)).mode
     ctx_seed: _ContextSeed | None = None
     seed_track: CatalogTrack | None = None
@@ -434,8 +468,8 @@ async def start(user: User, seed: dict[str, Any] | None, mode: str | None, *, au
     elif seed:
         seed_track, seed_artist = await _seed(seed, user)
     async with session_scope() as s:
-        profile = await build_profile(s, user, model=cfg.taste_model)
-    if isinstance(profile, V2Profile):
+        profile, prepared = await build_cached_profile(s, user, model=cfg.taste_model)
+    if isinstance(profile, V2Profile) and not prepared:
         await prepare(profile)
     seeds: list[TasteTrack] = []
     if seed_track is None and seed_artist is None and ctx_seed is None:
@@ -506,7 +540,23 @@ async def start(user: User, seed: dict[str, Any] | None, mode: str | None, *, au
                 include_stash=False,
             )
         else:
-            gens = wave_sources.generators(profile, seed_track, seed_artist, seeds)
+            def _on_tail(_name: str, coro_fn) -> None:
+                wave_pool.attach_late(sid, rt, asyncio.create_task(coro_fn()))
+
+            hook_token = wave_sources.tail_hook.set(_on_tail)
+            try:
+                gens = wave_sources.generators(profile, seed_track, seed_artist, seeds)
+            finally:
+                wave_sources.tail_hook.reset(hook_token)
+            if "lastfm_similar" in gens and not await sources.lastfm_configured():
+                gens.pop("lastfm_similar", None)
+                rt.state.gens["lastfm_similar"] = {"tracks": 0, "seconds": 0.0, "error": "Last.fm не подключён", "off": True}
+            if "yandex_wave" in gens:
+                yw_enabled = cfg.yandex_wave_enabled and cfg.weights.get("yandex_wave", 0.35) > 0
+                if not yw_enabled or not await build.yandex_token(user.id):
+                    gens.pop("yandex_wave", None)
+                    reason = "Моя волна Яндекса выключена" if not yw_enabled else "нет токена Яндекса"
+                    rt.state.gens["yandex_wave"] = {"tracks": 0, "seconds": 0.0, "error": reason, "off": True}
         await wave_pool.gather(sid, rt, list(gens.items()), lambda: len(rt.state.pool) >= 4 * BATCH)
         tracks = await _hand_out(sid, rt, set(), first)
         pending = bool(rt.tasks)

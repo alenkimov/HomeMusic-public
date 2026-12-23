@@ -728,7 +728,11 @@ async def test_an_old_session_is_cleared_to_a_summary_not_deleted(env, monkeypat
         row.updated_at = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=8)
         row.state_json = {**row.state_json, "started": 3, "skips": {"a": 1}}
 
-    assert (await c.post("/api/wave/start", json={})).status_code == 200  # a start clears the old ones
+    wave._last_clear_at = 0.0
+    wave._clear_task = None
+    assert (await c.post("/api/wave/start", json={})).status_code == 200  # a start schedules background cleanup
+    if wave._clear_task is not None:
+        await wave._clear_task
 
     cleared = await wave_row(old)
     assert cleared is not None and cleared.cleared_at is not None

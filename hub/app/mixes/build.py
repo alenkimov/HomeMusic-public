@@ -332,19 +332,36 @@ def merge(results: list[GenResult]) -> dict[str, Cand]:
 async def link_library(cands: dict[str, Cand]) -> None:
     """Which candidates the library has (its Navidrome song): those need no download."""
 
-    tracks = [c for c in cands.values() if c.track.source in CATALOGS or c.track.ref.startswith("lib:")]
     async with session_scope() as s:
-        for c, o in zip(tracks, await annotate_tracks(s, [c.track for c in tracks]), strict=True):
-            if o.owned and o.nd_song_id:
-                c.nd_song_id, c.library_track_id = o.nd_song_id, o.library_track_id
-        nd = {c.track.id: c for c in cands.values() if c.track.ref.startswith("nd:")}
-        if nd:
+        # Resolve `nd:` refs and verify pre-filled `nd_song_id` values in one fast batch before calling `annotate_tracks`.
+        need_nd: dict[str, list[Cand]] = {}
+        for c in cands.values():
+            if c.track.ref.startswith("nd:") and not (c.nd_song_id and c.library_track_id):
+                need_nd.setdefault(c.track.id, []).append(c)
+            elif c.nd_song_id and not c.library_track_id:
+                need_nd.setdefault(c.nd_song_id, []).append(c)
+        if need_nd:
+            verified: set[str] = set()
             for tid, song in (await s.execute(
                 select(TrackFile.track_id, TrackFile.nd_song_id)
-                .where(TrackFile.main, TrackFile.nd_song_id.in_(list(nd)))
+                .where(TrackFile.main, TrackFile.nd_song_id.in_(list(need_nd)))
             )).all():
                 if song:
-                    nd[song].nd_song_id, nd[song].library_track_id = song, tid
+                    verified.add(song)
+                    for c in need_nd[song]:
+                        c.nd_song_id, c.library_track_id = song, tid
+            for song, items in need_nd.items():
+                if song not in verified:
+                    for c in items:
+                        if not c.track.ref.startswith("nd:"):
+                            c.nd_song_id = None
+        tracks = [c for c in cands.values()
+                  if (c.track.source in CATALOGS or c.track.ref.startswith("lib:"))
+                  and not (c.nd_song_id and c.library_track_id)]
+        if tracks:
+            for c, o in zip(tracks, await annotate_tracks(s, [c.track for c in tracks]), strict=True):
+                if o.owned and o.nd_song_id:
+                    c.nd_song_id, c.library_track_id = o.nd_song_id, o.library_track_id
         # a song goes into what plays by itself once: of its versions (app/library/versions.py) the preferred one
         # where it is among the candidates, else the first of them
         keys = list(cands)

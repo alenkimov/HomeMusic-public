@@ -48,6 +48,10 @@ async def absorb(rt: Runtime, results: list[build.GenResult]) -> int:
                 have.gens[g] = min(have.gens.get(g, pos), pos)
             have.score = build.score(have, weights(), p)
         elif fp not in known and f"name:{fp}" not in st.offered:
+            if not c.nd_song_id:
+                known_t = p.find(ref=c.track.ref, nd_song_id=None, fp=fp)
+                if known_t is not None and known_t.nd_song_id:
+                    c.nd_song_id = known_t.nd_song_id
             fresh[c.track.ref] = c
     if not fresh:
         return 0
@@ -106,6 +110,13 @@ async def gather(sid: str, rt: Runtime, gens: list[tuple[str, build.Gen]], enoug
         late = asyncio.create_task(_late(sid, rt, t))
         rt.tasks.add(late)
         late.add_done_callback(rt.tasks.discard)
+
+
+def attach_late(sid: str, rt: Runtime, task: asyncio.Task[list[build.GenResult]]) -> None:
+    """Attach a background generator/tail task whose results join `rt.state.pool` under `rt.lock`."""
+    late = asyncio.create_task(_late(sid, rt, task))
+    rt.tasks.add(late)
+    late.add_done_callback(rt.tasks.discard)
 
 
 async def _late(sid: str, rt: Runtime, task: asyncio.Task) -> None:
