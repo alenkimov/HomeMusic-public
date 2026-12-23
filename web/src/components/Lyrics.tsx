@@ -450,17 +450,18 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
           ) : null}
         </Blank>
       ) : (
-        <div
-          ref={box}
-          data-pull-ignore
-          onWheel={hold}
-          onTouchMove={hold}
-          className={cx(
-            'no-scrollbar min-h-0 flex-1 overflow-y-auto px-1 [mask-image:linear-gradient(transparent,black_16%,black_84%,transparent)] [transform:translateZ(0)]',
-            showControls ? 'py-[24%]' : 'py-[20%]',
-          )}
-        >
-          {timed ? (
+        <div className="min-h-0 flex-1 [mask-image:linear-gradient(transparent,black_16%,black_84%,transparent)]">
+          <div
+            ref={box}
+            data-pull-ignore
+            onWheel={hold}
+            onTouchMove={hold}
+            className={cx(
+              'no-scrollbar h-full overflow-y-auto px-1',
+              showControls ? 'py-[24%]' : 'py-[20%]',
+            )}
+          >
+            {timed ? (
             <>
               {pause && at < 0 && <InterludeDots left={pause.left} total={pause.total} opposite={lines[0]?.opposite} />}
               {lines.map((ln, i) => {
@@ -554,6 +555,7 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
               })}
             </div>
           )}
+          </div>
         </div>
       )}
       {shownPreview && (

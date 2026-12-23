@@ -317,7 +317,7 @@ html[data-mobile-search='1'] {
   animation: hm-fade-in 180ms ease-out both;
 }
 .hm-fs-lyrics {
-  animation: hm-fade-in 180ms ease-out both;
+  animation: hm-fade-in 180ms ease-out backwards;
 }
 @media (prefers-reduced-motion: no-preference) {
   .hm-lyric-focus-card {
@@ -329,7 +329,7 @@ html[data-mobile-search='1'] {
     animation-timing-function: linear(0, 0.5 18%, 1.04 46%, 0.99 72%, 1);
   }
   .hm-fs-lyrics {
-    animation: hm-fs-lyrics-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: hm-fs-lyrics-in 240ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
   }
 }
 

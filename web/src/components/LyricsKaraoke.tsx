@@ -1,4 +1,5 @@
 import { Fragment, useMemo } from 'react';
+import { isDesktop } from '../lib/desktop';
 import type { LyricsBg, LyricsLine, LyricsWord } from '../lib/lyrics';
 import { cx } from './ui';
 
@@ -68,6 +69,7 @@ function SyllableSpan({ w, text, end, ms, subtle, glow = true }: { w: LyricsWord
   const raw = (ms - w.t) / dur;
   const p = raw <= 0 ? 0 : raw >= 1 ? 1 : raw;
   const withGlow = !subtle && glow;
+  const desktopMotion = withGlow && isDesktop();
   const held = withGlow && dur >= EMPHASIS_MS;
   const peakAlpha = held ? 0.44 : 0.28;
   const glowRadius = held ? 12 : 8;
@@ -77,7 +79,7 @@ function SyllableSpan({ w, text, end, ms, subtle, glow = true }: { w: LyricsWord
   }
   if (p >= 1) {
     const after = Math.max(0, ms - end);
-    const tail = withGlow && after < GLOW_TAIL_MS ? Math.pow(1 - after / GLOW_TAIL_MS, 2) : 0;
+    const tail = desktopMotion && after < GLOW_TAIL_MS ? Math.pow(1 - after / GLOW_TAIL_MS, 2) : 0;
     const glowAlpha = Math.max(REST_GLOW_ALPHA * (1 - tail), peakAlpha * tail);
     const wordShadow = withGlow && glowAlpha > 0.005
       ? `0 0 ${tail > 0.01 ? glowRadius : 10}px rgba(255, 255, 255, ${glowAlpha.toFixed(3)})`
@@ -95,8 +97,8 @@ function SyllableSpan({ w, text, end, ms, subtle, glow = true }: { w: LyricsWord
   const lead = p * (100 + SWEEP_FEATHER);
   const pct = Math.max(0, Math.min(100, lead - SWEEP_FEATHER)).toFixed(1);
   const edge = Math.max(0, Math.min(100, lead)).toFixed(1);
-  const lift = withGlow ? (held ? -2 * Math.sin(p * Math.PI) : -1.2 * Math.sin(p * Math.PI)) : 0;
-  const scale = held ? 1 + 0.03 * Math.sin(p * Math.PI) : 1;
+  const lift = desktopMotion ? (held ? -2 * Math.sin(p * Math.PI) : -1.2 * Math.sin(p * Math.PI)) : 0;
+  const scale = desktopMotion && held ? 1 + 0.03 * Math.sin(p * Math.PI) : 1;
   const dimStop = subtle
     ? 'color-mix(in srgb, var(--color-fg) 30%, transparent)'
     : glow
@@ -104,14 +106,14 @@ function SyllableSpan({ w, text, end, ms, subtle, glow = true }: { w: LyricsWord
       : 'rgba(255, 255, 255, 0.45)';
   const litStop = subtle ? 'color-mix(in srgb, var(--color-fg) 80%, transparent)' : glow ? 'var(--color-fg)' : '#ffffff';
 
-  // Avoid per-syllable `filter: drop-shadow()` and dynamic `will-change: transform`: on Android WebView/Chromium
-  // churning GPU filter layers inside a `mask-image` scroll container drops the list layer and flickers to one word.
+  // Keep per-syllable transform/glow-tail desktop-only so Android WebView does not promote one active word
+  // above the scrolling lyrics list or churn Skia shadow layers during word-by-word karaoke.
   return (
     <span
       className="inline-block bg-clip-text text-transparent"
       style={{
         backgroundImage: `linear-gradient(90deg, ${litStop} ${pct}%, ${dimStop} ${edge}%)`,
-        transform: withGlow ? `translateY(${lift.toFixed(2)}px) scale(${scale.toFixed(3)})` : undefined,
+        transform: desktopMotion ? `translateY(${lift.toFixed(2)}px) scale(${scale.toFixed(3)})` : undefined,
       }}
     >
       {text}

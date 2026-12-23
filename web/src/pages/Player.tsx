@@ -336,8 +336,8 @@ export function PlayerPage() {
       data-focus-lyric={hasFocusLyric ? (hasFocusSub ? 'translated' : '1') : undefined}
       className={cx('pt-safe relative isolate mx-auto flex min-h-dvh max-w-2xl flex-col pb-[calc(24px+env(safe-area-inset-bottom))]', desktop && 'hm-stage', artFocus && 'hm-art-focus', side && 'hm-split lg:max-w-6xl')}
     >
-      {/* the page's own light: the look chosen on this device («Меню» → «Фон плеера») */}
-      <PlayerLight cover={cover} />
+      {/* the page's own light: paused under the opaque fullscreen lyrics overlay so Android WebView doesn't run 6 blur-3xl layers */}
+      {!(fullLyrics && !desktop) && <PlayerLight cover={cover} />}
       <div className="grid h-14 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-1 px-2">
         <div className="flex items-center gap-1 justify-self-start">
           <IconButton icon="down" label="Свернуть" onClick={() => closePlayer('/home')} />
