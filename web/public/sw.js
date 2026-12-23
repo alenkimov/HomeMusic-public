@@ -22,6 +22,7 @@ const COVERS = 'hm-covers-v1'; // bounded hot cache for playlist/home/track cove
 /* A network that is there but does not carry (a VPN that does not connect, a train): what a page lists is shown as it
    was last answered after this long, the network's answer still taken when it comes. */
 const SLOW_NETWORK_MS = 3000;
+const SHELL_NETWORK_MS = 1500; // fresh index.html on launch when online; embedded SHELL_HTML offline / on slow links
 /* Caps keep iOS WebKit Cache Storage fast and well below the thousands-of-entries threshold that triggers Internal error. */
 const API_MAX = 400;
 const COVERS_MAX = 1000;
@@ -155,30 +156,76 @@ async function trimCache(cacheName, max, pinned) {
 }
 
 /* Clean up retired Cache Storage buckets (hm-img-v1, hm-audio-v1, hm-heard-v1, hm-wave-audio-v1, old shells)
-   and trim hm-api-v1 and hm-covers-v1 once per worker waking, after startup settles. */
+   and trim hm-api-v1 and hm-covers-v1 once per worker waking, after startup settles.
+   Hashed /assets/* from a previous build stay in hm-assets-v1 while any open tab is still running that older build
+   (e.g. music is playing with UpdateBanner visible) so tab switches in that session keep working from cache. */
 let housekept = false;
-function housekeeping(event) {
-  if (housekept) return;
-  housekept = true;
-  event.waitUntil(new Promise((resolve) => setTimeout(resolve, 15000)).then(async () => {
-    const used = new Set([SHELL, ASSETS, API, COVERS]);
-    for (const key of await caches.keys()) if (!used.has(key)) await caches.delete(key);
-    if (BUILD_ASSETS && BUILD_ASSETS.size > 0) {
-      const assets = await safeOpen(ASSETS);
-      if (assets) {
+let assetsPruned = false;
+let assetsPruneInFlight = false;
+
+async function hasOlderOpenClient() {
+  if (!self.clients || typeof self.clients.matchAll !== 'function' || typeof MessageChannel !== 'function') return false;
+  try {
+    const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const client of list) {
+      const b = await new Promise((resolve) => {
+        const ch = new MessageChannel();
+        const t = setTimeout(() => resolve(null), 250);
+        ch.port1.onmessage = (e) => {
+          clearTimeout(t);
+          resolve(e.data);
+        };
         try {
-          for (const req of await assets.keys()) {
-            const p = new URL(req.url).pathname;
-            if (p.startsWith('/assets/') && !BUILD_ASSETS.has(p)) await assets.delete(req);
-          }
-        } catch (e) {
-          /* ignore broken storage */
+          client.postMessage({ type: 'hm-client-build' }, [ch.port2]);
+        } catch (err) {
+          clearTimeout(t);
+          resolve(null);
         }
-      }
+      });
+      if (typeof b === 'string' && b !== BUILD_ID) return true;
     }
-    await trimCache(API, API_MAX, PINNED_API);
-    await trimCache(COVERS, COVERS_MAX);
-  }).catch(() => {}));
+  } catch (e) {
+    return false;
+  }
+  return false;
+}
+
+async function pruneObsoleteAssets() {
+  if (assetsPruned || !BUILD_ASSETS || BUILD_ASSETS.size === 0) return;
+  if (await hasOlderOpenClient()) return;
+  const assets = await safeOpen(ASSETS);
+  if (assets) {
+    try {
+      for (const req of await assets.keys()) {
+        const p = new URL(req.url).pathname;
+        if (p.startsWith('/assets/') && !BUILD_ASSETS.has(p)) await assets.delete(req);
+      }
+      assetsPruned = true;
+    } catch (e) {
+      /* ignore broken storage */
+    }
+  }
+}
+
+function housekeeping(event) {
+  if (!housekept) {
+    housekept = true;
+    assetsPruneInFlight = true;
+    event.waitUntil(new Promise((resolve) => setTimeout(resolve, 15000)).then(async () => {
+      const used = new Set([SHELL, ASSETS, API, COVERS]);
+      for (const key of await caches.keys()) if (!used.has(key)) await caches.delete(key);
+      await pruneObsoleteAssets();
+      await trimCache(API, API_MAX, PINNED_API);
+      await trimCache(COVERS, COVERS_MAX);
+    }).catch(() => {}).finally(() => { assetsPruneInFlight = false; }));
+    return;
+  }
+  if (!assetsPruned && !assetsPruneInFlight && BUILD_ASSETS && BUILD_ASSETS.size > 0) {
+    assetsPruneInFlight = true;
+    event.waitUntil(new Promise((resolve) => setTimeout(resolve, 15000)).then(pruneObsoleteAssets).catch(() => {}).finally(() => {
+      assetsPruneInFlight = false;
+    }));
+  }
 }
 
 let coverWrites = 0;
@@ -214,6 +261,25 @@ async function cover(event, req, url) {
 async function shell(req) {
   const asked = Date.now();
   if (BUILT) {
+    // Prefer a fresh index.html when online (1.5 s cap) so a rebuilt Hub reaches APK/PWA on first launch;
+    // fall back straight to the embedded SHELL_HTML offline or on a slow/failing network.
+    const ac = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = ac ? setTimeout(() => ac.abort(), SHELL_NETWORK_MS) : null;
+    try {
+      const net = await fetch(req.url, {
+        cache: 'no-store',
+        credentials: 'same-origin',
+        signal: ac ? ac.signal : undefined,
+      });
+      if (net.ok && !fromGateway(net) && (net.headers.get('content-type') || '').includes('text/html')) {
+        opened = { woke: WOKE, asked, open: asked, found: Date.now(), hit: false };
+        return net;
+      }
+    } catch (e) {
+      /* offline or slow: fall back to embedded shell */
+    } finally {
+      if (timer !== null) clearTimeout(timer);
+    }
     opened = { woke: WOKE, asked, open: asked, found: Date.now(), hit: true };
     return new Response(SHELL_HTML, { headers: { 'content-type': 'text/html; charset=utf-8' } });
   }
