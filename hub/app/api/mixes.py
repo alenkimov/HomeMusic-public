@@ -209,17 +209,15 @@ async def artist_map(ref: str = Query(max_length=64), n: int = Query(15, ge=1, l
     is left out — on the map an artist is someone to go to or to open. `n`: how many are wanted — looking each up
     takes a request to the catalog the first time, so the map asks for the nearest few, then for all (`more`: the
     answer may grow with a greater `n`). No Last.fm key → `404`."""
-    if not await sources.lastfm_configured():
-        raise HTTPException(404, "Карта исполнителей работает через Last.fm — на этом сервере ключ Last.fm не задан")
     center = await _artist(s, ref)
     if center is None:
         raise HTTPException(404, f"Исполнитель не найден: {ref}")
-    # Last.fm is asked by the name the artist has here (the catalog's record may spell it another way)
+    # Query by the local display name first (Last.fm when configured, else free ListenBrainz Labs fallback).
     known = (await artist_cards.shown(s, [center]))[0]
     try:
-        near = await sources.lastfm_near_artists(known.name or center.name, MAP_ASKED)
+        near = await sources.artist_map_near(s, known.name or center.name, MAP_ASKED)
     except sources.SourceDown as e:
-        raise http_error(e.__cause__ or e, "lastfm") from e
+        raise http_error(e.__cause__ or e, "listenbrainz") from e
 
     async def one(name: str) -> CatalogArtist | None:
         try:
@@ -235,7 +233,7 @@ async def artist_map(ref: str = Query(max_length=64), n: int = Query(15, ge=1, l
     cards = await asyncio.gather(*(one(name) for name, _ in near))
     at = await artists.addresses(s, [center.ref, *(a.ref for a in cards if a is not None)])
     match: dict[str, float] = {}
-    for a, (_, m) in zip(cards, near):
+    for a, (_, m) in zip(cards, near, strict=True):
         if a is not None:
             match.setdefault(at[a.ref], m)  # nearest first: an artist's nearest record says how near they are
     # as they are here: under their own names, each once — and the artist in the middle is not around themselves

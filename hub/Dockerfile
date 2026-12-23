@@ -36,4 +36,4 @@ COPY VERSION CHANGELOG.md /app/
 ARG HM_COMMIT=""
 RUN printf '%s' "$HM_COMMIT" > /app/BUILD_COMMIT && date -u +%Y-%m-%dT%H:%M:%SZ > /app/BUILD_AT
 EXPOSE 8080
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080", "--proxy-headers", "--forwarded-allow-ips", "*", "--no-access-log"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080", "--proxy-headers", "--forwarded-allow-ips", "127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,::1/128,fc00::/7", "--no-access-log"]

@@ -4,7 +4,8 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type R
 import { api, errorMessage } from '../api/client';
 import { getListenState, seek, useListen } from '../lib/listen';
 import { translationKey } from '../lib/offline';
-import { KIND_LABEL, activeLine, breakAt, extrapolatedMs, isAfterLastLine, meaningfulTranslation, setLyricsLook, setTranslatePrefs, useLyricsLook, useTranslatePrefs, type LyricsLine, type LyricsLook, type LyricsOut, type LyricsReading, type LyricsTranslation, type LyricsTranslators, type TranslatePrefs } from '../lib/lyrics';
+import { KIND_LABEL, activeLine, breakAt, isAfterLastLine, meaningfulTranslation, setLyricsLook, setTranslatePrefs, useLyricsLook, useTranslatePrefs, type LyricsLine, type LyricsLook, type LyricsOut, type LyricsReading, type LyricsTranslation, type LyricsTranslators, type TranslatePrefs } from '../lib/lyrics';
+import { livePlaybackMs } from '../lib/karaokeClock';
 import { attempt, toast } from '../lib/ui';
 import { copyText } from '../lib/share';
 import { navigate } from '../lib/router';
@@ -44,14 +45,13 @@ function ActiveWords({ line, ms, playing, clock, offset }: {
     if (!playing) return;
     let raf = 0;
     const tick = (now: number) => {
-      const { pos, at } = clock.current;
-      setFrame(extrapolatedMs(pos, at, now) - offset);
+      setFrame(livePlaybackMs(clock.current, now) - offset);
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, [clock, offset, playing]);
-  return <KaraokeWords line={line} ms={playing && Math.abs(frame - ms) < 120 ? frame : ms} />;
+  return <KaraokeWords line={line} ms={playing && Math.abs(frame - ms) < 600 ? frame : ms} />;
 }
 
 export function Lyrics({ refId, songId, showControls = true }: { refId: string; songId?: string | null; showControls?: boolean }) {
@@ -143,7 +143,7 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
       // Only the active words animate every frame.
       if (now - last >= (wordy ? 60 : 120)) {
         last = now;
-        setMs(extrapolatedMs(clock.current.pos, clock.current.at, now));
+        setMs(livePlaybackMs(clock.current, now));
       }
       raf = requestAnimationFrame(tick);
     };

@@ -19,7 +19,7 @@ function reloadGuardKey(): string {
  * stale chunk hashes again), record the server build so `lib/update.ts` avoids a double reload, then reload once. */
 async function reloadWithFreshWorker(): Promise<void> {
   try {
-    const res = await fetch('/healthz', { cache: 'no-store' });
+    const res = await fetch('/healthz', { cache: 'no-store', signal: AbortSignal.timeout(3000) });
     if (res.ok) {
       const build = ((await res.json()) as { web_build?: string | null }).web_build;
       if (build && build !== __HM_BUILD__) {
@@ -62,8 +62,11 @@ export function reloadOnStaleChunk(err: unknown): boolean {
   const guard = reloadGuardKey();
   if (failedGuards.has(guard)) return false;
   try {
-    if (sessionStorage.getItem(RELOAD_KEY) === guard) return false;
-    sessionStorage.setItem(RELOAD_KEY, guard);
+    const raw = sessionStorage.getItem(RELOAD_KEY);
+    const parsed: unknown = raw ? JSON.parse(raw) : null;
+    const seen = Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : raw ? [raw] : [];
+    if (seen.includes(guard)) return false;
+    sessionStorage.setItem(RELOAD_KEY, JSON.stringify([...seen.slice(-9), guard]));
   } catch (e) {
     console.debug('chunk reload guard storage unavailable', e);
   }

@@ -42,7 +42,7 @@ TTL_S = 86400
 ARTIST_TTL_S = 7 * 86400
 ALBUM_TTL_S = 14 * 86400
 MATCH_TTL_S = 14 * 86400
-DOWN_COOLDOWN_S = 300.0
+DOWN_COOLDOWN_S = 60.0
 _MB_RETRY = RETRY_STATUSES - {503}
 
 _LUCENE_SPECIAL = re.compile(r'([+\-&|!(){}\[\]^"~*?:\\/])')
@@ -546,8 +546,8 @@ class MusicBrainzClient:
                         break
             return out
 
-        rows = await cached(f"mb:artist-tags:{ident}", ARTIST_TTL_S, produce)
-        return list(rows or ())[:limit]
+        rows: list[str] | None = await cached(f"mb:artist-tags:{ident}", ARTIST_TTL_S, produce)
+        return rows[:limit] if rows else []
 
     async def get_artist_page(self, mbid: str) -> ArtistPage:
         """Fetch an artist's MusicBrainz discography (albums, EPs, and singles; tracklists loaded lazily)."""

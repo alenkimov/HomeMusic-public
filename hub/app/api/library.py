@@ -334,13 +334,13 @@ async def _cover_bytes(s: AsyncSession, a: Album | None) -> bytes | None:
     if a is None:
         return None
     p = library_abs(album_reldir(a)) / "cover.jpg"
-    if p.is_file():
+    if await asyncio.to_thread(p.is_file):
         return await asyncio.to_thread(p.read_bytes)
     for t in await albums.tracks_with_file(s, a):
         if not t.path:
             continue
         f = library_abs(t.path)
-        if f.is_file() and (image := await asyncio.to_thread(tagger.read_cover, f)):
+        if await asyncio.to_thread(f.is_file) and (image := await asyncio.to_thread(tagger.read_cover, f)):
             return image
     return None
 

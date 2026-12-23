@@ -9,10 +9,13 @@ from __future__ import annotations
 
 import hashlib
 import logging
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from typing import Any
 
 import httpx
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import integrations, tag_taxonomy
 from app.catalog import yandex
@@ -23,9 +26,11 @@ from app.config import get_settings
 from app.db import session_scope
 from app.errors import EXTERNAL_ERRORS, ExternalError
 from app.matching.score import score
+from app.models.library import Track
 from app.net import RETRY_STATUSES, RateLimiter, make_client, request_with_backoff
 from app.providers.ytdlp import YTM_API_URL, YTM_SONGS_PARAMS
 from app.providers.ytdlp_results import _parse_duration, ytm_client_version, ytm_item_to_candidate, ytm_items
+from app.services import svc
 
 log = logging.getLogger(__name__)
 
@@ -282,8 +287,11 @@ def _metabrainz_headers() -> dict[str, str]:
     }
 
 
-def _parse_lb_artist_tags(row: dict[str, Any], limit: int) -> list[str]:
-    raw_tags = ((row.get("tag") or {}).get("artist") or ()) if isinstance(row.get("tag"), dict) else ()
+def _parse_lb_artist_tags(row: Mapping[str, object], limit: int) -> list[str]:
+    tag_obj = row.get("tag")
+    raw_tags = (tag_obj.get("artist") or ()) if isinstance(tag_obj, dict) else ()
+    if not isinstance(raw_tags, (list, tuple)):
+        return []
     ranked: list[tuple[int, int, str]] = []
     for entry in raw_tags:
         if not isinstance(entry, dict):
@@ -291,10 +299,8 @@ def _parse_lb_artist_tags(row: dict[str, Any], limit: int) -> list[str]:
         label = " ".join(str(entry.get("tag") or "").split())
         if not label or label.startswith("_"):
             continue
-        try:
-            count = int(entry.get("count") or 0)
-        except (TypeError, ValueError):
-            count = 0
+        raw_cnt = entry.get("count")
+        count = int(raw_cnt) if isinstance(raw_cnt, (int, float)) or (isinstance(raw_cnt, str) and raw_cnt.lstrip("-").isdigit()) else 0
         if count < 0:
             continue
         is_genre = 1 if entry.get("genre_mbid") else 0
@@ -397,8 +403,6 @@ async def listenbrainz_artist_tags_batch(pairs: dict[str, str], *, limit: int = 
 
 async def musicbrainz_artist_tags(artist: str, limit: int = 12) -> list[str]:
     """Free artist genres/tags from MusicBrainz (`inc=tags+genres`), cached for a week."""
-    from app.services import svc
-
     clean = artist.strip()
     if not clean or svc.musicbrainz is None or limit <= 0:
         return []
@@ -429,7 +433,6 @@ async def listenbrainz_near_artists(
     `musicbrainz.org` completely), falling back to `svc.musicbrainz.find_artist_mbid()`.
     """
     global _lb_labs_limiter
-    from app.services import svc
 
     clean = artist.strip()
     clean_title = (title or "").strip()
@@ -488,10 +491,16 @@ async def listenbrainz_near_artists(
             name = " ".join(str(row.get("name") or "").split())
             if not name or (item_mbid and item_mbid == mbid):
                 continue
-            try:
-                raw_score = float(row.get("score") or 0)
-            except (TypeError, ValueError):
-                continue
+            score_val = row.get("score")
+            if isinstance(score_val, (int, float)):
+                raw_score = float(score_val)
+            elif isinstance(score_val, str):
+                try:
+                    raw_score = float(score_val)
+                except ValueError:
+                    raw_score = 0.0
+            else:
+                raw_score = 0.0
             if raw_score <= 0:
                 continue
             k = name.casefold()
@@ -504,8 +513,34 @@ async def listenbrainz_near_artists(
         top_score = ranked[0][1]
         return [[name, max(0.0, min(1.0, raw_score / top_score))] for name, raw_score in ranked]
 
-    rows = await cached(f"mix:lb_artist_near:{count}:{_key(clean)}", TTL_S, produce) or []
+    cache_key = f"mix:lb_artist_near:{count}:{_key(clean)}"
+    hit = await cache_get(cache_key)
+    if hit is not None:
+        return [(n, float(m)) for n, m in hit]
+    rows = await produce()
+    await cache_set(cache_key, rows, TTL_S if rows else 900)
     return [(n, float(m)) for n, m in rows]
+
+
+async def artist_map_near(s: AsyncSession, name: str, limit: int) -> list[tuple[str, float]]:
+    """Nearest artists for «Карта»: prefers Last.fm when configured, falling back to tokenless ListenBrainz Labs."""
+    clean = name.strip()
+    if not clean:
+        return []
+    if await lastfm_configured():
+        try:
+            near = await lastfm_near_artists(clean, limit)
+            if near:
+                return near
+        except SourceDown as e:
+            log.info("artist_map: last.fm unavailable for %s (%s); falling back to ListenBrainz", clean, e)
+    sample_title = await s.scalar(
+        select(Track.title)
+        .where(Track.artist.ilike(clean), Track.title != "")
+        .order_by(Track.id.desc())
+        .limit(1)
+    )
+    return await listenbrainz_near_artists(clean, limit, title=sample_title)
 
 
 # --- Yandex Music ------------------------------------------------------------------------------------------------

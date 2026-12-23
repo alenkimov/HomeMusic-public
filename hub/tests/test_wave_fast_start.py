@@ -110,7 +110,7 @@ async def test_build_cached_profile_hits_cache_ignores_progress_and_busts_on_dis
         assert user is not None
         p1, _ = await taste_build.build_cached_profile(s, user, model="v1")
         p2, _ = await taste_build.build_cached_profile(s, user, model="v1")
-    assert calls == 1 and p1 is p2
+    assert calls == 1 and p1 == p2 and p1 is not p2
 
     # Progress checkpoints must not invalidate the cached taste profile.
     async with session_scope() as s:
@@ -122,7 +122,7 @@ async def test_build_cached_profile_hits_cache_ignores_progress_and_busts_on_dis
         user = await s.get(User, uid)
         assert user is not None
         p3, _ = await taste_build.build_cached_profile(s, user, model="v1")
-    assert calls == 1 and p3 is p1
+    assert calls == 1 and p3 == p1 and p3 is not p1
 
     # Adding a dislike must immediately bust the cache.
     async with session_scope() as s:

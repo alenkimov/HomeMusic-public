@@ -97,7 +97,7 @@ async def append(s: AsyncSession, user_id: int, tracks: list[QueueTrack], *, sou
     rows = []
     for index, (track, key) in enumerate(zip(tracks, requested, strict=True)):
         data = track.model_dump(exclude_none=True)
-        track_id = key if key in known and not track.ref.startswith("file:") else None
+        track_id = key if key in known and not track.ref.startswith(("file:", "up:")) else None
         if track_id is None:
             data.pop("library_track_id", None)
             if track.ref.startswith("lib:"):

@@ -92,7 +92,7 @@ async def get_cover(album_id: int, size: int | None = Query(None, ge=32, le=1000
         data = await (covers.sized(key, size, load_embedded) if size else load_embedded())
         if data is not None:
             return Response(data, media_type="image/jpeg", headers={"Cache-Control": _FOR_GOOD if v else "private, max-age=3600"})
-    if fallback := await albums.catalog_cover_url(s, a.id):
+    if (fallback := await albums.catalog_cover_url(s, a.id)) and fallback.startswith(("http://", "https://")):
         return RedirectResponse(fallback, status_code=302, headers={"Cache-Control": "private, max-age=3600"})
     raise HTTPException(404, "Нет обложки")
 

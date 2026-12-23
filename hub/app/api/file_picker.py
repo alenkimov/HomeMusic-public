@@ -84,7 +84,7 @@ class PickIn(Schema):
 
 
 class TargetIn(Schema):
-    ref: str = Field(pattern=r"^(dz|ym|sp):[^:]+$", max_length=100)
+    ref: str = Field(pattern=r"^(dz|ym|sp|am|hm|mb):[^:]+$", max_length=100)
 
 
 class CompareIn(Schema):

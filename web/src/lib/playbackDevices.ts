@@ -13,7 +13,7 @@ import { restorePlayerWave } from './wave';
 import { onHubBack } from './reach';
 import type { Answer, RemoteAction, RemotePlaybackState, Schemas } from '../api/types';
 
-export type OnlineDevice = Schemas['Presence'] & {
+export type OnlineDevice = Omit<Schemas['Presence-Output'], 'playback'> & {
   playback?: RemotePlaybackState | null;
 };
 

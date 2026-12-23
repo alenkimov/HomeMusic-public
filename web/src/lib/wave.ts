@@ -77,6 +77,7 @@ function persistWave() {
 export function restoreWave(account: number | null) {
   if (sessionAccount === account) return;
   sessionAccount = account;
+  draftTagFilter = {};
   restorePlayerWave();
 }
 
@@ -296,17 +297,18 @@ async function ask() {
     emit();
     if (s.personal) notePersonalWave(s.id);
     if (s.usingReserve && (!wasReserve || !hubReachable())) return;
-    if (s.usingReserve) {
-      s.usingReserve = false;
-      emit();
-    }
     const after = getListenState();
     const stillQueued = new Set(after.queue.slice(after.index + 1).map((t) => t.ref));
     const removed = new Set(queued.filter((ref) => !stillQueued.has(ref)));
     const heard = new Set(after.queue.slice(0, after.index + 1).filter((t) => !t.queued).map((t) => t.ref));
     const tracks = w.tracks.filter((t) => !removed.has(t.ref) && !heard.has(t.ref));
-    if (tracks.length) replaceUpcoming(tracks.map(listenTrack));
-    else if (w.pending || w.tracks.length) {
+    if (tracks.length) {
+      if (s.usingReserve) {
+        s.usingReserve = false;
+        emit();
+      }
+      replaceUpcoming(tracks.map(listenTrack));
+    } else if (w.pending || w.tracks.length) {
       setTimeout(() => { if (session === s) void ask(); }, RETRY_MS);
     }
   } catch (e) {

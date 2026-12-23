@@ -1,6 +1,12 @@
 import { IOS } from './listenState';
 import { computeLoudnessGain, getPlaybackSettings } from './playbackSettings';
 
+declare global {
+  interface Window {
+    webkitAudioContext?: typeof AudioContext;
+  }
+}
+
 /** Standard 10-band ISO graphic equalizer center frequencies (Hz). */
 export const EQ_FREQUENCIES = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000] as const;
 
@@ -32,7 +38,7 @@ let eqParams: EqParams = {
 
 function canUseWebAudio(): boolean {
   if (IOS || typeof window === 'undefined') return false;
-  return typeof (window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext) === 'function';
+  return typeof (window.AudioContext || window.webkitAudioContext) === 'function';
 }
 
 function isGraphNeeded(): boolean {
@@ -42,7 +48,8 @@ function isGraphNeeded(): boolean {
 function ensureContext(): AudioContext | null {
   if (ctx) return ctx;
   if (!canUseWebAudio()) return null;
-  const Ctor = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  const Ctor = window.AudioContext || window.webkitAudioContext;
+  if (!Ctor) return null;
   try {
     const ac = new Ctor();
     const input = ac.createGain();
@@ -191,6 +198,14 @@ export function setEqGraphParams(
     preampDb,
   };
   refreshAudioGraph(activeDecks);
+}
+
+/** Estimated Web Audio processing + output latency (ms) when a deck is routed through the active EQ/loudness graph. */
+export function audioGraphLatencyMs(audio: HTMLAudioElement | null | undefined): number {
+  if (!ctx || !audio || !decks.has(audio) || ctx.state !== 'running') return 0;
+  const out = typeof ctx.outputLatency === 'number' && Number.isFinite(ctx.outputLatency) ? ctx.outputLatency : 0;
+  const base = typeof ctx.baseLatency === 'number' && Number.isFinite(ctx.baseLatency) ? ctx.baseLatency : 0;
+  return Math.max(0, Math.min(400, (out + base) * 1000));
 }
 
 /** Expose limiter ref check for diagnostics/tests. */

@@ -52,7 +52,7 @@ class WaveStartIn(Schema):
     @field_validator("tag_filter")
     @classmethod
     def _check_tag_filter(cls, value: dict[str, TagMark] | None) -> dict[str, TagMark] | None:
-        return validate_tag_filter(value) if value is not None else None  # type: ignore[return-value]
+        return validate_tag_filter(value) if value is not None else None
 
 
 class WaveNextIn(Schema):
@@ -68,7 +68,7 @@ class WaveNextIn(Schema):
     @field_validator("tag_filter")
     @classmethod
     def _check_tag_filter(cls, value: dict[str, TagMark] | None) -> dict[str, TagMark] | None:
-        return validate_tag_filter(value) if value is not None else None  # type: ignore[return-value]
+        return validate_tag_filter(value) if value is not None else None
 
 
 class WaveReserveIn(Schema):

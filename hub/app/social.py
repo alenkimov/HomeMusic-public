@@ -165,6 +165,7 @@ async def load_all_tastes(s: AsyncSession) -> TasteSnapshot:
             stats_sql.first_non_null(PlayEvent.track_id),
         )
         .where(
+            PlayEvent.ts >= since - timedelta(days=1),
             PlayEvent.ts <= now,
             PlayEvent.kind.in_(stats_sql.LISTEN_KINDS),
             PlayEvent.superseded_scrobble.is_(False),

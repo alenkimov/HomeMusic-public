@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from sqlalchemy import and_, or_, select
 from sqlalchemy.dialects.postgresql import insert
@@ -75,7 +75,7 @@ async def enrich_batch() -> int:
         refs = {ref for track, _, dz in rows if (ref := _album_ref(track, dz))}
         groups = await release_matches.groups_for(s, refs)
         row_ids = [track.id for track, _, _ in rows]
-        artist_cache: dict[int, tuple[object | None, dict[str, list[str]] | None]] = {}
+        artist_cache: dict[int, tuple[datetime | None, dict[str, list[str]] | None]] = {}
         if row_ids:
             for tid, checked_at, a_gs in (await s.execute(
                 select(TrackArtist.track_id, Artist.genres_checked_at, Artist.genre_sources)

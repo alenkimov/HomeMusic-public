@@ -9,11 +9,13 @@ import time
 from datetime import datetime
 
 from sqlalchemy import JSON, or_, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog.models import CatalogTrack
 from app.config import get_settings
 from app.db import session_scope
+from app.errors import EXTERNAL_ERRORS
 from app.favorites import fold
 from app.jobs.download_meta import meta_from_catalog, query_from_track
 from app.jobs.queue import enqueue, notify
@@ -473,7 +475,7 @@ async def _enqueue_previews(todo: list[candidates.Cand]) -> None:
         log.debug("wave_picking: embedder unavailable for candidate embed: %r", e)
     except asyncio.CancelledError:
         raise
-    except Exception as e:
+    except (*EXTERNAL_ERRORS, SQLAlchemyError, ValueError, OSError) as e:
         log.debug("wave_picking: background preview embed failed: %r", e)
 
 
@@ -484,7 +486,7 @@ async def _load_artist_match_bg(rt: Runtime, seed_names: list[str], seed_titles:
             rt.artist_match = match
     except asyncio.CancelledError:
         raise
-    except Exception as e:
+    except (*EXTERNAL_ERRORS, SQLAlchemyError, ValueError, OSError) as e:
         log.debug("wave_picking: artist match unavailable: %r", e)
 
 
@@ -498,7 +500,7 @@ async def attach_signals(rt: Runtime) -> None:
         try:
             async with session_scope() as s:
                 rt.cand_tags.update(await wave_tags.load_candidate_tags(s, cands))
-        except Exception as e:
+        except (*EXTERNAL_ERRORS, SQLAlchemyError, ValueError, OSError) as e:
             log.debug("wave_picking: candidate tags unavailable: %r", e)
     if not rt.artist_match_loaded:
         rt.artist_match_loaded = True

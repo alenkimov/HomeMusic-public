@@ -19,7 +19,7 @@ export function UpdateBanner() {
         type="button"
         disabled={applying}
         onClick={() => void applyUpdateNow()}
-        className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-full bg-accent px-3 text-xs font-semibold text-on-accent transition hover:brightness-110 active:scale-95 disabled:opacity-70"
+        className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full bg-accent px-3.5 text-xs font-semibold text-on-accent transition hover:brightness-110 active:scale-95 disabled:opacity-70 sm:min-h-8 sm:px-3"
       >
         {applying && <Spinner size={12} />}
         {applying ? 'Обновляем…' : 'Обновить'}
@@ -29,7 +29,7 @@ export function UpdateBanner() {
         aria-label="Скрыть уведомление об обновлении"
         disabled={applying}
         onClick={dismissUpdate}
-        className="grid size-7 shrink-0 place-items-center rounded-full text-muted transition hover:bg-fg/10 hover:text-fg disabled:opacity-40"
+        className="grid size-11 shrink-0 place-items-center rounded-full text-muted transition hover:bg-fg/10 hover:text-fg disabled:opacity-40 sm:size-7"
       >
         <Icon name="x" size={14} />
       </button>

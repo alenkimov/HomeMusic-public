@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 from pathlib import Path
 from typing import Literal
 from urllib.parse import quote
@@ -107,6 +108,22 @@ ACCEL_HEADER = "x-homemusic-accel"  # set by the gateway (gateway/direct/Caddyfi
 ACCEL_PREFIX = "/_files"
 
 
+_TRUSTED_ACCEL_NETS = tuple(
+    ipaddress.ip_network(cidr)
+    for cidr in ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "::1/128", "fc00::/7")
+)
+
+
+def _trusted_accel_peer(host: str | None) -> bool:
+    if not host:
+        return False
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return any(addr in net for net in _TRUSTED_ACCEL_NETS)
+
+
 def accel_path(request: Request, path: Path) -> str | None:
     """Where the gateway finds the file, when it sends files itself: the Hub checks who asks and picks the file,
     and answers with its place (`X-Accel-Redirect`) instead of its bytes — Caddy reads it from the disk, with the
@@ -114,6 +131,8 @@ def accel_path(request: Request, path: Path) -> str | None:
     gateway has (docker-compose.yml: under /srv/_files); a file elsewhere, or a request not through the gateway, is
     sent by the Hub."""
     if request.headers.get(ACCEL_HEADER) != "1":
+        return None
+    if not _trusted_accel_peer(request.client.host if request.client else None):
         return None
     s = get_settings()
     resolved = path.resolve()
@@ -127,7 +146,7 @@ def accel_path(request: Request, path: Path) -> str | None:
 
 @router.get("/stream", response_class=Response)
 async def stream(ref: str, request: Request, q: str | None = None, cant: str | None = None, can: str | None = None,
-                 user: User = Depends(current_user)):
+                 fresh: bool = False, user: User = Depends(current_user)):
     """Audio of the chosen file (Range → 206): the library file, the server copy of the picked file (read while
     it downloads), or the copy of a file of a source without plain HTTP audio.
     `q=mobile`: the light variant for a metered network (Opus copy of a heavy file, `app.light`); the answer says
@@ -139,6 +158,8 @@ async def stream(ref: str, request: Request, q: str | None = None, cant: str | N
     # the app loads the next tracks of its queue ahead (`X-HomeMusic-Prefetch`): that is no listen yet, its
     # `start` event is (app/api/plays.py), and its server copy waits for those of played tracks
     ahead = request.headers.get("x-homemusic-prefetch") == "1"
+    if fresh and not ahead:
+        await listen.forget(ref)
     try:
         m = await listen.open_media(ref, rng or None, ahead=ahead, quality=q, cant=listen.parse_cant(cant),
                                     can=listen.parse_can(can))

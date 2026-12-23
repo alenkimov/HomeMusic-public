@@ -170,7 +170,7 @@ async function hasOlderOpenClient() {
     for (const client of list) {
       const b = await new Promise((resolve) => {
         const ch = new MessageChannel();
-        const t = setTimeout(() => resolve(null), 250);
+        const t = setTimeout(() => resolve(null), 1200);
         ch.port1.onmessage = (e) => {
           clearTimeout(t);
           resolve(e.data);
@@ -217,12 +217,14 @@ function housekeeping(event) {
       await pruneObsoleteAssets();
       await trimCache(API, API_MAX, PINNED_API);
       await trimCache(COVERS, COVERS_MAX);
-    }).catch(() => {}).finally(() => { assetsPruneInFlight = false; }));
+    }).catch((err) => { console.debug('sw housekeeping failed', err); }).finally(() => { assetsPruneInFlight = false; }));
     return;
   }
   if (!assetsPruned && !assetsPruneInFlight && BUILD_ASSETS && BUILD_ASSETS.size > 0) {
     assetsPruneInFlight = true;
-    event.waitUntil(new Promise((resolve) => setTimeout(resolve, 15000)).then(pruneObsoleteAssets).catch(() => {}).finally(() => {
+    event.waitUntil(new Promise((resolve) => setTimeout(resolve, 15000)).then(pruneObsoleteAssets).catch((err) => {
+      console.debug('sw asset prune failed', err);
+    }).finally(() => {
       assetsPruneInFlight = false;
     }));
   }

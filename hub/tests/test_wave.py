@@ -944,7 +944,6 @@ async def test_live_mode_switch_on_next(env, monkeypatch) -> None:
 async def test_v2_vectors_enqueues_deezer_previews_in_background(monkeypatch: pytest.MonkeyPatch) -> None:
     import asyncio
     import time
-    from types import SimpleNamespace
 
     from app.mixes.taste_math import V2Profile
 
@@ -957,10 +956,15 @@ async def test_v2_vectors_enqueues_deezer_previews_in_background(monkeypatch: py
     async def fake_geometry(p, cands, extra):
         return {}
 
+    from app.mixes.embedder import GeometryDiagnostics, GeometryProfile
+
     monkeypatch.setattr("app.mixes.build._preview", slow_preview)
     monkeypatch.setattr("app.mixes.wave_picking.geometry_scores", fake_geometry)
     p = V2Profile(user_id=1, now=NOW)
-    p.geometry = SimpleNamespace(model="m", space_id="s", dim=4)  # type: ignore[assignment]
+    p.geometry = GeometryProfile(
+        model="m", space_id="s", dim=4, facets=[], negatives=[], missing=[],
+        diagnostics=GeometryDiagnostics(available=0, zero_residual=[], invalid=[]),
+    )
     st = state(cand(1, "Арт 1"))
     st.taste_model = "v2"
     rt = wave_state.Runtime(user_id=1, mode="normal", state=st, profile=p)
@@ -976,8 +980,8 @@ async def test_v2_vectors_enqueues_deezer_previews_in_background(monkeypatch: py
 
 async def test_v2_popular_suppresses_boost_for_unscored_and_enqueues_ym_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
     import asyncio
-    from types import SimpleNamespace
 
+    from app.mixes.embedder import GeometryDiagnostics, GeometryProfile
     from app.mixes.taste_math import V2Profile
 
     st = wave_state.State(taste_model="v2", space={"model": "m", "space_id": "s", "dim": 4})
@@ -1004,7 +1008,10 @@ async def test_v2_popular_suppresses_boost_for_unscored_and_enqueues_ym_fallback
     monkeypatch.setattr("app.mixes.build.preview_for_embed", fake_preview)
     monkeypatch.setattr("app.mixes.wave_picking.geometry_scores", fake_geometry)
     p = V2Profile(user_id=1, now=NOW)
-    p.geometry = SimpleNamespace(model="m", space_id="s", dim=4)  # type: ignore[assignment]
+    p.geometry = GeometryProfile(
+        model="m", space_id="s", dim=4, facets=[], negatives=[], missing=[],
+        diagnostics=GeometryDiagnostics(available=0, zero_residual=[], invalid=[]),
+    )
     ym_cand = candidates.Cand(
         track=CatalogTrack(ref="ym:42", source="ym", id="42", title="Track", artist="Artist", duration_s=200),
         gens={"yandex_similar": 0}, score=1.0,
@@ -1046,9 +1053,8 @@ async def test_personal_wave_waits_for_accurate_source_past_fast_deezer_radio(en
 async def test_warm_initial_vectors_scores_top_candidates_and_survives_embedder_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from types import SimpleNamespace
-
     from app.mixes import embedder
+    from app.mixes.embedder import GeometryDiagnostics, GeometryProfile
     from app.mixes.taste_math import V2Profile
 
     embedded: list[str] = []
@@ -1059,7 +1065,10 @@ async def test_warm_initial_vectors_scores_top_candidates_and_survives_embedder_
 
     async def fake_geo(p, cands, extra):
         calls["geo"] += 1
-        p.geometry = SimpleNamespace(model="m", space_id="s", dim=4)  # type: ignore[assignment]
+        p.geometry = GeometryProfile(
+            model="m", space_id="s", dim=4, facets=[], negatives=[], missing=[],
+            diagnostics=GeometryDiagnostics(available=0, zero_residual=[], invalid=[]),
+        )
         for c in cands:
             c.sim = 0.7 if (calls["geo"] >= 2 and c.track.ref == "dz:2") else None
         return {}

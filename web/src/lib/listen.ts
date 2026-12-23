@@ -1,10 +1,9 @@
-import type { ManualQueueEntry } from './manualQueue';
 import { ApiError, api, errorMessage, isAbort } from '../api/client';
 import type { LaunchOrigin, ShuffleMode } from '../api/types';
 import { applyDeckLoudness, refreshAudioGraph } from './audioGraph';
+import { retryStreamSource } from './karaokeClock';
 import { pinAudioBlob } from './audioBlobs';
 import { castLoadTrack, isCasting } from './chromecast';
-import { ofHiddenArtist } from './dislikes';
 import {
   initListenLifecycle,
   pause,
@@ -44,19 +43,24 @@ import {
 } from './listenMedia';
 import { persistListening } from './listenPersistence';
 import { clearPrefetching, prefetchNext, refreshInfo, resetRefreshed } from './listenPrefetch';
-import { hasNext } from './listenQueue';
+import {
+  aheadIndex,
+  automaticIndex,
+  hasNext,
+  manualCandidate,
+  previewStep,
+  restartsFirst,
+  stepFrom,
+} from './listenQueue';
 import {
   IOS,
-  RESTART_AFTER_S,
   aacFallback,
   because,
   clearAudio,
   dropLocalAudio,
   getListenState,
   heard,
-  manualPlayable,
   markTrackAvailability,
-  onWave,
   openLocalAudio,
   playableNow,
   rememberSaid,
@@ -354,7 +358,7 @@ function mediaFailed(a: HTMLAudioElement) {
     rt.resolving.retryMedia = false;
     const paused = s.phase === 'paused';
     if (!paused) setState({ phase: 'loading' });
-    a.load();
+    retryStreamSource(a);
     if (!paused) playAudio(a);
     return;
   }
@@ -726,11 +730,7 @@ export function next(why = 'next'): boolean {
   return advance(false);
 }
 
-function manualCandidate(entry: ManualQueueEntry) {
-  return !rt.failedManualEntries.has(entry.key)
-    && !rt.skippedManualKeys.has(entry.key)
-    && manualPlayable(entry, getListenState().context);
-}
+export { previewStep, restartsFirst };
 
 function advance(auto: boolean, wrap = true): boolean {
   if (auto && (rt.manualOpening || rt.pendingPlayback)) return true;
@@ -752,47 +752,11 @@ function advance(auto: boolean, wrap = true): boolean {
   return nextAutomatic(auto, wrap);
 }
 
-/** Where ⏭ and ⏮ go from: the track asked for and still being opened (pressed twice, each goes one further), else
- * the one that plays. */
-function stepFrom(): number {
-  const s = getListenState();
-  return rt.pendingPlayback && rt.pendingPlayback.queue === s.queue && !rt.pendingPlayback.claim ? rt.pendingPlayback.index : s.index;
-}
-
-const passed = (track: ListenTrack) => !!track.unavailable || ofHiddenArtist(track) || !playableNow(track, getListenState().context);
-
-function ahead(from: number, step: 1 | -1 = 1): number {
-  const q = getListenState().queue;
-  let i = from + step;
-  while (i >= 0 && i < q.length && passed(q[i])) i += step;
-  return i;
-}
-
-function automaticIndex(wrap: boolean) {
-  const s = getListenState();
-  const after = ahead(stepFrom());
-  if (after < s.queue.length) return after;
-  return wrap && s.repeat === 'all' && s.track && !onWave()
-    ? s.queue.findIndex((track) => !track.queued && !passed(track)) : -1;
-}
-
 function nextAutomatic(auto: boolean, wrap: boolean): boolean {
   const index = automaticIndex(wrap);
   if (index < 0) return false;
   start(getListenState().queue, index, { auto, dir: 'next' });
   return true;
-}
-
-export function previewStep(direction: 'prev' | 'next'): ListenTrack | undefined {
-  const s = getListenState();
-  if (direction === 'prev') return s.queue[ahead(stepFrom(), -1)];
-  const manual = rt.sessionAccount !== null ? s.manualQueue.find(manualCandidate) : undefined;
-  return manual?.track ?? s.queue[automaticIndex(true)];
-}
-
-export function restartsFirst() {
-  const s = getListenState();
-  return stepFrom() === s.index && s.position >= RESTART_AFTER_S && s.phase !== 'error';
 }
 
 /** ⏮: back to the start of the track, or (near its start) the previous track. */
@@ -801,7 +765,7 @@ export function prev() {
   rt.skippedManualKeys.clear();
   const s = getListenState();
   const from = stepFrom();
-  const target = ahead(from, -1);
+  const target = aheadIndex(from, -1);
   if (from > 0 && target >= 0 && !restartsFirst()) start(s.queue, target, { dir: 'prev' });
   else if (s.track) {
     cancelManualOpening();

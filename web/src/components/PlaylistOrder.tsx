@@ -8,6 +8,13 @@ import { Cover, cx } from './ui';
 import { toastError } from '../lib/ui';
 
 const ROW = 56;
+function hapticTap(ms: number): void {
+  try {
+    navigator.vibrate?.(ms);
+  } catch {
+    /* Vibration API blocked or unsupported. */
+  }
+}
 const choices: [ListSort, string][] = [
   [null, 'Мой порядок'], ['new', 'Сначала новые'], ['old', 'Сначала старые'],
   ['title', 'Название ↑'], ['-title', 'Название ↓'], ['artist', 'Исполнитель ↑'], ['-artist', 'Исполнитель ↓'],
@@ -130,9 +137,11 @@ export function OrderEditor<T>({ rows, close, identify, describe, save }: {
     if (active.gap == null && Math.abs(y - active.from) < 4) return;
     const rect = list.getBoundingClientRect();
     const gap = Math.max(0, Math.min(draft.length, Math.round((y - rect.top) / ROW)));
+    if (active.gap == null) hapticTap(10);
+    else if (gap !== active.gap) hapticTap(6);
     if (preview.current) {
       const top = Math.max(0, Math.min(rect.height - ROW, y - rect.top - ROW / 2));
-      preview.current.style.transform = 'translateY(' + top + 'px)';
+      preview.current.style.transform = `translateY(${top}px) scale(1.015)`;
     }
     drag.current = { ...active, gap };
     mark(gap);
@@ -164,11 +173,14 @@ export function OrderEditor<T>({ rows, close, identify, describe, save }: {
         cancel();
       }}>
       <div ref={preview} aria-hidden hidden={marker == null}
-        className="pointer-events-none absolute right-3 top-0 z-30 flex h-12 max-w-[85%] items-center gap-2 rounded-lg bg-raised px-2 text-sm font-medium shadow-lg">
+        className="pointer-events-none absolute right-3 top-0 z-30 flex h-12 max-w-[85%] items-center gap-2 rounded-lg bg-raised px-2.5 text-sm font-medium shadow-xl ring-1 ring-fg/15">
         {floating && <><Cover size={34} src={floating.cover} /><span className="truncate">{floating.title}</span>
           {selected.size > 1 && <span className="shrink-0 text-accent">+{selected.size - 1}</span>}</>}
       </div>
-      {marker != null && <div aria-hidden className="pointer-events-none absolute inset-x-0 z-10 h-0.5 bg-accent" style={{ top: marker * ROW }} />}
+      {marker != null && <div aria-hidden className="pointer-events-none absolute inset-x-0 z-10 flex items-center" style={{ top: marker * ROW - 1 }}>
+        <span className="size-2 shrink-0 rounded-full border-2 border-accent bg-bg" />
+        <span className="h-0.5 flex-1 bg-accent" />
+      </div>}
       <VirtualRows items={draft} rowHeight={() => ROW} rowKey={(id) => id} render={(id, index) => {
         const t = describe(initial.get(id)!);
         return <div className={cx('flex h-full items-center gap-2 rounded-lg px-2', selected.has(id) ? 'bg-accent/10' : 'hover:bg-fg/5', selected.has(id) && marker != null && 'opacity-40')}>

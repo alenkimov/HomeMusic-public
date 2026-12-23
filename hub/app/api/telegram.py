@@ -14,12 +14,15 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import light, links, playlists, telegram, telegram_chats
+from app import light, links, playlists, quotas, telegram, telegram_chats
 from app.api.playlists import _collage_jpeg
 from app.auth import current_user
 from app.config import get_settings
 from app.db import get_session
 from app.errors import EXTERNAL_ERRORS
+from app.jobs import download_requests
+from app.jobs.queue import notify
+from app.jobs.schemas import DownloadIn
 from app.library import tagger
 from app.library.versions import label_of
 from app.lyrics import service as lyrics_service
@@ -251,8 +254,18 @@ async def send(body: TelegramSendIn, user: User = Depends(current_user),
     bot = await _required_bot()
     await _linked_id(s, user, bot)
     track = await lyrics_service.track_of(s, nd_song_id=body.nd_song_id, ref=body.ref)
-    # a track the Hub knows without a file (a transfer's, a ♥ whose download has not finished) is not sent yet
+    # When an undownloaded catalog track is shared to Telegram, boost a priority download automatically instead of failing idle.
     if track is None or not track.path:
+        dl_ref = ((track.ref if track else None) or body.ref or "").strip()
+        if dl_ref and dl_ref.partition(":")[0] in {"dz", "ym", "sp", "am", "hm"}:
+            await quotas.check_download_quota(s, user)
+            await download_requests.create_batch(s, user, DownloadIn(track_refs=[dl_ref]), origin="catalog")
+            await s.commit()
+            notify()
+            raise HTTPException(
+                409,
+                "Трек поставлен в приоритетную загрузку — повторите отправку через несколько секунд, когда скачивание завершится",
+            )
         raise HTTPException(404, "Трек ещё не скачан на сервер — отправить его можно, когда загрузка закончится")
     src = get_settings().library_dir / track.path
     if not src.is_file():

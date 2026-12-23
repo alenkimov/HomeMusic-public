@@ -255,11 +255,11 @@ export function LibraryList({ kind, lists, compact, pinnedOnly }: {
       </>;
       return <div key={row.path} {...(p ? playlistMenuProps(p) : mediaMenuProps(row))}
         data-pin-index={movable ? i : undefined}
-        style={{ height, transform: offset ? 'translateY(' + offset + 'px)' : undefined }}
+        style={{ height, transform: offset ? `translateY(${offset}px)${i === from ? ' scale(1.015)' : ''}` : i === from ? 'scale(1.015)' : undefined }}
         className={cx('group relative flex select-none items-center rounded-lg text-sm transition-colors duration-150',
           drag ? 'cursor-grabbing [&_*]:cursor-grabbing' : 'cursor-default [&_*]:cursor-default',
           drag && i !== from && 'motion-safe:transition-transform',
-          i === from ? 'z-10 bg-raised shadow-lg' : 'hover:bg-fg/[0.06] active:bg-fg/[0.11]', active && 'bg-fg/[0.08]')}>
+          i === from ? 'z-10 bg-raised shadow-xl ring-1 ring-fg/15' : 'hover:bg-fg/[0.06] active:bg-fg/[0.11]', active && 'bg-fg/[0.08]')}>
         <Link draggable={false} to={row.path} aria-current={active ? 'page' : undefined}
           className="flex min-w-0 flex-1 items-center gap-3 self-stretch px-3"
           title={movable ? row.title + ' · Перетащите или используйте Alt + ↑ ↓' : row.title}

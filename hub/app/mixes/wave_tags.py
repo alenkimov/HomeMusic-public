@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import date
 from typing import TYPE_CHECKING
 
@@ -17,7 +17,7 @@ from app.matching.search_keys import fold_text
 from app.mixes import sources
 from app.mixes.taste import artist_key
 from app.models.artists import Artist, ArtistName
-from app.models.tags import Tag, TrackTag
+from app.models.tags import Tag, TagMark, TrackTag
 
 if TYPE_CHECKING:
     from app.mixes.candidates import Cand
@@ -58,23 +58,27 @@ FILTER_MISS_PENALTY = 0.35
 TAG_FILTER_MAX = 20
 
 
-def validate_tag_filter(raw: dict[str, str] | None) -> dict[str, str]:
+def validate_tag_filter(raw: Mapping[str, str] | None) -> dict[str, TagMark]:
     """Validate canonical `genre:<name>` / `mood:<name>` keys mapped to `yes`/`no` (`TagMark`)."""
     if not raw:
         return {}
     if len(raw) > TAG_FILTER_MAX:
         raise ValueError(f"Максимум {TAG_FILTER_MAX} фильтров тегов")
-    out: dict[str, str] = {}
+    out: dict[str, TagMark] = {}
     for key, mark in raw.items():
-        if mark not in ("yes", "no"):
+        if mark == "yes":
+            typed_mark: TagMark = "yes"
+        elif mark == "no":
+            typed_mark = "no"
+        else:
             raise ValueError(f"Недопустимое значение фильтра: {mark}")
         group, sep, name = key.partition(":")
         if sep != ":" or group not in SCORING_TAG_GROUPS:
-            raise ValueError(f"Допустимы только теги genre: и mood:: {key}")
+            raise ValueError(f"Допустимы только теги genre: и mood: ({key})")
         canon = tag_taxonomy.canonical_name(group, name)
         if canon is None:
             raise ValueError(f"Неизвестный канонический тег: {key}")
-        out[encode_tag(*canon)] = mark
+        out[encode_tag(*canon)] = typed_mark
     return out
 
 
@@ -230,7 +234,7 @@ def era_penalty(
     if ref_year is None or ref_year < ERA_MODERN_YEAR:
         return 0.0
     year = release_date if isinstance(release_date, int) else release_date.year
-    if year <= ERA_OLD_YEAR and (rank or 0) >= ERA_MIN_RANK:
+    if year <= ERA_OLD_YEAR and rank is not None and rank >= ERA_MIN_RANK:
         pop = min(1.0, math.log10(rank + 1) / 6.0)
         return min(ERA_MAX_PENALTY, 0.25 + 0.15 * pop)
     return 0.0

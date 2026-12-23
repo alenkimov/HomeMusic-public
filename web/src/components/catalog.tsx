@@ -197,7 +197,8 @@ export function TrackRow({
   const findLabel = `Найти файл: «${displayTitle}»`;
   const trackName = <TrackTitle title={releaseFeed ? <span className="line-clamp-2 whitespace-normal wrap-anywhere">{track.title}</span> : track.title} label={label} mark={track.owned ? track.library_track_id : null} />;
   const sourceMarks = foundIn?.length ? <CatalogSourceMarks services={foundIn} /> : null;
-  const action = needsFile || searchOnCover ? undefined : !track.owned ? listenHere : play;
+  const canRetryStream = !track.owned && !track.unknown && !searchOnCover;
+  const action = (needsFile && !canRetryStream) || searchOnCover ? undefined : !track.owned ? listenHere : play;
   // a tap on a track plays it, in every list: its album is a link of its own (the album column, «Перейти к альбому»)
   const openTrack = action;
   const tap = (className: string, children: ReactNode) =>

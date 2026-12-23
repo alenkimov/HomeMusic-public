@@ -70,7 +70,7 @@ async def _read[T](calls: dict[str, Awaitable[T]], *, timeout: float = 25) -> li
 
 
 async def search(query: str, *, kinds: tuple[str, ...], limit: int = 10, timeout: float = 25) -> SearchResults:
-    calls = {}
+    calls: dict[str, Awaitable[SearchResults]] = {}
     if svc.spotify is not None:
         calls["spotify"] = svc.spotify.search(query, kinds=kinds, limit=limit)
     if svc.apple is not None:
@@ -80,7 +80,12 @@ async def search(query: str, *, kinds: tuple[str, ...], limit: int = 10, timeout
     # Deezer is demoted from primary catalog search to avoid namesake clutter; keep only if no clean catalog is enabled.
     if not calls and svc.deezer is not None:
         calls["deezer"] = svc.deezer.search(query, kinds=kinds, limit=limit)
-    found = await _read(calls, timeout=timeout)
+    try:
+        found = await _read(calls, timeout=timeout)
+    except CatalogUnavailable:
+        if "deezer" in calls or svc.deezer is None:
+            raise
+        found = await _read({"deezer": svc.deezer.search(query, kinds=kinds, limit=limit)}, timeout=timeout)
     return SearchResults(**{
         kind + "s": [row for result in found for row in getattr(result, kind + "s")[:limit]]
         for kind in kinds
@@ -88,7 +93,7 @@ async def search(query: str, *, kinds: tuple[str, ...], limit: int = 10, timeout
 
 
 async def track_page(query: str, offset: int, limit: int, *, timeout: float = 25) -> tuple[list[CatalogTrack], int | None]:
-    calls = {}
+    calls: dict[str, Awaitable[tuple[list[CatalogTrack], int | None]]] = {}
     if svc.spotify is not None and offset < SPOTIFY_SEARCH_LIMIT:
         async def spotify_page() -> tuple[list[CatalogTrack], int | None]:
             # SpotAPI takes a limit and returns results starting at the beginning.
@@ -111,7 +116,12 @@ async def track_page(query: str, offset: int, limit: int, *, timeout: float = 25
         calls["applemusic"] = apple_page()
     if not calls and svc.deezer is not None:
         calls["deezer"] = svc.deezer.search_track_page(query, offset, limit)
-    pages = await _read(calls, timeout=timeout)
+    try:
+        pages = await _read(calls, timeout=timeout)
+    except CatalogUnavailable:
+        if "deezer" in calls or svc.deezer is None:
+            raise
+        pages = await _read({"deezer": svc.deezer.search_track_page(query, offset, limit)}, timeout=timeout)
     return ([track for rows, _ in pages for track in rows],
             min((next_ for _, next_ in pages if next_ is not None), default=None))
 

@@ -1,10 +1,14 @@
 import type { ShuffleMode } from '../api/types';
+import { ofHiddenArtist } from './dislikes';
 import { pauseHeard } from './heard';
+import type { ManualQueueEntry } from './manualQueue';
 import {
+  RESTART_AFTER_S,
   because,
   getListenState,
   idOf,
   manualPlayable,
+  onWave,
   playableNow,
   rt,
   setAutoplayMode,
@@ -293,4 +297,50 @@ export function replaceUpcoming(list: readonly ListenTrack[]) {
   } else if (cur.phase !== 'error') {
     rt.prefetchNext();
   }
+}
+
+export function manualCandidate(entry: ManualQueueEntry): boolean {
+  return !rt.failedManualEntries.has(entry.key)
+    && !rt.skippedManualKeys.has(entry.key)
+    && manualPlayable(entry, getListenState().context);
+}
+
+/** Where ⏭ and ⏮ go from: the track asked for and still being opened (pressed twice, each goes one further), else
+ * the one that plays. */
+export function stepFrom(): number {
+  const s = getListenState();
+  return rt.pendingPlayback && rt.pendingPlayback.queue === s.queue && !rt.pendingPlayback.claim
+    ? rt.pendingPlayback.index
+    : s.index;
+}
+
+const passed = (track: ListenTrack) =>
+  !!track.unavailable || ofHiddenArtist(track) || !playableNow(track, getListenState().context);
+
+export function aheadIndex(from: number, step: 1 | -1 = 1): number {
+  const q = getListenState().queue;
+  let i = from + step;
+  while (i >= 0 && i < q.length && passed(q[i])) i += step;
+  return i;
+}
+
+export function automaticIndex(wrap: boolean): number {
+  const s = getListenState();
+  const after = aheadIndex(stepFrom());
+  if (after < s.queue.length) return after;
+  return wrap && s.repeat === 'all' && s.track && !onWave()
+    ? s.queue.findIndex((track) => !track.queued && !passed(track))
+    : -1;
+}
+
+export function previewStep(direction: 'prev' | 'next'): ListenTrack | undefined {
+  const s = getListenState();
+  if (direction === 'prev') return s.queue[aheadIndex(stepFrom(), -1)];
+  const manual = rt.sessionAccount !== null ? s.manualQueue.find(manualCandidate) : undefined;
+  return manual?.track ?? s.queue[automaticIndex(true)];
+}
+
+export function restartsFirst(): boolean {
+  const s = getListenState();
+  return stepFrom() === s.index && s.position >= RESTART_AFTER_S && s.phase !== 'error';
 }

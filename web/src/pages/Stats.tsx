@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api } from '../api/client';
 import type { NdSongOut } from '../api/types';
 import { menuTrackOfOut, playAll } from '../components/catalog';
+import { listen } from '../lib/listen';
 import { menuPressProps } from '../components/ContextMenu';
 import { openTrackMenu } from '../lib/trackMenu';
 import { Trend } from '../components/PlaysCell';
@@ -203,17 +204,23 @@ function Rows({ kind, items, by, bySong, icon, round }: { kind: StatsKind; items
       const tag = tags.groups.find((g) => g.id === 'genre')?.tags.find((t) => t.name === x.name);
       return tag ? () => navigate(`/selection/library?yes=${tag.id}`) : null;
     }
-    if (!song) return null;
-    if (kind === 'tracks') return () => playAll([song], { context: 'stats', page: '/stats' });
-    if (kind === 'artists') return song.nd_artist_id ? () => navigate(`/lib/artist/${enc(song.nd_artist_id!)}`) : null;
-    return song.nd_album_id ? () => navigate(`/lib/album/${enc(song.nd_album_id!)}`) : null;
+    if (song) {
+      if (kind === 'tracks') return () => playAll([song], { context: 'stats', page: '/stats' });
+      if (kind === 'artists') return song.nd_artist_id ? () => navigate(`/lib/artist/${enc(song.nd_artist_id!)}`) : null;
+      return song.nd_album_id ? () => navigate(`/lib/album/${enc(song.nd_album_id!)}`) : null;
+    }
+    if (kind === 'tracks' && (x.ref || x.track_id != null)) {
+      const ref = x.ref || `lib:${x.track_id}`;
+      return () => listen({ ref, library_track_id: x.track_id ?? undefined, title: x.name, artist: x.sub ?? '' }, undefined, 'stats', '/stats');
+    }
+    return null;
   };
   return (
     <ol>
       {items.map((x, i) => {
         const go = act(x);
         const song = x.nd_song_id ? bySong.get(x.nd_song_id) : undefined;
-        const outside = kind !== 'genres' && !x.nd_song_id;
+        const outside = kind !== 'genres' && !x.nd_song_id && !go;
         const body = (
           <>
             <span className="w-5 shrink-0 text-right text-xs tabular-nums text-dim">{i + 1}</span>

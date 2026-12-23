@@ -4,6 +4,7 @@ calculated by `app.mixes.taste_math` from the snapshot of their events."""
 from __future__ import annotations
 
 import asyncio
+import copy
 import time
 from datetime import datetime, timedelta
 from typing import Any
@@ -34,7 +35,7 @@ from app.mixes.taste import (
     heard_seconds,
     skip_weight,
 )
-from app.mixes.taste_math import V2Profile, calculate_profile
+from app.mixes.taste_math import calculate_profile
 from app.models.accounts import User
 from app.models.base import utcnow
 from app.models.downloads import DownloadItem
@@ -45,7 +46,7 @@ from app.plays import user_events
 from app.song_ids import Ids
 
 PROFILE_CACHE_TTL_S = 300.0
-_profile_cache: dict[tuple[int, str, str], tuple[float, tuple[object, ...], Profile]] = {}
+_profile_cache: dict[tuple[int, str, str], tuple[float, tuple[object, ...], Profile, bool]] = {}
 
 
 async def _profile_stamp(s: AsyncSession, user_id: int) -> tuple[object, ...]:
@@ -87,14 +88,19 @@ async def build_cached_profile(
     now_m = time.monotonic()
     hit = _profile_cache.get(key)
     if hit is not None and now_m - hit[0] < PROFILE_CACHE_TTL_S and hit[1] == stamp:
-        return hit[2], isinstance(hit[2], V2Profile)
+        return copy.copy(hit[2]), hit[3]
     profile = await build_profile(s, user, model=model, timezone=tz)
-    if isinstance(profile, V2Profile):
-        from app.mixes.taste_select import prepare
+    _profile_cache[key] = (now_m, stamp, copy.copy(profile), False)
+    return copy.copy(profile), False
 
-        await prepare(profile)
-    _profile_cache[key] = (now_m, stamp, profile)
-    return profile, isinstance(profile, V2Profile)
+
+def cache_prepared_profile(user_id: int, model: str, profile: Profile, *, timezone: str | None = None) -> None:
+    """Update an active cached profile with its prepared v2 geometry without creating a taste_select import cycle."""
+    tz = timezone or get_settings().timezone
+    key = (user_id, model, tz)
+    hit = _profile_cache.get(key)
+    if hit is not None:
+        _profile_cache[key] = (hit[0], hit[1], copy.copy(profile), True)
 
 
 class _Builder:

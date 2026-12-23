@@ -2437,6 +2437,16 @@
        ],
        "title": "Can"
       }
+     },
+     {
+      "name": "fresh",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "default": false,
+       "title": "Fresh"
+      }
      }
     ],
     "responses": {
@@ -7379,6 +7389,196 @@
     }
    }
   },
+  "/api/playlists/{playlist_id}/recommendations": {
+   "get": {
+    "tags": [
+     "playlists"
+    ],
+    "summary": "Recommendations",
+    "description": "Recommended tracks based on what is already in this user playlist (empty playlist → empty list).",
+    "operationId": "recommendations_api_playlists__playlist_id__recommendations_get",
+    "parameters": [
+     {
+      "name": "playlist_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Playlist Id"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 30,
+       "minimum": 1,
+       "default": 10,
+       "title": "Limit"
+      }
+     },
+     {
+      "name": "refresh",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "default": false,
+       "title": "Refresh"
+      }
+     },
+     {
+      "name": "exclude",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "array",
+         "items": {
+          "type": "string"
+         }
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Exclude"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PlaylistRecsOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/playlists/{playlist_id}/recommendations/add": {
+   "post": {
+    "tags": [
+     "playlists"
+    ],
+    "summary": "Add Recommendation",
+    "description": "Add a recommended track (library or catalog-only) straight to the playlist.",
+    "operationId": "add_recommendation_api_playlists__playlist_id__recommendations_add_post",
+    "parameters": [
+     {
+      "name": "playlist_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Playlist Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PlaylistRecAddIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PlaylistRecAddOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/playlists/{playlist_id}/recommendations/hide": {
+   "post": {
+    "tags": [
+     "playlists"
+    ],
+    "summary": "Hide Recommendation",
+    "description": "Hide a recommendation so it is not suggested for this playlist again.",
+    "operationId": "hide_recommendation_api_playlists__playlist_id__recommendations_hide_post",
+    "parameters": [
+     {
+      "name": "playlist_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Playlist Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PlaylistRecHideIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OkOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/playlists/{playlist_id}": {
    "get": {
     "tags": [
@@ -7495,6 +7695,142 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/PlaylistOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/playlists/{playlist_id}/visibility": {
+   "put": {
+    "tags": [
+     "playlists"
+    ],
+    "summary": "Set Visibility",
+    "description": "Toggle whether a user playlist is visible on the user's public profile.",
+    "operationId": "set_visibility_api_playlists__playlist_id__visibility_put",
+    "parameters": [
+     {
+      "name": "playlist_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Playlist Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PlaylistVisibilityIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PlaylistOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/playlists/{playlist_id}/save": {
+   "post": {
+    "tags": [
+     "playlists"
+    ],
+    "summary": "Save Playlist",
+    "description": "Save another user's public playlist into your own sidebar/library (read-only).",
+    "operationId": "save_playlist_api_playlists__playlist_id__save_post",
+    "parameters": [
+     {
+      "name": "playlist_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Playlist Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OkOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "playlists"
+    ],
+    "summary": "Unsave Playlist",
+    "operationId": "unsave_playlist_api_playlists__playlist_id__save_delete",
+    "parameters": [
+     {
+      "name": "playlist_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Playlist Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OkOut"
         }
        }
       }
@@ -8659,7 +8995,7 @@
      "content": {
       "application/json": {
        "schema": {
-        "$ref": "#/components/schemas/Presence"
+        "$ref": "#/components/schemas/Presence-Input"
        }
       }
      },
@@ -8755,6 +9091,381 @@
     "responses": {
      "204": {
       "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/playback/devices/state": {
+   "post": {
+    "tags": [
+     "playback"
+    ],
+    "summary": "Push State",
+    "description": "Broadcast live playback state from a playing device to other devices of the same user.",
+    "operationId": "push_state_api_playback_devices_state_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/DeviceStateIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/playback/devices/command": {
+   "post": {
+    "tags": [
+     "playback"
+    ],
+    "summary": "Send Command",
+    "description": "Send a remote-control command (Connect) to another online device of the same user.",
+    "operationId": "send_command_api_playback_devices_command_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RemoteCommandIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/jam/rooms": {
+   "get": {
+    "tags": [
+     "jam"
+    ],
+    "summary": "List Rooms",
+    "operationId": "list_rooms_api_jam_rooms_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/JamRoomsOut"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/jam/{code}": {
+   "get": {
+    "tags": [
+     "jam"
+    ],
+    "summary": "Get Room",
+    "operationId": "get_room_api_jam__code__get",
+    "parameters": [
+     {
+      "name": "code",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Code"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/JamRoomOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/jam": {
+   "post": {
+    "tags": [
+     "jam"
+    ],
+    "summary": "Create Room",
+    "operationId": "create_room_api_jam_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/JamCreateIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/JamRoomOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/jam/{code}/join": {
+   "post": {
+    "tags": [
+     "jam"
+    ],
+    "summary": "Join Room",
+    "operationId": "join_room_api_jam__code__join_post",
+    "parameters": [
+     {
+      "name": "code",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Code"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/JamDeviceIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/JamRoomOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/jam/{code}/leave": {
+   "post": {
+    "tags": [
+     "jam"
+    ],
+    "summary": "Leave Room",
+    "operationId": "leave_room_api_jam__code__leave_post",
+    "parameters": [
+     {
+      "name": "code",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Code"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/JamDeviceIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/jam/{code}/sync": {
+   "post": {
+    "tags": [
+     "jam"
+    ],
+    "summary": "Sync Room",
+    "operationId": "sync_room_api_jam__code__sync_post",
+    "parameters": [
+     {
+      "name": "code",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Code"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/JamSyncIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/JamRoomOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/jam/{code}/queue": {
+   "post": {
+    "tags": [
+     "jam"
+    ],
+    "summary": "Queue Track",
+    "operationId": "queue_track_api_jam__code__queue_post",
+    "parameters": [
+     {
+      "name": "code",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Code"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/JamQueueAddIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/JamRoomOut"
+        }
+       }
+      }
      },
      "422": {
       "description": "Validation Error",
@@ -10447,6 +11158,66 @@
     }
    }
   },
+  "/api/system/background-policy": {
+   "get": {
+    "tags": [
+     "system"
+    ],
+    "summary": "Get Background Policy",
+    "operationId": "get_background_policy_api_system_background_policy_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/BackgroundPolicyOut"
+        }
+       }
+      }
+     }
+    }
+   },
+   "put": {
+    "tags": [
+     "system"
+    ],
+    "summary": "Put Background Policy",
+    "operationId": "put_background_policy_api_system_background_policy_put",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/BackgroundPolicyIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/BackgroundPolicyOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/admin/users": {
    "get": {
     "tags": [
@@ -10486,6 +11257,59 @@
       }
      }
     ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AdminUserDetailOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/admin/users/{user_id}/access": {
+   "put": {
+    "tags": [
+     "admin"
+    ],
+    "summary": "Update User Access",
+    "description": "Update a user's role (`user` / `moderator` / `admin`), Telegram-style moderator permissions, and quotas.",
+    "operationId": "update_user_access_api_admin_users__user_id__access_put",
+    "parameters": [
+     {
+      "name": "user_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "User Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/UserAccessIn"
+       }
+      }
+     }
+    },
     "responses": {
      "200": {
       "description": "Successful Response",
@@ -11560,6 +12384,298 @@
     }
    }
   },
+  "/api/telegram": {
+   "get": {
+    "tags": [
+     "telegram"
+    ],
+    "summary": "Status",
+    "operationId": "status_api_telegram_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TelegramOut"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "telegram"
+    ],
+    "summary": "Disconnect",
+    "operationId": "disconnect_api_telegram_delete",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TelegramOut"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/telegram/link": {
+   "post": {
+    "tags": [
+     "telegram"
+    ],
+    "summary": "Link",
+    "description": "Issue a short-lived Start link for the authenticated Hub account.",
+    "operationId": "link_api_telegram_link_post",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TelegramLinkOut"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/telegram/check": {
+   "post": {
+    "tags": [
+     "telegram"
+    ],
+    "summary": "Check",
+    "description": "Look for the chat again: the user has pressed Start in the bot.",
+    "operationId": "check_api_telegram_check_post",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TelegramOut"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/telegram/chats": {
+   "get": {
+    "tags": [
+     "telegram"
+    ],
+    "summary": "Chats",
+    "operationId": "chats_api_telegram_chats_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/TelegramChatOut"
+         },
+         "type": "array",
+         "title": "Response Chats Api Telegram Chats Get"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/telegram/chats/refresh": {
+   "post": {
+    "tags": [
+     "telegram"
+    ],
+    "summary": "Refresh Chats",
+    "operationId": "refresh_chats_api_telegram_chats_refresh_post",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/TelegramChatOut"
+         },
+         "type": "array",
+         "title": "Response Refresh Chats Api Telegram Chats Refresh Post"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/telegram/chats/{chat}/photo": {
+   "get": {
+    "tags": [
+     "telegram"
+    ],
+    "summary": "Chat Photo",
+    "operationId": "chat_photo_api_telegram_chats__chat__photo_get",
+    "parameters": [
+     {
+      "name": "chat",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Chat"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/telegram/prefs": {
+   "put": {
+    "tags": [
+     "telegram"
+    ],
+    "summary": "Prefs",
+    "operationId": "prefs_api_telegram_prefs_put",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TelegramPrefsIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TelegramOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/telegram/send": {
+   "post": {
+    "tags": [
+     "telegram"
+    ],
+    "summary": "Send",
+    "operationId": "send_api_telegram_send_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TelegramSendIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TelegramSentOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/telegram/send-playlist": {
+   "post": {
+    "tags": [
+     "telegram"
+    ],
+    "summary": "Send Playlist",
+    "operationId": "send_playlist_api_telegram_send_playlist_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TelegramSendPlaylistIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TelegramSentPlaylistOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/admin/insights/overview": {
    "get": {
     "tags": [
@@ -12512,257 +13628,6 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/InsightsWaveOut"
-        }
-       }
-      }
-     },
-     "422": {
-      "description": "Validation Error",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      }
-     }
-    }
-   }
-  },
-  "/api/telegram": {
-   "get": {
-    "tags": [
-     "telegram"
-    ],
-    "summary": "Status",
-    "operationId": "status_api_telegram_get",
-    "responses": {
-     "200": {
-      "description": "Successful Response",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/TelegramOut"
-        }
-       }
-      }
-     }
-    }
-   },
-   "delete": {
-    "tags": [
-     "telegram"
-    ],
-    "summary": "Disconnect",
-    "operationId": "disconnect_api_telegram_delete",
-    "responses": {
-     "200": {
-      "description": "Successful Response",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/TelegramOut"
-        }
-       }
-      }
-     }
-    }
-   }
-  },
-  "/api/telegram/link": {
-   "post": {
-    "tags": [
-     "telegram"
-    ],
-    "summary": "Link",
-    "description": "Issue a short-lived Start link for the authenticated Hub account.",
-    "operationId": "link_api_telegram_link_post",
-    "responses": {
-     "200": {
-      "description": "Successful Response",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/TelegramLinkOut"
-        }
-       }
-      }
-     }
-    }
-   }
-  },
-  "/api/telegram/check": {
-   "post": {
-    "tags": [
-     "telegram"
-    ],
-    "summary": "Check",
-    "description": "Look for the chat again: the user has pressed Start in the bot.",
-    "operationId": "check_api_telegram_check_post",
-    "responses": {
-     "200": {
-      "description": "Successful Response",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/TelegramOut"
-        }
-       }
-      }
-     }
-    }
-   }
-  },
-  "/api/telegram/chats": {
-   "get": {
-    "tags": [
-     "telegram"
-    ],
-    "summary": "Chats",
-    "operationId": "chats_api_telegram_chats_get",
-    "responses": {
-     "200": {
-      "description": "Successful Response",
-      "content": {
-       "application/json": {
-        "schema": {
-         "items": {
-          "$ref": "#/components/schemas/TelegramChatOut"
-         },
-         "type": "array",
-         "title": "Response Chats Api Telegram Chats Get"
-        }
-       }
-      }
-     }
-    }
-   }
-  },
-  "/api/telegram/chats/refresh": {
-   "post": {
-    "tags": [
-     "telegram"
-    ],
-    "summary": "Refresh Chats",
-    "operationId": "refresh_chats_api_telegram_chats_refresh_post",
-    "responses": {
-     "200": {
-      "description": "Successful Response",
-      "content": {
-       "application/json": {
-        "schema": {
-         "items": {
-          "$ref": "#/components/schemas/TelegramChatOut"
-         },
-         "type": "array",
-         "title": "Response Refresh Chats Api Telegram Chats Refresh Post"
-        }
-       }
-      }
-     }
-    }
-   }
-  },
-  "/api/telegram/chats/{chat}/photo": {
-   "get": {
-    "tags": [
-     "telegram"
-    ],
-    "summary": "Chat Photo",
-    "operationId": "chat_photo_api_telegram_chats__chat__photo_get",
-    "parameters": [
-     {
-      "name": "chat",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "integer",
-       "title": "Chat"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "description": "Successful Response"
-     },
-     "422": {
-      "description": "Validation Error",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      }
-     }
-    }
-   }
-  },
-  "/api/telegram/prefs": {
-   "put": {
-    "tags": [
-     "telegram"
-    ],
-    "summary": "Prefs",
-    "operationId": "prefs_api_telegram_prefs_put",
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/TelegramPrefsIn"
-       }
-      }
-     },
-     "required": true
-    },
-    "responses": {
-     "200": {
-      "description": "Successful Response",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/TelegramOut"
-        }
-       }
-      }
-     },
-     "422": {
-      "description": "Validation Error",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      }
-     }
-    }
-   }
-  },
-  "/api/telegram/send": {
-   "post": {
-    "tags": [
-     "telegram"
-    ],
-    "summary": "Send",
-    "operationId": "send_api_telegram_send_post",
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/TelegramSendIn"
-       }
-      }
-     },
-     "required": true
-    },
-    "responses": {
-     "200": {
-      "description": "Successful Response",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/TelegramSentOut"
         }
        }
       }
@@ -13914,7 +14779,7 @@
      "links"
     ],
     "summary": "Open Link",
-    "description": "A «HomeMusic» link someone shared, opened here: the track in this library, else in the catalog, else the\nwords to search by.",
+    "description": "A «HomeMusic» link someone shared, opened here: a Hub playlist, a track in this library, else in the catalog,\nelse the words to search by.",
     "operationId": "open_link_api_links_open_get",
     "parameters": [
      {
@@ -14017,6 +14882,23 @@
         }
        ],
        "title": "Url"
+      }
+     },
+     {
+      "name": "pl",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "pattern": "^\\d{1,18}$"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Pl"
       }
      }
     ],
@@ -16893,6 +17775,63 @@
     }
    }
   },
+  "/api/admin/proxies/slots/{slot_id}/swap": {
+   "post": {
+    "tags": [
+     "admin"
+    ],
+    "summary": "Swap Pm Slot",
+    "operationId": "swap_pm_slot_api_admin_proxies_slots__slot_id__swap_post",
+    "parameters": [
+     {
+      "name": "slot_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Slot Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "anyOf": [
+         {
+          "$ref": "#/components/schemas/SlotSwapIn"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Body"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/admin/proxies/{proxy_id}": {
    "patch": {
     "tags": [
@@ -17125,7 +18064,7 @@
       "required": false,
       "schema": {
        "type": "integer",
-       "maximum": 336,
+       "maximum": 168,
        "minimum": 1,
        "default": 24,
        "title": "Hours"
@@ -17451,6 +18390,1137 @@
      }
     }
    }
+  },
+  "/api/now-playing/settings": {
+   "get": {
+    "tags": [
+     "now-playing"
+    ],
+    "summary": "Get Settings",
+    "operationId": "get_settings_api_now_playing_settings_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/NowPlayingSettingsOut"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "now-playing"
+    ],
+    "summary": "Update Settings",
+    "operationId": "update_settings_api_now_playing_settings_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NowPlayingSettingsIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/NowPlayingSettingsOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/now-playing/report": {
+   "post": {
+    "tags": [
+     "now-playing"
+    ],
+    "summary": "Report Status",
+    "operationId": "report_status_api_now_playing_report_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NowPlayingReportIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OkOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/status/{token}": {
+   "get": {
+    "tags": [
+     "now-playing"
+    ],
+    "summary": "Public Status",
+    "operationId": "public_status_api_status__token__get",
+    "parameters": [
+     {
+      "name": "token",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Token"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PublicStatusOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/status/{token}/cover": {
+   "get": {
+    "tags": [
+     "now-playing"
+    ],
+    "summary": "Public Cover",
+    "operationId": "public_cover_api_status__token__cover_get",
+    "parameters": [
+     {
+      "name": "token",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Token"
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 600,
+       "minimum": 64,
+       "default": 300,
+       "title": "Size"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/status/{token}/banner.svg": {
+   "get": {
+    "tags": [
+     "now-playing"
+    ],
+    "summary": "Public Banner",
+    "operationId": "public_banner_api_status__token__banner_svg_get",
+    "parameters": [
+     {
+      "name": "token",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Token"
+      }
+     },
+     {
+      "name": "theme",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "dark",
+        "light"
+       ],
+       "type": "string",
+       "default": "dark",
+       "title": "Theme"
+      }
+     },
+     {
+      "name": "compact",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "default": false,
+       "title": "Compact"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/cast/media": {
+   "post": {
+    "tags": [
+     "cast"
+    ],
+    "summary": "Prepare Media",
+    "description": "Resolve the track and return short-lived HMAC-signed HTTPS URLs for Chromecast playback.",
+    "operationId": "prepare_media_api_cast_media_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CastMediaIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/CastMediaOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/cast/stream": {
+   "options": {
+    "tags": [
+     "cast"
+    ],
+    "summary": "Stream Options",
+    "operationId": "stream_options_api_cast_stream_options",
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     }
+    }
+   },
+   "get": {
+    "tags": [
+     "cast"
+    ],
+    "summary": "Stream",
+    "description": "Cookie-free audio stream verified by short-lived HMAC token, with full CORS headers for Cast.",
+    "operationId": "stream_api_cast_stream_get",
+    "parameters": [
+     {
+      "name": "token",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Token"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/cast/cover": {
+   "options": {
+    "tags": [
+     "cast"
+    ],
+    "summary": "Cover Options",
+    "operationId": "cover_options_api_cast_cover_options",
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     }
+    }
+   },
+   "get": {
+    "tags": [
+     "cast"
+    ],
+    "summary": "Cover",
+    "description": "Cookie-free cover image verified by short-lived HMAC token, with CORS headers for Cast.",
+    "operationId": "cover_api_cast_cover_get",
+    "parameters": [
+     {
+      "name": "token",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Token"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/reports": {
+   "post": {
+    "tags": [
+     "reports"
+    ],
+    "summary": "Create Report",
+    "description": "Any listener can flag a broken/censored file, wrong lyrics, or wrong metadata.",
+    "operationId": "create_report_api_reports_post",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ReportIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OkOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "get": {
+    "tags": [
+     "reports"
+    ],
+    "summary": "List Reports",
+    "operationId": "list_reports_api_reports_get",
+    "parameters": [
+     {
+      "name": "status",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "open",
+        "resolved",
+        "dismissed",
+        "all"
+       ],
+       "type": "string",
+       "default": "open",
+       "title": "Status"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 200,
+       "minimum": 1,
+       "default": 100,
+       "title": "Limit"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/ReportOut"
+         },
+         "title": "Response List Reports Api Reports Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/reports/{report_id}/resolve": {
+   "post": {
+    "tags": [
+     "reports"
+    ],
+    "summary": "Resolve Report",
+    "operationId": "resolve_report_api_reports__report_id__resolve_post",
+    "parameters": [
+     {
+      "name": "report_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Report Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "anyOf": [
+         {
+          "$ref": "#/components/schemas/ReportDecisionIn"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Body"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OkOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/reports/{report_id}/dismiss": {
+   "post": {
+    "tags": [
+     "reports"
+    ],
+    "summary": "Dismiss Report",
+    "operationId": "dismiss_report_api_reports__report_id__dismiss_post",
+    "parameters": [
+     {
+      "name": "report_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Report Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "anyOf": [
+         {
+          "$ref": "#/components/schemas/ReportDecisionIn"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Body"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OkOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/tidy/uploads": {
+   "get": {
+    "tags": [
+     "reports"
+    ],
+    "summary": "Pending Uploads",
+    "description": "List sandboxed personal uploads (`Track.personal_only == True`) awaiting moderator review.",
+    "operationId": "pending_uploads_api_tidy_uploads_get",
+    "parameters": [
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 200,
+       "minimum": 1,
+       "default": 100,
+       "title": "Limit"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/PendingUploadOut"
+         },
+         "title": "Response Pending Uploads Api Tidy Uploads Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/tidy/uploads/{track_id}/approve": {
+   "post": {
+    "tags": [
+     "reports"
+    ],
+    "summary": "Approve Upload",
+    "description": "Promote a personal upload into the shared public library.",
+    "operationId": "approve_upload_api_tidy_uploads__track_id__approve_post",
+    "parameters": [
+     {
+      "name": "track_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Track Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OkOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/tidy/uploads/{track_id}/keep-personal": {
+   "post": {
+    "tags": [
+     "reports"
+    ],
+    "summary": "Keep Upload Personal",
+    "description": "Leave the track in the uploader's personal sandbox and dismiss it from the review queue.",
+    "operationId": "keep_upload_personal_api_tidy_uploads__track_id__keep_personal_post",
+    "parameters": [
+     {
+      "name": "track_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Track Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OkOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/tidy/uploads/{track_id}": {
+   "delete": {
+    "tags": [
+     "reports"
+    ],
+    "summary": "Reject Upload",
+    "description": "Delete a spam/broken personal upload to the trash.",
+    "operationId": "reject_upload_api_tidy_uploads__track_id__delete",
+    "parameters": [
+     {
+      "name": "track_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Track Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OkOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/users": {
+   "get": {
+    "tags": [
+     "social"
+    ],
+    "summary": "List Users",
+    "description": "Community directory: all users with online status, roles, avatars, and taste match % with viewer.",
+    "operationId": "list_users_api_users_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/UserCardOut"
+         },
+         "type": "array",
+         "title": "Response List Users Api Users Get"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/users/me": {
+   "get": {
+    "tags": [
+     "social"
+    ],
+    "summary": "Get My Profile",
+    "operationId": "get_my_profile_api_users_me_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/UserProfileOut"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/users/{user_id}": {
+   "get": {
+    "tags": [
+     "social"
+    ],
+    "summary": "Get User Profile",
+    "operationId": "get_user_profile_api_users__user_id__get",
+    "parameters": [
+     {
+      "name": "user_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "User Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/UserProfileOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/profile": {
+   "put": {
+    "tags": [
+     "social"
+    ],
+    "summary": "Update My Profile",
+    "operationId": "update_my_profile_api_profile_put",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ProfileUpdateIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/UserProfileOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/profile/avatar": {
+   "put": {
+    "tags": [
+     "social"
+    ],
+    "summary": "Upload Avatar",
+    "operationId": "upload_avatar_api_profile_avatar_put",
+    "requestBody": {
+     "content": {
+      "multipart/form-data": {
+       "schema": {
+        "$ref": "#/components/schemas/Body_upload_avatar_api_profile_avatar_put"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/UserProfileOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "social"
+    ],
+    "summary": "Delete Avatar",
+    "operationId": "delete_avatar_api_profile_avatar_delete",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OkOut"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/profile/banner": {
+   "put": {
+    "tags": [
+     "social"
+    ],
+    "summary": "Upload Banner",
+    "operationId": "upload_banner_api_profile_banner_put",
+    "requestBody": {
+     "content": {
+      "multipart/form-data": {
+       "schema": {
+        "$ref": "#/components/schemas/Body_upload_banner_api_profile_banner_put"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/UserProfileOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "social"
+    ],
+    "summary": "Delete Banner",
+    "operationId": "delete_banner_api_profile_banner_delete",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OkOut"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/users/{user_id}/avatar": {
+   "get": {
+    "tags": [
+     "social"
+    ],
+    "summary": "Get User Avatar",
+    "operationId": "get_user_avatar_api_users__user_id__avatar_get",
+    "parameters": [
+     {
+      "name": "user_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "User Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/users/{user_id}/banner": {
+   "get": {
+    "tags": [
+     "social"
+    ],
+    "summary": "Get User Banner",
+    "operationId": "get_user_banner_api_users__user_id__banner_get",
+    "parameters": [
+     {
+      "name": "user_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "User Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/community/map": {
+   "get": {
+    "tags": [
+     "social"
+    ],
+    "summary": "Community Map",
+    "description": "2D taste map placing listeners closer when their musical taste matches.",
+    "operationId": "community_map_api_community_map_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/CommunityMapOut"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -17733,6 +19803,35 @@
       "title": "Is Admin",
       "default": false
      },
+     "role": {
+      "type": "string",
+      "enum": [
+       "admin",
+       "moderator",
+       "user"
+      ],
+      "title": "Role",
+      "default": "user"
+     },
+     "permissions": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Permissions",
+      "default": []
+     },
+     "avatar_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Avatar Url"
+     },
      "in_hub": {
       "type": "boolean",
       "title": "In Hub",
@@ -17893,6 +19992,24 @@
       "type": "array",
       "title": "Recent Downloads",
       "default": []
+     },
+     "quotas": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/QuotaSummaryOut"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "available_permissions": {
+      "items": {
+       "$ref": "#/components/schemas/PermSpecOut"
+      },
+      "type": "array",
+      "title": "Available Permissions",
+      "default": []
      }
     },
     "type": "object",
@@ -17901,6 +20018,9 @@
      "username",
      "name",
      "is_admin",
+     "role",
+     "permissions",
+     "avatar_url",
      "in_hub",
      "created_at",
      "last_seen_at",
@@ -17920,7 +20040,9 @@
      "playlists",
      "ai_months",
      "ai_recent",
-     "recent_downloads"
+     "recent_downloads",
+     "quotas",
+     "available_permissions"
     ],
     "title": "AdminUserDetailOut"
    },
@@ -17950,6 +20072,35 @@
       "type": "boolean",
       "title": "Is Admin",
       "default": false
+     },
+     "role": {
+      "type": "string",
+      "enum": [
+       "admin",
+       "moderator",
+       "user"
+      ],
+      "title": "Role",
+      "default": "user"
+     },
+     "permissions": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Permissions",
+      "default": []
+     },
+     "avatar_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Avatar Url"
      },
      "in_hub": {
       "type": "boolean",
@@ -18095,6 +20246,9 @@
      "username",
      "name",
      "is_admin",
+     "role",
+     "permissions",
+     "avatar_url",
      "in_hub",
      "created_at",
      "last_seen_at",
@@ -19505,6 +21659,11 @@
       "maxItems": 400,
       "uniqueItems": true,
       "title": "Finished"
+     },
+     "front": {
+      "type": "boolean",
+      "title": "Front",
+      "default": false
      }
     },
     "type": "object",
@@ -20761,6 +22920,86 @@
     ],
     "title": "AutoSong"
    },
+   "BackgroundPolicyIn": {
+    "properties": {
+     "mode": {
+      "type": "string",
+      "enum": [
+       "gentle_24_7",
+       "scheduled"
+      ],
+      "title": "Mode"
+     },
+     "start_hour": {
+      "type": "integer",
+      "maximum": 23.0,
+      "minimum": 0.0,
+      "title": "Start Hour",
+      "default": 1
+     },
+     "end_hour": {
+      "type": "integer",
+      "maximum": 23.0,
+      "minimum": 0.0,
+      "title": "End Hour",
+      "default": 8
+     }
+    },
+    "type": "object",
+    "required": [
+     "mode"
+    ],
+    "title": "BackgroundPolicyIn"
+   },
+   "BackgroundPolicyOut": {
+    "properties": {
+     "mode": {
+      "type": "string",
+      "enum": [
+       "gentle_24_7",
+       "scheduled"
+      ],
+      "title": "Mode"
+     },
+     "start_hour": {
+      "type": "integer",
+      "title": "Start Hour"
+     },
+     "end_hour": {
+      "type": "integer",
+      "title": "End Hour"
+     },
+     "active_now": {
+      "type": "boolean",
+      "title": "Active Now"
+     },
+     "timezone": {
+      "type": "string",
+      "title": "Timezone"
+     },
+     "note": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Note"
+     }
+    },
+    "type": "object",
+    "required": [
+     "mode",
+     "start_hour",
+     "end_hour",
+     "active_now",
+     "timezone",
+     "note"
+    ],
+    "title": "BackgroundPolicyOut"
+   },
    "BackupCopyOut": {
     "properties": {
      "day": {
@@ -21210,6 +23449,20 @@
     ],
     "title": "Body_upload_api_uploads_post"
    },
+   "Body_upload_avatar_api_profile_avatar_put": {
+    "properties": {
+     "file": {
+      "type": "string",
+      "contentMediaType": "application/octet-stream",
+      "title": "File"
+     }
+    },
+    "type": "object",
+    "required": [
+     "file"
+    ],
+    "title": "Body_upload_avatar_api_profile_avatar_put"
+   },
    "Body_upload_banner_api_artists__artist_id__banner_post": {
     "properties": {
      "file": {
@@ -21223,6 +23476,20 @@
      "file"
     ],
     "title": "Body_upload_banner_api_artists__artist_id__banner_post"
+   },
+   "Body_upload_banner_api_profile_banner_put": {
+    "properties": {
+     "file": {
+      "type": "string",
+      "contentMediaType": "application/octet-stream",
+      "title": "File"
+     }
+    },
+    "type": "object",
+    "required": [
+     "file"
+    ],
+    "title": "Body_upload_banner_api_profile_banner_put"
    },
    "Body_upload_photo_api_artists__artist_id__photo_post": {
     "properties": {
@@ -21661,6 +23928,145 @@
      "ids"
     ],
     "title": "CardsIn"
+   },
+   "CastMediaIn": {
+    "properties": {
+     "ref": {
+      "type": "string",
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Ref"
+     },
+     "title": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 512
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Title"
+     },
+     "artist": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 512
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Artist"
+     },
+     "album": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 512
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Album"
+     },
+     "cover_url": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 1024
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Cover Url"
+     },
+     "track_id": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "minimum": 1.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Track Id"
+     }
+    },
+    "type": "object",
+    "required": [
+     "ref"
+    ],
+    "title": "CastMediaIn"
+   },
+   "CastMediaOut": {
+    "properties": {
+     "stream_url": {
+      "type": "string",
+      "title": "Stream Url"
+     },
+     "cover_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Cover Url"
+     },
+     "content_type": {
+      "type": "string",
+      "title": "Content Type"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "artist": {
+      "type": "string",
+      "title": "Artist"
+     },
+     "album": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Album"
+     },
+     "duration_s": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Duration S"
+     }
+    },
+    "type": "object",
+    "required": [
+     "stream_url",
+     "cover_url",
+     "content_type",
+     "title",
+     "artist",
+     "album",
+     "duration_s"
+    ],
+    "title": "CastMediaOut"
    },
    "CatalogArtist": {
     "properties": {
@@ -22145,6 +24551,46 @@
     "title": "ClientStartupIn",
     "description": "How long the app took to open on a device, by its steps (ms since the tap that opened it)."
    },
+   "CommunityMapOut": {
+    "properties": {
+     "me_id": {
+      "type": "integer",
+      "title": "Me Id"
+     },
+     "nodes": {
+      "items": {
+       "$ref": "#/components/schemas/MapNodeOut"
+      },
+      "type": "array",
+      "title": "Nodes",
+      "default": []
+     },
+     "edges": {
+      "items": {
+       "$ref": "#/components/schemas/MapEdgeOut"
+      },
+      "type": "array",
+      "title": "Edges",
+      "default": []
+     },
+     "anchors": {
+      "items": {
+       "$ref": "#/components/schemas/MapAnchorOut"
+      },
+      "type": "array",
+      "title": "Anchors",
+      "default": []
+     }
+    },
+    "type": "object",
+    "required": [
+     "me_id",
+     "nodes",
+     "edges",
+     "anchors"
+    ],
+    "title": "CommunityMapOut"
+   },
    "CompareIn": {
     "properties": {
      "ref": {
@@ -22234,6 +24680,139 @@
      "length"
     ],
     "title": "ComparisonOut"
+   },
+   "CompatibilityOut": {
+    "properties": {
+     "score_pct": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Score Pct"
+     },
+     "verdict": {
+      "type": "string",
+      "title": "Verdict"
+     },
+     "artist_pct": {
+      "type": "integer",
+      "title": "Artist Pct",
+      "default": 0
+     },
+     "vibe_pct": {
+      "type": "integer",
+      "title": "Vibe Pct",
+      "default": 0
+     },
+     "track_pct": {
+      "type": "integer",
+      "title": "Track Pct",
+      "default": 0
+     },
+     "my_tracks_count": {
+      "type": "integer",
+      "title": "My Tracks Count",
+      "default": 0
+     },
+     "their_tracks_count": {
+      "type": "integer",
+      "title": "Their Tracks Count",
+      "default": 0
+     },
+     "shared_tracks_count": {
+      "type": "integer",
+      "title": "Shared Tracks Count",
+      "default": 0
+     },
+     "shared_artists": {
+      "items": {
+       "$ref": "#/components/schemas/SocialArtistOut"
+      },
+      "type": "array",
+      "title": "Shared Artists",
+      "default": []
+     },
+     "my_only_artists": {
+      "items": {
+       "$ref": "#/components/schemas/SocialArtistOut"
+      },
+      "type": "array",
+      "title": "My Only Artists",
+      "default": []
+     },
+     "their_only_artists": {
+      "items": {
+       "$ref": "#/components/schemas/SocialArtistOut"
+      },
+      "type": "array",
+      "title": "Their Only Artists",
+      "default": []
+     },
+     "my_only_genres": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "My Only Genres",
+      "default": []
+     },
+     "shared_genres": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Shared Genres",
+      "default": []
+     },
+     "their_only_genres": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Their Only Genres",
+      "default": []
+     },
+     "shared_tracks": {
+      "items": {
+       "$ref": "#/components/schemas/NdSongOut"
+      },
+      "type": "array",
+      "title": "Shared Tracks",
+      "default": []
+     },
+     "discover_tracks": {
+      "items": {
+       "$ref": "#/components/schemas/NdSongOut"
+      },
+      "type": "array",
+      "title": "Discover Tracks",
+      "default": []
+     }
+    },
+    "type": "object",
+    "required": [
+     "score_pct",
+     "verdict",
+     "artist_pct",
+     "vibe_pct",
+     "track_pct",
+     "my_tracks_count",
+     "their_tracks_count",
+     "shared_tracks_count",
+     "shared_artists",
+     "my_only_artists",
+     "their_only_artists",
+     "my_only_genres",
+     "shared_genres",
+     "their_only_genres",
+     "shared_tracks",
+     "discover_tracks"
+    ],
+    "title": "CompatibilityOut"
    },
    "Component": {
     "properties": {
@@ -22685,6 +25264,24 @@
      "id"
     ],
     "title": "Credit"
+   },
+   "DeviceStateIn": {
+    "properties": {
+     "device": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9-]{12,64}$",
+      "title": "Device"
+     },
+     "playback": {
+      "$ref": "#/components/schemas/RemotePlaybackState-Input"
+     }
+    },
+    "type": "object",
+    "required": [
+     "device",
+     "playback"
+    ],
+    "title": "DeviceStateIn"
    },
    "DiscographyOut": {
     "properties": {
@@ -24480,6 +27077,50 @@
        }
       ],
       "title": "Uid"
+     },
+     "loudness_lufs": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Loudness Lufs"
+     },
+     "sample_peak": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Sample Peak"
+     },
+     "music_start_ms": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Music Start Ms"
+     },
+     "music_end_ms": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Music End Ms"
      }
     },
     "type": "object",
@@ -24488,7 +27129,11 @@
      "codec",
      "bitrate_kbps",
      "sounds_like_kbps",
-     "uid"
+     "uid",
+     "loudness_lufs",
+     "sample_peak",
+     "music_start_ms",
+     "music_end_ms"
     ],
     "title": "FileOut",
     "description": "The file a track of the library plays from, as a list and the player say it: where it came from (a provider;\n\"upload\"), what it is (mp3, flac, opus…), its bitrate, and what it sounds like when that is less than it says\n(`library.probe.sounds_like`)."
@@ -32392,6 +35037,541 @@
     ],
     "title": "InviteOut"
    },
+   "JamAnchor-Input": {
+    "properties": {
+     "track": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/JamTrack-Input"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "queue": {
+      "items": {
+       "$ref": "#/components/schemas/JamTrack-Input"
+      },
+      "type": "array",
+      "maxItems": 500,
+      "title": "Queue"
+     },
+     "index": {
+      "type": "integer",
+      "minimum": 0.0,
+      "title": "Index",
+      "default": 0
+     },
+     "playing": {
+      "type": "boolean",
+      "title": "Playing",
+      "default": false
+     },
+     "position_ms": {
+      "type": "integer",
+      "maximum": 86400000.0,
+      "minimum": 0.0,
+      "title": "Position Ms",
+      "default": 0
+     },
+     "server_time_ms": {
+      "type": "integer",
+      "title": "Server Time Ms"
+     }
+    },
+    "type": "object",
+    "title": "JamAnchor"
+   },
+   "JamAnchor-Output": {
+    "properties": {
+     "track": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/JamTrack-Output"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "queue": {
+      "items": {
+       "$ref": "#/components/schemas/JamTrack-Output"
+      },
+      "type": "array",
+      "maxItems": 500,
+      "title": "Queue"
+     },
+     "index": {
+      "type": "integer",
+      "minimum": 0.0,
+      "title": "Index",
+      "default": 0
+     },
+     "playing": {
+      "type": "boolean",
+      "title": "Playing",
+      "default": false
+     },
+     "position_ms": {
+      "type": "integer",
+      "maximum": 86400000.0,
+      "minimum": 0.0,
+      "title": "Position Ms",
+      "default": 0
+     },
+     "server_time_ms": {
+      "type": "integer",
+      "title": "Server Time Ms"
+     }
+    },
+    "type": "object",
+    "required": [
+     "track",
+     "queue",
+     "index",
+     "playing",
+     "position_ms",
+     "server_time_ms"
+    ],
+    "title": "JamAnchor"
+   },
+   "JamCreateIn": {
+    "properties": {
+     "device_id": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9-]{12,64}$",
+      "title": "Device Id"
+     },
+     "anchor": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/JamAnchor-Input"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "type": "object",
+    "required": [
+     "device_id"
+    ],
+    "title": "JamCreateIn"
+   },
+   "JamDeviceIn": {
+    "properties": {
+     "device_id": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9-]{12,64}$",
+      "title": "Device Id"
+     }
+    },
+    "type": "object",
+    "required": [
+     "device_id"
+    ],
+    "title": "JamDeviceIn"
+   },
+   "JamParticipantOut": {
+    "properties": {
+     "user_id": {
+      "type": "integer",
+      "title": "User Id"
+     },
+     "username": {
+      "type": "string",
+      "title": "Username"
+     },
+     "device_id": {
+      "type": "string",
+      "title": "Device Id"
+     },
+     "is_host": {
+      "type": "boolean",
+      "title": "Is Host"
+     }
+    },
+    "type": "object",
+    "required": [
+     "user_id",
+     "username",
+     "device_id",
+     "is_host"
+    ],
+    "title": "JamParticipantOut"
+   },
+   "JamQueueAddIn": {
+    "properties": {
+     "device_id": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9-]{12,64}$",
+      "title": "Device Id"
+     },
+     "track": {
+      "$ref": "#/components/schemas/JamTrack-Input"
+     }
+    },
+    "type": "object",
+    "required": [
+     "device_id",
+     "track"
+    ],
+    "title": "JamQueueAddIn"
+   },
+   "JamRoomOut": {
+    "properties": {
+     "code": {
+      "type": "string",
+      "title": "Code"
+     },
+     "host_user_id": {
+      "type": "integer",
+      "title": "Host User Id"
+     },
+     "host_device_id": {
+      "type": "string",
+      "title": "Host Device Id"
+     },
+     "host_name": {
+      "type": "string",
+      "title": "Host Name"
+     },
+     "anchor": {
+      "$ref": "#/components/schemas/JamAnchor-Output"
+     },
+     "participants": {
+      "items": {
+       "$ref": "#/components/schemas/JamParticipantOut"
+      },
+      "type": "array",
+      "title": "Participants"
+     },
+     "server_time_ms": {
+      "type": "integer",
+      "title": "Server Time Ms"
+     }
+    },
+    "type": "object",
+    "required": [
+     "code",
+     "host_user_id",
+     "host_device_id",
+     "host_name",
+     "anchor",
+     "participants",
+     "server_time_ms"
+    ],
+    "title": "JamRoomOut"
+   },
+   "JamRoomsOut": {
+    "properties": {
+     "rooms": {
+      "items": {
+       "$ref": "#/components/schemas/JamSummaryOut"
+      },
+      "type": "array",
+      "title": "Rooms"
+     }
+    },
+    "type": "object",
+    "required": [
+     "rooms"
+    ],
+    "title": "JamRoomsOut"
+   },
+   "JamSummaryOut": {
+    "properties": {
+     "code": {
+      "type": "string",
+      "title": "Code"
+     },
+     "host_name": {
+      "type": "string",
+      "title": "Host Name"
+     },
+     "participant_count": {
+      "type": "integer",
+      "title": "Participant Count"
+     },
+     "track_title": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Track Title"
+     },
+     "track_artist": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Track Artist"
+     },
+     "cover_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Cover Url"
+     },
+     "playing": {
+      "type": "boolean",
+      "title": "Playing",
+      "default": false
+     }
+    },
+    "type": "object",
+    "required": [
+     "code",
+     "host_name",
+     "participant_count",
+     "track_title",
+     "track_artist",
+     "cover_url",
+     "playing"
+    ],
+    "title": "JamSummaryOut"
+   },
+   "JamSyncIn": {
+    "properties": {
+     "device_id": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9-]{12,64}$",
+      "title": "Device Id"
+     },
+     "anchor": {
+      "$ref": "#/components/schemas/JamAnchor-Input"
+     }
+    },
+    "type": "object",
+    "required": [
+     "device_id",
+     "anchor"
+    ],
+    "title": "JamSyncIn"
+   },
+   "JamTrack-Input": {
+    "properties": {
+     "ref": {
+      "type": "string",
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Ref"
+     },
+     "title": {
+      "type": "string",
+      "maxLength": 300,
+      "minLength": 1,
+      "title": "Title"
+     },
+     "artist": {
+      "type": "string",
+      "maxLength": 300,
+      "title": "Artist",
+      "default": ""
+     },
+     "album": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 300
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Album"
+     },
+     "cover_url": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 2048
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Cover Url"
+     },
+     "cover_small_url": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 2048
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Cover Small Url"
+     },
+     "duration_s": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "maximum": 86400.0,
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Duration S"
+     },
+     "nd_song_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 64
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Nd Song Id"
+     },
+     "library_track_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Library Track Id"
+     }
+    },
+    "type": "object",
+    "required": [
+     "ref",
+     "title"
+    ],
+    "title": "JamTrack"
+   },
+   "JamTrack-Output": {
+    "properties": {
+     "ref": {
+      "type": "string",
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Ref"
+     },
+     "title": {
+      "type": "string",
+      "maxLength": 300,
+      "minLength": 1,
+      "title": "Title"
+     },
+     "artist": {
+      "type": "string",
+      "maxLength": 300,
+      "title": "Artist",
+      "default": ""
+     },
+     "album": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 300
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Album"
+     },
+     "cover_url": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 2048
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Cover Url"
+     },
+     "cover_small_url": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 2048
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Cover Small Url"
+     },
+     "duration_s": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "maximum": 86400.0,
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Duration S"
+     },
+     "nd_song_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 64
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Nd Song Id"
+     },
+     "library_track_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Library Track Id"
+     }
+    },
+    "type": "object",
+    "required": [
+     "ref",
+     "title",
+     "artist",
+     "album",
+     "cover_url",
+     "cover_small_url",
+     "duration_s",
+     "nd_song_id",
+     "library_track_id"
+    ],
+    "title": "JamTrack"
+   },
    "KeepingListOut": {
     "properties": {
      "id": {
@@ -33297,6 +36477,50 @@
       ],
       "title": "Track Id"
      },
+     "loudness_lufs": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Loudness Lufs"
+     },
+     "sample_peak": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Sample Peak"
+     },
+     "music_start_ms": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Music Start Ms"
+     },
+     "music_end_ms": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Music End Ms"
+     },
      "stream_url": {
       "type": "string",
       "title": "Stream Url"
@@ -33319,6 +36543,10 @@
      "page_url",
      "nd_song_id",
      "track_id",
+     "loudness_lufs",
+     "sample_peak",
+     "music_start_ms",
+     "music_end_ms",
      "stream_url"
     ],
     "title": "ListenOut",
@@ -33855,6 +37083,153 @@
     ],
     "title": "ManualLyricsIn"
    },
+   "MapAnchorOut": {
+    "properties": {
+     "label": {
+      "type": "string",
+      "title": "Label"
+     },
+     "x": {
+      "type": "number",
+      "title": "X"
+     },
+     "y": {
+      "type": "number",
+      "title": "Y"
+     }
+    },
+    "type": "object",
+    "required": [
+     "label",
+     "x",
+     "y"
+    ],
+    "title": "MapAnchorOut"
+   },
+   "MapEdgeOut": {
+    "properties": {
+     "source": {
+      "type": "integer",
+      "title": "Source"
+     },
+     "target": {
+      "type": "integer",
+      "title": "Target"
+     },
+     "match_pct": {
+      "type": "integer",
+      "title": "Match Pct"
+     },
+     "shared_artists": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Shared Artists",
+      "default": []
+     }
+    },
+    "type": "object",
+    "required": [
+     "source",
+     "target",
+     "match_pct",
+     "shared_artists"
+    ],
+    "title": "MapEdgeOut"
+   },
+   "MapNodeOut": {
+    "properties": {
+     "id": {
+      "type": "integer",
+      "title": "Id"
+     },
+     "username": {
+      "type": "string",
+      "title": "Username"
+     },
+     "role": {
+      "type": "string",
+      "enum": [
+       "admin",
+       "moderator",
+       "user"
+      ],
+      "title": "Role"
+     },
+     "avatar_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Avatar Url"
+     },
+     "online": {
+      "type": "boolean",
+      "title": "Online",
+      "default": false
+     },
+     "x": {
+      "type": "number",
+      "title": "X"
+     },
+     "y": {
+      "type": "number",
+      "title": "Y"
+     },
+     "has_taste": {
+      "type": "boolean",
+      "title": "Has Taste",
+      "default": true
+     },
+     "match_with_me": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Match With Me"
+     },
+     "top_genres": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Top Genres",
+      "default": []
+     },
+     "top_artists": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Top Artists",
+      "default": []
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "username",
+     "role",
+     "avatar_url",
+     "online",
+     "x",
+     "y",
+     "has_taste",
+     "match_with_me",
+     "top_genres",
+     "top_artists"
+    ],
+    "title": "MapNodeOut"
+   },
    "MeOut": {
     "properties": {
      "id": {
@@ -33868,6 +37243,46 @@
      "is_admin": {
       "type": "boolean",
       "title": "Is Admin"
+     },
+     "role": {
+      "type": "string",
+      "enum": [
+       "admin",
+       "moderator",
+       "user"
+      ],
+      "title": "Role",
+      "default": "user"
+     },
+     "permissions": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Permissions",
+      "default": []
+     },
+     "avatar_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Avatar Url"
+     },
+     "banner_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Banner Url"
      },
      "public_music_url": {
       "type": "string",
@@ -33901,6 +37316,10 @@
      "id",
      "username",
      "is_admin",
+     "role",
+     "permissions",
+     "avatar_url",
+     "banner_url",
      "public_music_url",
      "public_hub_url",
      "email",
@@ -33992,7 +37411,8 @@
       "enum": [
        "normal",
        "favorites",
-       "discover"
+       "discover",
+       "popular"
       ],
       "title": "Mode"
      },
@@ -34083,7 +37503,8 @@
         "enum": [
          "normal",
          "favorites",
-         "discover"
+         "discover",
+         "popular"
         ]
        },
        {
@@ -34116,7 +37537,8 @@
       "enum": [
        "normal",
        "favorites",
-       "discover"
+       "discover",
+       "popular"
       ],
       "title": "Mode"
      },
@@ -35631,6 +39053,178 @@
     "title": "NdSongOut",
     "description": "A Navidrome song as a catalog-like track: `ref` \"dz:…\" when the Hub knows its Deezer record, else\n\"nd:<song>\". In /nd/liked, catalog-only favorites may be unowned without an ND id."
    },
+   "NowPlayingReportIn": {
+    "properties": {
+     "playing": {
+      "type": "boolean",
+      "title": "Playing"
+     },
+     "artist": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 512
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Artist"
+     },
+     "title": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 512
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Title"
+     },
+     "album": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 512
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Album"
+     },
+     "cover_url": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 1024
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Cover Url"
+     },
+     "track_id": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "minimum": 1.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Track Id"
+     },
+     "ref": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 128
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ref"
+     },
+     "position_s": {
+      "anyOf": [
+       {
+        "type": "number",
+        "maximum": 86400.0,
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Position S"
+     },
+     "duration_s": {
+      "anyOf": [
+       {
+        "type": "number",
+        "maximum": 86400.0,
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Duration S"
+     },
+     "source": {
+      "type": "string",
+      "maxLength": 32,
+      "title": "Source",
+      "default": "web"
+     },
+     "cleared": {
+      "type": "boolean",
+      "title": "Cleared",
+      "default": false
+     }
+    },
+    "type": "object",
+    "required": [
+     "playing"
+    ],
+    "title": "NowPlayingReportIn"
+   },
+   "NowPlayingSettingsIn": {
+    "properties": {
+     "enabled": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Enabled"
+     },
+     "regenerate": {
+      "type": "boolean",
+      "title": "Regenerate",
+      "default": false
+     }
+    },
+    "type": "object",
+    "title": "NowPlayingSettingsIn"
+   },
+   "NowPlayingSettingsOut": {
+    "properties": {
+     "enabled": {
+      "type": "boolean",
+      "title": "Enabled"
+     },
+     "token": {
+      "type": "string",
+      "title": "Token"
+     },
+     "json_path": {
+      "type": "string",
+      "title": "Json Path"
+     },
+     "svg_path": {
+      "type": "string",
+      "title": "Svg Path"
+     }
+    },
+    "type": "object",
+    "required": [
+     "enabled",
+     "token",
+     "json_path",
+     "svg_path"
+    ],
+    "title": "NowPlayingSettingsOut"
+   },
    "Offer": {
     "properties": {
      "id": {
@@ -35785,6 +39379,17 @@
        }
       ],
       "title": "Playlist Id"
+     },
+     "hub_playlist_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Hub Playlist Id"
      }
     },
     "type": "object",
@@ -35796,7 +39401,8 @@
      "artist",
      "query",
      "artist_ref",
-     "playlist_id"
+     "playlist_id",
+     "hub_playlist_id"
     ],
     "title": "OpenOut",
     "description": "What a «HomeMusic» link turned out to be here."
@@ -36142,6 +39748,117 @@
     ],
     "title": "PeaksOut",
     "description": "The loudness of the files along their length — the track's own, the one found, the one it had before — where\nthe two heard side by side part, and how long each is (seconds)."
+   },
+   "PendingUploadOut": {
+    "properties": {
+     "track_id": {
+      "type": "integer",
+      "title": "Track Id"
+     },
+     "uploader_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Uploader Id"
+     },
+     "uploader_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Uploader Name"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "track": {
+      "$ref": "#/components/schemas/NdSongOut"
+     },
+     "codec": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Codec"
+     },
+     "bitrate_kbps": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Bitrate Kbps"
+     },
+     "size_bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Size Bytes"
+     }
+    },
+    "type": "object",
+    "required": [
+     "track_id",
+     "uploader_id",
+     "uploader_name",
+     "created_at",
+     "track",
+     "codec",
+     "bitrate_kbps",
+     "size_bytes"
+    ],
+    "title": "PendingUploadOut"
+   },
+   "PermSpecOut": {
+    "properties": {
+     "key": {
+      "type": "string",
+      "title": "Key"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "description": {
+      "type": "string",
+      "title": "Description"
+     },
+     "default_for_moderator": {
+      "type": "boolean",
+      "title": "Default For Moderator"
+     }
+    },
+    "type": "object",
+    "required": [
+     "key",
+     "title",
+     "description",
+     "default_for_moderator"
+    ],
+    "title": "PermSpecOut"
    },
    "PickIn": {
     "properties": {
@@ -36579,7 +40296,7 @@
      "ref": {
       "type": "string",
       "maxLength": 512,
-      "pattern": "^(?:(?:dz|ym|sp|hm|mb|nd|file):.+|lib:[1-9][0-9]{0,15})$",
+      "pattern": "^(?:(?:dz|ym|sp|am|hm|mb|nd|file|up):.+|lib:[1-9][0-9]{0,15})$",
       "title": "Ref"
      },
      "title": {
@@ -36806,7 +40523,7 @@
      "ref": {
       "type": "string",
       "maxLength": 512,
-      "pattern": "^(?:(?:dz|ym|sp|hm|mb|nd|file):.+|lib:[1-9][0-9]{0,15})$",
+      "pattern": "^(?:(?:dz|ym|sp|am|hm|mb|nd|file|up):.+|lib:[1-9][0-9]{0,15})$",
       "title": "Ref"
      },
      "title": {
@@ -37204,6 +40921,38 @@
       "title": "Owners",
       "default": []
      },
+     "is_public": {
+      "type": "boolean",
+      "title": "Is Public",
+      "default": true
+     },
+     "saved": {
+      "type": "boolean",
+      "title": "Saved",
+      "default": false
+     },
+     "owner_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Owner Id"
+     },
+     "owner_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Owner Name"
+     },
      "has": {
       "type": "boolean",
       "title": "Has",
@@ -37222,6 +40971,10 @@
      "cover_url",
      "kind",
      "owners",
+     "is_public",
+     "saved",
+     "owner_id",
+     "owner_name",
      "has"
     ],
     "title": "PlaylistOfSongOut"
@@ -37291,6 +41044,38 @@
       "title": "Owners",
       "default": []
      },
+     "is_public": {
+      "type": "boolean",
+      "title": "Is Public",
+      "default": true
+     },
+     "saved": {
+      "type": "boolean",
+      "title": "Saved",
+      "default": false
+     },
+     "owner_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Owner Id"
+     },
+     "owner_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Owner Name"
+     },
      "count": {
       "type": "integer",
       "title": "Count",
@@ -37309,6 +41094,10 @@
      "cover_url",
      "kind",
      "owners",
+     "is_public",
+     "saved",
+     "owner_id",
+     "owner_name",
      "count"
     ],
     "title": "PlaylistOfSongsOut"
@@ -37401,6 +41190,38 @@
       "type": "array",
       "title": "Owners",
       "default": []
+     },
+     "is_public": {
+      "type": "boolean",
+      "title": "Is Public",
+      "default": true
+     },
+     "saved": {
+      "type": "boolean",
+      "title": "Saved",
+      "default": false
+     },
+     "owner_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Owner Id"
+     },
+     "owner_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Owner Name"
      }
     },
     "type": "object",
@@ -37414,7 +41235,11 @@
      "cover_art",
      "cover_url",
      "kind",
-     "owners"
+     "owners",
+     "is_public",
+     "saved",
+     "owner_id",
+     "owner_name"
     ],
     "title": "PlaylistOut"
    },
@@ -37501,6 +41326,38 @@
       "title": "Owners",
       "default": []
      },
+     "is_public": {
+      "type": "boolean",
+      "title": "Is Public",
+      "default": true
+     },
+     "saved": {
+      "type": "boolean",
+      "title": "Saved",
+      "default": false
+     },
+     "owner_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Owner Id"
+     },
+     "owner_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Owner Name"
+     },
      "tracks": {
       "items": {
        "$ref": "#/components/schemas/NdSongOut"
@@ -37522,6 +41379,10 @@
      "cover_url",
      "kind",
      "owners",
+     "is_public",
+     "saved",
+     "owner_id",
+     "owner_name",
      "tracks"
     ],
     "title": "PlaylistPageOut"
@@ -37549,6 +41410,95 @@
      "playlist_ids"
     ],
     "title": "PlaylistPositionsIn"
+   },
+   "PlaylistRecAddIn": {
+    "properties": {
+     "ref": {
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 1,
+      "title": "Ref"
+     }
+    },
+    "type": "object",
+    "required": [
+     "ref"
+    ],
+    "title": "PlaylistRecAddIn"
+   },
+   "PlaylistRecAddOut": {
+    "properties": {
+     "ok": {
+      "type": "boolean",
+      "title": "Ok",
+      "default": true
+     },
+     "track_id": {
+      "type": "integer",
+      "title": "Track Id"
+     },
+     "added": {
+      "type": "boolean",
+      "title": "Added"
+     }
+    },
+    "type": "object",
+    "required": [
+     "ok",
+     "track_id",
+     "added"
+    ],
+    "title": "PlaylistRecAddOut"
+   },
+   "PlaylistRecHideIn": {
+    "properties": {
+     "ref": {
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 1,
+      "title": "Ref"
+     },
+     "artist": {
+      "type": "string",
+      "maxLength": 256,
+      "title": "Artist",
+      "default": ""
+     },
+     "title": {
+      "type": "string",
+      "maxLength": 256,
+      "title": "Title",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "ref"
+    ],
+    "title": "PlaylistRecHideIn"
+   },
+   "PlaylistRecsOut": {
+    "properties": {
+     "tracks": {
+      "items": {
+       "$ref": "#/components/schemas/WaveTrackOut"
+      },
+      "type": "array",
+      "title": "Tracks",
+      "default": []
+     },
+     "has_more": {
+      "type": "boolean",
+      "title": "Has More",
+      "default": false
+     }
+    },
+    "type": "object",
+    "required": [
+     "tracks",
+     "has_more"
+    ],
+    "title": "PlaylistRecsOut"
    },
    "PlaylistRemoveIn": {
     "properties": {
@@ -37601,6 +41551,19 @@
     ],
     "title": "PlaylistSongsIn"
    },
+   "PlaylistVisibilityIn": {
+    "properties": {
+     "is_public": {
+      "type": "boolean",
+      "title": "Is Public"
+     }
+    },
+    "type": "object",
+    "required": [
+     "is_public"
+    ],
+    "title": "PlaylistVisibilityIn"
+   },
    "PollOut": {
     "properties": {
      "state": {
@@ -37630,7 +41593,7 @@
     ],
     "title": "PollOut"
    },
-   "Presence": {
+   "Presence-Input": {
     "properties": {
      "id": {
       "type": "string",
@@ -37646,6 +41609,16 @@
      "mobile": {
       "type": "boolean",
       "title": "Mobile"
+     },
+     "playback": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/RemotePlaybackState-Input"
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "type": "object",
@@ -37656,11 +41629,48 @@
     ],
     "title": "Presence"
    },
+   "Presence-Output": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9-]{12,64}$",
+      "title": "Id"
+     },
+     "name": {
+      "type": "string",
+      "maxLength": 96,
+      "minLength": 1,
+      "title": "Name"
+     },
+     "mobile": {
+      "type": "boolean",
+      "title": "Mobile"
+     },
+     "playback": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/RemotePlaybackState-Output"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "name",
+     "mobile",
+     "playback"
+    ],
+    "title": "Presence"
+   },
    "PresenceOut": {
     "properties": {
      "devices": {
       "items": {
-       "$ref": "#/components/schemas/Presence"
+       "$ref": "#/components/schemas/Presence-Output"
       },
       "type": "array",
       "title": "Devices"
@@ -37762,6 +41772,80 @@
     ],
     "title": "ProbeOut"
    },
+   "ProfilePrivacyOut": {
+    "properties": {
+     "show_stats": {
+      "type": "boolean",
+      "title": "Show Stats"
+     },
+     "show_playlists": {
+      "type": "boolean",
+      "title": "Show Playlists"
+     },
+     "show_online": {
+      "type": "boolean",
+      "title": "Show Online"
+     }
+    },
+    "type": "object",
+    "required": [
+     "show_stats",
+     "show_playlists",
+     "show_online"
+    ],
+    "title": "ProfilePrivacyOut"
+   },
+   "ProfileUpdateIn": {
+    "properties": {
+     "bio": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 280
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Bio"
+     },
+     "show_stats": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Show Stats"
+     },
+     "show_playlists": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Show Playlists"
+     },
+     "show_online": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Show Online"
+     }
+    },
+    "type": "object",
+    "title": "ProfileUpdateIn"
+   },
    "ProviderSearchOut": {
     "properties": {
      "candidates": {
@@ -37810,13 +41894,24 @@
       },
       "type": "array",
       "title": "Accounts"
+     },
+     "proxy_manager": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ProxyManagerStatusOut"
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "type": "object",
     "required": [
      "proxies",
      "services",
-     "accounts"
+     "accounts",
+     "proxy_manager"
     ],
     "title": "ProxiesOut"
    },
@@ -37867,6 +41962,103 @@
     ],
     "title": "ProxyIn",
     "description": "`url`: «socks5://login:password@host:port» (the protocol by default http)."
+   },
+   "ProxyManagerSlotOut": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "enum": [
+       "service",
+       "account"
+      ],
+      "title": "Kind"
+     },
+     "key": {
+      "type": "string",
+      "title": "Key"
+     },
+     "slot_id": {
+      "type": "string",
+      "title": "Slot Id"
+     },
+     "external_identity_id": {
+      "type": "string",
+      "title": "External Identity Id"
+     },
+     "primary_proxy_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Primary Proxy Id"
+     },
+     "primary_exit_ip": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Primary Exit Ip"
+     }
+    },
+    "type": "object",
+    "required": [
+     "kind",
+     "key",
+     "slot_id",
+     "external_identity_id",
+     "primary_proxy_id",
+     "primary_exit_ip"
+    ],
+    "title": "ProxyManagerSlotOut"
+   },
+   "ProxyManagerStatusOut": {
+    "properties": {
+     "enabled": {
+      "type": "boolean",
+      "title": "Enabled"
+     },
+     "ready": {
+      "type": "boolean",
+      "title": "Ready"
+     },
+     "project": {
+      "type": "string",
+      "title": "Project"
+     },
+     "api_url": {
+      "type": "string",
+      "title": "Api Url"
+     },
+     "proxy_addr": {
+      "type": "string",
+      "title": "Proxy Addr"
+     },
+     "slots": {
+      "items": {
+       "$ref": "#/components/schemas/ProxyManagerSlotOut"
+      },
+      "type": "array",
+      "title": "Slots"
+     }
+    },
+    "type": "object",
+    "required": [
+     "enabled",
+     "ready",
+     "project",
+     "api_url",
+     "proxy_addr",
+     "slots"
+    ],
+    "title": "ProxyManagerStatusOut"
    },
    "ProxyOut": {
     "properties": {
@@ -37985,6 +42177,127 @@
      "check_error"
     ],
     "title": "ProxyOut"
+   },
+   "PublicStatusOut": {
+    "properties": {
+     "playing": {
+      "type": "boolean",
+      "title": "Playing"
+     },
+     "artist": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Artist"
+     },
+     "title": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Title"
+     },
+     "album": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Album"
+     },
+     "cover_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Cover Url"
+     },
+     "position_s": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Position S"
+     },
+     "duration_s": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Duration S"
+     },
+     "updated_at": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Updated At"
+     },
+     "played_at": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Played At"
+     },
+     "source": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Source"
+     }
+    },
+    "type": "object",
+    "required": [
+     "playing",
+     "artist",
+     "title",
+     "album",
+     "cover_url",
+     "position_s",
+     "duration_s",
+     "updated_at",
+     "played_at",
+     "source"
+    ],
+    "title": "PublicStatusOut"
    },
    "QualityIn": {
     "properties": {
@@ -38315,7 +42628,7 @@
      "ref": {
       "type": "string",
       "maxLength": 512,
-      "pattern": "^(?:(?:dz|ym|sp|hm|mb|nd|file):.+|lib:[1-9][0-9]{0,15})$",
+      "pattern": "^(?:(?:dz|ym|sp|am|hm|mb|nd|file|up):.+|lib:[1-9][0-9]{0,15})$",
       "title": "Ref"
      },
      "title": {
@@ -38527,7 +42840,7 @@
      "ref": {
       "type": "string",
       "maxLength": 512,
-      "pattern": "^(?:(?:dz|ym|sp|hm|mb|nd|file):.+|lib:[1-9][0-9]{0,15})$",
+      "pattern": "^(?:(?:dz|ym|sp|am|hm|mb|nd|file|up):.+|lib:[1-9][0-9]{0,15})$",
       "title": "Ref"
      },
      "title": {
@@ -38761,6 +43074,189 @@
      "queued"
     ],
     "title": "QueuedOut"
+   },
+   "QuotaOverridesIn-Input": {
+    "properties": {
+     "quota_tracks": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "maximum": 500000.0,
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Quota Tracks"
+     },
+     "quota_download_gb": {
+      "anyOf": [
+       {
+        "type": "number",
+        "maximum": 5000.0,
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Quota Download Gb"
+     },
+     "quota_upload_gb": {
+      "anyOf": [
+       {
+        "type": "number",
+        "maximum": 1000.0,
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Quota Upload Gb"
+     },
+     "quota_upload_files": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "maximum": 100000.0,
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Quota Upload Files"
+     }
+    },
+    "type": "object",
+    "title": "QuotaOverridesIn"
+   },
+   "QuotaOverridesIn-Output": {
+    "properties": {
+     "quota_tracks": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "maximum": 500000.0,
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Quota Tracks"
+     },
+     "quota_download_gb": {
+      "anyOf": [
+       {
+        "type": "number",
+        "maximum": 5000.0,
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Quota Download Gb"
+     },
+     "quota_upload_gb": {
+      "anyOf": [
+       {
+        "type": "number",
+        "maximum": 1000.0,
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Quota Upload Gb"
+     },
+     "quota_upload_files": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "maximum": 100000.0,
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Quota Upload Files"
+     }
+    },
+    "type": "object",
+    "required": [
+     "quota_tracks",
+     "quota_download_gb",
+     "quota_upload_gb",
+     "quota_upload_files"
+    ],
+    "title": "QuotaOverridesIn"
+   },
+   "QuotaSummaryOut": {
+    "properties": {
+     "tracks_used": {
+      "type": "integer",
+      "title": "Tracks Used",
+      "default": 0
+     },
+     "tracks_limit": {
+      "type": "integer",
+      "title": "Tracks Limit",
+      "default": 0
+     },
+     "download_gb_used": {
+      "type": "number",
+      "title": "Download Gb Used",
+      "default": 0
+     },
+     "download_gb_limit": {
+      "type": "number",
+      "title": "Download Gb Limit",
+      "default": 0
+     },
+     "upload_gb_used": {
+      "type": "number",
+      "title": "Upload Gb Used",
+      "default": 0
+     },
+     "upload_gb_limit": {
+      "type": "number",
+      "title": "Upload Gb Limit",
+      "default": 0
+     },
+     "upload_files_used": {
+      "type": "integer",
+      "title": "Upload Files Used",
+      "default": 0
+     },
+     "upload_files_limit": {
+      "type": "integer",
+      "title": "Upload Files Limit",
+      "default": 0
+     },
+     "overrides": {
+      "$ref": "#/components/schemas/QuotaOverridesIn-Output",
+      "default": {}
+     }
+    },
+    "type": "object",
+    "required": [
+     "tracks_used",
+     "tracks_limit",
+     "download_gb_used",
+     "download_gb_limit",
+     "upload_gb_used",
+     "upload_gb_limit",
+     "upload_files_used",
+     "upload_files_limit",
+     "overrides"
+    ],
+    "title": "QuotaSummaryOut"
    },
    "Reading": {
     "properties": {
@@ -39040,6 +43536,237 @@
     ],
     "title": "ReleasesOut"
    },
+   "RemoteCommandIn": {
+    "properties": {
+     "source": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9-]{12,64}$",
+      "title": "Source"
+     },
+     "target": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9-]{12,64}$",
+      "title": "Target"
+     },
+     "action": {
+      "type": "string",
+      "enum": [
+       "toggle",
+       "play",
+       "pause",
+       "next",
+       "prev",
+       "seek",
+       "volume",
+       "transfer_here"
+      ],
+      "title": "Action"
+     },
+     "value": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Value"
+     }
+    },
+    "type": "object",
+    "required": [
+     "source",
+     "target",
+     "action"
+    ],
+    "title": "RemoteCommandIn"
+   },
+   "RemotePlaybackState-Input": {
+    "properties": {
+     "playing": {
+      "type": "boolean",
+      "title": "Playing",
+      "default": false
+     },
+     "title": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 300
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Title"
+     },
+     "artist": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 300
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Artist"
+     },
+     "cover_url": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 2048
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Cover Url"
+     },
+     "ref": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 256
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ref"
+     },
+     "position_s": {
+      "type": "number",
+      "maximum": 86400.0,
+      "minimum": 0.0,
+      "title": "Position S",
+      "default": 0.0
+     },
+     "duration_s": {
+      "type": "number",
+      "maximum": 86400.0,
+      "minimum": 0.0,
+      "title": "Duration S",
+      "default": 0.0
+     },
+     "volume": {
+      "type": "number",
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "title": "Volume",
+      "default": 1.0
+     },
+     "updated_at_ms": {
+      "type": "integer",
+      "minimum": 0.0,
+      "title": "Updated At Ms",
+      "default": 0
+     }
+    },
+    "type": "object",
+    "title": "RemotePlaybackState",
+    "description": "Lightweight snapshot of what a device is currently playing, for Connect remote control."
+   },
+   "RemotePlaybackState-Output": {
+    "properties": {
+     "playing": {
+      "type": "boolean",
+      "title": "Playing",
+      "default": false
+     },
+     "title": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 300
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Title"
+     },
+     "artist": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 300
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Artist"
+     },
+     "cover_url": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 2048
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Cover Url"
+     },
+     "ref": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 256
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ref"
+     },
+     "position_s": {
+      "type": "number",
+      "maximum": 86400.0,
+      "minimum": 0.0,
+      "title": "Position S",
+      "default": 0.0
+     },
+     "duration_s": {
+      "type": "number",
+      "maximum": 86400.0,
+      "minimum": 0.0,
+      "title": "Duration S",
+      "default": 0.0
+     },
+     "volume": {
+      "type": "number",
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "title": "Volume",
+      "default": 1.0
+     },
+     "updated_at_ms": {
+      "type": "integer",
+      "minimum": 0.0,
+      "title": "Updated At Ms",
+      "default": 0
+     }
+    },
+    "type": "object",
+    "required": [
+     "playing",
+     "title",
+     "artist",
+     "cover_url",
+     "ref",
+     "position_s",
+     "duration_s",
+     "volume",
+     "updated_at_ms"
+    ],
+    "title": "RemotePlaybackState",
+    "description": "Lightweight snapshot of what a device is currently playing, for Connect remote control."
+   },
    "RemoveIn": {
     "properties": {
      "expected_user_id": {
@@ -39087,6 +43814,216 @@
      "removed"
     ],
     "title": "RemovedOut"
+   },
+   "ReportDecisionIn": {
+    "properties": {
+     "note": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 300
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Note"
+     }
+    },
+    "type": "object",
+    "title": "ReportDecisionIn"
+   },
+   "ReportIn": {
+    "properties": {
+     "track_id": {
+      "type": "integer",
+      "title": "Track Id"
+     },
+     "reason": {
+      "type": "string",
+      "enum": [
+       "wrong_audio",
+       "bad_quality",
+       "bad_lyrics",
+       "bad_meta"
+      ],
+      "title": "Reason"
+     },
+     "comment": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 300
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Comment"
+     }
+    },
+    "type": "object",
+    "required": [
+     "track_id",
+     "reason"
+    ],
+    "title": "ReportIn"
+   },
+   "ReportOut": {
+    "properties": {
+     "id": {
+      "type": "integer",
+      "title": "Id"
+     },
+     "track_id": {
+      "type": "integer",
+      "title": "Track Id"
+     },
+     "reason": {
+      "type": "string",
+      "enum": [
+       "wrong_audio",
+       "bad_quality",
+       "bad_lyrics",
+       "bad_meta"
+      ],
+      "title": "Reason"
+     },
+     "reason_label": {
+      "type": "string",
+      "title": "Reason Label"
+     },
+     "comment": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Comment"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "open",
+       "resolved",
+       "dismissed"
+      ],
+      "title": "Status"
+     },
+     "reporter_id": {
+      "type": "integer",
+      "title": "Reporter Id"
+     },
+     "reporter_name": {
+      "type": "string",
+      "title": "Reporter Name"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "resolved_by_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Resolved By Name"
+     },
+     "resolved_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Resolved At"
+     },
+     "resolution_note": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Resolution Note"
+     },
+     "track": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/NdSongOut"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "codec": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Codec"
+     },
+     "bitrate_kbps": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Bitrate Kbps"
+     },
+     "source": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Source"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "track_id",
+     "reason",
+     "reason_label",
+     "comment",
+     "status",
+     "reporter_id",
+     "reporter_name",
+     "created_at",
+     "resolved_by_name",
+     "resolved_at",
+     "resolution_note",
+     "track",
+     "codec",
+     "bitrate_kbps",
+     "source"
+    ],
+    "title": "ReportOut"
    },
    "RequestsOut": {
     "properties": {
@@ -40559,6 +45496,29 @@
     ],
     "title": "SimilarLyricsOut"
    },
+   "SlotSwapIn": {
+    "properties": {
+     "target_proxy_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Target Proxy Id"
+     },
+     "reason": {
+      "type": "string",
+      "maxLength": 100,
+      "title": "Reason",
+      "default": "admin_swap"
+     }
+    },
+    "type": "object",
+    "title": "SlotSwapIn"
+   },
    "SmartAddOut": {
     "properties": {
      "ok": {
@@ -41254,6 +46214,36 @@
     "type": "object",
     "title": "SmartTrackIn"
    },
+   "SocialArtistOut": {
+    "properties": {
+     "id": {
+      "type": "integer",
+      "title": "Id"
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "photo_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Photo Url"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "name",
+     "photo_url"
+    ],
+    "title": "SocialArtistOut"
+   },
    "SongIdsIn": {
     "properties": {
      "ids": {
@@ -41735,6 +46725,17 @@
       "type": "array",
       "title": "Refs",
       "default": []
+     },
+     "liked_count": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Liked Count"
      }
     },
     "type": "object",
@@ -41743,7 +46744,8 @@
      "album_ids",
      "artist_ids",
      "subjects",
-     "refs"
+     "refs",
+     "liked_count"
     ],
     "title": "StarredOut",
     "description": "The current user's Navidrome stars (♥ in the Hub and the app's «Любимое»)."
@@ -42498,7 +47500,7 @@
      "ref": {
       "type": "string",
       "maxLength": 100,
-      "pattern": "^(dz|ym|sp):[^:]+$",
+      "pattern": "^(dz|ym|sp|am|hm|mb):[^:]+$",
       "title": "Ref"
      }
     },
@@ -42783,6 +47785,45 @@
     "type": "object",
     "title": "TelegramSendIn"
    },
+   "TelegramSendPlaylistIn": {
+    "properties": {
+     "playlist_id": {
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 1,
+      "title": "Playlist Id"
+     },
+     "track_ids": {
+      "items": {
+       "type": "integer"
+      },
+      "type": "array",
+      "maxItems": 5,
+      "title": "Track Ids"
+     },
+     "chat": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Chat"
+     },
+     "anonymous": {
+      "type": "boolean",
+      "title": "Anonymous",
+      "default": false
+     }
+    },
+    "type": "object",
+    "required": [
+     "playlist_id"
+    ],
+    "title": "TelegramSendPlaylistIn"
+   },
    "TelegramSentOut": {
     "properties": {
      "ok": {
@@ -42825,6 +47866,37 @@
      "lyrics"
     ],
     "title": "TelegramSentOut"
+   },
+   "TelegramSentPlaylistOut": {
+    "properties": {
+     "ok": {
+      "type": "boolean",
+      "title": "Ok",
+      "default": true
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "tracks_sent": {
+      "type": "integer",
+      "title": "Tracks Sent",
+      "default": 0
+     },
+     "light": {
+      "type": "boolean",
+      "title": "Light",
+      "default": false
+     }
+    },
+    "type": "object",
+    "required": [
+     "ok",
+     "name",
+     "tracks_sent",
+     "light"
+    ],
+    "title": "TelegramSentPlaylistOut"
    },
    "TicketIn": {
     "properties": {
@@ -43095,6 +48167,16 @@
       "type": "integer",
       "title": "Reading Texts",
       "default": 0
+     },
+     "reports_open": {
+      "type": "integer",
+      "title": "Reports Open",
+      "default": 0
+     },
+     "uploads_pending": {
+      "type": "integer",
+      "title": "Uploads Pending",
+      "default": 0
      }
     },
     "type": "object",
@@ -43108,7 +48190,9 @@
      "done_week",
      "done_areas",
      "progress",
-     "reading_texts"
+     "reading_texts",
+     "reports_open",
+     "uploads_pending"
     ],
     "title": "TidyOverviewOut"
    },
@@ -44650,6 +49734,50 @@
       ],
       "title": "Uid"
      },
+     "loudness_lufs": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Loudness Lufs"
+     },
+     "sample_peak": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Sample Peak"
+     },
+     "music_start_ms": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Music Start Ms"
+     },
+     "music_end_ms": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Music End Ms"
+     },
      "id": {
       "type": "integer",
       "title": "Id"
@@ -44698,6 +49826,10 @@
      "bitrate_kbps",
      "sounds_like_kbps",
      "uid",
+     "loudness_lufs",
+     "sample_peak",
+     "music_start_ms",
+     "music_end_ms",
      "id",
      "main",
      "name",
@@ -46786,6 +51918,383 @@
     ],
     "title": "UrlOut"
    },
+   "UserAccessIn": {
+    "properties": {
+     "role": {
+      "type": "string",
+      "enum": [
+       "admin",
+       "moderator",
+       "user"
+      ],
+      "title": "Role"
+     },
+     "permissions": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Permissions"
+     },
+     "quotas": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/QuotaOverridesIn-Input"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "type": "object",
+    "required": [
+     "role"
+    ],
+    "title": "UserAccessIn"
+   },
+   "UserCardOut": {
+    "properties": {
+     "id": {
+      "type": "integer",
+      "title": "Id"
+     },
+     "username": {
+      "type": "string",
+      "title": "Username"
+     },
+     "role": {
+      "type": "string",
+      "enum": [
+       "admin",
+       "moderator",
+       "user"
+      ],
+      "title": "Role"
+     },
+     "is_admin": {
+      "type": "boolean",
+      "title": "Is Admin"
+     },
+     "avatar_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Avatar Url"
+     },
+     "bio": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Bio"
+     },
+     "online": {
+      "type": "boolean",
+      "title": "Online",
+      "default": false
+     },
+     "last_seen_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Last Seen At"
+     },
+     "last_seen_label": {
+      "type": "string",
+      "title": "Last Seen Label",
+      "default": ""
+     },
+     "public_playlists_count": {
+      "type": "integer",
+      "title": "Public Playlists Count",
+      "default": 0
+     },
+     "liked_count": {
+      "type": "integer",
+      "title": "Liked Count",
+      "default": 0
+     },
+     "plays_count": {
+      "type": "integer",
+      "title": "Plays Count",
+      "default": 0
+     },
+     "match_pct": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Match Pct"
+     },
+     "top_genres": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Top Genres",
+      "default": []
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "username",
+     "role",
+     "is_admin",
+     "avatar_url",
+     "bio",
+     "online",
+     "last_seen_at",
+     "last_seen_label",
+     "public_playlists_count",
+     "liked_count",
+     "plays_count",
+     "match_pct",
+     "top_genres"
+    ],
+    "title": "UserCardOut"
+   },
+   "UserProfileOut": {
+    "properties": {
+     "id": {
+      "type": "integer",
+      "title": "Id"
+     },
+     "username": {
+      "type": "string",
+      "title": "Username"
+     },
+     "role": {
+      "type": "string",
+      "enum": [
+       "admin",
+       "moderator",
+       "user"
+      ],
+      "title": "Role"
+     },
+     "is_admin": {
+      "type": "boolean",
+      "title": "Is Admin"
+     },
+     "is_me": {
+      "type": "boolean",
+      "title": "Is Me"
+     },
+     "avatar_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Avatar Url"
+     },
+     "banner_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Banner Url"
+     },
+     "bio": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Bio"
+     },
+     "online": {
+      "type": "boolean",
+      "title": "Online",
+      "default": false
+     },
+     "last_seen_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Last Seen At"
+     },
+     "last_seen_label": {
+      "type": "string",
+      "title": "Last Seen Label",
+      "default": ""
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "show_stats": {
+      "type": "boolean",
+      "title": "Show Stats",
+      "default": true
+     },
+     "show_playlists": {
+      "type": "boolean",
+      "title": "Show Playlists",
+      "default": true
+     },
+     "privacy": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ProfilePrivacyOut"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "quotas": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/QuotaSummaryOut"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "stats": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/UserStatsSummaryOut"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "playlists": {
+      "items": {
+       "$ref": "#/components/schemas/PlaylistOut"
+      },
+      "type": "array",
+      "title": "Playlists",
+      "default": []
+     },
+     "compatibility": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/CompatibilityOut"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "username",
+     "role",
+     "is_admin",
+     "is_me",
+     "avatar_url",
+     "banner_url",
+     "bio",
+     "online",
+     "last_seen_at",
+     "last_seen_label",
+     "created_at",
+     "show_stats",
+     "show_playlists",
+     "privacy",
+     "quotas",
+     "stats",
+     "playlists",
+     "compatibility"
+    ],
+    "title": "UserProfileOut"
+   },
+   "UserStatsSummaryOut": {
+    "properties": {
+     "plays_count": {
+      "type": "integer",
+      "title": "Plays Count",
+      "default": 0
+     },
+     "hours_listened": {
+      "type": "number",
+      "title": "Hours Listened",
+      "default": 0.0
+     },
+     "liked_count": {
+      "type": "integer",
+      "title": "Liked Count",
+      "default": 0
+     },
+     "top_artists": {
+      "items": {
+       "$ref": "#/components/schemas/SocialArtistOut"
+      },
+      "type": "array",
+      "title": "Top Artists",
+      "default": []
+     },
+     "top_genres": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Top Genres",
+      "default": []
+     }
+    },
+    "type": "object",
+    "required": [
+     "plays_count",
+     "hours_listened",
+     "liked_count",
+     "top_artists",
+     "top_genres"
+    ],
+    "title": "UserStatsSummaryOut"
+   },
    "ValidationError": {
     "properties": {
      "loc": {
@@ -47351,6 +52860,41 @@
       "type": "array",
       "maxItems": 50,
       "title": "Queued"
+     },
+     "mode": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "normal",
+         "favorites",
+         "discover",
+         "popular"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Mode"
+     },
+     "tag_filter": {
+      "anyOf": [
+       {
+        "additionalProperties": {
+         "type": "string",
+         "enum": [
+          "yes",
+          "no"
+         ]
+        },
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Tag Filter"
      }
     },
     "type": "object",
@@ -47371,7 +52915,8 @@
       "enum": [
        "normal",
        "favorites",
-       "discover"
+       "discover",
+       "popular"
       ],
       "title": "Mode"
      },
@@ -47407,6 +52952,17 @@
         "type": "null"
        }
       ]
+     },
+     "tag_filter": {
+      "additionalProperties": {
+       "type": "string",
+       "enum": [
+        "yes",
+        "no"
+       ]
+      },
+      "type": "object",
+      "title": "Tag Filter"
      }
     },
     "type": "object",
@@ -47417,7 +52973,8 @@
      "seed",
      "tracks",
      "pending",
-     "recorded"
+     "recorded",
+     "tag_filter"
     ],
     "title": "WaveOut"
    },
@@ -47507,6 +53064,61 @@
       ],
       "title": "Nd Artist Id"
      },
+     "tracks": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string",
+         "maxLength": 64
+        },
+        "type": "array",
+        "maxItems": 30
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Tracks"
+     },
+     "exclude": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string",
+         "maxLength": 64
+        },
+        "type": "array",
+        "maxItems": 200
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Exclude"
+     },
+     "playlist_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Playlist Id"
+     },
+     "title": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 200
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Title"
+     },
      "by_artist": {
       "type": "boolean",
       "title": "By Artist",
@@ -47515,7 +53127,7 @@
     },
     "type": "object",
     "title": "WaveSeedIn",
-    "description": "What a wave starts from: a catalog track, a known search file, a library song or an artist."
+    "description": "What a wave starts from: a catalog track, a known search file, a library song, an artist, or a finished list."
    },
    "WaveSeedOut": {
     "properties": {
@@ -47596,7 +53208,7 @@
      "nd_artist_id"
     ],
     "title": "WaveSeedOut",
-    "description": "What a wave started from: a track (`ref`, `title`) or an artist (`artist_ref` / `nd_artist_id`)."
+    "description": "What a wave started from: a track (`ref`, `title`), an artist (`artist_ref` / `nd_artist_id`), or a finished list."
    },
    "WaveStartIn": {
     "properties": {
@@ -47617,7 +53229,8 @@
         "enum": [
          "normal",
          "favorites",
-         "discover"
+         "discover",
+         "popular"
         ]
        },
        {
@@ -47625,6 +53238,11 @@
        }
       ],
       "title": "Mode"
+     },
+     "autoplay": {
+      "type": "boolean",
+      "title": "Autoplay",
+      "default": false
      },
      "origin": {
       "anyOf": [
@@ -47663,6 +53281,24 @@
        }
       ],
       "title": "Restart Of"
+     },
+     "tag_filter": {
+      "anyOf": [
+       {
+        "additionalProperties": {
+         "type": "string",
+         "enum": [
+          "yes",
+          "no"
+         ]
+        },
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Tag Filter"
      }
     },
     "type": "object",

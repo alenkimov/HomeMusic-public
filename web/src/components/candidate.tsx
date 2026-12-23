@@ -24,6 +24,10 @@ export function candidateFile(c: Candidate): FileOut {
     codec: c.provider === 'hitmoz' || c.provider === 'hitmos_fm' ? 'mp3' : codec?.startsWith('mp4a.') ? 'aac' : codec,
     sounds_like_kbps: null,
     uid: null,
+    loudness_lufs: null,
+    sample_peak: null,
+    music_start_ms: null,
+    music_end_ms: null,
   };
 }
 

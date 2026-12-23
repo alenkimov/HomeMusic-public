@@ -328,7 +328,7 @@ async def test_build_counts_why_candidates_were_dropped_and_keeps_score_parts(db
     for c in built.active + built.reserve:
         f = c.features()
         assert f["score_parts"]["total"] == c.score and f["score_parts"]["maturity"] is None
-        assert (f["profile"] is not None) == c.track.ref.startswith("dz:") and int(c.track.ref[3:]) < 30 or \
+        assert ((f["profile"] is not None) == c.track.ref.startswith("dz:") and int(c.track.ref[3:]) < 30) or \
             f["profile"] is None
     own = next(c for c in built.active if c.track.ref == "dz:0").features()["profile"]
     assert own == {"key": "dz:0", "s": 2.0, "positive": None, "negative": None, "artist_score": 2.0, "familiar": True}

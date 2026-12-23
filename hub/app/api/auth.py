@@ -8,7 +8,6 @@ from app.api.schemas.auth import AuthOptionsOut, EmailCodeIn, EmailCodeOut, Emai
 from app.api.schemas.common import OkOut
 from app.config import get_settings
 from app.db import get_session
-from app.mixes.sources import lastfm_configured
 from app.models.accounts import User
 from app.models.system import AppSetting
 from app.permissions import effective_permissions, effective_role
@@ -31,7 +30,7 @@ async def me_out(user: User) -> MeOut:
         public_music_url=settings.public_music_url,
         public_hub_url=links.public_origin() or "",
         email=user.email,
-        artist_map=await lastfm_configured(),
+        artist_map=True,
     )
 
 

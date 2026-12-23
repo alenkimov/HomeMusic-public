@@ -2631,6 +2631,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/playlists/{playlist_id}/recommendations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Recommendations
+         * @description Recommended tracks based on what is already in this user playlist (empty playlist → empty list).
+         */
+        get: operations["recommendations_api_playlists__playlist_id__recommendations_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/playlists/{playlist_id}/recommendations/add": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Recommendation
+         * @description Add a recommended track (library or catalog-only) straight to the playlist.
+         */
+        post: operations["add_recommendation_api_playlists__playlist_id__recommendations_add_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/playlists/{playlist_id}/recommendations/hide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Hide Recommendation
+         * @description Hide a recommendation so it is not suggested for this playlist again.
+         */
+        post: operations["hide_recommendation_api_playlists__playlist_id__recommendations_hide_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/playlists/{playlist_id}": {
         parameters: {
             query?: never;
@@ -2649,6 +2709,47 @@ export interface paths {
         post?: never;
         /** Delete */
         delete: operations["delete_api_playlists__playlist_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/playlists/{playlist_id}/visibility": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Visibility
+         * @description Toggle whether a user playlist is visible on the user's public profile.
+         */
+        put: operations["set_visibility_api_playlists__playlist_id__visibility_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/playlists/{playlist_id}/save": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Save Playlist
+         * @description Save another user's public playlist into your own sidebar/library (read-only).
+         */
+        post: operations["save_playlist_api_playlists__playlist_id__save_post"];
+        /** Unsave Playlist */
+        delete: operations["unsave_playlist_api_playlists__playlist_id__save_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3021,6 +3122,165 @@ export interface paths {
         put?: never;
         /** Answer Transfer */
         post: operations["answer_transfer_api_playback_devices_transfers__transfer_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/playback/devices/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Push State
+         * @description Broadcast live playback state from a playing device to other devices of the same user.
+         */
+        post: operations["push_state_api_playback_devices_state_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/playback/devices/command": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send Command
+         * @description Send a remote-control command (Connect) to another online device of the same user.
+         */
+        post: operations["send_command_api_playback_devices_command_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/jam/rooms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Rooms */
+        get: operations["list_rooms_api_jam_rooms_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/jam/{code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Room */
+        get: operations["get_room_api_jam__code__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/jam": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Room */
+        post: operations["create_room_api_jam_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/jam/{code}/join": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Join Room */
+        post: operations["join_room_api_jam__code__join_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/jam/{code}/leave": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Leave Room */
+        post: operations["leave_room_api_jam__code__leave_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/jam/{code}/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sync Room */
+        post: operations["sync_room_api_jam__code__sync_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/jam/{code}/queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Queue Track */
+        post: operations["queue_track_api_jam__code__queue_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3736,6 +3996,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/system/background-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Background Policy */
+        get: operations["get_background_policy_api_system_background_policy_get"];
+        /** Put Background Policy */
+        put: operations["put_background_policy_api_system_background_policy_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/users": {
         parameters: {
             query?: never;
@@ -3763,6 +4041,26 @@ export interface paths {
         /** User Detail */
         get: operations["user_detail_api_admin_users__user_id__get"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/users/{user_id}/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Update User Access
+         * @description Update a user's role (`user` / `moderator` / `admin`), Telegram-style moderator permissions, and quotas.
+         */
+        put: operations["update_user_access_api_admin_users__user_id__access_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -4085,6 +4383,166 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/telegram": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Status */
+        get: operations["status_api_telegram_get"];
+        put?: never;
+        post?: never;
+        /** Disconnect */
+        delete: operations["disconnect_api_telegram_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/telegram/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Link
+         * @description Issue a short-lived Start link for the authenticated Hub account.
+         */
+        post: operations["link_api_telegram_link_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/telegram/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check
+         * @description Look for the chat again: the user has pressed Start in the bot.
+         */
+        post: operations["check_api_telegram_check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/telegram/chats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Chats */
+        get: operations["chats_api_telegram_chats_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/telegram/chats/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Refresh Chats */
+        post: operations["refresh_chats_api_telegram_chats_refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/telegram/chats/{chat}/photo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Chat Photo */
+        get: operations["chat_photo_api_telegram_chats__chat__photo_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/telegram/prefs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Prefs */
+        put: operations["prefs_api_telegram_prefs_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/telegram/send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send */
+        post: operations["send_api_telegram_send_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/telegram/send-playlist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send Playlist */
+        post: operations["send_playlist_api_telegram_send_playlist_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/insights/overview": {
         parameters: {
             query?: never;
@@ -4266,149 +4724,6 @@ export interface paths {
         get: operations["wave_api_admin_waves__session_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/telegram": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Status */
-        get: operations["status_api_telegram_get"];
-        put?: never;
-        post?: never;
-        /** Disconnect */
-        delete: operations["disconnect_api_telegram_delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/telegram/link": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Link
-         * @description Issue a short-lived Start link for the authenticated Hub account.
-         */
-        post: operations["link_api_telegram_link_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/telegram/check": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Check
-         * @description Look for the chat again: the user has pressed Start in the bot.
-         */
-        post: operations["check_api_telegram_check_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/telegram/chats": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Chats */
-        get: operations["chats_api_telegram_chats_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/telegram/chats/refresh": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Refresh Chats */
-        post: operations["refresh_chats_api_telegram_chats_refresh_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/telegram/chats/{chat}/photo": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Chat Photo */
-        get: operations["chat_photo_api_telegram_chats__chat__photo_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/telegram/prefs": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Prefs */
-        put: operations["prefs_api_telegram_prefs_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/telegram/send": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Send */
-        post: operations["send_api_telegram_send_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4867,8 +5182,8 @@ export interface paths {
         };
         /**
          * Open Link
-         * @description A «HomeMusic» link someone shared, opened here: the track in this library, else in the catalog, else the
-         *     words to search by.
+         * @description A «HomeMusic» link someone shared, opened here: a Hub playlist, a track in this library, else in the catalog,
+         *     else the words to search by.
          */
         get: operations["open_link_api_links_open_get"];
         put?: never;
@@ -6071,6 +6386,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/proxies/slots/{slot_id}/swap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Swap Pm Slot */
+        post: operations["swap_pm_slot_api_admin_proxies_slots__slot_id__swap_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/proxies/{proxy_id}": {
         parameters: {
             query?: never;
@@ -6305,6 +6637,450 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/now-playing/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Settings */
+        get: operations["get_settings_api_now_playing_settings_get"];
+        put?: never;
+        /** Update Settings */
+        post: operations["update_settings_api_now_playing_settings_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/now-playing/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Report Status */
+        post: operations["report_status_api_now_playing_report_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/status/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Public Status */
+        get: operations["public_status_api_status__token__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/status/{token}/cover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Public Cover */
+        get: operations["public_cover_api_status__token__cover_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/status/{token}/banner.svg": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Public Banner */
+        get: operations["public_banner_api_status__token__banner_svg_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cast/media": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Prepare Media
+         * @description Resolve the track and return short-lived HMAC-signed HTTPS URLs for Chromecast playback.
+         */
+        post: operations["prepare_media_api_cast_media_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cast/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Stream
+         * @description Cookie-free audio stream verified by short-lived HMAC token, with full CORS headers for Cast.
+         */
+        get: operations["stream_api_cast_stream_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        /** Stream Options */
+        options: operations["stream_options_api_cast_stream_options"];
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cast/cover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Cover
+         * @description Cookie-free cover image verified by short-lived HMAC token, with CORS headers for Cast.
+         */
+        get: operations["cover_api_cast_cover_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        /** Cover Options */
+        options: operations["cover_options_api_cast_cover_options"];
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Reports */
+        get: operations["list_reports_api_reports_get"];
+        put?: never;
+        /**
+         * Create Report
+         * @description Any listener can flag a broken/censored file, wrong lyrics, or wrong metadata.
+         */
+        post: operations["create_report_api_reports_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/reports/{report_id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resolve Report */
+        post: operations["resolve_report_api_reports__report_id__resolve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/reports/{report_id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Dismiss Report */
+        post: operations["dismiss_report_api_reports__report_id__dismiss_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tidy/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Pending Uploads
+         * @description List sandboxed personal uploads (`Track.personal_only == True`) awaiting moderator review.
+         */
+        get: operations["pending_uploads_api_tidy_uploads_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tidy/uploads/{track_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve Upload
+         * @description Promote a personal upload into the shared public library.
+         */
+        post: operations["approve_upload_api_tidy_uploads__track_id__approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tidy/uploads/{track_id}/keep-personal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keep Upload Personal
+         * @description Leave the track in the uploader's personal sandbox and dismiss it from the review queue.
+         */
+        post: operations["keep_upload_personal_api_tidy_uploads__track_id__keep_personal_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tidy/uploads/{track_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Reject Upload
+         * @description Delete a spam/broken personal upload to the trash.
+         */
+        delete: operations["reject_upload_api_tidy_uploads__track_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Users
+         * @description Community directory: all users with online status, roles, avatars, and taste match % with viewer.
+         */
+        get: operations["list_users_api_users_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/users/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get My Profile */
+        get: operations["get_my_profile_api_users_me_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/users/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get User Profile */
+        get: operations["get_user_profile_api_users__user_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update My Profile */
+        put: operations["update_my_profile_api_profile_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/profile/avatar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Upload Avatar */
+        put: operations["upload_avatar_api_profile_avatar_put"];
+        post?: never;
+        /** Delete Avatar */
+        delete: operations["delete_avatar_api_profile_avatar_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/profile/banner": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Upload Banner */
+        put: operations["upload_banner_api_profile_banner_put"];
+        post?: never;
+        /** Delete Banner */
+        delete: operations["delete_banner_api_profile_banner_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/users/{user_id}/avatar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get User Avatar */
+        get: operations["get_user_avatar_api_users__user_id__avatar_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/users/{user_id}/banner": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get User Banner */
+        get: operations["get_user_banner_api_users__user_id__banner_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/community/map": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Community Map
+         * @description 2D taste map placing listeners closer when their musical taste matches.
+         */
+        get: operations["community_map_api_community_map_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -6410,6 +7186,19 @@ export interface components {
              */
             is_admin: boolean;
             /**
+             * Role
+             * @default user
+             * @enum {string}
+             */
+            role: "admin" | "moderator" | "user";
+            /**
+             * Permissions
+             * @default []
+             */
+            permissions: string[];
+            /** Avatar Url */
+            avatar_url: string | null;
+            /**
              * In Hub
              * @default true
              */
@@ -6485,6 +7274,12 @@ export interface components {
              * @default []
              */
             recent_downloads: components["schemas"]["AdminDownloadOut"][];
+            quotas: components["schemas"]["QuotaSummaryOut"] | null;
+            /**
+             * Available Permissions
+             * @default []
+             */
+            available_permissions: components["schemas"]["PermSpecOut"][];
         };
         /**
          * AdminUserOut
@@ -6505,6 +7300,19 @@ export interface components {
              * @default false
              */
             is_admin: boolean;
+            /**
+             * Role
+             * @default user
+             * @enum {string}
+             */
+            role: "admin" | "moderator" | "user";
+            /**
+             * Permissions
+             * @default []
+             */
+            permissions: string[];
+            /** Avatar Url */
+            avatar_url: string | null;
             /**
              * In Hub
              * @default true
@@ -7011,6 +7819,11 @@ export interface components {
             request_id: string;
             /** Finished */
             finished?: number[];
+            /**
+             * Front
+             * @default false
+             */
+            front?: boolean;
         };
         /**
          * ArtistBriefOut
@@ -7510,6 +8323,42 @@ export interface components {
             /** Plays */
             plays: number;
         };
+        /** BackgroundPolicyIn */
+        BackgroundPolicyIn: {
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "gentle_24_7" | "scheduled";
+            /**
+             * Start Hour
+             * @default 1
+             */
+            start_hour?: number;
+            /**
+             * End Hour
+             * @default 8
+             */
+            end_hour?: number;
+        };
+        /** BackgroundPolicyOut */
+        BackgroundPolicyOut: {
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "gentle_24_7" | "scheduled";
+            /** Start Hour */
+            start_hour: number;
+            /** End Hour */
+            end_hour: number;
+            /** Active Now */
+            active_now: boolean;
+            /** Timezone */
+            timezone: string;
+            /** Note */
+            note: string | null;
+        };
         /** BackupCopyOut */
         BackupCopyOut: {
             /** Day */
@@ -7675,8 +8524,18 @@ export interface components {
             /** Files */
             files: string[];
         };
+        /** Body_upload_avatar_api_profile_avatar_put */
+        Body_upload_avatar_api_profile_avatar_put: {
+            /** File */
+            file: string;
+        };
         /** Body_upload_banner_api_artists__artist_id__banner_post */
         Body_upload_banner_api_artists__artist_id__banner_post: {
+            /** File */
+            file: string;
+        };
+        /** Body_upload_banner_api_profile_banner_put */
+        Body_upload_banner_api_profile_banner_put: {
             /** File */
             file: string;
         };
@@ -7828,6 +8687,38 @@ export interface components {
         CardsIn: {
             /** Ids */
             ids: number[];
+        };
+        /** CastMediaIn */
+        CastMediaIn: {
+            /** Ref */
+            ref: string;
+            /** Title */
+            title?: string | null;
+            /** Artist */
+            artist?: string | null;
+            /** Album */
+            album?: string | null;
+            /** Cover Url */
+            cover_url?: string | null;
+            /** Track Id */
+            track_id?: number | null;
+        };
+        /** CastMediaOut */
+        CastMediaOut: {
+            /** Stream Url */
+            stream_url: string;
+            /** Cover Url */
+            cover_url: string | null;
+            /** Content Type */
+            content_type: string;
+            /** Title */
+            title: string;
+            /** Artist */
+            artist: string;
+            /** Album */
+            album: string | null;
+            /** Duration S */
+            duration_s: number | null;
         };
         /** CatalogArtist */
         CatalogArtist: {
@@ -8007,6 +8898,26 @@ export interface components {
             /** Slow */
             slow?: (number | string)[][];
         };
+        /** CommunityMapOut */
+        CommunityMapOut: {
+            /** Me Id */
+            me_id: number;
+            /**
+             * Nodes
+             * @default []
+             */
+            nodes: components["schemas"]["MapNodeOut"][];
+            /**
+             * Edges
+             * @default []
+             */
+            edges: components["schemas"]["MapEdgeOut"][];
+            /**
+             * Anchors
+             * @default []
+             */
+            anchors: components["schemas"]["MapAnchorOut"][];
+        };
         /** CompareIn */
         CompareIn: {
             /** Ref */
@@ -8032,6 +8943,83 @@ export interface components {
             length: {
                 [key: string]: number;
             };
+        };
+        /** CompatibilityOut */
+        CompatibilityOut: {
+            /** Score Pct */
+            score_pct: number | null;
+            /** Verdict */
+            verdict: string;
+            /**
+             * Artist Pct
+             * @default 0
+             */
+            artist_pct: number;
+            /**
+             * Vibe Pct
+             * @default 0
+             */
+            vibe_pct: number;
+            /**
+             * Track Pct
+             * @default 0
+             */
+            track_pct: number;
+            /**
+             * My Tracks Count
+             * @default 0
+             */
+            my_tracks_count: number;
+            /**
+             * Their Tracks Count
+             * @default 0
+             */
+            their_tracks_count: number;
+            /**
+             * Shared Tracks Count
+             * @default 0
+             */
+            shared_tracks_count: number;
+            /**
+             * Shared Artists
+             * @default []
+             */
+            shared_artists: components["schemas"]["SocialArtistOut"][];
+            /**
+             * My Only Artists
+             * @default []
+             */
+            my_only_artists: components["schemas"]["SocialArtistOut"][];
+            /**
+             * Their Only Artists
+             * @default []
+             */
+            their_only_artists: components["schemas"]["SocialArtistOut"][];
+            /**
+             * My Only Genres
+             * @default []
+             */
+            my_only_genres: string[];
+            /**
+             * Shared Genres
+             * @default []
+             */
+            shared_genres: string[];
+            /**
+             * Their Only Genres
+             * @default []
+             */
+            their_only_genres: string[];
+            /**
+             * Shared Tracks
+             * @default []
+             */
+            shared_tracks: components["schemas"]["NdSongOut"][];
+            /**
+             * Discover Tracks
+             * @default []
+             */
+            discover_tracks: components["schemas"]["NdSongOut"][];
         };
         /** Component */
         Component: {
@@ -8173,6 +9161,12 @@ export interface components {
             nd: string | null;
             /** Id */
             id: number | null;
+        };
+        /** DeviceStateIn */
+        DeviceStateIn: {
+            /** Device */
+            device: string;
+            playback: components["schemas"]["RemotePlaybackState-Input"];
         };
         /**
          * DiscographyOut
@@ -8791,6 +9785,14 @@ export interface components {
             sounds_like_kbps: number | null;
             /** Uid */
             uid: string | null;
+            /** Loudness Lufs */
+            loudness_lufs: number | null;
+            /** Sample Peak */
+            sample_peak: number | null;
+            /** Music Start Ms */
+            music_start_ms: number | null;
+            /** Music End Ms */
+            music_end_ms: number | null;
         };
         /**
          * FileRowOut
@@ -11431,6 +12433,175 @@ export interface components {
             /** Used By */
             used_by: string | null;
         };
+        /** JamAnchor */
+        "JamAnchor-Input": {
+            track?: components["schemas"]["JamTrack-Input"] | null;
+            /** Queue */
+            queue?: components["schemas"]["JamTrack-Input"][];
+            /**
+             * Index
+             * @default 0
+             */
+            index?: number;
+            /**
+             * Playing
+             * @default false
+             */
+            playing?: boolean;
+            /**
+             * Position Ms
+             * @default 0
+             */
+            position_ms?: number;
+            /** Server Time Ms */
+            server_time_ms?: number;
+        };
+        /** JamAnchor */
+        "JamAnchor-Output": {
+            track: components["schemas"]["JamTrack-Output"] | null;
+            /** Queue */
+            queue: components["schemas"]["JamTrack-Output"][];
+            /**
+             * Index
+             * @default 0
+             */
+            index: number;
+            /**
+             * Playing
+             * @default false
+             */
+            playing: boolean;
+            /**
+             * Position Ms
+             * @default 0
+             */
+            position_ms: number;
+            /** Server Time Ms */
+            server_time_ms: number;
+        };
+        /** JamCreateIn */
+        JamCreateIn: {
+            /** Device Id */
+            device_id: string;
+            anchor?: components["schemas"]["JamAnchor-Input"] | null;
+        };
+        /** JamDeviceIn */
+        JamDeviceIn: {
+            /** Device Id */
+            device_id: string;
+        };
+        /** JamParticipantOut */
+        JamParticipantOut: {
+            /** User Id */
+            user_id: number;
+            /** Username */
+            username: string;
+            /** Device Id */
+            device_id: string;
+            /** Is Host */
+            is_host: boolean;
+        };
+        /** JamQueueAddIn */
+        JamQueueAddIn: {
+            /** Device Id */
+            device_id: string;
+            track: components["schemas"]["JamTrack-Input"];
+        };
+        /** JamRoomOut */
+        JamRoomOut: {
+            /** Code */
+            code: string;
+            /** Host User Id */
+            host_user_id: number;
+            /** Host Device Id */
+            host_device_id: string;
+            /** Host Name */
+            host_name: string;
+            anchor: components["schemas"]["JamAnchor-Output"];
+            /** Participants */
+            participants: components["schemas"]["JamParticipantOut"][];
+            /** Server Time Ms */
+            server_time_ms: number;
+        };
+        /** JamRoomsOut */
+        JamRoomsOut: {
+            /** Rooms */
+            rooms: components["schemas"]["JamSummaryOut"][];
+        };
+        /** JamSummaryOut */
+        JamSummaryOut: {
+            /** Code */
+            code: string;
+            /** Host Name */
+            host_name: string;
+            /** Participant Count */
+            participant_count: number;
+            /** Track Title */
+            track_title: string | null;
+            /** Track Artist */
+            track_artist: string | null;
+            /** Cover Url */
+            cover_url: string | null;
+            /**
+             * Playing
+             * @default false
+             */
+            playing: boolean;
+        };
+        /** JamSyncIn */
+        JamSyncIn: {
+            /** Device Id */
+            device_id: string;
+            anchor: components["schemas"]["JamAnchor-Input"];
+        };
+        /** JamTrack */
+        "JamTrack-Input": {
+            /** Ref */
+            ref: string;
+            /** Title */
+            title: string;
+            /**
+             * Artist
+             * @default
+             */
+            artist?: string;
+            /** Album */
+            album?: string | null;
+            /** Cover Url */
+            cover_url?: string | null;
+            /** Cover Small Url */
+            cover_small_url?: string | null;
+            /** Duration S */
+            duration_s?: number | null;
+            /** Nd Song Id */
+            nd_song_id?: string | null;
+            /** Library Track Id */
+            library_track_id?: number | null;
+        };
+        /** JamTrack */
+        "JamTrack-Output": {
+            /** Ref */
+            ref: string;
+            /** Title */
+            title: string;
+            /**
+             * Artist
+             * @default
+             */
+            artist: string;
+            /** Album */
+            album: string | null;
+            /** Cover Url */
+            cover_url: string | null;
+            /** Cover Small Url */
+            cover_small_url: string | null;
+            /** Duration S */
+            duration_s: number | null;
+            /** Nd Song Id */
+            nd_song_id: string | null;
+            /** Library Track Id */
+            library_track_id: number | null;
+        };
         /**
          * KeepingListOut
          * @description A list of the asker's own that keeps the track: a playlist, or «Мне нравится».
@@ -11721,6 +12892,14 @@ export interface components {
             nd_song_id: string | null;
             /** Track Id */
             track_id: number | null;
+            /** Loudness Lufs */
+            loudness_lufs: number | null;
+            /** Sample Peak */
+            sample_peak: number | null;
+            /** Music Start Ms */
+            music_start_ms: number | null;
+            /** Music End Ms */
+            music_end_ms: number | null;
             /** Stream Url */
             stream_url: string;
         };
@@ -11905,6 +13084,69 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** MapAnchorOut */
+        MapAnchorOut: {
+            /** Label */
+            label: string;
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
+        };
+        /** MapEdgeOut */
+        MapEdgeOut: {
+            /** Source */
+            source: number;
+            /** Target */
+            target: number;
+            /** Match Pct */
+            match_pct: number;
+            /**
+             * Shared Artists
+             * @default []
+             */
+            shared_artists: string[];
+        };
+        /** MapNodeOut */
+        MapNodeOut: {
+            /** Id */
+            id: number;
+            /** Username */
+            username: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "admin" | "moderator" | "user";
+            /** Avatar Url */
+            avatar_url: string | null;
+            /**
+             * Online
+             * @default false
+             */
+            online: boolean;
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
+            /**
+             * Has Taste
+             * @default true
+             */
+            has_taste: boolean;
+            /** Match With Me */
+            match_with_me: number | null;
+            /**
+             * Top Genres
+             * @default []
+             */
+            top_genres: string[];
+            /**
+             * Top Artists
+             * @default []
+             */
+            top_artists: string[];
+        };
         /** MeOut */
         MeOut: {
             /** Id */
@@ -11913,6 +13155,21 @@ export interface components {
             username: string;
             /** Is Admin */
             is_admin: boolean;
+            /**
+             * Role
+             * @default user
+             * @enum {string}
+             */
+            role: "admin" | "moderator" | "user";
+            /**
+             * Permissions
+             * @default []
+             */
+            permissions: string[];
+            /** Avatar Url */
+            avatar_url: string | null;
+            /** Banner Url */
+            banner_url: string | null;
             /**
              * Public Music Url
              * @default
@@ -12510,6 +13767,58 @@ export interface components {
              */
             nd_artist_ids: (string | null)[];
         };
+        /** NowPlayingReportIn */
+        NowPlayingReportIn: {
+            /** Playing */
+            playing: boolean;
+            /** Artist */
+            artist?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Album */
+            album?: string | null;
+            /** Cover Url */
+            cover_url?: string | null;
+            /** Track Id */
+            track_id?: number | null;
+            /** Ref */
+            ref?: string | null;
+            /** Position S */
+            position_s?: number | null;
+            /** Duration S */
+            duration_s?: number | null;
+            /**
+             * Source
+             * @default web
+             */
+            source?: string;
+            /**
+             * Cleared
+             * @default false
+             */
+            cleared?: boolean;
+        };
+        /** NowPlayingSettingsIn */
+        NowPlayingSettingsIn: {
+            /** Enabled */
+            enabled?: boolean | null;
+            /**
+             * Regenerate
+             * @default false
+             */
+            regenerate?: boolean;
+        };
+        /** NowPlayingSettingsOut */
+        NowPlayingSettingsOut: {
+            /** Enabled */
+            enabled: boolean;
+            /** Token */
+            token: string;
+            /** Json Path */
+            json_path: string;
+            /** Svg Path */
+            svg_path: string;
+        };
         /** Offer */
         Offer: {
             /** Id */
@@ -12559,6 +13868,8 @@ export interface components {
             artist_ref: string | null;
             /** Playlist Id */
             playlist_id: string | null;
+            /** Hub Playlist Id */
+            hub_playlist_id: string | null;
         };
         /** OutboundRequestOut */
         OutboundRequestOut: {
@@ -12662,6 +13973,38 @@ export interface components {
             length: {
                 [key: string]: number | null;
             };
+        };
+        /** PendingUploadOut */
+        PendingUploadOut: {
+            /** Track Id */
+            track_id: number;
+            /** Uploader Id */
+            uploader_id: number | null;
+            /** Uploader Name */
+            uploader_name: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            track: components["schemas"]["NdSongOut"];
+            /** Codec */
+            codec: string | null;
+            /** Bitrate Kbps */
+            bitrate_kbps: number | null;
+            /** Size Bytes */
+            size_bytes: number | null;
+        };
+        /** PermSpecOut */
+        PermSpecOut: {
+            /** Key */
+            key: string;
+            /** Title */
+            title: string;
+            /** Description */
+            description: string;
+            /** Default For Moderator */
+            default_for_moderator: boolean;
         };
         /** PickIn */
         PickIn: {
@@ -12952,6 +14295,20 @@ export interface components {
              */
             owners: components["schemas"]["PlaylistOwnerOut"][];
             /**
+             * Is Public
+             * @default true
+             */
+            is_public: boolean;
+            /**
+             * Saved
+             * @default false
+             */
+            saved: boolean;
+            /** Owner Id */
+            owner_id: number | null;
+            /** Owner Name */
+            owner_name: string | null;
+            /**
              * Has
              * @default false
              */
@@ -12997,6 +14354,20 @@ export interface components {
              * @default []
              */
             owners: components["schemas"]["PlaylistOwnerOut"][];
+            /**
+             * Is Public
+             * @default true
+             */
+            is_public: boolean;
+            /**
+             * Saved
+             * @default false
+             */
+            saved: boolean;
+            /** Owner Id */
+            owner_id: number | null;
+            /** Owner Name */
+            owner_name: string | null;
             /**
              * Count
              * @default 0
@@ -13050,6 +14421,20 @@ export interface components {
              * @default []
              */
             owners: components["schemas"]["PlaylistOwnerOut"][];
+            /**
+             * Is Public
+             * @default true
+             */
+            is_public: boolean;
+            /**
+             * Saved
+             * @default false
+             */
+            saved: boolean;
+            /** Owner Id */
+            owner_id: number | null;
+            /** Owner Name */
+            owner_name: string | null;
         };
         /** PlaylistOwnerOut */
         PlaylistOwnerOut: {
@@ -13099,6 +14484,20 @@ export interface components {
              */
             owners: components["schemas"]["PlaylistOwnerOut"][];
             /**
+             * Is Public
+             * @default true
+             */
+            is_public: boolean;
+            /**
+             * Saved
+             * @default false
+             */
+            saved: boolean;
+            /** Owner Id */
+            owner_id: number | null;
+            /** Owner Name */
+            owner_name: string | null;
+            /**
              * Tracks
              * @default []
              */
@@ -13110,6 +14509,51 @@ export interface components {
             previous: string[];
             /** Playlist Ids */
             playlist_ids: string[];
+        };
+        /** PlaylistRecAddIn */
+        PlaylistRecAddIn: {
+            /** Ref */
+            ref: string;
+        };
+        /** PlaylistRecAddOut */
+        PlaylistRecAddOut: {
+            /**
+             * Ok
+             * @default true
+             */
+            ok: boolean;
+            /** Track Id */
+            track_id: number;
+            /** Added */
+            added: boolean;
+        };
+        /** PlaylistRecHideIn */
+        PlaylistRecHideIn: {
+            /** Ref */
+            ref: string;
+            /**
+             * Artist
+             * @default
+             */
+            artist?: string;
+            /**
+             * Title
+             * @default
+             */
+            title?: string;
+        };
+        /** PlaylistRecsOut */
+        PlaylistRecsOut: {
+            /**
+             * Tracks
+             * @default []
+             */
+            tracks: components["schemas"]["WaveTrackOut"][];
+            /**
+             * Has More
+             * @default false
+             */
+            has_more: boolean;
         };
         /** PlaylistRemoveIn */
         PlaylistRemoveIn: {
@@ -13126,6 +14570,11 @@ export interface components {
             /** Track Ids */
             track_ids: number[];
         };
+        /** PlaylistVisibilityIn */
+        PlaylistVisibilityIn: {
+            /** Is Public */
+            is_public: boolean;
+        };
         /** PollOut */
         PollOut: {
             /** State */
@@ -13135,18 +14584,29 @@ export interface components {
             backup: components["schemas"]["BackupOut"];
         };
         /** Presence */
-        Presence: {
+        "Presence-Input": {
             /** Id */
             id: string;
             /** Name */
             name: string;
             /** Mobile */
             mobile: boolean;
+            playback?: components["schemas"]["RemotePlaybackState-Input"] | null;
+        };
+        /** Presence */
+        "Presence-Output": {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Mobile */
+            mobile: boolean;
+            playback: components["schemas"]["RemotePlaybackState-Output"] | null;
         };
         /** PresenceOut */
         PresenceOut: {
             /** Devices */
-            devices: components["schemas"]["Presence"][];
+            devices: components["schemas"]["Presence-Output"][];
             /** Transfers */
             transfers: components["schemas"]["TransferOut"][];
         };
@@ -13175,6 +14635,26 @@ export interface components {
              */
             cached: boolean;
         };
+        /** ProfilePrivacyOut */
+        ProfilePrivacyOut: {
+            /** Show Stats */
+            show_stats: boolean;
+            /** Show Playlists */
+            show_playlists: boolean;
+            /** Show Online */
+            show_online: boolean;
+        };
+        /** ProfileUpdateIn */
+        ProfileUpdateIn: {
+            /** Bio */
+            bio?: string | null;
+            /** Show Stats */
+            show_stats?: boolean | null;
+            /** Show Playlists */
+            show_playlists?: boolean | null;
+            /** Show Online */
+            show_online?: boolean | null;
+        };
         /** ProviderSearchOut */
         ProviderSearchOut: {
             /**
@@ -13196,6 +14676,7 @@ export interface components {
             services: components["schemas"]["OutboundServiceOut"][];
             /** Accounts */
             accounts: components["schemas"]["AccountOut"][];
+            proxy_manager: components["schemas"]["ProxyManagerStatusOut"] | null;
         };
         /** ProxyChoice */
         ProxyChoice: {
@@ -13211,6 +14692,39 @@ export interface components {
             url: string;
             /** Name */
             name?: string | null;
+        };
+        /** ProxyManagerSlotOut */
+        ProxyManagerSlotOut: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "service" | "account";
+            /** Key */
+            key: string;
+            /** Slot Id */
+            slot_id: string;
+            /** External Identity Id */
+            external_identity_id: string;
+            /** Primary Proxy Id */
+            primary_proxy_id: string | null;
+            /** Primary Exit Ip */
+            primary_exit_ip: string | null;
+        };
+        /** ProxyManagerStatusOut */
+        ProxyManagerStatusOut: {
+            /** Enabled */
+            enabled: boolean;
+            /** Ready */
+            ready: boolean;
+            /** Project */
+            project: string;
+            /** Api Url */
+            api_url: string;
+            /** Proxy Addr */
+            proxy_addr: string;
+            /** Slots */
+            slots: components["schemas"]["ProxyManagerSlotOut"][];
         };
         /** ProxyOut */
         ProxyOut: {
@@ -13238,6 +14752,29 @@ export interface components {
             check_ok: boolean | null;
             /** Check Error */
             check_error: string | null;
+        };
+        /** PublicStatusOut */
+        PublicStatusOut: {
+            /** Playing */
+            playing: boolean;
+            /** Artist */
+            artist: string | null;
+            /** Title */
+            title: string | null;
+            /** Album */
+            album: string | null;
+            /** Cover Url */
+            cover_url: string | null;
+            /** Position S */
+            position_s: number | null;
+            /** Duration S */
+            duration_s: number | null;
+            /** Updated At */
+            updated_at: string | null;
+            /** Played At */
+            played_at: string | null;
+            /** Source */
+            source: string | null;
         };
         /**
          * QualityIn
@@ -13423,6 +14960,73 @@ export interface components {
             /** Queued */
             queued: number;
         };
+        /** QuotaOverridesIn */
+        "QuotaOverridesIn-Input": {
+            /** Quota Tracks */
+            quota_tracks?: number | null;
+            /** Quota Download Gb */
+            quota_download_gb?: number | null;
+            /** Quota Upload Gb */
+            quota_upload_gb?: number | null;
+            /** Quota Upload Files */
+            quota_upload_files?: number | null;
+        };
+        /** QuotaOverridesIn */
+        "QuotaOverridesIn-Output": {
+            /** Quota Tracks */
+            quota_tracks: number | null;
+            /** Quota Download Gb */
+            quota_download_gb: number | null;
+            /** Quota Upload Gb */
+            quota_upload_gb: number | null;
+            /** Quota Upload Files */
+            quota_upload_files: number | null;
+        };
+        /** QuotaSummaryOut */
+        QuotaSummaryOut: {
+            /**
+             * Tracks Used
+             * @default 0
+             */
+            tracks_used: number;
+            /**
+             * Tracks Limit
+             * @default 0
+             */
+            tracks_limit: number;
+            /**
+             * Download Gb Used
+             * @default 0
+             */
+            download_gb_used: number;
+            /**
+             * Download Gb Limit
+             * @default 0
+             */
+            download_gb_limit: number;
+            /**
+             * Upload Gb Used
+             * @default 0
+             */
+            upload_gb_used: number;
+            /**
+             * Upload Gb Limit
+             * @default 0
+             */
+            upload_gb_limit: number;
+            /**
+             * Upload Files Used
+             * @default 0
+             */
+            upload_files_used: number;
+            /**
+             * Upload Files Limit
+             * @default 0
+             */
+            upload_files_limit: number;
+            /** @default {} */
+            overrides: components["schemas"]["QuotaOverridesIn-Output"];
+        };
         /**
          * Reading
          * @description How a Japanese, Chinese or Korean text is read, line for line with it.
@@ -13517,6 +15121,98 @@ export interface components {
             /** Items */
             items: components["schemas"]["FeedReleaseOut"][];
         };
+        /** RemoteCommandIn */
+        RemoteCommandIn: {
+            /** Source */
+            source: string;
+            /** Target */
+            target: string;
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "toggle" | "play" | "pause" | "next" | "prev" | "seek" | "volume" | "transfer_here";
+            /** Value */
+            value?: number | null;
+        };
+        /**
+         * RemotePlaybackState
+         * @description Lightweight snapshot of what a device is currently playing, for Connect remote control.
+         */
+        "RemotePlaybackState-Input": {
+            /**
+             * Playing
+             * @default false
+             */
+            playing?: boolean;
+            /** Title */
+            title?: string | null;
+            /** Artist */
+            artist?: string | null;
+            /** Cover Url */
+            cover_url?: string | null;
+            /** Ref */
+            ref?: string | null;
+            /**
+             * Position S
+             * @default 0
+             */
+            position_s?: number;
+            /**
+             * Duration S
+             * @default 0
+             */
+            duration_s?: number;
+            /**
+             * Volume
+             * @default 1
+             */
+            volume?: number;
+            /**
+             * Updated At Ms
+             * @default 0
+             */
+            updated_at_ms?: number;
+        };
+        /**
+         * RemotePlaybackState
+         * @description Lightweight snapshot of what a device is currently playing, for Connect remote control.
+         */
+        "RemotePlaybackState-Output": {
+            /**
+             * Playing
+             * @default false
+             */
+            playing: boolean;
+            /** Title */
+            title: string | null;
+            /** Artist */
+            artist: string | null;
+            /** Cover Url */
+            cover_url: string | null;
+            /** Ref */
+            ref: string | null;
+            /**
+             * Position S
+             * @default 0
+             */
+            position_s: number;
+            /**
+             * Duration S
+             * @default 0
+             */
+            duration_s: number;
+            /**
+             * Volume
+             * @default 1
+             */
+            volume: number;
+            /**
+             * Updated At Ms
+             * @default 0
+             */
+            updated_at_ms: number;
+        };
         /** RemoveIn */
         RemoveIn: {
             /** Expected User Id */
@@ -13530,6 +15226,66 @@ export interface components {
         RemovedOut: {
             /** Removed */
             removed: number;
+        };
+        /** ReportDecisionIn */
+        ReportDecisionIn: {
+            /** Note */
+            note?: string | null;
+        };
+        /** ReportIn */
+        ReportIn: {
+            /** Track Id */
+            track_id: number;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "wrong_audio" | "bad_quality" | "bad_lyrics" | "bad_meta";
+            /** Comment */
+            comment?: string | null;
+        };
+        /** ReportOut */
+        ReportOut: {
+            /** Id */
+            id: number;
+            /** Track Id */
+            track_id: number;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "wrong_audio" | "bad_quality" | "bad_lyrics" | "bad_meta";
+            /** Reason Label */
+            reason_label: string;
+            /** Comment */
+            comment: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "open" | "resolved" | "dismissed";
+            /** Reporter Id */
+            reporter_id: number;
+            /** Reporter Name */
+            reporter_name: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Resolved By Name */
+            resolved_by_name: string | null;
+            /** Resolved At */
+            resolved_at: string | null;
+            /** Resolution Note */
+            resolution_note: string | null;
+            track: components["schemas"]["NdSongOut"] | null;
+            /** Codec */
+            codec: string | null;
+            /** Bitrate Kbps */
+            bitrate_kbps: number | null;
+            /** Source */
+            source: string | null;
         };
         /** RequestsOut */
         RequestsOut: {
@@ -13998,6 +15754,16 @@ export interface components {
              */
             kind: "same_lyrics" | "similar_lyrics";
         };
+        /** SlotSwapIn */
+        SlotSwapIn: {
+            /** Target Proxy Id */
+            target_proxy_id?: string | null;
+            /**
+             * Reason
+             * @default admin_swap
+             */
+            reason?: string;
+        };
         /** SmartAddOut */
         SmartAddOut: {
             /**
@@ -14209,6 +15975,15 @@ export interface components {
             /** Nd Song Id */
             nd_song_id?: string | null;
         };
+        /** SocialArtistOut */
+        SocialArtistOut: {
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
+            /** Photo Url */
+            photo_url: string | null;
+        };
         /** SongIdsIn */
         SongIdsIn: {
             /** Ids */
@@ -14402,7 +16177,7 @@ export interface components {
              */
             refs: string[];
             /** Liked Count */
-            liked_count?: number | null;
+            liked_count: number | null;
         };
         /** StatsHeatmap */
         StatsHeatmap: {
@@ -14778,6 +16553,20 @@ export interface components {
              */
             anonymous?: boolean;
         };
+        /** TelegramSendPlaylistIn */
+        TelegramSendPlaylistIn: {
+            /** Playlist Id */
+            playlist_id: string;
+            /** Track Ids */
+            track_ids?: number[];
+            /** Chat */
+            chat?: number | null;
+            /**
+             * Anonymous
+             * @default false
+             */
+            anonymous?: boolean;
+        };
         /** TelegramSentOut */
         TelegramSentOut: {
             /**
@@ -14799,6 +16588,26 @@ export interface components {
              * @default false
              */
             lyrics: boolean;
+        };
+        /** TelegramSentPlaylistOut */
+        TelegramSentPlaylistOut: {
+            /**
+             * Ok
+             * @default true
+             */
+            ok: boolean;
+            /** Name */
+            name: string;
+            /**
+             * Tracks Sent
+             * @default 0
+             */
+            tracks_sent: number;
+            /**
+             * Light
+             * @default false
+             */
+            light: boolean;
         };
         /** TicketIn */
         TicketIn: {
@@ -14908,6 +16717,16 @@ export interface components {
              * @default 0
              */
             reading_texts: number;
+            /**
+             * Reports Open
+             * @default 0
+             */
+            reports_open: number;
+            /**
+             * Uploads Pending
+             * @default 0
+             */
+            uploads_pending: number;
         };
         /**
          * TidyProgressOut
@@ -15330,6 +17149,14 @@ export interface components {
             sounds_like_kbps: number | null;
             /** Uid */
             uid: string | null;
+            /** Loudness Lufs */
+            loudness_lufs: number | null;
+            /** Sample Peak */
+            sample_peak: number | null;
+            /** Music Start Ms */
+            music_start_ms: number | null;
+            /** Music End Ms */
+            music_end_ms: number | null;
             /** Id */
             id: number;
             /**
@@ -16070,6 +17897,155 @@ export interface components {
             /** Url */
             url: string;
         };
+        /** UserAccessIn */
+        UserAccessIn: {
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "admin" | "moderator" | "user";
+            /** Permissions */
+            permissions?: string[] | null;
+            quotas?: components["schemas"]["QuotaOverridesIn-Input"] | null;
+        };
+        /** UserCardOut */
+        UserCardOut: {
+            /** Id */
+            id: number;
+            /** Username */
+            username: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "admin" | "moderator" | "user";
+            /** Is Admin */
+            is_admin: boolean;
+            /** Avatar Url */
+            avatar_url: string | null;
+            /** Bio */
+            bio: string | null;
+            /**
+             * Online
+             * @default false
+             */
+            online: boolean;
+            /** Last Seen At */
+            last_seen_at: string | null;
+            /**
+             * Last Seen Label
+             * @default
+             */
+            last_seen_label: string;
+            /**
+             * Public Playlists Count
+             * @default 0
+             */
+            public_playlists_count: number;
+            /**
+             * Liked Count
+             * @default 0
+             */
+            liked_count: number;
+            /**
+             * Plays Count
+             * @default 0
+             */
+            plays_count: number;
+            /** Match Pct */
+            match_pct: number | null;
+            /**
+             * Top Genres
+             * @default []
+             */
+            top_genres: string[];
+        };
+        /** UserProfileOut */
+        UserProfileOut: {
+            /** Id */
+            id: number;
+            /** Username */
+            username: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "admin" | "moderator" | "user";
+            /** Is Admin */
+            is_admin: boolean;
+            /** Is Me */
+            is_me: boolean;
+            /** Avatar Url */
+            avatar_url: string | null;
+            /** Banner Url */
+            banner_url: string | null;
+            /** Bio */
+            bio: string | null;
+            /**
+             * Online
+             * @default false
+             */
+            online: boolean;
+            /** Last Seen At */
+            last_seen_at: string | null;
+            /**
+             * Last Seen Label
+             * @default
+             */
+            last_seen_label: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Show Stats
+             * @default true
+             */
+            show_stats: boolean;
+            /**
+             * Show Playlists
+             * @default true
+             */
+            show_playlists: boolean;
+            privacy: components["schemas"]["ProfilePrivacyOut"] | null;
+            quotas: components["schemas"]["QuotaSummaryOut"] | null;
+            stats: components["schemas"]["UserStatsSummaryOut"] | null;
+            /**
+             * Playlists
+             * @default []
+             */
+            playlists: components["schemas"]["PlaylistOut"][];
+            compatibility: components["schemas"]["CompatibilityOut"] | null;
+        };
+        /** UserStatsSummaryOut */
+        UserStatsSummaryOut: {
+            /**
+             * Plays Count
+             * @default 0
+             */
+            plays_count: number;
+            /**
+             * Hours Listened
+             * @default 0
+             */
+            hours_listened: number;
+            /**
+             * Liked Count
+             * @default 0
+             */
+            liked_count: number;
+            /**
+             * Top Artists
+             * @default []
+             */
+            top_artists: components["schemas"]["SocialArtistOut"][];
+            /**
+             * Top Genres
+             * @default []
+             */
+            top_genres: string[];
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -16253,6 +18229,10 @@ export interface components {
             queued?: string[];
             /** Mode */
             mode?: ("normal" | "favorites" | "discover" | "popular") | null;
+            /** Tag Filter */
+            tag_filter?: {
+                [key: string]: "yes" | "no";
+            } | null;
         };
         /** WaveOut */
         WaveOut: {
@@ -16277,6 +18257,10 @@ export interface components {
              */
             pending: boolean;
             recorded: components["schemas"]["PlayEventsOut"] | null;
+            /** Tag Filter */
+            tag_filter: {
+                [key: string]: "yes" | "no";
+            };
         };
         /** WaveReserveIn */
         WaveReserveIn: {
@@ -16289,7 +18273,7 @@ export interface components {
         };
         /**
          * WaveSeedIn
-         * @description What a wave starts from: a catalog track, a known search file, a library song or an artist.
+         * @description What a wave starts from: a catalog track, a known search file, a library song, an artist, or a finished list.
          */
         WaveSeedIn: {
             /** Ref */
@@ -16300,6 +18284,14 @@ export interface components {
             artist_ref?: string | null;
             /** Nd Artist Id */
             nd_artist_id?: string | null;
+            /** Tracks */
+            tracks?: string[] | null;
+            /** Exclude */
+            exclude?: string[] | null;
+            /** Playlist Id */
+            playlist_id?: number | null;
+            /** Title */
+            title?: string | null;
             /**
              * By Artist
              * @default false
@@ -16308,7 +18300,7 @@ export interface components {
         };
         /**
          * WaveSeedOut
-         * @description What a wave started from: a track (`ref`, `title`) or an artist (`artist_ref` / `nd_artist_id`).
+         * @description What a wave started from: a track (`ref`, `title`), an artist (`artist_ref` / `nd_artist_id`), or a finished list.
          */
         WaveSeedOut: {
             /** Ref */
@@ -16329,12 +18321,21 @@ export interface components {
             seed?: components["schemas"]["WaveSeedIn"] | null;
             /** Mode */
             mode?: ("normal" | "favorites" | "discover" | "popular") | null;
+            /**
+             * Autoplay
+             * @default false
+             */
+            autoplay?: boolean;
             /** Origin */
             origin?: string | null;
             /** Client */
             client?: string | null;
             /** Restart Of */
             restart_of?: string | null;
+            /** Tag Filter */
+            tag_filter?: {
+                [key: string]: "yes" | "no";
+            } | null;
         };
         /**
          * WaveTrackOut
@@ -18146,6 +20147,7 @@ export interface operations {
                 q?: string | null;
                 cant?: string | null;
                 can?: string | null;
+                fresh?: boolean;
             };
             header?: never;
             path?: never;
@@ -21347,6 +23349,111 @@ export interface operations {
             };
         };
     };
+    recommendations_api_playlists__playlist_id__recommendations_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                refresh?: boolean;
+                exclude?: string[] | null;
+            };
+            header?: never;
+            path: {
+                playlist_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaylistRecsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_recommendation_api_playlists__playlist_id__recommendations_add_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                playlist_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlaylistRecAddIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaylistRecAddOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    hide_recommendation_api_playlists__playlist_id__recommendations_hide_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                playlist_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlaylistRecHideIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_playlist_api_playlists__playlist_id__get: {
         parameters: {
             query?: never;
@@ -21414,6 +23521,103 @@ export interface operations {
         };
     };
     delete_api_playlists__playlist_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                playlist_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_visibility_api_playlists__playlist_id__visibility_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                playlist_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlaylistVisibilityIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaylistOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_playlist_api_playlists__playlist_id__save_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                playlist_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unsave_playlist_api_playlists__playlist_id__save_delete: {
         parameters: {
             query?: never;
             header?: never;
@@ -22200,7 +24404,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Presence"];
+                "application/json": components["schemas"]["Presence-Input"];
             };
         };
         responses: {
@@ -22276,6 +24480,290 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    push_state_api_playback_devices_state_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeviceStateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_command_api_playback_devices_command_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemoteCommandIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_rooms_api_jam_rooms_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JamRoomsOut"];
+                };
+            };
+        };
+    };
+    get_room_api_jam__code__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JamRoomOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_room_api_jam_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JamCreateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JamRoomOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    join_room_api_jam__code__join_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JamDeviceIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JamRoomOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    leave_room_api_jam__code__leave_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JamDeviceIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sync_room_api_jam__code__sync_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JamSyncIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JamRoomOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    queue_track_api_jam__code__queue_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JamQueueAddIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JamRoomOut"];
+                };
             };
             /** @description Validation Error */
             422: {
@@ -23473,6 +25961,59 @@ export interface operations {
             };
         };
     };
+    get_background_policy_api_system_background_policy_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackgroundPolicyOut"];
+                };
+            };
+        };
+    };
+    put_background_policy_api_system_background_policy_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BackgroundPolicyIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackgroundPolicyOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     users_api_admin_users_get: {
         parameters: {
             query?: never;
@@ -23503,6 +26044,41 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminUserDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_user_access_api_admin_users__user_id__access_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserAccessIn"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -24233,6 +26809,254 @@ export interface operations {
             };
         };
     };
+    status_api_telegram_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelegramOut"];
+                };
+            };
+        };
+    };
+    disconnect_api_telegram_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelegramOut"];
+                };
+            };
+        };
+    };
+    link_api_telegram_link_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelegramLinkOut"];
+                };
+            };
+        };
+    };
+    check_api_telegram_check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelegramOut"];
+                };
+            };
+        };
+    };
+    chats_api_telegram_chats_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelegramChatOut"][];
+                };
+            };
+        };
+    };
+    refresh_chats_api_telegram_chats_refresh_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelegramChatOut"][];
+                };
+            };
+        };
+    };
+    chat_photo_api_telegram_chats__chat__photo_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                chat: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    prefs_api_telegram_prefs_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TelegramPrefsIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelegramOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_api_telegram_send_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TelegramSendIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelegramSentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_playlist_api_telegram_send_playlist_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TelegramSendPlaylistIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelegramSentPlaylistOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     overview_api_admin_insights_overview_get: {
         parameters: {
             query?: {
@@ -24600,221 +27424,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InsightsWaveOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    status_api_telegram_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TelegramOut"];
-                };
-            };
-        };
-    };
-    disconnect_api_telegram_delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TelegramOut"];
-                };
-            };
-        };
-    };
-    link_api_telegram_link_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TelegramLinkOut"];
-                };
-            };
-        };
-    };
-    check_api_telegram_check_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TelegramOut"];
-                };
-            };
-        };
-    };
-    chats_api_telegram_chats_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TelegramChatOut"][];
-                };
-            };
-        };
-    };
-    refresh_chats_api_telegram_chats_refresh_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TelegramChatOut"][];
-                };
-            };
-        };
-    };
-    chat_photo_api_telegram_chats__chat__photo_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                chat: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    prefs_api_telegram_prefs_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["TelegramPrefsIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TelegramOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    send_api_telegram_send_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["TelegramSendIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TelegramSentOut"];
                 };
             };
             /** @description Validation Error */
@@ -25586,6 +28195,7 @@ export interface operations {
                 a?: string | null;
                 t?: string | null;
                 url?: string | null;
+                pl?: string | null;
             };
             header?: never;
             path?: never;
@@ -27624,6 +30234,41 @@ export interface operations {
             };
         };
     };
+    swap_pm_slot_api_admin_proxies_slots__slot_id__swap_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SlotSwapIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     drop_proxy_api_admin_proxies__proxy_id__delete: {
         parameters: {
             query?: never;
@@ -27989,6 +30634,860 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AndroidLatestOut"];
+                };
+            };
+        };
+    };
+    get_settings_api_now_playing_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NowPlayingSettingsOut"];
+                };
+            };
+        };
+    };
+    update_settings_api_now_playing_settings_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NowPlayingSettingsIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NowPlayingSettingsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    report_status_api_now_playing_report_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NowPlayingReportIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    public_status_api_status__token__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicStatusOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    public_cover_api_status__token__cover_get: {
+        parameters: {
+            query?: {
+                size?: number;
+            };
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    public_banner_api_status__token__banner_svg_get: {
+        parameters: {
+            query?: {
+                theme?: "dark" | "light";
+                compact?: boolean;
+            };
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    prepare_media_api_cast_media_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CastMediaIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CastMediaOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stream_api_cast_stream_get: {
+        parameters: {
+            query: {
+                token: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stream_options_api_cast_stream_options: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    cover_api_cast_cover_get: {
+        parameters: {
+            query: {
+                token: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cover_options_api_cast_cover_options: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_reports_api_reports_get: {
+        parameters: {
+            query?: {
+                status?: "open" | "resolved" | "dismissed" | "all";
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_report_api_reports_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReportIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resolve_report_api_reports__report_id__resolve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                report_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ReportDecisionIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    dismiss_report_api_reports__report_id__dismiss_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                report_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ReportDecisionIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    pending_uploads_api_tidy_uploads_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PendingUploadOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approve_upload_api_tidy_uploads__track_id__approve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                track_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    keep_upload_personal_api_tidy_uploads__track_id__keep_personal_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                track_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reject_upload_api_tidy_uploads__track_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                track_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_users_api_users_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserCardOut"][];
+                };
+            };
+        };
+    };
+    get_my_profile_api_users_me_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserProfileOut"];
+                };
+            };
+        };
+    };
+    get_user_profile_api_users__user_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserProfileOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_my_profile_api_profile_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfileUpdateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserProfileOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upload_avatar_api_profile_avatar_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_upload_avatar_api_profile_avatar_put"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserProfileOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_avatar_api_profile_avatar_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkOut"];
+                };
+            };
+        };
+    };
+    upload_banner_api_profile_banner_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_upload_banner_api_profile_banner_put"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserProfileOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_banner_api_profile_banner_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkOut"];
+                };
+            };
+        };
+    };
+    get_user_avatar_api_users__user_id__avatar_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_user_banner_api_users__user_id__banner_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    community_map_api_community_map_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommunityMapOut"];
                 };
             };
         };

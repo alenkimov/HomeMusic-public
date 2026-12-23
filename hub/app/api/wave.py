@@ -5,12 +5,12 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.schemas.listening import PlayEventsOut
+from app.api.schemas.listening import MixMode, PlayEventsOut
 from app.api.schemas.wave import WaveNextIn, WaveOut, WaveReserveIn, WaveStartIn, WaveTrackOut
 from app.auth import current_user
 from app.db import get_session
 from app.library.owned import annotate_tracks
-from app.mixes import wave, wave_picking, wave_state
+from app.mixes import wave, wave_picking, wave_state, wave_tags
 from app.models.accounts import User
 
 router = APIRouter(prefix="/api/wave", tags=["wave"])
@@ -32,15 +32,25 @@ async def track_outs(s: AsyncSession, cands: list, user_id: int) -> list[WaveTra
     return tracks
 
 
+def _mix_mode(value: str) -> MixMode:
+    if value == "favorites":
+        return "favorites"
+    if value == "discover":
+        return "discover"
+    if value == "popular":
+        return "popular"
+    return "normal"
+
+
 async def wave_out(s: AsyncSession, b: wave.Batch, user_id: int) -> WaveOut:
     tracks = await track_outs(s, b.tracks, user_id)
     recorded = None
     if b.recorded is not None:
         r = b.recorded
         recorded = PlayEventsOut(accepted=r.accepted, duplicates=r.duplicates, rejected=r.rejected)
-    return WaveOut(session_id=b.session_id, title=b.title, mode=b.mode,  # type: ignore[arg-type]
+    return WaveOut(session_id=b.session_id, title=b.title, mode=_mix_mode(b.mode),
                    seed=b.seed, tracks=tracks, pending=b.pending, recorded=recorded,
-                   tag_filter=dict(b.tag_filter or {}))  # type: ignore[arg-type]
+                   tag_filter=wave_tags.validate_tag_filter(b.tag_filter))
 
 
 @router.post("/start", response_model=WaveOut)

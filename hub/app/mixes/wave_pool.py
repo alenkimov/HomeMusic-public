@@ -49,7 +49,7 @@ async def absorb(rt: Runtime, results: list[build.GenResult]) -> int:
             have.score = build.score(have, weights(), p)
         elif fp not in known and f"name:{fp}" not in st.offered:
             if not c.nd_song_id:
-                known_t = p.find(ref=c.track.ref, nd_song_id=None, fp=fp)
+                known_t = p.find(ref=c.track.ref, nd_song_id=None, fp=None)
                 if known_t is not None and known_t.nd_song_id:
                     c.nd_song_id = known_t.nd_song_id
             fresh[c.track.ref] = c

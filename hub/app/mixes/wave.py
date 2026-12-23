@@ -29,6 +29,7 @@ import math
 import random
 import time
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -63,7 +64,7 @@ from app.mixes import (
 from app.mixes.core import settings_of
 from app.mixes.resolve import library_track
 from app.mixes.taste import TasteTrack, artist_key
-from app.mixes.taste_build import build_cached_profile
+from app.mixes.taste_build import build_cached_profile, cache_prepared_profile
 from app.mixes.taste_math import V2Profile
 from app.mixes.taste_select import prepare
 from app.mixes.taste_select import seeds as select_seeds
@@ -456,7 +457,7 @@ async def _context_seed(seed: dict[str, object], user: User | None) -> _ContextS
 async def start(user: User, seed: dict[str, Any] | None, mode: str | None, *, autoplay: bool = False,
                 origin: str | None = None, client: str | None = None, restart_of: str | None = None,
                 request: dict[str, Any] | None = None,
-                tag_filter: dict[str, str] | None = None) -> Batch:
+                tag_filter: Mapping[str, str] | None = None) -> Batch:
     """A new session. `origin`, `client`, `restart_of` and `request` (the start's body as it came) are kept for the
     analytics only."""
 
@@ -476,6 +477,7 @@ async def start(user: User, seed: dict[str, Any] | None, mode: str | None, *, au
         profile, prepared = await build_cached_profile(s, user, model=cfg.taste_model)
     if isinstance(profile, V2Profile) and not prepared:
         await prepare(profile)
+        cache_prepared_profile(user.id, cfg.taste_model, profile)
     seeds: list[TasteTrack] = []
     if seed_track is None and seed_artist is None and ctx_seed is None:
         if isinstance(profile, V2Profile):
@@ -597,7 +599,7 @@ async def start(user: User, seed: dict[str, Any] | None, mode: str | None, *, au
 
 
 async def next_batch(user: User, sid: str, played: list[Any], queued: list[str],
-                     *, mode: str | None = None, tag_filter: dict[str, str] | None = None) -> Batch:
+                     *, mode: str | None = None, tag_filter: Mapping[str, str] | None = None) -> Batch:
     rt = await _runtime(sid, user)
     if not rt.state.pool and rt.tasks:  # nothing to pick from yet: the sources still answer (outside the lock)
         await asyncio.wait(set(rt.tasks), timeout=get_settings().wave_wait_s)

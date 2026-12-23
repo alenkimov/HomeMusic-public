@@ -15,7 +15,7 @@ services:
     container_name: homemusic_navidrome
     restart: unless-stopped
     ports:
-      - "4533:4533"
+      - "${NAVIDROME_BIND_IP:-0.0.0.0}:4533:4533"
     environment:
       ND_CONFIGFILE: /config/navidrome.toml
       ND_MUSICFOLDER: /music
@@ -89,7 +89,7 @@ services:
     image: homemusic-hub:local
     container_name: homemusic_hub
     restart: unless-stopped
-    command: ["uvicorn", "app.api.main_api:app", "--host", "0.0.0.0", "--port", "8080", "--proxy-headers", "--forwarded-allow-ips", "*", "--no-access-log"]
+    command: ["uvicorn", "app.api.main_api:app", "--host", "0.0.0.0", "--port", "8080", "--proxy-headers", "--forwarded-allow-ips", "127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,::1/128,fc00::/7", "--no-access-log"]
     depends_on:
       postgres:
         condition: service_healthy
@@ -98,7 +98,7 @@ services:
       youtube-pot:
         condition: service_healthy
     ports:
-      - "8080:8080"
+      - "${HUB_BIND_IP:-0.0.0.0}:8080:8080"
       - "127.0.0.1:4381:8080"
     extra_hosts: &hub-extra-hosts
       - "host.docker.internal:host-gateway"

@@ -261,9 +261,10 @@ async def _resolve_catalog(ref: str, probe: bool, *, prefer_original: bool = Fal
             if prefer_original:
                 cands = [cand for cand in cands if _same_recording(pq, cand)]
             if cands:
-                choice = full(cands)
-                if await _opens_bounded(choice):
-                    return choice
+                for idx, cand in enumerate(cands[:3]):
+                    choice = full([cand, *cands[:idx], *cands[idx + 1:]])
+                    if await _opens_bounded(choice):
+                        return choice
                 trouble.append(f"{p.name}: файлы не открываются")
     else:
         if spec is not None:
@@ -282,9 +283,12 @@ async def _resolve_catalog(ref: str, probe: bool, *, prefer_original: bool = Fal
         if prefer_original:
             cands = [cand for cand in cands if _same_recording(pq, cand)]
         if cands:
-            choice = full(cands)
-            if not probe or await _opens_bounded(choice):
-                return choice
+            if not probe:
+                return full(cands)
+            for idx, cand in enumerate(cands[:3]):
+                choice = full([cand, *cands[:idx], *cands[idx + 1:]])
+                if await _opens_bounded(choice):
+                    return choice
             trouble.append(f"{p.name}: файлы не открываются")
 
     # A queued heart may have finished importing while these sources were being searched.
@@ -386,13 +390,14 @@ async def _look_up_other_sources(choice: Choice, recording: str, primary: Candid
 
 
 def _same_recording(query: TrackQuery, candidate: Candidate) -> bool:
-    """Require a close duration and exact normalized credits, title and edition for cross-source fallback."""
-    if not query.duration_s or not candidate.duration_s or not same_recording(query, candidate, duration_tolerance_s=2):
+    """Require close duration (when both sides report one) and matching normalized credits, title and edition."""
+    cfg = get_settings().cfg.matching
+    if not same_recording(query, candidate, duration_tolerance_s=cfg.duration_tolerance_s):
         return False
     explicit = candidate.explicit if candidate.explicit is not None else explicit_marker(candidate.title)
     if query.explicit is not None and explicit is not None and query.explicit != explicit:
         return False
-    return not needs_uncensored(query) or trusted_original(candidate, get_settings().cfg.matching)
+    return not needs_uncensored(query) or trusted_original(candidate, cfg)
 
 
 async def _finish_source_search(recording: str, query: TrackQuery, tasks: list[asyncio.Task[list[Candidate]]]) -> None:
@@ -479,7 +484,7 @@ async def _opens(choice: Choice) -> bool:
         await resp.aclose()
 
 
-MISSING_RECORDING_S = 86400
+MISSING_RECORDING_S = 1800
 
 
 PROBE_RANGE = "bytes=0-0"
