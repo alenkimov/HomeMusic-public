@@ -1,7 +1,7 @@
-import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { Component, lazy, type ComponentType, type ErrorInfo, type ReactNode } from 'react';
 import { report } from '../lib/ui';
 
-const CHUNK_ERR = /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|ChunkLoadError/i;
+const CHUNK_ERR = /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|Unable to preload CSS|ChunkLoadError/i;
 const RELOAD_KEY = 'hm:chunk-reload';
 const UPDATE_RELOADED_FOR = 'hm-reloaded-for';
 const failedGuards = new Set<string>();
@@ -72,6 +72,26 @@ export function reloadOnStaleChunk(err: unknown): boolean {
   void reloadWithFreshWorker();
   return true;
 }
+
+/** Code-split named export wrapper: triggers a single SW-refreshed reload on stale deploy chunks and keeps
+ * `<Suspense>` pending while the reload runs instead of flashing ErrorBoundary or crashing on undefined modules. */
+export const lazyNamed = <M, K extends keyof M>(load: () => Promise<M>, key: K) =>
+  lazy(async () => {
+    try {
+      const mod = await load();
+      if (!mod && reloadInFlight) {
+        return new Promise<never>(() => {});
+      }
+      return {
+        default: mod[key] as M[K] extends ComponentType<infer P> ? ComponentType<P> : never,
+      };
+    } catch (err) {
+      if (reloadOnStaleChunk(err)) {
+        return new Promise<never>(() => {});
+      }
+      throw err;
+    }
+  });
 
 /** The last word of the page: an error thrown while drawing unmounts the whole React tree, and what is left is the
  * manifest's background — a black screen with nothing to tap. Here the error is said, with a way back. Kept plain

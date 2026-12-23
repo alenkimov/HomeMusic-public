@@ -83,16 +83,20 @@ export async function recheckHub(): Promise<boolean> {
   return reachable;
 }
 
-/** Something answered a request to the Hub (`header` reads the answer's headers): reachable, unless it was the
- * gateway (unreachable) or the service worker's cached copy after a slow network (ask `/api/ping` instead of
- * declaring the Hub gone). */
+/** Something answered a request to the Hub (`header` reads the answer's headers): reachable, unless it was an
+ * unmarked gateway failure or the service worker's cached copy after a slow network (ask `/api/ping` instead of
+ * declaring the Hub gone on a single stalled request). */
 export function noteAnswer(status: number, header: (name: string) => string | null) {
   if (header(KEPT_HEADER) !== null) {
     suspect();
     return;
   }
   const gateway = GATEWAY_FAILED.has(status) && header(HUB_HEADER) === null;
-  set(status !== 0 && !gateway);
+  if (status === 0 || gateway) {
+    suspect();
+    return;
+  }
+  set(true);
 }
 
 /** A request to the Hub failed or is late: asked whether the Hub is there — unless it is known not to be. */

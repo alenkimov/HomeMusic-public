@@ -54,4 +54,34 @@ describe('ErrorBoundary.reloadOnStaleChunk', () => {
     expect(privMod.reloadOnStaleChunk(err)).toBe(true);
     await vi.waitFor(() => expect(reloadMock).toHaveBeenCalledTimes(1));
   });
+
+  it('handles CSS preload errors and keeps lazyNamed pending while stale-chunk reload runs', async () => {
+    const { lazyNamed, reloadOnStaleChunk } = await import('../components/ErrorBoundary');
+    expect(reloadOnStaleChunk(new Error('Unable to preload CSS for /assets/Search-abc.css'))).toBe(true);
+    await vi.waitFor(() => expect(reloadMock).toHaveBeenCalledTimes(1));
+
+    // When a stale chunk fails (or an external preload handler returned undefined while reload is in flight),
+    // lazyNamed must keep Suspense pending instead of throwing `Cannot read properties of undefined`.
+    const Comp = lazyNamed(
+      () => Promise.reject<{ SearchPage: () => null }>(new TypeError('Failed to fetch dynamically imported module: https://host/assets/Search-abc.js')),
+      'SearchPage',
+    );
+    const init = Reflect.get(Comp, '_init') as (p: unknown) => unknown;
+    const rawPayload = Reflect.get(Comp, '_payload');
+    let settled = false;
+    try {
+      const p = init(rawPayload);
+      if (p instanceof Promise) {
+        void p.then(() => { settled = true; }, () => { settled = true; });
+      }
+    } catch (thrown) {
+      if (thrown instanceof Promise) {
+        void thrown.then(() => { settled = true; }, () => { settled = true; });
+      } else {
+        throw thrown;
+      }
+    }
+    await Promise.resolve();
+    expect(settled).toBe(false);
+  });
 });

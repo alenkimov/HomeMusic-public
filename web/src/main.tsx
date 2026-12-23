@@ -4,7 +4,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
-import { ErrorBoundary, reloadOnStaleChunk } from './components/ErrorBoundary';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { queryClient } from './lib/queryClient';
 import '@fontsource-variable/inter';
 import './lib/noZoom';
@@ -15,11 +15,6 @@ import './lib/artistShuffle';
 import './lib/netNotice';
 import { startUpdateWatcher } from './lib/update';
 import './index.css';
-
-// When a new server deploy replaces JS chunks while a tab is open, Vite fires `vite:preloadError`.
-window.addEventListener('vite:preloadError', (ev) => {
-  if (reloadOnStaleChunk(ev.payload)) ev.preventDefault();
-});
 
 // Show focus rings only during actual keyboard navigation (Tab / menu arrows), never after clicks, taps, or window switches.
 const rootEl = document.documentElement;
