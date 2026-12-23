@@ -477,8 +477,19 @@ async def _enqueue_previews(todo: list[candidates.Cand]) -> None:
         log.debug("wave_picking: background preview embed failed: %r", e)
 
 
+async def _load_artist_match_bg(rt: Runtime, seed_names: list[str], seed_titles: dict[str, str] | None) -> None:
+    try:
+        match = await wave_tags.load_artist_match(seed_names, seed_titles=seed_titles)
+        if match is not None:
+            rt.artist_match = match
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        log.debug("wave_picking: artist match unavailable: %r", e)
+
+
 async def attach_signals(rt: Runtime) -> None:
-    """Populate cached DB tags and (once per session) Last.fm audience match for v2 Wave scoring."""
+    """Populate cached DB tags and schedule background Last.fm/ListenBrainz artist match for v2 Wave scoring."""
     p = rt.profile
     if rt.state.taste_model != "v2" or not isinstance(p, V2Profile):
         return
@@ -515,10 +526,10 @@ async def attach_signals(rt: Runtime) -> None:
                     if artist_key(cand.track.artist) == rt.state.seed_artist and cand.track.title:
                         seed_titles[want_name] = cand.track.title
                         break
-        try:
-            rt.artist_match = await wave_tags.load_artist_match(seed_names, seed_titles=seed_titles or None)
-        except Exception as e:
-            log.debug("wave_picking: artist match unavailable: %r", e)
+        # Never block initial Wave hand-out on external similarity APIs (MusicBrainz timeouts can stall 45-60s).
+        task = asyncio.create_task(_load_artist_match_bg(rt, seed_names, seed_titles or None))
+        rt.bg_tasks.add(task)
+        task.add_done_callback(rt.bg_tasks.discard)
 
 
 async def warm_initial_vectors(rt: Runtime, *, top_n: int = INITIAL_EMBED_TOP,

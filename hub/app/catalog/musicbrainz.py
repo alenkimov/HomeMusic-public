@@ -42,7 +42,7 @@ TTL_S = 86400
 ARTIST_TTL_S = 7 * 86400
 ALBUM_TTL_S = 14 * 86400
 MATCH_TTL_S = 14 * 86400
-DOWN_COOLDOWN_S = 60.0
+DOWN_COOLDOWN_S = 300.0
 _MB_RETRY = RETRY_STATUSES - {503}
 
 _LUCENE_SPECIAL = re.compile(r'([+\-&|!(){}\[\]^"~*?:\\/])')
@@ -377,7 +377,7 @@ class MusicBrainzClient:
                     f"{BASE_URL}/{path.lstrip('/')}",
                     limiter=self._limiter,
                     params={**params, "fmt": "json"},
-                    retries=1,
+                    retries=0,
                     base_delay=1.0,
                     retry_statuses=_MB_RETRY,
                 )

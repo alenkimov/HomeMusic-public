@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
 from collections.abc import Iterable, Sequence
@@ -306,9 +307,8 @@ async def load_artist_match(
     if not unique:
         return None
     lfm_on = await sources.lastfm_configured()
-    out: dict[str, float] = {}
-    ok = 0
-    for name in unique:
+
+    async def _fetch_one(name: str) -> list[tuple[str, float]] | None:
         near: list[tuple[str, float]] | None = None
         if lfm_on:
             try:
@@ -325,7 +325,13 @@ async def load_artist_match(
                 )
             except sources.SourceDown as e:
                 log.debug("wave_tags: listenbrainz_near_artists(%s) failed: %r", name, e)
-                continue
+                return None
+        return near
+
+    results = await asyncio.gather(*(_fetch_one(name) for name in unique))
+    out: dict[str, float] = {}
+    ok = 0
+    for name, near in zip(unique, results, strict=True):
         if not near:
             continue
         ok += 1

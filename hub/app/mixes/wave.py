@@ -27,6 +27,7 @@ import asyncio
 import logging
 import math
 import random
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
@@ -87,6 +88,8 @@ from app.models.plays import PlayEvent
 from app.services import svc
 
 log = logging.getLogger(__name__)
+START_GATHER_MAX_S = 6.0
+START_BUDGET_S = 8.5
 
 
 def title_of(seed: dict[str, Any] | None) -> str:
@@ -424,6 +427,7 @@ async def start(user: User, seed: dict[str, Any] | None, mode: str | None, *, au
     """A new session. `origin`, `client`, `restart_of` and `request` (the start's body as it came) are kept for the
     analytics only."""
 
+    t_start = time.monotonic()
     cfg = get_settings().cfg.mixes
     async with session_scope() as s:
         await clear_old(s)
@@ -532,8 +536,10 @@ async def start(user: User, seed: dict[str, Any] | None, mode: str | None, *, au
                 return True
             return sum(not c.familiar for c in rt.state.pool.values()) >= 2 * BATCH
 
-        await wave_pool.gather(sid, rt, list(gens.items()), _ready)
-        await warm_initial_vectors(rt)
+        gather_wait_s = min(get_settings().wave_wait_s, START_GATHER_MAX_S)
+        await wave_pool.gather(sid, rt, list(gens.items()), _ready, wait_s=gather_wait_s)
+        rem_warm_s = max(0.0, START_BUDGET_S - (time.monotonic() - t_start))
+        await warm_initial_vectors(rt, timeout_s=min(2.0, rem_warm_s))
         tracks = await _hand_out(sid, rt, set(), first)
         pending = bool(rt.tasks)
     return Batch(sid, title_of(seed_json), mode, seed_json, tracks, pending, tag_filter=dict(rt.state.tag_filter))
