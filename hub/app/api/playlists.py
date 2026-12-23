@@ -15,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import accounts, playlists, quotas
+from app import accounts, playlists, quotas, telegram_share
 from app.api.schemas.common import OkOut
 from app.api.schemas.medialib import PlaylistAddIn, PlaylistPageOut
 from app.api.schemas.playlists import (
@@ -508,32 +508,7 @@ async def drop_cover(playlist_id: str, user: User = Depends(current_user),
 
 _COLLAGE_CACHE: dict[tuple[tuple[str, ...], int], bytes] = {}
 _COLLAGE_CACHE_MAX = 128
-
-
-def _collage_jpeg(raws: list[bytes], size: int) -> bytes:
-    """Build a square 2x2 collage (when >= 4 images decoded) or single cropped square cover."""
-    imgs: list[Image.Image] = []
-    for raw in raws:
-        try:
-            imgs.append(ImageOps.exif_transpose(Image.open(io.BytesIO(raw))).convert("RGB"))
-        except (OSError, ValueError, Image.DecompressionBombError) as e:
-            log.debug("playlist collage: skipping unreadable image: %r", e)
-            continue
-    if not imgs:
-        raise ValueError("no valid cover images")
-    px = max(48, min(size, COVER_PX))
-    if len(imgs) >= 4:
-        half = px // 2
-        px = half * 2
-        canvas = Image.new("RGB", (px, px))
-        for idx, im in enumerate(imgs[:4]):
-            tile = ImageOps.fit(im, (half, half), Image.Resampling.LANCZOS)
-            canvas.paste(tile, ((idx % 2) * half, (idx // 2) * half))
-    else:
-        canvas = ImageOps.fit(imgs[0], (px, px), Image.Resampling.LANCZOS)
-    out = io.BytesIO()
-    canvas.save(out, "JPEG", quality=86)
-    return out.getvalue()
+_collage_jpeg = telegram_share.collage_jpeg
 
 
 @router.get("/{playlist_id}/cover", response_class=Response)

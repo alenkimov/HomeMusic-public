@@ -21,40 +21,11 @@ export type LoginIn = Schemas['LoginIn'];
 
 export type UserRole = 'admin' | 'moderator' | 'user';
 
-export interface PermSpecOut {
-  key: string;
-  title: string;
-  description: string;
-  default_for_moderator: boolean;
-}
+export type PermSpecOut = Schemas['PermSpecOut'];
 
-export interface QuotaSummaryOut {
-  tracks_used: number;
-  tracks_limit: number;
-  download_gb_used: number;
-  download_gb_limit: number;
-  upload_gb_used: number;
-  upload_gb_limit: number;
-  upload_files_used: number;
-  upload_files_limit: number;
-  overrides: {
-    quota_tracks: number | null;
-    quota_download_gb: number | null;
-    quota_upload_gb: number | null;
-    quota_upload_files: number | null;
-  };
-}
+export type QuotaSummaryOut = Schemas['QuotaSummaryOut'];
 
-export interface UserAccessIn {
-  role: UserRole;
-  permissions?: string[] | null;
-  quotas?: {
-    quota_tracks?: number | null;
-    quota_download_gb?: number | null;
-    quota_upload_gb?: number | null;
-    quota_upload_files?: number | null;
-  } | null;
-}
+export type UserAccessIn = Schemas['UserAccessIn'];
 
 export type MeOut = Schemas['MeOut'] & {
   role?: UserRole;

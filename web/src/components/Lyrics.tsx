@@ -3,6 +3,8 @@ import { knownLyrics, knownTranslation, loadLyrics, putLyrics, putTranslation, u
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, errorMessage } from '../api/client';
 import { getListenState, seek, useListen } from '../lib/listen';
+import { useDesktop } from '../lib/desktop';
+import { useDocumentVisible } from '../lib/visibility';
 import { translationKey } from '../lib/offline';
 import { KIND_LABEL, activeLine, breakAt, isAfterLastLine, meaningfulTranslation, setLyricsLook, setTranslatePrefs, useLyricsLook, useTranslatePrefs, type LyricsLine, type LyricsLook, type LyricsOut, type LyricsReading, type LyricsTranslation, type LyricsTranslators, type TranslatePrefs } from '../lib/lyrics';
 import { livePlaybackMs } from '../lib/karaokeClock';
@@ -27,31 +29,28 @@ import { Button, Checkbox, IconButton, Sheet, Spinner, cx } from './ui';
 const STEP_MS = 250;
 const HOLD_MS = 4000; // after the user scrolls the text themselves it stays where they left it this long
 
-/** The lyrics of the playing track in the full player: the line that is sung is lit and kept in the middle, a
- * click on a line seeks to it; where the source times the words they light up one by one. The text comes from the
- * Hub's database (found on the first open, then at once). Under it: where it is from, a shift of the timings for
- * a text that runs early or late; a click on where it is from opens «Другой вариант» — another source's text or,
- * there too, «this track has no lyrics» (out of the way: it is not «hide»; the mic button of the player hides). A
- * text switched off comes back with «Вернуть текст». */
-function ActiveWords({ line, ms, playing, clock, offset }: {
+function ActiveWords({ line, ms, playing, visible, clock, offset }: {
   line: LyricsLine;
   ms: number;
   playing: boolean;
+  visible: boolean;
   clock: { current: { pos: number; at: number } };
   offset: number;
 }) {
+  const desktop = useDesktop();
   const [frame, setFrame] = useState(ms);
   useEffect(() => {
-    if (!playing) return;
-    let raf = 0;
+    if (!playing || !visible) return;
+    let raf = 0, last = 0;
+    const step = desktop ? 0 : 33;
     const tick = (now: number) => {
-      setFrame(livePlaybackMs(clock.current, now) - offset);
+      if (now - last >= step) { last = now; setFrame(livePlaybackMs(clock.current, now) - offset); }
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [clock, offset, playing]);
-  return <KaraokeWords line={line} ms={playing && Math.abs(frame - ms) < 600 ? frame : ms} />;
+  }, [clock, desktop, offset, playing, visible]);
+  return <KaraokeWords line={line} ms={playing && visible && Math.abs(frame - ms) < 600 ? frame : ms} />;
 }
 
 export function Lyrics({ refId, songId, showControls = true }: { refId: string; songId?: string | null; showControls?: boolean }) {
@@ -94,6 +93,7 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
   const [trElapsed, setTrElapsed] = useState(0);
   const position = useListen((s) => s.position);
   const playing = useListen((s) => s.phase === 'playing');
+  const visible = useDocumentVisible();
   // where the song is from the first frame: a text opened again (the player hidden and shown) is not drawn at its
   // start first
   const [ms, setMs] = useState(() => getListenState().position * 1000);
@@ -136,7 +136,7 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
   const timed = !!data?.lines?.length;
   const wordy = data?.kind === 'word';
   useEffect(() => {
-    if (!playing || !timed) return;
+    if (!playing || !timed || !visible) return;
     let raf = 0;
     let last = 0;
     const tick = (now: number) => {
@@ -149,7 +149,7 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [playing, timed, wordy]);
+  }, [playing, timed, visible, wordy]);
 
   const lines = useMemo<LyricsLine[]>(() => data?.lines ?? [], [data]);
   // what «Наведение порядка» offers for the text: each line it is about, by its place (while it still reads so)
@@ -498,7 +498,7 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
                         aiming ? (
                           <AimedLine line={ln} ms={now - offset} dim="text-accent/45" bright="text-accent" />
                         ) : (
-                          <ActiveWords line={ln} ms={now - offset} playing={playing} clock={clock} offset={offset} />
+                          <ActiveWords line={ln} ms={now - offset} playing={playing} visible={visible} clock={clock} offset={offset} />
                         )
                       ) : ruby?.[i]?.length ? (
                         <Ruby pieces={ruby[i]} />

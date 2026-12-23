@@ -12676,6 +12676,47 @@
     }
    }
   },
+  "/api/telegram/send-album": {
+   "post": {
+    "tags": [
+     "telegram"
+    ],
+    "summary": "Send Album",
+    "operationId": "send_album_api_telegram_send_album_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TelegramSendAlbumIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TelegramSentPlaylistOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/admin/insights/overview": {
    "get": {
     "tags": [
@@ -14779,7 +14820,7 @@
      "links"
     ],
     "summary": "Open Link",
-    "description": "A «HomeMusic» link someone shared, opened here: a Hub playlist, a track in this library, else in the catalog,\nelse the words to search by.",
+    "description": "A «HomeMusic» link someone shared, opened here: a Hub playlist, an album, a track in this library, else in the\ncatalog, else the words to search by.",
     "operationId": "open_link_api_links_open_get",
     "parameters": [
      {
@@ -14899,6 +14940,40 @@
         }
        ],
        "title": "Pl"
+      }
+     },
+     {
+      "name": "album",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "pattern": "^(\\d{1,18}|(lib|dz|sp|ym|am):[A-Za-z0-9_-]{1,96})$"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Album"
+      }
+     },
+     {
+      "name": "nd_album",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "pattern": "^[A-Za-z0-9_-]{1,96}$"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Nd Album"
       }
      }
     ],
@@ -39390,6 +39465,17 @@
        }
       ],
       "title": "Hub Playlist Id"
+     },
+     "nd_album_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Nd Album Id"
      }
     },
     "type": "object",
@@ -39402,7 +39488,8 @@
      "query",
      "artist_ref",
      "playlist_id",
-     "hub_playlist_id"
+     "hub_playlist_id",
+     "nd_album_id"
     ],
     "title": "OpenOut",
     "description": "What a «HomeMusic» link turned out to be here."
@@ -43128,6 +43215,19 @@
        }
       ],
       "title": "Quota Upload Files"
+     },
+     "quota_tg_share_tracks": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "maximum": 100.0,
+        "minimum": 5.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Quota Tg Share Tracks"
      }
     },
     "type": "object",
@@ -43186,6 +43286,19 @@
        }
       ],
       "title": "Quota Upload Files"
+     },
+     "quota_tg_share_tracks": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "maximum": 100.0,
+        "minimum": 5.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Quota Tg Share Tracks"
      }
     },
     "type": "object",
@@ -43193,7 +43306,8 @@
      "quota_tracks",
      "quota_download_gb",
      "quota_upload_gb",
-     "quota_upload_files"
+     "quota_upload_files",
+     "quota_tg_share_tracks"
     ],
     "title": "QuotaOverridesIn"
    },
@@ -43239,6 +43353,11 @@
       "title": "Upload Files Limit",
       "default": 0
      },
+     "tg_share_tracks_limit": {
+      "type": "integer",
+      "title": "Tg Share Tracks Limit",
+      "default": 10
+     },
      "overrides": {
       "$ref": "#/components/schemas/QuotaOverridesIn-Output",
       "default": {}
@@ -43254,6 +43373,7 @@
      "upload_gb_limit",
      "upload_files_used",
      "upload_files_limit",
+     "tg_share_tracks_limit",
      "overrides"
     ],
     "title": "QuotaSummaryOut"
@@ -47644,6 +47764,11 @@
       "title": "With Lyrics",
       "default": false
      },
+     "max_tracks": {
+      "type": "integer",
+      "title": "Max Tracks",
+      "default": 10
+     },
      "start_url": {
       "anyOf": [
        {
@@ -47663,6 +47788,7 @@
      "bot_username",
      "chat_name",
      "with_lyrics",
+     "max_tracks",
      "start_url"
     ],
     "title": "TelegramLinkOut"
@@ -47705,6 +47831,11 @@
       "type": "boolean",
       "title": "With Lyrics",
       "default": false
+     },
+     "max_tracks": {
+      "type": "integer",
+      "title": "Max Tracks",
+      "default": 10
      }
     },
     "type": "object",
@@ -47713,7 +47844,8 @@
      "ready",
      "bot_username",
      "chat_name",
-     "with_lyrics"
+     "with_lyrics",
+     "max_tracks"
     ],
     "title": "TelegramOut"
    },
@@ -47729,6 +47861,60 @@
      "with_lyrics"
     ],
     "title": "TelegramPrefsIn"
+   },
+   "TelegramSendAlbumIn": {
+    "properties": {
+     "album_ref": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 128
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Album Ref"
+     },
+     "nd_album_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 128
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Nd Album Id"
+     },
+     "track_ids": {
+      "items": {
+       "type": "integer"
+      },
+      "type": "array",
+      "maxItems": 100,
+      "title": "Track Ids"
+     },
+     "chat": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Chat"
+     },
+     "anonymous": {
+      "type": "boolean",
+      "title": "Anonymous",
+      "default": false
+     }
+    },
+    "type": "object",
+    "title": "TelegramSendAlbumIn"
    },
    "TelegramSendIn": {
     "properties": {
@@ -47798,7 +47984,7 @@
        "type": "integer"
       },
       "type": "array",
-      "maxItems": 5,
+      "maxItems": 100,
       "title": "Track Ids"
      },
      "chat": {

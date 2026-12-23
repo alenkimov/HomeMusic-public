@@ -10,6 +10,7 @@ import { cancelPendingPlayback } from './listenStandby';
 import { VOLUME_KEY, because, clearAudio, getListenState, markTrackAvailability, rt, setState } from './listenState';
 import { checkpoint, lockTab, releaseTabLockNow, reportEnd, reportStart, scanAbandoned, setPlayed } from './listenTelemetry';
 import { listeningAccount, newEventId } from './plays';
+import { isDocumentHidden } from './visibility';
 
 export function toggle() {
   const phase = getListenState().phase;
@@ -111,7 +112,17 @@ export function stopListening() {
 export function initListenLifecycle() {
   lockTab();
   hubEvents.on('recording', ({ ref, unavailable }) => markTrackAvailability(ref, unavailable));
-  setInterval(() => { checkpoint(); scanAbandoned(); }, 15_000);
+  let hiddenTicks = 0;
+  setInterval(() => {
+    if (isDocumentHidden()) {
+      hiddenTicks = (hiddenTicks + 1) % 4;
+      if (hiddenTicks === 0) checkpoint();
+      return;
+    }
+    hiddenTicks = 0;
+    checkpoint();
+    scanAbandoned();
+  }, 15_000);
   window.addEventListener('pagehide', () => {
     cancelPendingPlayback();
     persistListening(true);

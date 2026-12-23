@@ -4543,6 +4543,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/telegram/send-album": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send Album */
+        post: operations["send_album_api_telegram_send_album_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/insights/overview": {
         parameters: {
             query?: never;
@@ -5182,8 +5199,8 @@ export interface paths {
         };
         /**
          * Open Link
-         * @description A «HomeMusic» link someone shared, opened here: a Hub playlist, a track in this library, else in the catalog,
-         *     else the words to search by.
+         * @description A «HomeMusic» link someone shared, opened here: a Hub playlist, an album, a track in this library, else in the
+         *     catalog, else the words to search by.
          */
         get: operations["open_link_api_links_open_get"];
         put?: never;
@@ -13870,6 +13887,8 @@ export interface components {
             playlist_id: string | null;
             /** Hub Playlist Id */
             hub_playlist_id: string | null;
+            /** Nd Album Id */
+            nd_album_id: string | null;
         };
         /** OutboundRequestOut */
         OutboundRequestOut: {
@@ -14970,6 +14989,8 @@ export interface components {
             quota_upload_gb?: number | null;
             /** Quota Upload Files */
             quota_upload_files?: number | null;
+            /** Quota Tg Share Tracks */
+            quota_tg_share_tracks?: number | null;
         };
         /** QuotaOverridesIn */
         "QuotaOverridesIn-Output": {
@@ -14981,6 +15002,8 @@ export interface components {
             quota_upload_gb: number | null;
             /** Quota Upload Files */
             quota_upload_files: number | null;
+            /** Quota Tg Share Tracks */
+            quota_tg_share_tracks: number | null;
         };
         /** QuotaSummaryOut */
         QuotaSummaryOut: {
@@ -15024,6 +15047,11 @@ export interface components {
              * @default 0
              */
             upload_files_limit: number;
+            /**
+             * Tg Share Tracks Limit
+             * @default 10
+             */
+            tg_share_tracks_limit: number;
             /** @default {} */
             overrides: components["schemas"]["QuotaOverridesIn-Output"];
         };
@@ -16507,6 +16535,11 @@ export interface components {
              * @default false
              */
             with_lyrics: boolean;
+            /**
+             * Max Tracks
+             * @default 10
+             */
+            max_tracks: number;
             /** Start Url */
             start_url: string | null;
         };
@@ -16531,11 +16564,32 @@ export interface components {
              * @default false
              */
             with_lyrics: boolean;
+            /**
+             * Max Tracks
+             * @default 10
+             */
+            max_tracks: number;
         };
         /** TelegramPrefsIn */
         TelegramPrefsIn: {
             /** With Lyrics */
             with_lyrics: boolean;
+        };
+        /** TelegramSendAlbumIn */
+        TelegramSendAlbumIn: {
+            /** Album Ref */
+            album_ref?: string | null;
+            /** Nd Album Id */
+            nd_album_id?: string | null;
+            /** Track Ids */
+            track_ids?: number[];
+            /** Chat */
+            chat?: number | null;
+            /**
+             * Anonymous
+             * @default false
+             */
+            anonymous?: boolean;
         };
         /** TelegramSendIn */
         TelegramSendIn: {
@@ -27057,6 +27111,39 @@ export interface operations {
             };
         };
     };
+    send_album_api_telegram_send_album_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TelegramSendAlbumIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelegramSentPlaylistOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     overview_api_admin_insights_overview_get: {
         parameters: {
             query?: {
@@ -28196,6 +28283,8 @@ export interface operations {
                 t?: string | null;
                 url?: string | null;
                 pl?: string | null;
+                album?: string | null;
+                nd_album?: string | null;
             };
             header?: never;
             path?: never;
