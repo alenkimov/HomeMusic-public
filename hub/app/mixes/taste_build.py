@@ -4,10 +4,11 @@ calculated by `app.mixes.taste_math` from the snapshot of their events."""
 from __future__ import annotations
 
 import asyncio
+import time
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog import track_records
@@ -33,15 +34,67 @@ from app.mixes.taste import (
     heard_seconds,
     skip_weight,
 )
-from app.mixes.taste_math import calculate_profile
+from app.mixes.taste_math import V2Profile, calculate_profile
 from app.models.accounts import User
 from app.models.base import utcnow
 from app.models.downloads import DownloadItem
 from app.models.library import Track, TrackFile
 from app.models.mixes import MixSettings
-from app.models.plays import Dislike
+from app.models.plays import Dislike, PlayEvent
 from app.plays import user_events
 from app.song_ids import Ids
+
+PROFILE_CACHE_TTL_S = 300.0
+_profile_cache: dict[tuple[int, str, str], tuple[float, tuple[object, ...], Profile]] = {}
+
+
+async def _profile_stamp(s: AsyncSession, user_id: int) -> tuple[object, ...]:
+    """Lightweight per-user DB freshness stamp so likes, dislikes, plays, downloads, and mix settings never go stale."""
+    ev_cnt, ev_max = (await s.execute(
+        select(func.count(PlayEvent.id), func.max(PlayEvent.id)).where(
+            PlayEvent.user_id == user_id,
+            PlayEvent.kind.not_in(("progress", "interrupted", "error")),
+        )
+    )).one()
+    dl_cnt, dl_max = (await s.execute(
+        select(func.count(Dislike.id), func.max(Dislike.id)).where(Dislike.user_id == user_id)
+    )).one()
+    dn_cnt, dn_max, dn_upd = (await s.execute(
+        select(func.count(DownloadItem.id), func.max(DownloadItem.id), func.max(DownloadItem.updated_at)).where(
+            DownloadItem.user_id == user_id,
+            DownloadItem.status == "done",
+        )
+    )).one()
+    ms_upd = await s.scalar(select(MixSettings.updated_at).where(MixSettings.user_id == user_id))
+    return (int(ev_cnt or 0), ev_max, int(dl_cnt or 0), dl_max, int(dn_cnt or 0), dn_max, dn_upd, ms_upd)
+
+
+def clear_profile_cache(user_id: int | None = None) -> None:
+    if user_id is None:
+        _profile_cache.clear()
+        return
+    for key in [k for k in _profile_cache if k[0] == user_id]:
+        _profile_cache.pop(key, None)
+
+
+async def build_cached_profile(
+    s: AsyncSession, user: User, *, model: str = "v1", timezone: str | None = None,
+) -> tuple[Profile, bool]:
+    """Return `(profile, prepared)` using a short TTL cache guarded by a lightweight DB freshness stamp."""
+    tz = timezone or get_settings().timezone
+    key = (user.id, model, tz)
+    stamp = await _profile_stamp(s, user.id)
+    now_m = time.monotonic()
+    hit = _profile_cache.get(key)
+    if hit is not None and now_m - hit[0] < PROFILE_CACHE_TTL_S and hit[1] == stamp:
+        return hit[2], isinstance(hit[2], V2Profile)
+    profile = await build_profile(s, user, model=model, timezone=tz)
+    if isinstance(profile, V2Profile):
+        from app.mixes.taste_select import prepare
+
+        await prepare(profile)
+    _profile_cache[key] = (now_m, stamp, profile)
+    return profile, isinstance(profile, V2Profile)
 
 
 class _Builder:

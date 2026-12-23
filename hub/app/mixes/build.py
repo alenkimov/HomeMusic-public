@@ -20,7 +20,7 @@ import hashlib
 import logging
 import math
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -210,6 +210,33 @@ async def deezer_radio(p: Profile) -> list[CatalogTrack]:
     return interleave(list(lists))
 
 
+CATALOG_PARALLEL = 4
+
+
+async def _map_limited[T, R](
+    items: Sequence[T], fn: Callable[[T], Awaitable[R]], *, limit: int = CATALOG_PARALLEL
+) -> list[R]:
+    sem = asyncio.Semaphore(limit)
+
+    async def one(item: T) -> R:
+        async with sem:
+            return await fn(item)
+
+    return list(await asyncio.gather(*(one(x) for x in items)))
+
+
+async def _map_limited_safe[T, R](
+    items: Sequence[T], fn: Callable[[T], Awaitable[R]], *, limit: int = CATALOG_PARALLEL
+) -> list[R | BaseException]:
+    sem = asyncio.Semaphore(limit)
+
+    async def one(item: T) -> R:
+        async with sem:
+            return await fn(item)
+
+    return list(await asyncio.gather(*(one(x) for x in items), return_exceptions=True))
+
+
 async def similar_artists(p: Profile) -> list[CatalogTrack]:
     """Top tracks of artists similar to the favourite ones that the user has not listened to."""
     refs = await _artist_refs(p, 3)
@@ -266,8 +293,8 @@ async def similar_artists(p: Profile) -> list[CatalogTrack]:
         picked.append(name)
         if len(picked) >= 15:
             break
-    found = await asyncio.gather(*(artist_by_name(n) for n in picked), return_exceptions=True)
-    pages = await asyncio.gather(*(lookup.artist_page([ref]) for ref in found if isinstance(ref, str)))
+    found = await _map_limited_safe(picked, artist_by_name)
+    pages = await _map_limited([ref for ref in found if isinstance(ref, str)], lambda ref: lookup.artist_page([ref]))
     return interleave([page.top_tracks[:3] for page in pages if page])
 
 
@@ -275,10 +302,10 @@ async def new_releases(p: Profile) -> list[CatalogTrack]:
     """Releases of the favourite artists of the last 30 days."""
     since = (p.now - timedelta(days=30)).date()
     refs = await _artist_refs(p, 10)
-    pages = await asyncio.gather(*(lookup.artist_page([ref]) for ref in refs))
+    pages = await _map_limited(refs, lambda ref: lookup.artist_page([ref]))
     fresh = sorted((album for page in pages if page for album in page.albums
                     if album.release_date and album.release_date >= since), key=lambda a: a.release_date, reverse=True)
-    albums = await asyncio.gather(*(svc.album(a.ref) for a in fresh[:10]), return_exceptions=True)
+    albums = await _map_limited_safe(fresh[:10], lambda a: svc.album(a.ref))
     return interleave([list(a.tracks or [])[:3] for a in albums if not isinstance(a, BaseException)])
 
 
@@ -405,19 +432,36 @@ def merge(results: list[GenResult]) -> dict[str, Cand]:
 async def link_library(cands: dict[str, Cand]) -> None:
     """Which candidates the library has (its Navidrome song): those need no download."""
 
-    tracks = [c for c in cands.values() if c.track.source in CATALOGS or c.track.ref.startswith("lib:")]
     async with session_scope() as s:
-        for c, o in zip(tracks, await annotate_tracks(s, [c.track for c in tracks]), strict=True):
-            if o.owned and o.nd_song_id:
-                c.nd_song_id, c.library_track_id = o.nd_song_id, o.library_track_id
-        nd = {c.track.id: c for c in cands.values() if c.track.ref.startswith("nd:")}
-        if nd:
+        # Resolve `nd:` refs and verify pre-filled `nd_song_id` values in one fast batch before calling `annotate_tracks`.
+        need_nd: dict[str, list[Cand]] = {}
+        for c in cands.values():
+            if c.track.ref.startswith("nd:") and not (c.nd_song_id and c.library_track_id):
+                need_nd.setdefault(c.track.id, []).append(c)
+            elif c.nd_song_id and not c.library_track_id:
+                need_nd.setdefault(c.nd_song_id, []).append(c)
+        if need_nd:
+            verified: set[str] = set()
             for tid, song in (await s.execute(
                 select(TrackFile.track_id, TrackFile.nd_song_id)
-                .where(TrackFile.main, TrackFile.nd_song_id.in_(list(nd)))
+                .where(TrackFile.main, TrackFile.nd_song_id.in_(list(need_nd)))
             )).all():
                 if song:
-                    nd[song].nd_song_id, nd[song].library_track_id = song, tid
+                    verified.add(song)
+                    for c in need_nd[song]:
+                        c.nd_song_id, c.library_track_id = song, tid
+            for song, items in need_nd.items():
+                if song not in verified:
+                    for c in items:
+                        if not c.track.ref.startswith("nd:"):
+                            c.nd_song_id = None
+        tracks = [c for c in cands.values()
+                  if (c.track.source in CATALOGS or c.track.ref.startswith("lib:"))
+                  and not (c.nd_song_id and c.library_track_id)]
+        if tracks:
+            for c, o in zip(tracks, await annotate_tracks(s, [c.track for c in tracks]), strict=True):
+                if o.owned and o.nd_song_id:
+                    c.nd_song_id, c.library_track_id = o.nd_song_id, o.library_track_id
         # a song goes into what plays by itself once: of its versions (app/library/versions.py) the preferred one
         # where it is among the candidates, else the first of them
         keys = list(cands)
