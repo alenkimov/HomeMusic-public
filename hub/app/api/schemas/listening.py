@@ -67,7 +67,7 @@ class DislikeOut(Schema):
     artist_names: list[str] = []
 
 
-MixMode = Literal["normal", "favorites", "discover"]
+MixMode = Literal["normal", "favorites", "discover", "popular"]
 
 
 class MixTrackOut(TrackOut):

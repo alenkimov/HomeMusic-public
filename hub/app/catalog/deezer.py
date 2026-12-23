@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import time
 from collections.abc import Awaitable, Callable
 from datetime import date
 from typing import Any, TypeVar
@@ -36,7 +37,9 @@ from app.catalog.models import (
 )
 from app.config import CatalogCfg
 from app.errors import EXTERNAL_ERRORS, ExternalError
-from app.net import WindowLimiter, make_client, request_with_backoff
+from app.net import RETRY_STATUSES, WindowLimiter, make_client, request_with_backoff
+
+DEEZER_RETRY_STATUSES = RETRY_STATUSES - {403}
 
 log = logging.getLogger(__name__)
 
@@ -183,6 +186,7 @@ class DeezerClient:
 
     quota_retries: int = 5
     quota_delay_s: float = 5.0  # Deezer quota window is ~5 s
+    blocked_cooldown_s: float = 60.0  # Akamai/WAF IP 403 block: fail fast instead of stalling callers
 
     def __init__(self, cfg: CatalogCfg, client: httpx.AsyncClient | None = None):
         self.cfg = cfg
@@ -190,6 +194,7 @@ class DeezerClient:
         self._client = client or make_client(headers={"User-Agent": USER_AGENT})
         self._limiter = WindowLimiter(cfg.deezer_rate.requests, cfg.deezer_rate.per_seconds)
         self._credits_gate = asyncio.Semaphore(4)
+        self._blocked_until: float = 0.0
 
     async def aclose(self) -> None:
         if self._own_client:
@@ -200,10 +205,20 @@ class DeezerClient:
     async def _get(self, path_or_url: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         """GET a Deezer endpoint (path or absolute `next` URL); handle in-body errors."""
         url = path_or_url if path_or_url.startswith("http") else f"{BASE_URL}/{path_or_url.lstrip('/')}"
+        if time.monotonic() < self._blocked_until:
+            raise DeezerError(f"GET {url} -> HTTP 403 (cooldown)")
         for attempt in range(self.quota_retries + 1):
-            resp = await request_with_backoff(self._client, "GET", url, limiter=self._limiter, params=params)
+            resp = await request_with_backoff(
+                self._client, "GET", url, limiter=self._limiter, params=params,
+                retry_statuses=DEEZER_RETRY_STATUSES,
+            )
             if resp.status_code == 404:
                 raise CatalogNotFound(url)
+            if resp.status_code == 403:
+                if self.blocked_cooldown_s > 0:
+                    self._blocked_until = time.monotonic() + self.blocked_cooldown_s
+                    log.warning("deezer: HTTP 403 on %s — pausing Deezer calls for %.0fs", url, self.blocked_cooldown_s)
+                raise DeezerError(f"GET {url} -> HTTP 403")
             if resp.status_code != 200:
                 raise DeezerError(f"GET {url} -> HTTP {resp.status_code}")
             try:

@@ -39,7 +39,8 @@ async def wave_out(s: AsyncSession, b: wave.Batch, user_id: int) -> WaveOut:
         r = b.recorded
         recorded = PlayEventsOut(accepted=r.accepted, duplicates=r.duplicates, rejected=r.rejected)
     return WaveOut(session_id=b.session_id, title=b.title, mode=b.mode,  # type: ignore[arg-type]
-                   seed=b.seed, tracks=tracks, pending=b.pending, recorded=recorded)
+                   seed=b.seed, tracks=tracks, pending=b.pending, recorded=recorded,
+                   tag_filter=dict(b.tag_filter or {}))  # type: ignore[arg-type]
 
 
 @router.post("/start", response_model=WaveOut)
@@ -51,7 +52,8 @@ async def start(body: WaveStartIn | None = None, user: User = Depends(current_us
         b = await wave.start(user, body.seed.model_dump(exclude_none=True) if body.seed else None, body.mode,
                              autoplay=body.autoplay, origin=body.origin, client=body.client,
                              restart_of=body.restart_of,
-                             request=body.model_dump(mode="json", exclude_none=True, exclude_unset=True))
+                             request=body.model_dump(mode="json", exclude_none=True, exclude_unset=True),
+                             tag_filter=body.tag_filter)
     except wave_state.WaveError as e:
         raise HTTPException(e.status, str(e)) from e
     return await wave_out(s, b, user.id)
@@ -62,7 +64,8 @@ async def next_(session_id: str, body: WaveNextIn, user: User = Depends(current_
                 s: AsyncSession = Depends(get_session, scope="function")):
     """The events since the last call; the next 5 tracks, picked again with them (they replace `queued`)."""
     try:
-        b = await wave.next_batch(user, session_id, body.played, body.queued)
+        b = await wave.next_batch(user, session_id, body.played, body.queued, mode=body.mode,
+                                  tag_filter=body.tag_filter)
     except wave_state.WaveError as e:
         raise HTTPException(e.status, str(e)) from e
     return await wave_out(s, b, user.id)

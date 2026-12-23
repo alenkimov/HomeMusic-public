@@ -138,6 +138,10 @@ class V2Profile(Profile):
     favorite_states: dict[tuple[str, str], State] = field(default_factory=dict)
     geometry: GeometryProfile | None = None
     limitations: tuple[str, ...] = ()
+    tag_weights: dict[str, float] = field(default_factory=dict)
+    pair_weights: dict[str, float] = field(default_factory=dict)
+    anti_macro_genres: set[str] = field(default_factory=set)
+    median_release_year: float | None = None
 
     @property
     def empty(self) -> bool:
@@ -513,7 +517,64 @@ def _calculate(snapshot, *, now, timezone, mode, experiment, version="v2", trace
     p.evidence = sum(max(t.score, 0) for t in p.tracks.values())
     p.maturity = min(1.0, p.evidence / 20)
     p.picked_artists = list(snapshot.picked_artists)
+    if version == "v2":
+        _compute_tag_and_era_stats(p, snapshot)
     return p
+
+
+_MACRO_ANTI_GENRES = frozenset({"Поп", "Эстрада", "Шансон"})
+
+
+def _compute_tag_and_era_stats(p: V2Profile, snapshot: TasteSnapshot) -> None:
+    tag_pos: dict[str, float] = defaultdict(float)
+    tag_neg: dict[str, float] = defaultdict(float)
+    pair_pos: dict[str, float] = defaultdict(float)
+    pair_neg: dict[str, float] = defaultdict(float)
+    genre_pos: dict[str, float] = defaultdict(float)
+    years: list[int] = []
+    for meta in snapshot.metadata:
+        t = p.find(ref=meta.ref, nd_song_id=meta.nd_song_id)
+        if t is None:
+            continue
+        pos = max(t.score, 0.0)
+        neg = max(-t.score, 0.0)
+        if meta.release_year and 1900 <= meta.release_year <= 2100 and pos > 0:
+            years.append(meta.release_year)
+        if not meta.tags or (pos == 0.0 and neg == 0.0):
+            continue
+        genres: list[str] = []
+        moods: list[str] = []
+        for item in meta.tags:
+            tag_pos[item] += pos
+            tag_neg[item] += neg
+            if item.startswith("genre:"):
+                g = item[6:]
+                genres.append(g)
+                genre_pos[g] += pos
+            elif item.startswith("mood:"):
+                moods.append(item[5:])
+        for g in genres:
+            for m in moods:
+                pk = f"{g}|{m}"
+                pair_pos[pk] += pos
+                pair_neg[pk] += neg
+    p.tag_weights = {
+        k: (tag_pos[k] - tag_neg[k]) / (tag_pos[k] + tag_neg[k] + 2.0)
+        for k in tag_pos.keys() | tag_neg.keys()
+    }
+    p.pair_weights = {
+        k: (pair_pos[k] - pair_neg[k]) / (pair_pos[k] + pair_neg[k] + 2.0)
+        for k in pair_pos.keys() | pair_neg.keys()
+    }
+    total_genre_pos = sum(genre_pos.values())
+    if total_genre_pos >= 10.0:
+        p.anti_macro_genres = {
+            g for g in _MACRO_ANTI_GENRES if genre_pos.get(g, 0.0) / total_genre_pos < 0.03
+        }
+    if years:
+        years.sort()
+        mid = len(years) // 2
+        p.median_release_year = float(years[mid]) if len(years) % 2 else (years[mid - 1] + years[mid]) / 2.0
 
 
 def _album_like(trace: Trace, t: TasteTrack, st: State) -> None:

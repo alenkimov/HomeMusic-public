@@ -10,7 +10,7 @@ from typing import Any
 from app.catalog.models import CatalogTrack
 from app.config import get_settings
 from app.mixes import embedder
-from app.mixes.taste import artist_key
+from app.mixes.taste import artist_key, artist_keys_of
 
 
 @dataclass
@@ -34,6 +34,10 @@ class Cand:
     @property
     def artist(self) -> str:
         return artist_key(self.track.artist)
+
+    @property
+    def artist_keys(self) -> tuple[str, ...]:
+        return artist_keys_of(self.track.artist, self.track.artists, self.track.title)
 
     @property
     def generator(self) -> str:

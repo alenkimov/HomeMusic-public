@@ -52,6 +52,8 @@ class Artist(Base):
     discography_refresh_after: Mapped[datetime | None] = mapped_column(DateTime)
     editions_dirty: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     editions_checked_at: Mapped[datetime | None] = mapped_column(DateTime)
+    genre_sources: Mapped[dict[str, list[str]] | None] = mapped_column(JSONB)
+    genres_checked_at: Mapped[datetime | None] = mapped_column(DateTime)
     merged_into_id: Mapped[int | None] = mapped_column(ForeignKey("artists.id", deferrable=True), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 

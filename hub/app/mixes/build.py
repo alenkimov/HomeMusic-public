@@ -54,8 +54,8 @@ from app.services import svc
 
 log = logging.getLogger(__name__)
 
-MODES = {"normal": 0.4, "favorites": 0.8, "discover": 0.1}  # share of familiar songs
-MODE_TITLES = {"normal": "Обычный", "favorites": "Любимое", "discover": "Незнакомое"}
+MODES = {"normal": 0.4, "favorites": 0.8, "discover": 0.1, "popular": 0.3}  # share of familiar songs
+MODE_TITLES = {"normal": "Обычный", "favorites": "Любимое", "discover": "Незнакомое", "popular": "Популярное"}
 GENERATOR_TITLES = {
     "favorites": "Любимое", "stash": "Тайник", "ytm_radio": "Похожее: радио YouTube Music",
     "lastfm_similar": "Похожее: Last.fm", "deezer_radio": "Похожее: радио Deezer",
@@ -70,6 +70,8 @@ RECENT_DAYS = 3
 FAVORITE_REST_DAYS = 7
 STASH_REST_DAYS = 60
 SIM_WEIGHT, POP_WEIGHT, ARTIST_PENALTY = 1.5, 0.2, 0.3
+UNSCORED_SIM_PENALTY = -0.08  # conservative v2 sound score when a candidate has no vector yet
+PREVIEW_SOURCES = ("dz", "am", "sp", "ym")
 ORDER_LOOKAHEAD = 4
 EMBED_CANDIDATES = 300  # candidates sent to the embedder (best by score without sound)
 
@@ -220,13 +222,40 @@ async def similar_artists(p: Profile) -> list[CatalogTrack]:
             related.append(svc.yandex.similar(ident))
     shelves = await asyncio.gather(*related, return_exceptions=True)
     names = [a.name for a in interleave([shelf for shelf in shelves if isinstance(shelf, list)])]
+    top = [p.artist_names.get(k, k) for k in p.top_artists(3)]
+    near_lists: list[list[tuple[str, float]]] = []
     if await sources.lastfm_configured():
-        top = [p.artist_names.get(k, k) for k in p.top_artists(3)]
         try:
-            more = await asyncio.gather(*(sources.lastfm_similar_artists(a) for a in top))
-            names = interleave([names, interleave(list(more))])
+            near_lists = list(await asyncio.gather(*(sources.lastfm_near_artists(a) for a in top)))
         except sources.SourceDown as e:
             log.info("mix: last.fm similar artists: %s", e)
+    if not any(near_lists) and top:
+        best_title: dict[str, tuple[float, str]] = {}
+        for t in p.tracks.values():
+            if t.artist and t.title:
+                ak = artist_key(t.artist)
+                prev = best_title.get(ak)
+                if prev is None or t.score > prev[0]:
+                    best_title[ak] = (t.score, t.title)
+        try:
+            near_lists = list(await asyncio.gather(*(
+                sources.listenbrainz_near_artists(a, title=best_title[ak][1])
+                if (ak := artist_key(a)) in best_title
+                else sources.listenbrainz_near_artists(a)
+                for a in top
+            )))
+        except sources.SourceDown as e:
+            log.info("mix: listenbrainz similar artists: %s", e)
+    if near_lists:
+        best_near: dict[str, tuple[str, float]] = {}
+        for rows in near_lists:
+            for n, m in rows:
+                k = artist_key(n)
+                if k and (k not in best_near or m > best_near[k][1]):
+                    best_near[k] = (n, m)
+        strong = [n for n, m in sorted(best_near.values(), key=lambda x: -x[1]) if m >= 0.1]
+        near_names = strong if len(strong) >= 5 else [n for n, _ in sorted(best_near.values(), key=lambda x: -x[1])]
+        names = interleave([names, near_names])
     picked: list[str] = []
     seen: set[str] = set()
     for name in names:
@@ -262,6 +291,9 @@ async def yandex_token(user_id: int) -> str | None:
 
 
 async def yandex_wave(p: Profile) -> list[CatalogTrack]:
+    cfg = get_settings().cfg.mixes
+    if not cfg.yandex_wave_enabled or cfg.weights.get("yandex_wave", 0.35) <= 0:
+        raise Off("Моя волна Яндекса выключена")
     token = await yandex_token(p.user_id)
     if not token:
         raise Off("нет токена Яндекса")
@@ -269,11 +301,52 @@ async def yandex_wave(p: Profile) -> list[CatalogTrack]:
     return [t for t in await resolve_hits("yandex", hits) if t is not None]
 
 
+def _is_lastfm_pro_refusal(exc: sources.SourceDown) -> bool:
+    msg = str(exc).lower()
+    return "pro required" in msg or "(33)" in msg or "403" in msg
+
+
+async def _lastfm_similar_fallback(p: Profile, seeds: list[TasteTrack]) -> list[CatalogTrack]:
+    """Free Last.fm fallback when `track.getSimilar` returns 403 Pro Required: top tracks of nearest artists."""
+    seed_artists = list(dict.fromkeys(t.artist for t in seeds if t.artist))[:4]
+    if not seed_artists:
+        return []
+    seed_keys = {artist_key(a) for a in seed_artists}
+    results = await asyncio.gather(
+        *(sources.lastfm_near_artists(a, limit=8) for a in seed_artists),
+        return_exceptions=True,
+    )
+    errors = [x for x in results if isinstance(x, BaseException)]
+    ok = [x for x in results if isinstance(x, list)]
+    if errors and not ok:
+        raise errors[0]
+    best_match: dict[str, tuple[str, float]] = {}
+    for rows in ok:
+        for name, match in rows:
+            k = artist_key(name)
+            if not k or k in seed_keys or k in p.disliked_artists:
+                continue
+            prev = best_match.get(k)
+            if prev is None or match > prev[1]:
+                best_match[k] = (name, match)
+    picked = [name for name, _ in sorted(best_match.values(), key=lambda x: -x[1])[:10]]
+    found = await asyncio.gather(*(artist_by_name(n) for n in picked), return_exceptions=True)
+    pages = await asyncio.gather(*(lookup.artist_page([ref]) for ref in found if isinstance(ref, str)),
+                                 return_exceptions=True)
+    return interleave([page.top_tracks[:3] for page in pages if page is not None and not isinstance(page, BaseException)])
+
+
 def generators(p: Profile, seeds: list[TasteTrack]) -> dict[str, Gen]:
     async def lastfm() -> list[CatalogTrack]:
         if not await sources.lastfm_configured():
             raise Off("Last.fm не подключён")
-        return await _by_seeds(seeds, lambda t: sources.lastfm_similar_tracks(t.artist, t.title, limit=30), "lastfm")
+        try:
+            return await _by_seeds(seeds, lambda t: sources.lastfm_similar_tracks(t.artist, t.title, limit=30), "lastfm")
+        except sources.SourceDown as e:
+            if not _is_lastfm_pro_refusal(e):
+                raise
+            log.info("mix: last.fm track.getSimilar unavailable (%s); falling back to artist.getSimilar", e)
+            return await _lastfm_similar_fallback(p, seeds)
 
     async def const(x: list[CatalogTrack]) -> list[CatalogTrack]:
         return x
@@ -402,7 +475,13 @@ def score_parts(c: Cand, weights: dict[str, float], profile: Profile | None = No
         track_penalty = .5 * max(t.score, -4) if t and t.score < 0 else 0
         artist_score = profile.artists.get(c.artist, 0)
         artist_penalty = .3 * max(artist_score, -3) if artist_score < 0 else 0
-        sound = SIM_WEIGHT * profile.maturity * (c.sim or 0)
+        if c.sim is not None:
+            sound = SIM_WEIGHT * profile.maturity * c.sim
+        elif profile.geometry is not None:
+            sound = SIM_WEIGHT * profile.maturity * UNSCORED_SIM_PENALTY
+            pop = 0.0
+        else:
+            sound = 0.0
         total = gens + sound + pop + track_penalty + artist_penalty
         maturity: float | None = profile.maturity
     else:
@@ -449,6 +528,44 @@ async def _preview(c: CatalogTrack) -> str | None:
         return await svc.deezer.preview_url(c.id)
     except (CatalogNotFound, *EXTERNAL_ERRORS):
         return None
+
+
+async def _preview_fallback(c: CatalogTrack) -> str | None:
+    """Resolve a 30s preview URL for non-Deezer tracks or after Deezer fails to return one."""
+    if c.preview_url and c.preview_url.startswith(("http://", "https://")) and "dzcdn.net" not in c.preview_url:
+        return c.preview_url
+    if c.source == "am" and svc.apple is not None:
+        try:
+            t = await svc.apple.get_track(c.id)
+            if t and t.preview_url:
+                return t.preview_url
+        except (CatalogNotFound, *EXTERNAL_ERRORS):
+            pass
+    if c.isrc and svc.deezer is not None and c.source != "dz":
+        try:
+            t = await svc.deezer.get_track_by_isrc(c.isrc)
+            if t and t.preview_url:
+                return t.preview_url
+        except (CatalogNotFound, *EXTERNAL_ERRORS):
+            pass
+    if svc.apple is not None and c.artist and c.title:
+        try:
+            target_fp = fingerprint(c.artist, c.title)
+            for t in await svc.apple.search_tracks(c.artist, c.title, limit=5):
+                if t.preview_url and fingerprint(t.artist, t.title) == target_fp:
+                    return t.preview_url
+        except (CatalogNotFound, *EXTERNAL_ERRORS):
+            pass
+    return None
+
+
+async def preview_for_embed(c: CatalogTrack) -> str | None:
+    """Primary Deezer preview lookup, falling back to Apple Music / catalog preview URL when missing."""
+    if c.source == "dz":
+        url = await _preview(c)
+        if url:
+            return url
+    return await _preview_fallback(c)
 
 
 async def sound(p: Profile, cands: list[Cand], stats: dict[str, Any]) -> dict[str, list[float]]:
@@ -502,8 +619,8 @@ async def _sound_v2(p: V2Profile, cands: list[Cand], stats: dict[str, Any]) -> d
         except embedder.EmbedderDown as e:
             log.debug("mixes: embedder unavailable during library embed: %r", e)
     vectors = await geometry_scores(p, cands)
-    todo = [c for c in cands if c.sim is None and c.track.source == "dz"]
-    urls = await asyncio.gather(*(_preview(c.track) for c in todo)) if p.geometry else []
+    todo = [c for c in cands if c.sim is None and not c.nd_song_id and c.track.source in PREVIEW_SOURCES]
+    urls = await asyncio.gather(*(preview_for_embed(c.track) for c in todo)) if p.geometry else []
     items = [{"key": c.key, "url": url} for c, url in zip(todo, urls, strict=False) if url]
     if items:
         try:
@@ -530,19 +647,22 @@ async def _none() -> None:
 # --- assembling -----------------------------------------------------------------------------------------------
 
 
-def _take(pool: list[Cand], n: int, per_artist: dict[str, int], cap: int) -> list[Cand]:
+def _take(pool: list[Cand], n: int, per_artist: dict[str, int], cap: int,
+          score_fn: Callable[[Cand], float] | None = None) -> list[Cand]:
     """Best first; an artist's next song is worth less, never more than `cap` of an artist. `pool` is sorted by
-    score, best first."""
+    `score_fn` (default `c.score`), best first."""
+    base = score_fn or (lambda c: c.score)
     out: list[Cand] = []
     while len(out) < n:
         best, best_v = None, -math.inf
         for c in pool:
-            if c.score <= best_v:
+            s = base(c)
+            if s <= best_v:
                 break  # the penalty only lowers: nothing further on can win
             k = per_artist.get(c.artist, 0)
             if k >= cap:
                 continue
-            v = c.score - ARTIST_PENALTY * k
+            v = s - ARTIST_PENALTY * k
             if v > best_v:
                 best, best_v = c, v
         if best is None:
@@ -553,19 +673,24 @@ def _take(pool: list[Cand], n: int, per_artist: dict[str, int], cap: int) -> lis
     return out
 
 
-def select_songs(cands: list[Cand], mode: str, size: int, reserve: int, cap: int) -> tuple[list[Cand], list[Cand]]:
+def select_songs(cands: list[Cand], mode: str, size: int, reserve: int, cap: int,
+                 *, geometry_active: bool = False) -> tuple[list[Cand], list[Cand]]:
     """The mix's songs by the mode's shares (a pool that runs short is made up by the other) and the reserve."""
-    fam = sorted((c for c in cands if c.familiar), key=lambda c: -c.score)
-    new = sorted((c for c in cands if not c.familiar), key=lambda c: -c.score)
+    def _pop(c: Cand) -> float:
+        return 0.0 if (geometry_active and c.sim is None) else 0.6 * popularity(c.track.rank)
+
+    score_fn = (lambda c: c.score + _pop(c)) if mode == "popular" else (lambda c: c.score)
+    fam = sorted((c for c in cands if c.familiar), key=lambda c: -score_fn(c))
+    new = sorted((c for c in cands if not c.familiar), key=lambda c: -score_fn(c))
     n_fam = round(size * MODES.get(mode, MODES["normal"]))
     per: dict[str, int] = {}
-    a_fam = _take(fam, n_fam, per, cap)
-    a_new = _take(new, size - len(a_fam), per, cap)
-    a_fam += _take(fam, size - len(a_fam) - len(a_new), per, cap)
-    r_fam = _take(fam, round(reserve * MODES.get(mode, MODES["normal"])), per, cap)
-    r_new = _take(new, reserve - len(r_fam), per, cap)
-    r_fam += _take(fam, reserve - len(r_fam) - len(r_new), per, cap)
-    return a_fam + a_new, sorted(r_fam + r_new, key=lambda c: -c.score)
+    a_fam = _take(fam, n_fam, per, cap, score_fn)
+    a_new = _take(new, size - len(a_fam), per, cap, score_fn)
+    a_fam += _take(fam, size - len(a_fam) - len(a_new), per, cap, score_fn)
+    r_fam = _take(fam, round(reserve * MODES.get(mode, MODES["normal"])), per, cap, score_fn)
+    r_new = _take(new, reserve - len(r_fam), per, cap, score_fn)
+    r_fam += _take(fam, reserve - len(r_fam) - len(r_new), per, cap, score_fn)
+    return a_fam + a_new, sorted(r_fam + r_new, key=lambda c: -score_fn(c))
 
 
 def _cos(a: list[float] | None, b: list[float] | None) -> float:
@@ -648,7 +773,10 @@ async def build(p: Profile, mode: str, gens: dict[str, Gen] | None = None,
     vectors = await sound(p, kept[:EMBED_CANDIDATES], stats)
     for c in kept:
         c.score = score(c, cfg.weights, p)
-    active, reserve = select_songs(kept, mode, cfg.size, cfg.reserve, cfg.max_per_artist)
+    active, reserve = select_songs(
+        kept, mode, cfg.size, cfg.reserve, cfg.max_per_artist,
+        geometry_active=isinstance(p, V2Profile) and p.geometry is not None,
+    )
     active = order(active, vectors)
     for c in active + reserve:
         c.parts, c.known = score_parts(c, cfg.weights, p), known_of(c, p)

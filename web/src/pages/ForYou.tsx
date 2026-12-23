@@ -25,6 +25,7 @@ import { tagKey } from '../lib/tags';
 import { useSavedTagFilter } from '../lib/tagFilterStore';
 import { attempt, toast } from '../lib/ui';
 import { orderedDisplayedTracks } from '../lib/listOrder';
+import { setWaveMode } from '../lib/wave';
 import { SongList, useShown } from './MediaLibrary';
 import { PlaylistHero } from '../components/Playlist';
 
@@ -35,9 +36,10 @@ import { PlaylistHero } from '../components/Playlist';
  * behind one more mark of the bar: the mode of the mix and «Собрать заново», the issues of the discoveries. */
 
 const MODES: Array<{ value: MixMode; label: string; hint: string }> = [
-  { value: 'normal', label: 'Обычный', hint: '40 % знакомого и 60 % нового' },
+  { value: 'normal', label: 'Обычный', hint: '40 % знакомого и 60 % нового (в волне ~20 % знакомого)' },
   { value: 'favorites', label: 'Любимое', hint: 'В основном то, что вы любите: 80 % знакомого' },
-  { value: 'discover', label: 'Незнакомое', hint: 'Почти всё новое: 90 % песен, которых вы не слышали' },
+  { value: 'discover', label: 'Незнакомое', hint: 'Почти всё новое: 90 % в миксе, только новое в волне' },
+  { value: 'popular', label: 'Популярное', hint: 'Известные хиты под ваш вкус' },
 ];
 
 const TITLES: Record<string, string> = { mix: 'Микс дня', weekly: 'Открытия недели', ...Object.fromEntries(AUTO_PLAYLISTS.map((a) => [a.kind, a.title])) };
@@ -123,7 +125,8 @@ export function ForYouPage({ kind, mix }: { kind: string; mix?: number }) {
   };
   const setMode = (mode: MixMode) => {
     if (!d.mix || mode === d.mix.settings.mode) return;
-    void run('mode', () => api.mixSettings({ mode }), me.is_admin ? 'Режим сменится в следующем миксе — или соберите заново сейчас' : `Режим сменится в следующем миксе, в ${d.mix.settings.mix_hour}:00`);
+    setWaveMode(mode);
+    void run('mode', () => api.mixSettings({ mode }), me.is_admin ? 'Режим обновлён для волны и следующего микса' : `Режим обновлён (новый микс — в ${d.mix.settings.mix_hour}:00)`);
   };
   const rebuild = () => run('rebuild', () => api.rebuildMix(), 'Собираем новый микс — пара минут');
   const buildIssue = () => run('issue', () => api.discoveriesBuild(), 'Собираю — это займёт пару минут');

@@ -279,3 +279,13 @@ async def test_second_call_is_served_from_cache(dz: DeezerClient, respx_mock: re
     finally:
         await other._client.aclose()
     assert album_routes["album"].call_count == 1
+
+
+async def test_http_403_fails_fast_and_activates_cooldown(dz: DeezerClient, respx_mock: respx.Router):
+    route = respx_mock.get(f"{BASE_URL}/track/{TRACK_ID}").respond(403, text="Access Denied")
+    with pytest.raises(DeezerError, match="403"):
+        await dz.get_track(TRACK_ID)
+    assert route.call_count == 1  # no exponential 403 retry storm
+    with pytest.raises(DeezerError, match="cooldown"):
+        await dz.get_track(TRACK_ID)
+    assert route.call_count == 1  # subsequent calls fail fast during cooldown

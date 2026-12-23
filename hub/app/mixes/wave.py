@@ -27,6 +27,7 @@ import asyncio
 import logging
 import math
 import random
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
@@ -57,7 +58,7 @@ from app.mixes.taste_math import V2Profile
 from app.mixes.taste_select import prepare
 from app.mixes.taste_select import seeds as select_seeds
 from app.mixes.wave_events import learn, record
-from app.mixes.wave_picking import _disliked, _session_weights, _vectors, pick
+from app.mixes.wave_picking import _disliked, _session_weights, _vectors, attach_signals, pick, warm_initial_vectors
 from app.mixes.wave_pool import _refill, weights
 from app.mixes.wave_state import (
     ARTIST_ALBUMS_MAX,
@@ -87,6 +88,8 @@ from app.models.plays import PlayEvent
 from app.services import svc
 
 log = logging.getLogger(__name__)
+START_GATHER_MAX_S = 6.0
+START_BUDGET_S = 8.5
 
 
 def title_of(seed: dict[str, Any] | None) -> str:
@@ -108,6 +111,7 @@ class Batch:
     tracks: list[candidates.Cand]
     pending: bool  # sources still answering in the background
     recorded: Any = None
+    tag_filter: dict[str, str] | None = None
 
 
 async def _artist_songs(nd, artist_id: str, name: str) -> list[CatalogTrack]:
@@ -272,7 +276,7 @@ async def clear_old(s: AsyncSession, now: datetime | None = None) -> int:
         row.state_json = {"cleared": True, **{k: old[k] for k in CLEARED_KEYS if k in old}}
         row.cleared_at = now
         if (rt := _rt.pop(row.id, None)) is not None:
-            for t in rt.tasks:
+            for t in (*rt.tasks, *rt.bg_tasks):
                 t.cancel()
     return len(rows)
 
@@ -418,10 +422,12 @@ async def _context_seed(seed: dict[str, object], user: User | None) -> _ContextS
 
 async def start(user: User, seed: dict[str, Any] | None, mode: str | None, *, autoplay: bool = False,
                 origin: str | None = None, client: str | None = None, restart_of: str | None = None,
-                request: dict[str, Any] | None = None) -> Batch:
+                request: dict[str, Any] | None = None,
+                tag_filter: dict[str, str] | None = None) -> Batch:
     """A new session. `origin`, `client`, `restart_of` and `request` (the start's body as it came) are kept for the
     analytics only."""
 
+    t_start = time.monotonic()
     cfg = get_settings().cfg.mixes
     async with session_scope() as s:
         await clear_old(s)
@@ -451,6 +457,7 @@ async def start(user: User, seed: dict[str, Any] | None, mode: str | None, *, au
         download_finished=not autoplay,
         event_prefix="continuous" if autoplay else "wave",
         context_keys=ctx_seed.context_keys if ctx_seed else [],
+        tag_filter=dict(tag_filter or {}),
     )
     rt = Runtime(
         user_id=user.id, mode=mode, state=state, profile=profile,
@@ -458,6 +465,13 @@ async def start(user: User, seed: dict[str, Any] | None, mode: str | None, *, au
     )
     rt.state.seeds_used = [t.key for t in seeds]
     rt.state.seed_artist = artist_key(seed_artist["name"]) if seed_artist else None
+    rt.state.seed_year = seed_track.release_date.year if (seed_track and seed_track.release_date) else None
+    if seed_track is not None:
+        rt.seed_vector_keys = [seed_track.ref]
+    elif ctx_seed is not None:
+        rt.seed_vector_keys = list(ctx_seed.context_keys[:8])
+    elif seeds:
+        rt.seed_vector_keys = [t.key for t in seeds[:8] if t.key]
     if ctx_seed is not None:
         rt.state.heard.update(ctx_seed.exclude_fps)
         rt.state.offered.update(f"name:{fp}" for fp in ctx_seed.exclude_fps)
@@ -507,13 +521,32 @@ async def start(user: User, seed: dict[str, Any] | None, mode: str | None, *, au
             )
         else:
             gens = wave_sources.generators(profile, seed_track, seed_artist, seeds)
-        await wave_pool.gather(sid, rt, list(gens.items()), lambda: len(rt.state.pool) >= 4 * BATCH)
+
+        accurate = [k for k in ("ytm_radio", "yandex_similar") if k in gens]
+
+        def _ready() -> bool:
+            if len(rt.state.pool) < 4 * BATCH:
+                return False
+            if accurate and not (
+                any(rt.state.gens.get(k, {}).get("tracks", 0) > 0 for k in accurate)
+                or all(k in rt.state.gens for k in accurate)
+            ):
+                return False
+            if seed_track is not None or seed_artist is not None or ctx_seed is not None:
+                return True
+            return sum(not c.familiar for c in rt.state.pool.values()) >= 2 * BATCH
+
+        gather_wait_s = min(get_settings().wave_wait_s, START_GATHER_MAX_S)
+        await wave_pool.gather(sid, rt, list(gens.items()), _ready, wait_s=gather_wait_s)
+        rem_warm_s = max(0.0, START_BUDGET_S - (time.monotonic() - t_start))
+        await warm_initial_vectors(rt, timeout_s=min(2.0, rem_warm_s))
         tracks = await _hand_out(sid, rt, set(), first)
         pending = bool(rt.tasks)
-    return Batch(sid, title_of(seed_json), mode, seed_json, tracks, pending)
+    return Batch(sid, title_of(seed_json), mode, seed_json, tracks, pending, tag_filter=dict(rt.state.tag_filter))
 
 
-async def next_batch(user: User, sid: str, played: list[Any], queued: list[str]) -> Batch:
+async def next_batch(user: User, sid: str, played: list[Any], queued: list[str],
+                     *, mode: str | None = None, tag_filter: dict[str, str] | None = None) -> Batch:
     rt = await _runtime(sid, user)
     if not rt.state.pool and rt.tasks:  # nothing to pick from yet: the sources still answer (outside the lock)
         await asyncio.wait(set(rt.tasks), timeout=get_settings().wave_wait_s)
@@ -527,6 +560,12 @@ async def next_batch(user: User, sid: str, played: list[Any], queued: list[str])
                     .order_by(PlayEvent.ts, PlayEvent.id))).scalars())
             row = await s.get(WaveSession, sid)
             seed_json = row.seed_json if row else None
+            if mode is not None and mode != rt.mode:
+                rt.mode = mode
+                if row is not None:
+                    row.mode = mode
+            if tag_filter is not None:
+                rt.state.tag_filter = dict(tag_filter)
             if row is not None:
                 row.next_calls = (row.next_calls or 0) + 1
         await _profile(rt, user)  # Must follow the event transaction, including external state changes.
@@ -536,7 +575,8 @@ async def next_batch(user: User, sid: str, played: list[Any], queued: list[str])
             _refill(sid, rt)
         tracks = await _hand_out(sid, rt, {q for q in queued if q in st.out})
         pending = bool(rt.tasks)
-    return Batch(sid, title_of(seed_json), rt.mode, seed_json, tracks, pending, recorded)
+    return Batch(sid, title_of(seed_json), rt.mode, seed_json, tracks, pending, recorded,
+                 tag_filter=dict(rt.state.tag_filter))
 
 
 async def _hand_out(sid: str, rt: Runtime, queued: set[str], first: candidates.Cand | None = None) -> list[candidates.Cand]:
@@ -550,9 +590,15 @@ async def _hand_out(sid: str, rt: Runtime, queued: set[str], first: candidates.C
             for ref, c in list(pool.items()):
                 if not build.keep(c, rt.profile, cfg):
                     del pool[ref]
-        _session_weights(st, rt.profile)
+        _session_weights(st, rt.profile, rt.cand_tags)
+        await attach_signals(rt)
     values: dict[str, float] = {}
-    tracks = pick(st, rt.profile, rt.mode, await _vectors(rt, queued), queued=queued, first=first, values=values)
+    tracks = pick(
+        st, rt.profile, rt.mode, await _vectors(rt, queued), queued=queued, first=first, values=values,
+        cand_tags=rt.cand_tags if isinstance(rt.profile, V2Profile) else None,
+        artist_match=rt.artist_match if isinstance(rt.profile, V2Profile) else None,
+        seed_keys=rt.seed_vector_keys if isinstance(rt.profile, V2Profile) else (),
+    )
     for c in tracks:
         st.offered.update(_recording_keys(c))
         st.out.pop(c.track.ref, None)
@@ -619,7 +665,7 @@ async def settle(sid: str) -> None:
 async def reset() -> None:
     """Forget the sessions in memory and stop their tasks (shutdown, tests): they load from the database again."""
     for rt in _rt.values():
-        for t in rt.tasks:
+        for t in (*rt.tasks, *rt.bg_tasks):
             t.cancel()
     _rt.clear()
 

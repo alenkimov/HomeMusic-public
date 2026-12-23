@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from app.api.schemas.listening import MixMode, PlayEventsOut
 from app.catalog.schemas import TrackOut
+from app.mixes.wave_tags import validate_tag_filter
+from app.models.tags import TagMark
 from app.play_events import ORIGIN_PATTERN
 from app.schema import Schema
 
@@ -45,6 +47,12 @@ class WaveStartIn(Schema):
     origin: str | None = Field(default=None, max_length=32, pattern=ORIGIN_PATTERN)
     client: str | None = Field(default=None, min_length=1, max_length=32)
     restart_of: str | None = Field(default=None, max_length=32)
+    tag_filter: dict[str, TagMark] | None = None
+
+    @field_validator("tag_filter")
+    @classmethod
+    def _check_tag_filter(cls, value: dict[str, TagMark] | None) -> dict[str, TagMark] | None:
+        return validate_tag_filter(value) if value is not None else None  # type: ignore[return-value]
 
 
 class WaveNextIn(Schema):
@@ -52,6 +60,15 @@ class WaveNextIn(Schema):
     played: list[Any] = Field(default_factory=list, max_length=500)
     # refs (as `tracks[].ref`) of the wave's tracks the client still has ahead, not started: the answer replaces them
     queued: list[str] = Field(default_factory=list, max_length=50)
+    # optional live mode switch: updates the active wave session immediately before picking the next batch
+    mode: MixMode | None = None
+    # optional live TagMark chips (`genre:<name>` / `mood:<name>` -> `yes` / `no`); `{}` clears all chips
+    tag_filter: dict[str, TagMark] | None = None
+
+    @field_validator("tag_filter")
+    @classmethod
+    def _check_tag_filter(cls, value: dict[str, TagMark] | None) -> dict[str, TagMark] | None:
+        return validate_tag_filter(value) if value is not None else None  # type: ignore[return-value]
 
 
 class WaveReserveIn(Schema):
@@ -90,3 +107,4 @@ class WaveOut(Schema):
     tracks: list[WaveTrackOut] = []  # the next ones (up to 5): they replace the client's `queued`
     pending: bool = False  # sources still answer: the pool grows (an empty `tracks` — ask again in a few seconds)
     recorded: PlayEventsOut | None = None  # what became of `played` (next only)
+    tag_filter: dict[str, TagMark] = Field(default_factory=dict)

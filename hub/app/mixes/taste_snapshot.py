@@ -14,6 +14,7 @@ from app.models.downloads import DownloadItem
 from app.models.library import Album, Track, TrackFile
 from app.models.mixes import MixSettings
 from app.models.plays import Dislike, PlayEvent
+from app.models.tags import Tag, TrackTag
 from app.song_ids import Ids
 
 
@@ -68,6 +69,8 @@ class TrackMetadata:
     duration_s: int | None = None
     album_ref: str | None = None
     album_nd_id: str | None = None
+    tags: tuple[str, ...] = ()
+    release_year: int | None = None
 
 
 @dataclass(frozen=True)
@@ -235,19 +238,39 @@ async def load_snapshot(session, user_id: int, *, now: datetime) -> TasteSnapsho
             select(Track.id).join(Album, Album.id == Track.album_id).where(Album.deezer_album_id == any_(literal(dz_albums)))
         )).all())
     if matched_ids:
+        tags_by_track: dict[int, list[str]] = {}
+        id_list = list(matched_ids)
+        for i in range(0, len(id_list), 500):
+            for tid, group, name in (await session.execute(
+                select(TrackTag.track_id, Tag.group, Tag.name)
+                .join(Tag, Tag.id == TrackTag.tag_id)
+                .where(
+                    TrackTag.track_id == any_(literal(id_list[i:i + 500])),
+                    Tag.group.in_(("genre", "mood")),
+                    Tag.user_id.is_(None),
+                )
+            )).all():
+                tags_by_track.setdefault(tid, []).append(f"{group}:{name}")
         query = (
-            select(Track.ref, TrackFile.nd_song_id, Track.artist, Track.title, Track.duration_s, Album.deezer_album_id)
+            select(
+                Track.id, Track.ref, TrackFile.nd_song_id, Track.artist, Track.title, Track.duration_s,
+                Album.deezer_album_id, Track.year, Album.year,
+            )
             .outerjoin(TrackFile, (TrackFile.track_id == Track.id) & TrackFile.main)
             .outerjoin(Album, Album.id == Track.album_id)
-            .where(Track.id == any_(literal(list(matched_ids))))
+            .where(Track.id == any_(literal(id_list)))
             .order_by(Track.id.desc())
         )
-        for tr_ref, tr_nd, tr_artist, tr_title, tr_dur, dz_alb in (await session.execute(query)).all():
+        for tr_id, tr_ref, tr_nd, tr_artist, tr_title, tr_dur, dz_alb, tr_year, alb_year in (
+            await session.execute(query)
+        ).all():
             metadata.append(TrackMetadata(
                 tr_ref if tr_ref and tr_ref.startswith("dz:") else None,
                 tr_nd, tr_artist, tr_title, tr_dur,
                 f"dz:{dz_alb}" if dz_alb else None,
                 None,  # Album.uid is a Hub id, not a verified Navidrome album id.
+                tuple(sorted(set(tags_by_track.get(tr_id, ())))),
+                tr_year or alb_year,
             ))
     picked = await session.scalar(select(MixSettings.artists_json).where(MixSettings.user_id == user_id))
     return TasteSnapshot(user_id, tuple(events), tuple(subjects), tuple(metadata), tuple(downloads), dislikes,

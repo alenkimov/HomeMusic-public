@@ -244,3 +244,141 @@ async def test_sync_projects_canonical_tags_queues_unknowns_and_ai_resolves(hub_
             assert {"Спокойное", "Мрачное"} <= mood_names
     finally:
         await db.dispose()
+
+
+def test_taxonomy_separates_hip_hop_subgenres_and_russian_scene_aliases():
+    from app import tag_taxonomy
+
+    abstract = tag_taxonomy.resolve("abstract hip hop")
+    emo_rap = tag_taxonomy.resolve("emo rap")
+    gangsta = tag_taxonomy.resolve("gangsta rap")
+    cloud = tag_taxonomy.resolve("cloud rap")
+    drill = tag_taxonomy.resolve("drill")
+    boom_bap = tag_taxonomy.resolve("boom bap")
+
+    subgenres = [
+        {name for group, name in res.targets if group == "genre"}
+        for res in (abstract, emo_rap, gangsta, cloud, drill, boom_bap)
+    ]
+    assert all(len(s) == 1 and "Хип-хоп" not in s for s in subgenres)
+    assert len({next(iter(s)) for s in subgenres}) == 6
+    assert ("mood", "Грустное") in emo_rap.targets
+
+    for raw, expected in (
+        ("russian indie", (("genre", "Инди"),)),
+        ("russian post-punk", (("genre", "Пост-панк"),)),
+        ("russian shoegaze", (("genre", "Шугейз"),)),
+        ("russian emo", (("genre", "Эмо"), ("mood", "Грустное"))),
+        ("russian punk", (("genre", "Панк"),)),
+        ("horror punk", (("genre", "Панк"), ("mood", "Мрачное"))),
+        ("russian underground", (("genre", "Абстрактный хип-хоп"),)),
+        ("abstract hip-hop", (("genre", "Абстрактный хип-хоп"),)),
+        ("ru underground", (("genre", "Абстрактный хип-хоп"),)),
+    ):
+        res = tag_taxonomy.resolve(raw)
+        assert res.targets == expected and res.unknowns == (), raw
+
+
+async def test_sync_suppresses_release_only_umbrella_rock_and_preserves_own_and_removed(hub_env):
+    from sqlalchemy import select
+
+    from app import db, tags
+    from app.models.accounts import User
+    from app.models.library import Track
+    from app.models.tags import Tag, TagRemoved, TrackTag
+    from app.security import encrypt
+
+    db.init_engine()
+    try:
+        async with db.session_scope() as s:
+            user = User(nd_username="rocker", nd_password_enc=encrypt("x"))
+            s.add(user)
+            own_tag = Tag(group="own", name="Любимое на ночь", user_id=user.id)
+            s.add(own_tag)
+            t_narrow = Track(
+                artist="Автоспорт", title="Трек", fingerprint="autosport|trek",
+                genre_sources={"spotify": ["indie rock", "shoegaze"], "yandex": ["rusrock"]},
+            )
+            t_both = Track(
+                artist="Группа Б", title="Рок", fingerprint="gruppa b|rok",
+                genre_sources={"spotify": ["indie rock", "rock"], "yandex": ["rusrock"]},
+            )
+            t_only_release = Track(
+                artist="Группа В", title="Песня", fingerprint="gruppa v|pesnya",
+                genre_sources={"yandex": ["rusrock"]},
+            )
+            s.add_all([t_narrow, t_both, t_only_release])
+            await s.flush()
+            s.add(TrackTag(track_id=t_narrow.id, tag_id=own_tag.id, auto=False))
+            lang_tag = await tags.get_or_create(s, "lang", "Русский", code="ru")
+            s.add(TagRemoved(track_id=t_narrow.id, tag_id=lang_tag.id))
+            await s.flush()
+
+            await tags.sync(s, [t_narrow.id, t_both.id, t_only_release.id])
+
+            async def names_of(tid: int) -> set[tuple[str, str]]:
+                return {
+                    (g, n)
+                    for g, n in (await s.execute(
+                        select(Tag.group, Tag.name).join(TrackTag, TrackTag.tag_id == Tag.id)
+                        .where(TrackTag.track_id == tid)
+                    )).all()
+                }
+
+            narrow_names = await names_of(t_narrow.id)
+            assert {("genre", "Инди"), ("genre", "Шугейз"), ("own", "Любимое на ночь")} <= narrow_names
+            assert ("genre", "Рок") not in narrow_names
+            assert ("genre", "Рок") in await names_of(t_both.id)
+            assert ("genre", "Рок") in await names_of(t_only_release.id)
+            assert await s.get(TagRemoved, (t_narrow.id, lang_tag.id)) is not None
+    finally:
+        await db.dispose()
+
+
+async def test_genres_enrich_falls_back_to_artist_tags_and_caches_on_artist(hub_env, monkeypatch):
+    from sqlalchemy import select
+
+    from app import db, genres
+    from app.models.artists import Artist, TrackArtist
+    from app.models.library import Track
+    from app.models.tags import Tag, TrackTag
+
+    async def lfm_on():
+        return True
+
+    async def empty_track_tags(artist, title):
+        return []
+
+    async def fake_artist_tags(artist, limit=8):
+        assert artist == "Автоспорт"
+        return ["russian indie", "shoegaze", "not-a-known-genre-xyz"]
+
+    monkeypatch.setattr(genres, "lastfm_configured", lfm_on)
+    monkeypatch.setattr(genres, "lastfm_track_tags", empty_track_tags)
+    monkeypatch.setattr(genres, "lastfm_artist_tags", fake_artist_tags)
+
+    db.init_engine()
+    try:
+        async with db.session_scope() as s:
+            art = Artist(name="Автоспорт")
+            tr_row = Track(artist="Автоспорт", title="Нишевый", fingerprint="autosport|nishevyi")
+            s.add_all([art, tr_row])
+            await s.flush()
+            s.add(TrackArtist(track_id=tr_row.id, position=0, artist_id=art.id))
+            art_id, tr_id = art.id, tr_row.id
+
+        assert await genres.enrich_batch() == 1
+
+        async with db.session_scope() as s:
+            art = await s.get(Artist, art_id)
+            tr_row = await s.get(Track, tr_id)
+            assert art is not None and art.genres_checked_at is not None
+            assert (art.genre_sources or {}).get("lastfm") == ["russian indie", "shoegaze"]
+            assert tr_row is not None and (tr_row.genre_sources or {}).get("lastfm") == ["russian indie", "shoegaze"]
+            assigned = set((await s.execute(
+                select(Tag.name).join(TrackTag, TrackTag.tag_id == Tag.id)
+                .where(TrackTag.track_id == tr_id, Tag.group == "genre")
+            )).scalars())
+            assert {"Инди", "Шугейз"} <= assigned
+    finally:
+        await db.dispose()

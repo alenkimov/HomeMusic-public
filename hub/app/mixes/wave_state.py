@@ -15,7 +15,7 @@ from app.catalog.models import CatalogTrack
 from app.db import session_scope
 from app.matching.normalize import fingerprint
 from app.mixes import candidates
-from app.mixes.taste import Profile
+from app.mixes.taste import Profile, artist_keys_of
 from app.mixes.taste_build import build_profile
 from app.mixes.taste_math import V2Profile
 from app.mixes.taste_select import prepare
@@ -36,10 +36,34 @@ BATCH = 5
 HISTORY_MAX = 50
 
 
-ARTIST_GAP = 8  # an artist at most once in this many tracks
+WAVE_MODES = {"normal": 0.22, "favorites": 0.65, "discover": 0.0, "popular": 0.25}  # target familiar share in Wave
 
 
-SEED_ARTIST_GAP = 3  # ... the artist a wave started from: at most once in this many
+ARTIST_GAP = 8  # an unfamiliar artist at most once in this many tracks
+
+
+FAMILIAR_ARTIST_GAP = 12  # a familiar artist at most once in this many tracks
+
+
+SEED_ARTIST_GAP = 4  # ... the artist a wave started from: at most once in this many
+
+
+LIKED_GAP = 5  # already-liked / favorites-only tracks at most once in this many (outside `favorites` mode)
+
+
+SKIP_GAP_STEP = 10  # extra artist cooldown after 1 early skip / dislike
+
+
+SKIP_MUTE_GAP = 40  # artist cooldown after 2+ early skips / dislikes in the same session
+
+
+POPULAR_BOOST = 0.8  # extra popularity weight in `popular` mode
+
+
+DISCOVER_LONG_TAIL = 0.15  # mild long-tail preference in `discover` mode
+
+
+LIKED_DAMPING = 0.25  # slight damping on already-liked songs in `normal`/`popular` so unheard songs of familiar artists surface
 
 
 POOL_LOW = 25  # fewer candidates left: the pool is refilled in the background
@@ -144,6 +168,15 @@ class Played:
     track: dict[str, Any] | None = None  # the catalog track (the radio of a liked one, the download)
 
 
+def played_artist_keys(p: Played) -> tuple[str, ...]:
+    """Normalized keys of every artist credited on a played track (main + feat. guests)."""
+    t = p.track or {}
+    keys = artist_keys_of(t.get("artist"), t.get("artists"), t.get("title"))
+    if p.artist and p.artist not in keys:
+        return (p.artist, *keys)
+    return keys or ((p.artist,) if p.artist else ())
+
+
 @dataclass
 class State:
     version: int = 2
@@ -167,6 +200,13 @@ class State:
     downloads: list[str] = field(default_factory=list)  # refs downloaded for the session
     gens: dict[str, Any] = field(default_factory=dict)  # generator -> {tracks, seconds, error?, off?}
     seed_artist: str | None = None  # artist key of a wave by an artist: it plays more often (`SEED_ARTIST_GAP`)
+    seed_year: int | None = None  # release year of a seed track (disables modern era penalty for old seeds)
+    pos_tags: dict[str, float] = field(default_factory=dict)
+    neg_tags: dict[str, float] = field(default_factory=dict)
+    pos_pairs: dict[str, float] = field(default_factory=dict)
+    neg_pairs: dict[str, float] = field(default_factory=dict)
+    pos_moods_by_genre: dict[str, list[str]] = field(default_factory=dict)
+    tag_filter: dict[str, str] = field(default_factory=dict)
     download_finished: bool = True  # False for continuous autoplay: stream only, never auto-download to disk
     event_prefix: str = "wave"  # "wave" or "continuous"
     context_keys: list[str] = field(default_factory=list)  # embedder keys of the finished list (autoplay)
@@ -180,7 +220,10 @@ class State:
                 "heard": sorted(self.heard), "skips": self.skips,
                 "pos": self.pos, "neg": self.neg, "radios": self.radios, "seeds_used": self.seeds_used,
                 "started": self.started, "started_familiar": self.started_familiar, "downloads": self.downloads,
-                "gens": self.gens, "seed_artist": self.seed_artist,
+                "gens": self.gens, "seed_artist": self.seed_artist, "seed_year": self.seed_year,
+                "pos_tags": self.pos_tags, "neg_tags": self.neg_tags,
+                "pos_pairs": self.pos_pairs, "neg_pairs": self.neg_pairs,
+                "pos_moods_by_genre": self.pos_moods_by_genre, "tag_filter": self.tag_filter,
                 "download_finished": self.download_finished, "event_prefix": self.event_prefix,
                 "context_keys": self.context_keys, "context_psim": self.context_psim}
 
@@ -195,6 +238,13 @@ class State:
                  started=int(d.get("started") or 0), started_familiar=int(d.get("started_familiar") or 0),
                  downloads=list(d.get("downloads") or []), gens=dict(d.get("gens") or {}),
                  heard=set(d.get("heard") or []), seed_artist=d.get("seed_artist"),
+                 seed_year=int(d["seed_year"]) if d.get("seed_year") is not None else None,
+                 pos_tags={str(k): float(v) for k, v in (d.get("pos_tags") or {}).items()},
+                 neg_tags={str(k): float(v) for k, v in (d.get("neg_tags") or {}).items()},
+                 pos_pairs={str(k): float(v) for k, v in (d.get("pos_pairs") or {}).items()},
+                 neg_pairs={str(k): float(v) for k, v in (d.get("neg_pairs") or {}).items()},
+                 pos_moods_by_genre={str(k): list(v) for k, v in (d.get("pos_moods_by_genre") or {}).items()},
+                 tag_filter={str(k): str(v) for k, v in (d.get("tag_filter") or {}).items() if v in ("yes", "no")},
                  download_finished=bool(d.get("download_finished", True)),
                  event_prefix=str(d.get("event_prefix") or "wave"),
                  context_keys=list(d.get("context_keys") or []),
@@ -221,8 +271,13 @@ class Runtime:
     profile: Profile | None = None
     vectors: dict[str, list[float]] = field(default_factory=dict)
     asked: dict[str, float] = field(default_factory=dict)  # key -> when it was asked (monotonic)
+    cand_tags: dict[str, tuple[str, ...]] = field(default_factory=dict)  # ref -> canonical (genre:..., mood:...)
+    artist_match: dict[str, float] | None = None
+    artist_match_loaded: bool = False
+    seed_vector_keys: list[str] = field(default_factory=list)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     tasks: set[asyncio.Task] = field(default_factory=set)
+    bg_tasks: set[asyncio.Task] = field(default_factory=set)  # non-blocking fire-and-forget work (preview embeds)
     refilling: bool = False
     # a session of another kind (the smart shuffle, app.mixes.smart) keeps its state in its own row, and a track
     # played to its end is not downloaded for it

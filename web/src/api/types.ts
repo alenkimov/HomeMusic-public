@@ -684,7 +684,7 @@ export type DislikeOut = Schemas['DislikeOut'];
 
 // --- «Микс дня» and the taste ----------------------------------------------------------
 
-export type MixMode = 'normal' | 'favorites' | 'discover';
+export type MixMode = 'normal' | 'favorites' | 'discover' | 'popular';
 
 export type MixOut = Schemas['MixOut'];
 
@@ -721,12 +721,14 @@ export type TasteOnboardingOut = Schemas['TasteOnboardingOut'];
 /** What a wave starts from («Волна по треку», артист, или завершившийся список): one of them. */
 export type WaveSeedIn = Schemas['WaveSeedIn'] & { tracks?: string[] | null; exclude?: string[] | null; playlist_id?: number | null; title?: string | null };
 
-export type WaveStartIn = Omit<Schemas['WaveStartIn'], 'seed'> & { seed?: WaveSeedIn | null; autoplay?: boolean };
+export type WaveTagFilter = Record<string, 'yes' | 'no'>;
+
+export type WaveStartIn = Omit<Schemas['WaveStartIn'], 'seed'> & { seed?: WaveSeedIn | null; autoplay?: boolean; tag_filter?: WaveTagFilter | null };
 
 export type WaveOrigin = 'home_card' | 'catalog_card' | 'track_menu' | 'artist_menu' | 'player' | 'artist_page' | 'radio'
   | 'search_file' | 'restart' | 'autoplay';
 
-export type WaveNextIn = Schemas['WaveNextIn'];
+export type WaveNextIn = Schemas['WaveNextIn'] & { tag_filter?: WaveTagFilter | null };
 
 export type WaveTrackOut = Schemas['WaveTrackOut'];
 
@@ -743,7 +745,7 @@ export type SmartOut = Schemas['SmartOut'];
 
 export type SmartAddOut = Schemas['SmartAddOut'];
 
-export type WaveOut = Schemas['WaveOut'];
+export type WaveOut = Schemas['WaveOut'] & { tag_filter?: WaveTagFilter };
 
 /** A group of «Загрузки» (`GET /api/downloads/overview`): a transfer's downloads, a mix's, the wave's, the better
  * files' — or the user's own («own»). */

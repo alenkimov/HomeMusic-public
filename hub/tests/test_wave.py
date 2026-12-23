@@ -73,7 +73,7 @@ def test_the_gap_gives_way_when_nothing_else_is_left() -> None:
     assert got == ["Арт B", "Арт A", "Арт B", "Арт A", "Арт B"]  # never the same artist twice in a row
 
 
-@pytest.mark.parametrize(("mode", "familiar"), [("normal", 2), ("favorites", 4), ("discover", 1)])
+@pytest.mark.parametrize(("mode", "familiar"), [("normal", 1), ("favorites", 3), ("discover", 0), ("popular", 1)])
 def test_the_mode_keeps_the_familiar_share(mode: str, familiar: int) -> None:
     st = state(*(cand(i, score=5, familiar=True) for i in range(10)), *(cand(100 + i, score=5) for i in range(10)))
 
@@ -82,14 +82,69 @@ def test_the_mode_keeps_the_familiar_share(mode: str, familiar: int) -> None:
     assert sum(c.familiar for c in got) == familiar
 
 
-def test_the_artist_of_a_wave_by_an_artist_plays_once_in_three() -> None:
-    cands = [cand(i, "Кино", score=10 - i / 10) for i in range(6)] + [cand(100 + i, score=5) for i in range(10)]
+def test_the_artist_of_a_wave_by_an_artist_plays_once_in_four() -> None:
+    cands = [cand(i, "Кино", score=10 - i / 10) for i in range(6)] + [cand(100 + i, score=5) for i in range(12)]
     st = state(*cands)
     st.seed_artist = artist_key("Кино")
 
-    got = [c.track.artist for c in wave_picking.pick(st, profile(), "discover", {}, n=9)]
+    got = [c.track.artist for c in wave_picking.pick(st, profile(), "discover", {}, n=12)]
 
-    assert [i for i, a in enumerate(got) if a == "Кино"] == [0, 3, 6]
+    assert [i for i, a in enumerate(got) if a == "Кино"] == [0, 4, 8]
+
+
+def test_feats_share_artist_gap_and_skip_penalty() -> None:
+    feat = candidates.Cand(
+        track=CatalogTrack(ref="dz:1", source="dz", id="1", title="ДИНАСТИЯ", artist="villian, madk1d",
+                           artists=["villian", "madk1d"], duration_s=180),
+        gens={"similar_artists": 0}, score=5.0,
+    )
+    solo = cand(2, "madk1d", score=4.9)
+    others = [cand(10 + i, f"Арт {i}", score=1.0) for i in range(8)]
+    st = state(solo, *others)
+    st.played.append(wave_picking._as_played(feat))
+
+    got = [c.track.ref for c in wave_picking.pick(st, profile(), "discover", {}, n=5)]
+
+    assert "dz:2" not in got  # madk1d was just featured on villian, madk1d
+
+
+def test_heavily_skipped_familiar_artist_yields_quota_to_unfamiliar() -> None:
+    # Only familiar artist left is GSPD with 3 skips (negative value); fresh unfamiliar tracks must win even in normal mode.
+    fam = [cand(i, "GSPD", score=1.0, familiar=True) for i in range(3)]
+    fresh = [cand(100 + i, f"Новый {i}", score=1.0, familiar=False) for i in range(8)]
+    st = state(*fam, *fresh)
+    st.skips[artist_key("GSPD")] = 3
+
+    got = wave_picking.pick(st, profile(), "normal", {}, n=5)
+
+    assert all(c.track.artist != "GSPD" for c in got)
+
+
+def test_liked_tracks_are_throttled_in_normal_mode() -> None:
+    liked = [candidates.Cand(track=tr(i, f"Люб {i}"), gens={"favorites": i}, familiar=True, score=5.0) for i in range(5)]
+    unheard_fam = [candidates.Cand(track=tr(50 + i, f"Знам {i}"), gens={"ytm_radio": i}, familiar=True, score=4.9)
+                   for i in range(5)]
+    fresh = [cand(100 + i, f"Новый {i}", score=4.0, familiar=False) for i in range(10)]
+    st = state(*liked, *unheard_fam, *fresh)
+
+    got = wave_picking.pick(st, profile(), "normal", {}, n=5)
+
+    # Unheard songs of familiar artists beat pure favorites due to LIKED_DAMPING
+    assert sum(set(c.gens) <= {"favorites", "stash"} for c in got) == 0
+
+
+def test_popular_mode_boosts_higher_rank_tracks() -> None:
+    niche = candidates.Cand(
+        track=tr(1, "Нишевый").model_copy(update={"rank": 10}), gens={"ytm_radio": 0}, score=1.0,
+    )
+    hit = candidates.Cand(
+        track=tr(2, "Хитовый").model_copy(update={"rank": 900_000}), gens={"ytm_radio": 0}, score=0.8,
+    )
+    st = state(niche, hit)
+
+    got = [c.track.ref for c in wave_picking.pick(st, profile(), "popular", {}, n=2)]
+
+    assert got == ["dz:2", "dz:1"]
 
 
 def test_early_skips_lower_the_artist() -> None:
@@ -835,3 +890,202 @@ async def test_slow_session_radio_joins_in_background_when_pool_is_stocked(env, 
     gate.set()
     await wave.settle(sid)
     assert "dz:7777" in wave_state._rt[sid].state.pool
+
+
+async def test_personal_wave_waits_for_unfamiliar_sources_past_instant_favorites(env, monkeypatch) -> None:
+    import asyncio
+
+    c = env["client"]
+    await history(env["admin"])
+
+    def gens(p, seed, seed_artist, seeds):
+        async def instant_favs():
+            # Mark all tracks as from the user's known artist so `build.keep` flags them familiar.
+            return [tr(8000 + i, "Артист 1") for i in range(25)]
+
+        async def slow_radio():
+            await asyncio.sleep(0.05)
+            return [tr(9000 + i, f"Свежий {i}") for i in range(15)]
+
+        return {"favorites": instant_favs, "ytm_radio": slow_radio}
+
+    monkeypatch.setattr("app.mixes.wave_sources.generators", gens)
+    monkeypatch.setattr("app.mixes.build.keep", lambda cand_, p, cfg: (setattr(cand_, "familiar", cand_.track.ref.startswith("dz:8")) or True))
+    r = await c.post("/api/wave/start", json={"mode": "normal"})
+
+    assert r.status_code == 200, r.text
+    tracks = r.json()["tracks"]
+    assert len(tracks) == 5
+    # Must have waited ~50 ms for `ytm_radio` instead of returning 5/5 instant `favorites`.
+    assert sum(not t["familiar"] for t in tracks) >= 4
+
+
+async def test_live_mode_switch_on_next(env, monkeypatch) -> None:
+    c = env["client"]
+    await history(env["admin"])
+    fake_sources(monkeypatch, [tr(5000 + i) for i in range(30)])
+    w = (await c.post("/api/wave/start", json={"mode": "normal"})).json()
+    sid = w["session_id"]
+
+    r = await c.post(f"/api/wave/{sid}/next", json={"mode": "popular", "queued": [t["ref"] for t in w["tracks"]]})
+
+    assert r.status_code == 200, r.text
+    assert r.json()["mode"] == "popular"
+    assert (await wave_row(sid)).mode == "popular"
+    # Settings endpoint also accepts `popular`.
+    put = await c.put("/api/mixes/settings", json={"mode": "popular"})
+    assert put.status_code == 200 and put.json()["mode"] == "popular"
+
+
+async def test_v2_vectors_enqueues_deezer_previews_in_background(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+    import time
+    from types import SimpleNamespace
+
+    from app.mixes.taste_math import V2Profile
+
+    gate = asyncio.Event()
+
+    async def slow_preview(_track):
+        await gate.wait()
+        return "https://preview.test/1.mp3"
+
+    async def fake_geometry(p, cands, extra):
+        return {}
+
+    monkeypatch.setattr("app.mixes.build._preview", slow_preview)
+    monkeypatch.setattr("app.mixes.wave_picking.geometry_scores", fake_geometry)
+    p = V2Profile(user_id=1, now=NOW)
+    p.geometry = SimpleNamespace(model="m", space_id="s", dim=4)  # type: ignore[assignment]
+    st = state(cand(1, "Арт 1"))
+    st.taste_model = "v2"
+    rt = wave_state.Runtime(user_id=1, mode="normal", state=st, profile=p)
+
+    t0 = time.monotonic()
+    await wave_picking._vectors(rt)
+    elapsed = time.monotonic() - t0
+    assert elapsed < 0.5  # never blocks waiting for slow Deezer preview fetches
+    assert not rt.tasks and len(rt.bg_tasks) == 1  # tracked separately so `pending` stays False
+    for t in list(rt.bg_tasks):
+        t.cancel()
+
+
+async def test_v2_popular_suppresses_boost_for_unscored_and_enqueues_ym_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+    from types import SimpleNamespace
+
+    from app.mixes.taste_math import V2Profile
+
+    st = wave_state.State(taste_model="v2", space={"model": "m", "space_id": "s", "dim": 4})
+    unscored_hit = cand(1, "Попса")
+    unscored_hit.track = unscored_hit.track.model_copy(update={"rank": 1_000_000})
+    unscored_hit.score = 0.8
+    unscored_hit.sim = None
+    scored_ok = cand(2, "Свой вайб")
+    scored_ok.track = scored_ok.track.model_copy(update={"rank": 100})
+    scored_ok.score = 1.0
+    scored_ok.sim = 0.1
+    st.pool = {unscored_hit.track.ref: unscored_hit, scored_ok.track.ref: scored_ok}
+    assert [c.track.ref for c in wave_picking.pick(st, profile(), "popular", {}, n=2)] == ["dz:2", "dz:1"]
+
+    seen_refs: list[str] = []
+
+    async def fake_preview(track):
+        seen_refs.append(track.ref)
+        return None
+
+    async def fake_geometry(p, cands, extra):
+        return {}
+
+    monkeypatch.setattr("app.mixes.build.preview_for_embed", fake_preview)
+    monkeypatch.setattr("app.mixes.wave_picking.geometry_scores", fake_geometry)
+    p = V2Profile(user_id=1, now=NOW)
+    p.geometry = SimpleNamespace(model="m", space_id="s", dim=4)  # type: ignore[assignment]
+    ym_cand = candidates.Cand(
+        track=CatalogTrack(ref="ym:42", source="ym", id="42", title="Track", artist="Artist", duration_s=200),
+        gens={"yandex_similar": 0}, score=1.0,
+    )
+    st2 = state(ym_cand)
+    st2.taste_model = "v2"
+    rt = wave_state.Runtime(user_id=1, mode="normal", state=st2, profile=p)
+    await wave_picking._vectors(rt)
+    assert len(rt.bg_tasks) == 1
+    await asyncio.gather(*list(rt.bg_tasks), return_exceptions=True)
+    assert seen_refs == ["ym:42"]
+
+
+async def test_personal_wave_waits_for_accurate_source_past_fast_deezer_radio(env, monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+
+    c = env["client"]
+    await history(env["admin"])
+
+    def gens(p, seed, seed_artist, seeds):
+        async def fast_deezer():
+            return [tr(8100 + i, f"Дизер {i}") for i in range(25)]
+
+        async def slow_ytm():
+            await asyncio.sleep(0.08)
+            return [tr(9100 + i, f"ЮТМ {i}") for i in range(10)]
+
+        return {"deezer_radio": fast_deezer, "ytm_radio": slow_ytm}
+
+    monkeypatch.setattr("app.mixes.wave_sources.generators", gens)
+    r = await c.post("/api/wave/start", json={"mode": "discover"})
+
+    assert r.status_code == 200, r.text
+    sid = r.json()["session_id"]
+    pool_refs = set(wave_state._rt[sid].state.pool) | {t["ref"] for t in r.json()["tracks"]}
+    assert any(ref.startswith("dz:91") for ref in pool_refs)
+
+
+async def test_warm_initial_vectors_scores_top_candidates_and_survives_embedder_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from app.mixes import embedder
+    from app.mixes.taste_math import V2Profile
+
+    embedded: list[str] = []
+    calls = {"geo": 0}
+
+    async def fake_preview(track):
+        return f"https://preview.test/{track.id}.mp3"
+
+    async def fake_geo(p, cands, extra):
+        calls["geo"] += 1
+        p.geometry = SimpleNamespace(model="m", space_id="s", dim=4)  # type: ignore[assignment]
+        for c in cands:
+            c.sim = 0.7 if (calls["geo"] >= 2 and c.track.ref == "dz:2") else None
+        return {}
+
+    class FakeEmbedder:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return None
+
+        async def embed(self, items):
+            embedded.extend(x["key"] for x in items)
+            return len(items)
+
+    monkeypatch.setattr(embedder, "configured", lambda: True)
+    monkeypatch.setattr(embedder, "EmbedderClient", FakeEmbedder)
+    monkeypatch.setattr("app.mixes.build.preview_for_embed", fake_preview)
+    monkeypatch.setattr("app.mixes.wave_picking.geometry_scores", fake_geo)
+    monkeypatch.setattr("app.mixes.wave_picking.INITIAL_EMBED_POLL_S", 0.0)
+
+    p = V2Profile(user_id=1, now=NOW)
+    st = state(cand(1, "A", score=1.0), cand(2, "B", score=2.0))
+    st.taste_model = "v2"
+    rt = wave_state.Runtime(user_id=1, mode="normal", state=st, profile=p)
+    scored = await wave_picking.warm_initial_vectors(rt, top_n=2, timeout_s=0.5)
+    assert scored == 1 and set(embedded) == {"dz:1", "dz:2"} and st.pool["dz:2"].sim == 0.7
+
+    async def down_geo(p, cands, extra):
+        raise embedder.EmbedderDown("down")
+
+    monkeypatch.setattr("app.mixes.wave_picking.geometry_scores", down_geo)
+    assert await wave_picking.warm_initial_vectors(rt, top_n=2, timeout_s=0.2) == 0

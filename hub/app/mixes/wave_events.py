@@ -12,7 +12,7 @@ from app.config import get_settings
 from app.mixes import build, candidates, wave_picking, wave_pool, wave_sources
 from app.mixes.taste import EARLY_SKIP_S, heard_seconds
 from app.mixes.wave_picking import _as_played, _learn_v2, _match, _start
-from app.mixes.wave_state import BATCH, PLAY_KINDS, SESSION_RADIO, SIGNALS_MAX, Played, Runtime
+from app.mixes.wave_state import BATCH, PLAY_KINDS, SESSION_RADIO, SIGNALS_MAX, Played, Runtime, played_artist_keys
 from app.models.plays import PlayEvent
 from app.plays import record_events
 
@@ -48,7 +48,8 @@ async def learn(sid: str, rt: Runtime, events: list[PlayEvent]) -> None:
             x.kind, x.position_s = e.kind, e.position_s
         heard = heard_seconds(e.position_s, e.listened_ms)
         if (e.kind == "skip" and (heard or 0) < EARLY_SKIP_S) or e.kind == "dislike":
-            st.skips[x.artist] = st.skips.get(x.artist, 0) + 1
+            for artist in played_artist_keys(x):
+                st.skips[artist] = st.skips.get(artist, 0) + 1
             _signal(st.neg, x.key)
             if x.key in st.pos:
                 st.pos.remove(x.key)
