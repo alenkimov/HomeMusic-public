@@ -17,7 +17,7 @@ import { useSyncExternalStore } from 'react';
 const PING = '/api/ping';
 /** A Hub busy with somebody's transfer may answer late; it is there all the same. Not answering this long twice in a
  * row is not being there: only then does the app go over to what is on the device. */
-const PING_TIMEOUT_MS = 8000;
+const PING_TIMEOUT_MS = 3500;
 /** A request without an answer this long: the Hub is asked whether it is there at all. */
 const SLOW_MS = 4000;
 const RETRY_FIRST_MS = 2000;

@@ -69,15 +69,21 @@ vi.mock('../lib/offline', () => ({
 }));
 
 vi.mock('../lib/heard', () => ({
+  cancelEarlySkipHeard: () => {},
+  commitHeardTrack: () => Promise.resolve(false),
   dropHeard: () => Promise.resolve(),
   heardAudioUrl: () => undefined,
   heardInfo: () => null,
   heardPlays: () => false,
   heardRef: () => undefined,
   initHeard: () => Promise.resolve(),
+  meetsHeardCommitThreshold: () => false,
   noteHeard: () => {},
   openHeard: () => Promise.resolve(null),
   pauseHeard: mocks.pauseHeard,
+  prefetchHeardAhead: () => {},
+  scheduleEarlySkipHeard: () => {},
+  setHeardBufferingProbe: () => {},
 }));
 
 vi.mock('../lib/offlineWave', () => ({

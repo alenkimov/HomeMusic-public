@@ -311,6 +311,13 @@ export function dropLocalAudio(local: LocalAudioSource): Promise<void> {
   return dropWaveAudio(local.key);
 }
 
+/** Use compact `q=mobile` (~160 kbps Opus / AAC) for live network streaming on phones and constrained cellular links. */
+export function shouldUseMobileStream(): boolean {
+  if (!isDesktop()) return true;
+  const conn = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+  return Boolean(conn?.saveData || (conn?.effectiveType && /(?:slow-2g|2g|3g)/i.test(conn.effectiveType)));
+}
+
 export function sourceOf(track: ListenTrack, context: string) {
   const online = hubReachable();
   const expectedAudio = online && !track.file?.uid ? track.verified_audio_ref : null;
@@ -319,6 +326,7 @@ export function sourceOf(track: ListenTrack, context: string) {
   const deviceRef = online ? undefined : onDeviceRef(track);
   const ref = reserve ? track.ref : deviceRef ?? playbackRef(track);
   const recording = expectedAudio ? `&audio_ref=${encodeURIComponent(expectedAudio)}` : '';
+  const mobileQuality = shouldUseMobileStream() ? '&q=mobile' : '';
   // All local audio (wave reserve, pinned offline lists, recently heard) lives in OPFS and plays via blob: URLs.
   let localFile: LocalAudioSource | null = null;
   if (reserve) {
@@ -329,7 +337,7 @@ export function sourceOf(track: ListenTrack, context: string) {
   } else if (heardPlays(ref, track.file, track.verified_audio_ref)) {
     localFile = { kind: 'heard', key: ref, blobId: audioBlobId('heard', ref), url: heardAudioUrl(ref) };
   }
-  const network = listenStreamUrl(ref) + recording;
+  const network = listenStreamUrl(ref) + recording + mobileQuality;
   const url = localFile?.url ?? network;
   const info = reserve?.info ?? (deviceRef ? keptInfo(deviceRef) ?? heardInfo(deviceRef) : null);
   const onDeviceNow = online ? onDeviceRef(track) : undefined;
