@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { api } from '../api/client';
 import type { DislikeOut } from '../api/types';
+import { dropDislikedHeard } from './heard';
 import { routeContext } from './plays';
 import { toast, toastError } from './ui';
 import { keep as keepChange, onDropped, onSettled, waiting, waits } from './outbox';
@@ -131,6 +132,7 @@ export async function setDisliked(t: DislikeTarget, on: boolean, quiet = false):
   rows = on
     ? [localMark(t), ...rows]
     : rows.filter((d) => !matches(d, t));
+  if (on && !t.artist_ref) void dropDislikedHeard(t);
   emit();
   try {
     if (on) {
