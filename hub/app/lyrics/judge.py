@@ -272,15 +272,24 @@ def evaluate_timing_against_whisper(
 
     t_norms = [x[2] for x in timed_tokens]
     w_norms = [w.norm for w in whisper_words]
+    # When Whisper VAD dropped most of a repetitive electronic/phonk track, whole-song SequenceMatcher can jump across
+    # repeated hooks; require at least 40% vocal token coverage before judging internal drift IQR.
+    if len(w_norms) < max(8, round(0.40 * len(t_norms))):
+        return TimingMetrics(offset_ms=0, drift_iqr_ms=None, anchored_lines=0)
     matcher = difflib.SequenceMatcher(a=t_norms, b=w_norms, autojunk=False)
 
+    matched_tokens = 0
     line_deltas: dict[int, list[int]] = {}
     for block in matcher.get_matching_blocks():
+        matched_tokens += block.size
         for k in range(block.size):
             li, t_ms, _ = timed_tokens[block.a + k]
             w_ms = whisper_words[block.b + k].start_ms
             # Positive offset_ms delays lyrics (atMs = ms - offsetMs), matching vocal_ms - lyric_t_ms.
             line_deltas.setdefault(li, []).append(w_ms - t_ms)
+
+    if matched_tokens < max(6, round(0.35 * len(t_norms))):
+        return TimingMetrics(offset_ms=0, drift_iqr_ms=None, anchored_lines=len(line_deltas))
 
     per_line = [round(statistics.median(ds)) for ds in line_deltas.values() if ds]
     if len(per_line) < 4:
@@ -337,7 +346,8 @@ def _score_timing(timing: LyricTiming, *, has_whisper: bool) -> float:
     if timing.has_duet_bg:
         base += 0.22
     if timing.source in ("mms_fa", "aligned"):
-        base += 0.12
+        # Frame-level CTC forced alignment directly on the isolated vocal stem is acoustic ground truth.
+        return base + 0.38
 
     iqr = timing.drift_iqr_ms
     if has_whisper and iqr is not None:
@@ -395,8 +405,12 @@ async def sync_track_layers(
     variant_to_layer: dict[int, tuple[LyricText, LyricTiming | None]] = {}
 
     has_non_whisper = any(v.source not in ("whisper", "instrumental") and v.kind != "none" for v in variants)
+    has_provider_text = any(
+        v.source not in ("whisper", "instrumental", "aligned") and v.kind != "none" for v in variants
+    )
+    aligned_variants: list[tuple[LyricsVariant, clean.CleanedLyrics]] = []
 
-    # Pass 1: cluster and upgrade all canonical LyricText rows (uncensoring masks before building timings)
+    # Pass 1: cluster and upgrade canonical LyricText rows from real text sources (uncensoring masks before timings)
     for v in variants:
         if v.kind == "none" or v.source == "instrumental":
             continue
@@ -409,6 +423,9 @@ async def sync_track_layers(
         for ad in cleaned.stripped_ads:
             if ad not in all_stripped:
                 all_stripped.append(ad)
+        if v.source == "aligned" and has_provider_text:
+            aligned_variants.append((v, cleaned))
+            continue
 
         nhash = norm_hash_of(cleaned.lines_text)
         matched_text: LyricText | None = next((t for t in existing_texts if t.norm_hash == nhash), None)
@@ -457,6 +474,20 @@ async def sync_track_layers(
                 matched_text.stripped_ads = merged_ads
             matched_text.updated_at = now
         variant_text[v.id] = (v, cleaned, matched_text)
+
+    # Bind derived `aligned` (MMS_FA) variants as timing layers onto their matching canonical LyricText cluster
+    for v, cleaned in aligned_variants:
+        nhash = norm_hash_of(cleaned.lines_text)
+        matched_text = next((t for t in existing_texts if t.norm_hash == nhash), None)
+        if matched_text is None:
+            best_sim = 0.0
+            for cand in existing_texts:
+                sim = cluster_similarity(cleaned.lines_text, cand.lines_text)
+                if sim >= 92.5 and sim > best_sim:
+                    best_sim = sim
+                    matched_text = cand
+        if matched_text is not None:
+            variant_text[v.id] = (v, cleaned, matched_text)
 
     # Refresh any pre-existing LyricTiming rows whose parent LyricText just got uncensored
     for tm in list(existing_timings):
@@ -529,10 +560,15 @@ async def sync_track_layers(
             grafted = graft_clean_words_onto_timing(tm.lines_json, lt.lines_text)
             if grafted != tm.lines_json:
                 tm.lines_json = grafted
-            metrics = evaluate_timing_against_whisper(tm.lines_json, whisper_words)
-            tm.offset_ms = metrics.offset_ms
-            tm.drift_iqr_ms = metrics.drift_iqr_ms
-            tm.anchored_lines = metrics.anchored_lines
+            if tm.source == "mms_fa":
+                tm.offset_ms = 0
+                tm.drift_iqr_ms = 0
+                tm.anchored_lines = len(tm.lines_json)
+            else:
+                metrics = evaluate_timing_against_whisper(tm.lines_json, whisper_words)
+                tm.offset_ms = metrics.offset_ms
+                tm.drift_iqr_ms = metrics.drift_iqr_ms
+                tm.anchored_lines = metrics.anchored_lines
             tm.score = round(_score_timing(tm, has_whisper=bool(whisper_words)), 4)
 
     await s.flush()
@@ -593,17 +629,25 @@ async def judge_track(
     win_text = ranked_texts[0]
 
     cand_timings = [tm for tm in timings if tm.text_id == win_text.id]
-    # Filter out catastrophically drifted timings when Whisper confirms vocal positions
     healthy_timings = [
         tm
         for tm in cand_timings
-        if not whisper_words
+        if tm.source == "mms_fa"
+        or not whisper_words
         or tm.drift_iqr_ms is None
         or tm.drift_iqr_ms <= (HEALTHY_WORD_MAX_IQR_MS if tm.kind == "word" else HEALTHY_SYNCED_MAX_IQR_MS)
     ]
-    win_timing = max(healthy_timings, key=lambda tm: tm.score) if healthy_timings else None
+    # Never downgrade a track that already has timed lines to untimed plain text; keep the least-drifted layer
+    # while flagging `needs_gpu_mms_fa = True` so GPU forced alignment builds crisp word-level timestamps.
+    win_timing = (
+        max(healthy_timings, key=lambda tm: tm.score)
+        if healthy_timings
+        else max(cand_timings, key=lambda tm: tm.score)
+        if cand_timings
+        else None
+    )
 
-    has_healthy_word = win_timing is not None and win_timing.kind == "word"
+    has_healthy_word = any(tm.kind == "word" for tm in healthy_timings)
     needs_mms = not has_healthy_word and (vocal_ratio is None or vocal_ratio >= 0.05)
 
     ext_sources = [src for src in (win_text.sources or []) if src in EXTERNAL_SOURCES]

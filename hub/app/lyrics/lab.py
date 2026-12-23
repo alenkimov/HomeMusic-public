@@ -221,7 +221,7 @@ async def select_lab_candidates(s: AsyncSession, *, per_bucket: int = 10) -> lis
                 "timing_conflict",
             )
 
-    # 3. Active lyrics mismatching the singer's voice
+    # 3. Active lyrics mismatching the singer's voice on real full-length vocal songs
     wrong_rows = (await s.execute(
         select(Track.id, Track.artist)
         .join(TrackFile, (TrackFile.track_id == Track.id) & TrackFile.main.is_(True))
@@ -229,9 +229,11 @@ async def select_lab_candidates(s: AsyncSession, *, per_bucket: int = 10) -> lis
         .join(TrackAudioAnalysis, TrackAudioAnalysis.file_uid == TrackFile.uid)
         .where(
             Lyrics.kind != "none",
-            TrackAudioAnalysis.vocal_ratio >= 0.14,
+            Track.duration_s >= 60,
+            TrackAudioAnalysis.vocal_ratio >= 0.16,
             TrackAudioAnalysis.lyrics_match_ratio.is_not(None),
             TrackAudioAnalysis.lyrics_match_ratio < 0.25,
+            func.jsonb_array_length(TrackAudioAnalysis.transcript_json) >= 4,
         )
         .order_by(TrackAudioAnalysis.vocal_ratio.desc(), Track.id.desc())
         .limit(per_bucket * 8)

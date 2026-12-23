@@ -127,6 +127,15 @@ def test_whisper_timing_drift_iqr_distinguishes_tight_vs_drifted():
     assert tight_m.drift_iqr_ms is not None and tight_m.drift_iqr_ms <= 50
     assert drift_m.drift_iqr_ms is not None and drift_m.drift_iqr_ms >= 2500
 
+    # Sparse Whisper VAD on repetitive phonk/club hooks (< 40% token coverage) stays neutral instead of false-rejecting
+    repetitive_lines = [{"t": i * 3000, "text": "baile funk batidao"} for i in range(16)]
+    sparse_whisper = [
+        judge.WhisperWord(start_ms=1000 + i * 400, end_ms=1300 + i * 400, norm=w)
+        for i, w in enumerate(["baile", "funk", "batidao", "baile", "funk", "batidao"])
+    ]
+    sparse_m = judge.evaluate_timing_against_whisper(repetitive_lines, sparse_whisper)
+    assert sparse_m.drift_iqr_ms is None
+
 
 async def test_tidy_edge_junk_double_space_boundary_fix(lab_env, monkeypatch):
     from app.db import session_scope
