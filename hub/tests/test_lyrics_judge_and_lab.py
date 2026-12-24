@@ -684,3 +684,23 @@ async def test_auto_v2_conveyor_order_probes_past_empty_and_feeds_clean_uncensor
         # Stage 6 (`prepare_vocal_request`) MUST feed clean, ad-free, header-free, uncensored lines to GPU MMS_FA!
         vreq = await prepare_vocal_request(s, track, tf)
         assert vreq.lines == ["Первая строка куплета", "Вторая блин строка"]
+
+    client: httpx.AsyncClient = lab_env["client"]
+    live_res = await client.get("/api/lyrics", params={"nd_song_id": "nd-conveyor-v2"})
+    assert live_res.status_code == 200
+    live_body = live_res.json()
+    src_ids = [item["id"] for item in live_body["text_sources"]]
+    assert set(src_ids) == {"yandex", "lrclib", "genius"}
+
+    passport_res = await client.get("/api/lyrics/passport", params={"track_id": tid, "lang": "ru"})
+    assert passport_res.status_code == 200
+    passport_body = passport_res.json()
+    assert {item["id"] for item in passport_body["text_sources"]} == {"yandex", "lrclib", "genius"}
+    steps_by_key = {step["key"]: step for step in passport_body["steps"]}
+    assert set(steps_by_key) == {"sources", "clean", "uncensor", "timing", "translation"}
+    assert steps_by_key["clean"]["tone"] == "changed"
+    assert "Synced by @spam_bot" in steps_by_key["clean"]["removed_lines"]
+    assert steps_by_key["uncensor"]["tone"] == "changed"
+    assert steps_by_key["uncensor"]["diffs"] == [
+        {"before": "Вторая б*** строка", "after": "Вторая блин строка"}
+    ]

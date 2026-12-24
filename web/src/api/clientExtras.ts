@@ -4,6 +4,7 @@ import type {
   LyricLabOverview,
   LyricsBgTranslateStatus,
   LyricsOut,
+  LyricsPassport,
   LyricsSettings,
   LyricsTranslation,
   LyricsTranslators,
@@ -143,6 +144,8 @@ export const clientExtras = {
   lyricsSearch: (q: string, signal?: AbortSignal) =>
     request<Answer<'/api/lyrics/search', 'get'>>('GET', withQuery('/api/lyrics/search', { q }), { signal }),
   lyricsVariants: (track_id: number) => request<LyricsVariant[]>('GET', withQuery('/api/lyrics/variants', { track_id })),
+  lyricsPassport: (track_id: number, lang = 'ru', signal?: AbortSignal) =>
+    request<LyricsPassport>('GET', withQuery('/api/lyrics/passport', { track_id, lang }), { signal }),
   // the lyrics in another language (lib/lyrics.ts): made on the first ask, then from the Hub's database
   lyricsTranslation: (track_id: number, lang: string, skip: readonly string[] = [], force = false, variant_id?: number | null) =>
     request<LyricsTranslation>('GET', withQuery('/api/lyrics/translation', { track_id, lang, skip: skip.join(',') || undefined, force: force || undefined, variant_id: variant_id ?? undefined })),

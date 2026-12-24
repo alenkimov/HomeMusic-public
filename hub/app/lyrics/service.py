@@ -466,7 +466,10 @@ async def record_source(s: AsyncSession, track_id: int, source: str, key: str, s
         c_plain = None if c_lines else cleaned.plain
         c_kind = parse.kind_of(c_lines, c_plain)
         if c_kind != "none":
-            variant = await archive.keep(s, track_id, source, c_kind, c_lines, c_plain, taken_at=started)
+            details = {"stripped_ads": cleaned.stripped_ads} if cleaned.stripped_ads else None
+            variant = await archive.keep(
+                s, track_id, source, c_kind, c_lines, c_plain, details=details, taken_at=started
+            )
         else:
             status = "none"
     elif status in ("error", "timeout") and saved and saved.query_key == key and saved.variant_id:

@@ -39,6 +39,7 @@ describe('Lyrics Lab karaoke helpers & cache invalidation', () => {
       kind: 'synced',
       source: 'lrclib',
       source_title: 'LRCLIB',
+      text_sources: [{ id: 'lrclib', title: 'LRCLIB' }],
       lines: [{ t: 1000, text: 'Старая строка', end: null, words: null, opposite: false, bg: null }],
       plain: null,
       offset_ms: 0,

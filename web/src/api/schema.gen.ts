@@ -4941,6 +4941,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/lyrics/passport": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Passport
+         * @description Provenance summary and factual 5-stage processing timeline for a track's active lyrics.
+         */
+        get: operations["get_passport_api_lyrics_passport_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/lyrics/translation": {
         parameters: {
             query?: never;
@@ -13461,6 +13481,11 @@ export interface components {
             source: string | null;
             /** Source Title */
             source_title: string | null;
+            /**
+             * Text Sources
+             * @default []
+             */
+            text_sources: components["schemas"]["SourceOut"][];
             /** Lines */
             lines: components["schemas"]["LyricsLine"][] | null;
             /** Plain */
@@ -13498,6 +13523,82 @@ export interface components {
             to: string;
             /** Source */
             source: string | null;
+        };
+        /** LyricsPassportOut */
+        LyricsPassportOut: {
+            /** Track Id */
+            track_id: number;
+            /**
+             * Kind
+             * @default none
+             * @enum {string}
+             */
+            kind: "word" | "synced" | "plain" | "none";
+            /**
+             * Is Manual
+             * @default false
+             */
+            is_manual: boolean;
+            /** Source */
+            source: string | null;
+            /**
+             * Source Title
+             * @default —
+             */
+            source_title: string;
+            /**
+             * Text Sources
+             * @default []
+             */
+            text_sources: components["schemas"]["SourceOut"][];
+            /**
+             * Checked Sources Count
+             * @default 0
+             */
+            checked_sources_count: number;
+            /**
+             * Rejected Clusters Count
+             * @default 0
+             */
+            rejected_clusters_count: number;
+            /** Timing Source */
+            timing_source: string | null;
+            /** Timing Source Title */
+            timing_source_title: string | null;
+            /**
+             * Timing Layers Count
+             * @default 0
+             */
+            timing_layers_count: number;
+            /** Vocal Match */
+            vocal_match: number | null;
+            /** Drift Iqr Ms */
+            drift_iqr_ms: number | null;
+            /**
+             * Offset Ms
+             * @default 0
+             */
+            offset_ms: number;
+            /**
+             * Has Duet Bg
+             * @default false
+             */
+            has_duet_bg: boolean;
+            /**
+             * Line Count
+             * @default 0
+             */
+            line_count: number;
+            /**
+             * Steps
+             * @default []
+             */
+            steps: components["schemas"]["PassportStepOut"][];
+            /**
+             * Events
+             * @default []
+             */
+            events: components["schemas"]["PassportEventOut"][];
         };
         /** LyricsWord */
         LyricsWord: {
@@ -14392,6 +14493,57 @@ export interface components {
             latest: string;
             /** Why */
             why: string;
+        };
+        /** PassportDiffOut */
+        PassportDiffOut: {
+            /** Before */
+            before: string;
+            /** After */
+            after: string;
+        };
+        /** PassportEventOut */
+        PassportEventOut: {
+            /** Id */
+            id: number;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Actor */
+            actor: string;
+            /** Reason */
+            reason: string;
+        };
+        /** PassportStepOut */
+        PassportStepOut: {
+            /** Key */
+            key: string;
+            /** Title */
+            title: string;
+            /** Detail */
+            detail: string;
+            /**
+             * Tone
+             * @default clean
+             * @enum {string}
+             */
+            tone: "clean" | "changed" | "warn" | "muted";
+            /**
+             * Sources
+             * @default []
+             */
+            sources: components["schemas"]["SourceOut"][];
+            /**
+             * Removed Lines
+             * @default []
+             */
+            removed_lines: string[];
+            /**
+             * Diffs
+             * @default []
+             */
+            diffs: components["schemas"]["PassportDiffOut"][];
         };
         /**
          * PeaksOut
@@ -28248,6 +28400,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LyricsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_passport_api_lyrics_passport_get: {
+        parameters: {
+            query: {
+                track_id: number;
+                lang?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LyricsPassportOut"];
                 };
             };
             /** @description Validation Error */

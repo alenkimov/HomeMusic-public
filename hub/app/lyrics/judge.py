@@ -243,7 +243,13 @@ async def sync_track_layers(
         cleaned = clean.clean_lyrics_payload(raw_lines, v.plain)
         if not cleaned.lines_text:
             continue
-        for ad in cleaned.stripped_ads:
+        prior_ads = (
+            [x for x in raw_prior if isinstance(x, str) and x]
+            if isinstance(v.details, dict) and isinstance((raw_prior := v.details.get("stripped_ads")), list)
+            else []
+        )
+        v_stripped = list(dict.fromkeys([*prior_ads, *cleaned.stripped_ads]))
+        for ad in v_stripped:
             if ad not in all_stripped:
                 all_stripped.append(ad)
         if v.source == "aligned" and has_provider_text:
@@ -267,7 +273,7 @@ async def sync_track_layers(
                 track_id=track_id,
                 norm_hash=nhash,
                 lines_text=cleaned.lines_text,
-                stripped_ads=list(cleaned.stripped_ads),
+                stripped_ads=v_stripped,
                 sources=[v.source],
                 is_manual=(v.source == archive.MANUAL_SOURCE),
                 has_censor_masks=v_masked,
@@ -289,9 +295,9 @@ async def sync_track_layers(
             elif matched_text.has_censor_masks and not v_masked:
                 matched_text.lines_text = cleaned.lines_text
                 matched_text.has_censor_masks = False
-            if cleaned.stripped_ads:
+            if v_stripped:
                 merged_ads = list(matched_text.stripped_ads or [])
-                for ad in cleaned.stripped_ads:
+                for ad in v_stripped:
                     if ad not in merged_ads:
                         merged_ads.append(ad)
                 matched_text.stripped_ads = merged_ads

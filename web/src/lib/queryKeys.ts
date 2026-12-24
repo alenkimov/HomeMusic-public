@@ -157,6 +157,7 @@ export const qk = {
     outbound: (kind: string, params?: unknown) => ['system', 'outbound', kind, params ?? null] as const,
     lyricsSettings: () => ['system', 'lyrics-settings'] as const,
     lyricsLab: () => ['system', 'lyrics-lab'] as const,
+    lyricsPassport: (trackId: number, versionKey: string) => ['system', 'lyrics-passport', trackId, versionKey] as const,
     lyricsTranslators: () => ['system', 'lyrics-translators'] as const,
     lyricsTranslateBg: () => ['system', 'lyrics-translate-bg'] as const,
     backgroundPolicy: () => ['system', 'background-policy'] as const,

@@ -14162,6 +14162,59 @@
     }
    }
   },
+  "/api/lyrics/passport": {
+   "get": {
+    "tags": [
+     "lyrics"
+    ],
+    "summary": "Get Passport",
+    "description": "Provenance summary and factual 5-stage processing timeline for a track's active lyrics.",
+    "operationId": "get_passport_api_lyrics_passport_get",
+    "parameters": [
+     {
+      "name": "track_id",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Track Id"
+      }
+     },
+     {
+      "name": "lang",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "default": "ru",
+       "title": "Lang"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/LyricsPassportOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/lyrics/translation": {
    "get": {
     "tags": [
@@ -38030,6 +38083,14 @@
       ],
       "title": "Source Title"
      },
+     "text_sources": {
+      "items": {
+       "$ref": "#/components/schemas/SourceOut"
+      },
+      "type": "array",
+      "title": "Text Sources",
+      "default": []
+     },
      "lines": {
       "anyOf": [
        {
@@ -38093,6 +38154,7 @@
      "kind",
      "source",
      "source_title",
+     "text_sources",
      "lines",
      "plain",
      "offset_ms",
@@ -38133,6 +38195,166 @@
     ],
     "title": "LyricsPairOut",
     "description": "A censored line of a text and what it becomes."
+   },
+   "LyricsPassportOut": {
+    "properties": {
+     "track_id": {
+      "type": "integer",
+      "title": "Track Id"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "word",
+       "synced",
+       "plain",
+       "none"
+      ],
+      "title": "Kind",
+      "default": "none"
+     },
+     "is_manual": {
+      "type": "boolean",
+      "title": "Is Manual",
+      "default": false
+     },
+     "source": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Source"
+     },
+     "source_title": {
+      "type": "string",
+      "title": "Source Title",
+      "default": "—"
+     },
+     "text_sources": {
+      "items": {
+       "$ref": "#/components/schemas/SourceOut"
+      },
+      "type": "array",
+      "title": "Text Sources",
+      "default": []
+     },
+     "checked_sources_count": {
+      "type": "integer",
+      "title": "Checked Sources Count",
+      "default": 0
+     },
+     "rejected_clusters_count": {
+      "type": "integer",
+      "title": "Rejected Clusters Count",
+      "default": 0
+     },
+     "timing_source": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Timing Source"
+     },
+     "timing_source_title": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Timing Source Title"
+     },
+     "timing_layers_count": {
+      "type": "integer",
+      "title": "Timing Layers Count",
+      "default": 0
+     },
+     "vocal_match": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Vocal Match"
+     },
+     "drift_iqr_ms": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Drift Iqr Ms"
+     },
+     "offset_ms": {
+      "type": "integer",
+      "title": "Offset Ms",
+      "default": 0
+     },
+     "has_duet_bg": {
+      "type": "boolean",
+      "title": "Has Duet Bg",
+      "default": false
+     },
+     "line_count": {
+      "type": "integer",
+      "title": "Line Count",
+      "default": 0
+     },
+     "steps": {
+      "items": {
+       "$ref": "#/components/schemas/PassportStepOut"
+      },
+      "type": "array",
+      "title": "Steps",
+      "default": []
+     },
+     "events": {
+      "items": {
+       "$ref": "#/components/schemas/PassportEventOut"
+      },
+      "type": "array",
+      "title": "Events",
+      "default": []
+     }
+    },
+    "type": "object",
+    "required": [
+     "track_id",
+     "kind",
+     "is_manual",
+     "source",
+     "source_title",
+     "text_sources",
+     "checked_sources_count",
+     "rejected_clusters_count",
+     "timing_source",
+     "timing_source_title",
+     "timing_layers_count",
+     "vocal_match",
+     "drift_iqr_ms",
+     "offset_ms",
+     "has_duet_bg",
+     "line_count",
+     "steps",
+     "events"
+    ],
+    "title": "LyricsPassportOut"
    },
    "LyricsWord": {
     "properties": {
@@ -40811,6 +41033,115 @@
      "why"
     ],
     "title": "Outdated"
+   },
+   "PassportDiffOut": {
+    "properties": {
+     "before": {
+      "type": "string",
+      "title": "Before"
+     },
+     "after": {
+      "type": "string",
+      "title": "After"
+     }
+    },
+    "type": "object",
+    "required": [
+     "before",
+     "after"
+    ],
+    "title": "PassportDiffOut"
+   },
+   "PassportEventOut": {
+    "properties": {
+     "id": {
+      "type": "integer",
+      "title": "Id"
+     },
+     "at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "At"
+     },
+     "actor": {
+      "type": "string",
+      "title": "Actor"
+     },
+     "reason": {
+      "type": "string",
+      "title": "Reason"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "at",
+     "actor",
+     "reason"
+    ],
+    "title": "PassportEventOut"
+   },
+   "PassportStepOut": {
+    "properties": {
+     "key": {
+      "type": "string",
+      "title": "Key"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "detail": {
+      "type": "string",
+      "title": "Detail"
+     },
+     "tone": {
+      "type": "string",
+      "enum": [
+       "clean",
+       "changed",
+       "warn",
+       "muted"
+      ],
+      "title": "Tone",
+      "default": "clean"
+     },
+     "sources": {
+      "items": {
+       "$ref": "#/components/schemas/SourceOut"
+      },
+      "type": "array",
+      "title": "Sources",
+      "default": []
+     },
+     "removed_lines": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Removed Lines",
+      "default": []
+     },
+     "diffs": {
+      "items": {
+       "$ref": "#/components/schemas/PassportDiffOut"
+      },
+      "type": "array",
+      "title": "Diffs",
+      "default": []
+     }
+    },
+    "type": "object",
+    "required": [
+     "key",
+     "title",
+     "detail",
+     "tone",
+     "sources",
+     "removed_lines",
+     "diffs"
+    ],
+    "title": "PassportStepOut"
    },
    "PeaksOut": {
     "properties": {
