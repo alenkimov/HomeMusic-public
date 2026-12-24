@@ -107,6 +107,76 @@ def test_censor_clustering_and_uncensored_word_grafting():
     assert words1[2] == {"t": 14800, "end": 15300, "text": "fuck "}
 
 
+def test_cross_length_uncensoring_and_section_header_stripping():
+    from app.lyrics import clean, judge
+
+    # Kugou / NetEase leading `Title - Artist` + `Lyrics by:` + `(Verse 1: Eazy-E)` structural header
+    cleaned = clean.clean_lyrics_payload(
+        [
+            {"t": 250, "text": "Switchez (Explicit) - Eazy-E"},
+            {"t": 950, "text": "Lyrics by：Eric Write"},
+            {"t": 1500, "text": "（Verse 1: Eazy-E）"},
+            {"t": 3100, "text": "1 2 3 and to the 4"},
+            {"t": 5200, "text": "Eazy ************ E"},
+        ],
+        None,
+    )
+    assert cleaned.lines_text == ["1 2 3 and to the 4", "Eazy ************ E"]
+    assert "Switchez (Explicit) - Eazy-E" in cleaned.stripped_ads
+    assert "Lyrics by：Eric Write" in cleaned.stripped_ads
+
+    # Timed layer has 4 lines while clean Genius text has 6 lines, neighbor typos (`Burry` vs `Bury`, `swithez` vs `switchez`), and `[brackets]`
+    masked_timed = [
+        {"t": 3098, "text": "1 2 3 and to the 4", "words": [{"t": 3098, "text": "1"}]},
+        {
+            "t": 5246,
+            "text": "Eazy ************ E",
+            "words": [
+                {"t": 5246, "end": 5501, "text": "Eazy"},
+                {"t": 5501, "end": 6133, "text": "************"},
+                {"t": 6133, "end": 6245, "text": "E"},
+            ],
+        },
+        {
+            "t": 20000,
+            "text": "Burry mutha****as in the concrete",
+            "words": [
+                {"t": 20000, "text": "Burry"},
+                {"t": 20500, "text": "mutha****as"},
+                {"t": 21200, "text": "in"},
+                {"t": 21500, "text": "the"},
+                {"t": 21800, "text": "concrete"},
+            ],
+        },
+        {
+            "t": 40000,
+            "text": "Hit them swithez come on n***a",
+            "words": [
+                {"t": 40000, "text": "Hit"},
+                {"t": 40400, "text": "them"},
+                {"t": 40800, "text": "swithez"},
+                {"t": 41400, "text": "come"},
+                {"t": 41800, "text": "on"},
+                {"t": 42100, "text": "n***a"},
+            ],
+        },
+    ]
+    clean_genius = [
+        "1,2,3, and to the 4",
+        "Eazy muthafuckin' E",
+        "With the chrome to your dome",
+        "Bury muthafuckas in the concrete",
+        "Extra outro line",
+        "Hit them switchez [come on nigga]",
+    ]
+    grafted = judge.graft_clean_words_onto_timing(masked_timed, clean_genius)
+    assert grafted[1]["text"] == "Eazy muthafuckin' E"
+    assert isinstance(grafted[1]["words"], list) and grafted[1]["words"][1]["text"] == "muthafuckin'"
+    assert grafted[2]["text"] == "Burry muthafuckas in the concrete"
+    assert grafted[3]["text"] == "Hit them swithez come on nigga"
+    assert isinstance(grafted[3]["words"], list) and grafted[3]["words"][5]["text"] == "nigga"
+
+
 def test_whisper_timing_drift_iqr_distinguishes_tight_vs_drifted():
     from app.lyrics import judge
 

@@ -2,14 +2,11 @@
 
 from __future__ import annotations
 
-import copy
 import difflib
 import hashlib
 import json
-import re
 from dataclasses import dataclass
 
-from rapidfuzz import fuzz
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -32,6 +29,13 @@ from app.lyrics.timing_eval import (
 from app.lyrics.timing_eval import (
     norm_word as _norm_word,
 )
+from app.lyrics.uncensor import (
+    cluster_similarity,
+    graft_clean_words_onto_timing,
+    has_censor_masks,
+    is_masked_token,
+    norm_hash_of,
+)
 from app.matching.search_keys import normalize_lyrics_search
 from app.models.base import utcnow
 from app.models.library import TrackAudioAnalysis
@@ -51,6 +55,8 @@ __all__ = [
     "evaluate_timing_against_whisper",
     "extract_whisper_words",
     "graft_clean_words_onto_timing",
+    "has_censor_masks",
+    "is_masked_token",
     "is_unsplit_cjk_word_timing",
     "judge_track",
     "norm_hash_of",
@@ -59,14 +65,6 @@ __all__ = [
 ]
 
 EXTERNAL_SOURCES = frozenset(ORDER)
-_TOKEN_RE = re.compile(r"[\w\*✱'\-\[\]()]+", re.UNICODE)
-_ALNUM_RE = re.compile(r"\w+", re.UNICODE)
-_STAR_MASK_RE = re.compile(r"[\*✱]")
-_BLEEP_TOKEN_RE = re.compile(
-    r"^(?:\[(?:цензура|censored|бип|beep|bleep)\]|\((?:цензура|censored|бип|beep|bleep)\)|\*+(?:цензура|censored|бип|beep|bleep)\*+|пи+(?:-и+)+)$",
-    re.I,
-)
-_EDGE_PUNCT = "\"'«»„“”.,!?:;…—–"
 
 
 @dataclass(frozen=True)
@@ -85,155 +83,6 @@ class JudgedSelection:
     reason: str
 
 
-def is_masked_token(token: str) -> bool:
-    core = token.strip(_EDGE_PUNCT)
-    if not core:
-        return False
-    if _BLEEP_TOKEN_RE.match(core):
-        return True
-    if _STAR_MASK_RE.search(core):
-        return bool(_ALNUM_RE.search(core)) or len(core) >= 2
-    return False
-
-
-def has_censor_masks(lines_text: list[str]) -> bool:
-    for line in lines_text:
-        for raw_tok in line.split():
-            if is_masked_token(raw_tok):
-                return True
-    return False
-
-
-def _mask_matches_clean(masked_tok: str, clean_tok: str) -> bool:
-    m_core = masked_tok.strip(_EDGE_PUNCT).casefold().replace("ё", "е")
-    c_core = _norm_word(clean_tok)
-    if not c_core or len(c_core) < 2:
-        return False
-    if _BLEEP_TOKEN_RE.match(m_core):
-        return True
-    letters = [ch for ch in m_core if ch.isalnum()]
-    if not letters:
-        return len(c_core) >= 2
-    if m_core[0].isalnum() and c_core[0] != m_core[0]:
-        return False
-    if m_core[-1].isalnum() and c_core[-1] != m_core[-1]:
-        return False
-    return abs(len(m_core) - len(c_core)) <= 2
-
-
-def _unmask_tokens_against(tokens_a: list[str], tokens_b: list[str]) -> tuple[list[str], list[str]]:
-    out_a = list(tokens_a)
-    out_b = list(tokens_b)
-    limit = min(len(out_a), len(out_b))
-    for i in range(limit):
-        a_masked = is_masked_token(out_a[i])
-        b_masked = is_masked_token(out_b[i])
-        if a_masked and not b_masked and _mask_matches_clean(out_a[i], out_b[i]):
-            out_a[i] = _norm_word(out_b[i])
-        elif b_masked and not a_masked and _mask_matches_clean(out_b[i], out_a[i]):
-            out_b[i] = _norm_word(out_a[i])
-    norm_a = [_norm_word(t) or "mask" for t in out_a if _norm_word(t) or is_masked_token(t)]
-    norm_b = [_norm_word(t) or "mask" for t in out_b if _norm_word(t) or is_masked_token(t)]
-    return norm_a, norm_b
-
-
-def cluster_similarity(lines_a: list[str], lines_b: list[str]) -> float:
-    """Similarity `0..100` between two cleaned texts, tolerating censor masks while separating cuts from full songs."""
-    if not lines_a or not lines_b:
-        return 0.0
-    max_lines = max(len(lines_a), len(lines_b))
-    if abs(len(lines_a) - len(lines_b)) > max(3, round(0.20 * max_lines)):
-        return 0.0
-    toks_a = [tok for ln in lines_a for tok in _TOKEN_RE.findall(ln)]
-    toks_b = [tok for ln in lines_b for tok in _TOKEN_RE.findall(ln)]
-    if not toks_a or not toks_b:
-        return 0.0
-    if len(lines_a) == len(lines_b):
-        norm_a: list[str] = []
-        norm_b: list[str] = []
-        for la, lb in zip(lines_a, lines_b, strict=True):
-            ua, ub = _unmask_tokens_against(_TOKEN_RE.findall(la), _TOKEN_RE.findall(lb))
-            norm_a.extend(ua)
-            norm_b.extend(ub)
-    else:
-        norm_a, norm_b = _unmask_tokens_against(toks_a, toks_b)
-    return float(fuzz.ratio(" ".join(norm_a), " ".join(norm_b)))
-
-
-def norm_hash_of(lines_text: list[str]) -> str:
-    tokens: list[str] = []
-    for ln in lines_text:
-        for tok in _TOKEN_RE.findall(ln):
-            if is_masked_token(tok):
-                tokens.append("*")
-            elif nw := _norm_word(tok):
-                tokens.append(nw)
-    return hashlib.sha256(" ".join(tokens).encode("utf-8")).hexdigest()[:32]
-
-
-def graft_clean_words_onto_timing(
-    lines_json: list[dict[str, object]],
-    clean_lines: list[str],
-) -> list[dict[str, object]]:
-    """Replace masked tokens (`f***`, `б***`) inside timed `lines_json` with uncensored tokens from `clean_lines`."""
-    if len(lines_json) != len(clean_lines):
-        return lines_json
-    out: list[dict[str, object]] = []
-    for item, clean_line in zip(lines_json, clean_lines, strict=True):
-        raw_text = str(item.get("text") or "")
-        if not has_censor_masks([raw_text]) or has_censor_masks([clean_line]):
-            out.append(item)
-            continue
-        timed_toks = raw_text.split()
-        clean_toks = clean_line.split()
-        if len(timed_toks) != len(clean_toks):
-            out.append(item)
-            continue
-        cloned = copy.deepcopy(item)
-        replaced_map: dict[int, str] = {}
-        new_line_toks: list[str] = []
-        for idx, (t_tok, c_tok) in enumerate(zip(timed_toks, clean_toks, strict=True)):
-            if is_masked_token(t_tok) and not is_masked_token(c_tok) and _mask_matches_clean(t_tok, c_tok):
-                new_line_toks.append(c_tok)
-                replaced_map[idx] = c_tok
-            else:
-                new_line_toks.append(t_tok)
-        if not replaced_map:
-            out.append(item)
-            continue
-        cloned["text"] = " ".join(new_line_toks)
-        words_raw = cloned.get("words")
-        if isinstance(words_raw, list) and words_raw:
-            span_groups: list[list[dict[str, object]]] = []
-            cur_group: list[dict[str, object]] = []
-            for w_item in words_raw:
-                if not isinstance(w_item, dict):
-                    continue
-                cur_group.append(w_item)
-                if not bool(w_item.get("part")):
-                    span_groups.append(cur_group)
-                    cur_group = []
-            if cur_group:
-                span_groups.append(cur_group)
-            if len(span_groups) == len(clean_toks):
-                rebuilt_words: list[dict[str, object]] = []
-                for idx, grp in enumerate(span_groups):
-                    clean_word = replaced_map.get(idx)
-                    if clean_word is None:
-                        rebuilt_words.extend(grp)
-                    else:
-                        first_w, last_w = grp[0], grp[-1]
-                        old_last = str(last_w.get("text") or "")
-                        trailing = " " if old_last.endswith(" ") else ""
-                        merged_w: dict[str, object] = {"t": first_w.get("t"), "text": f"{clean_word}{trailing}"}
-                        if "end" in last_w:
-                            merged_w["end"] = last_w["end"]
-                        rebuilt_words.append(merged_w)
-                cloned["words"] = rebuilt_words
-        out.append(cloned)
-    return out
-
-
 def _score_text(text: LyricText, *, usable_whisper: bool, pinned_manual: bool) -> float:
     if pinned_manual and text.is_manual:
         return 100.0
@@ -243,7 +92,6 @@ def _score_text(text: LyricText, *, usable_whisper: bool, pinned_manual: bool) -
     manual_bonus = 0.25 if text.is_manual else 0.0
     if usable_whisper and text.vocal_match is not None:
         return float(text.vocal_match) + consensus_bonus + clean_bonus + manual_bonus
-    # When Whisper is unavailable/unusable (e.g. harsh metal or unanalyzed), rely on consensus + provider rank
     best_rank = min((ORDER.index(src) for src in (text.sources or []) if src in ORDER), default=len(ORDER))
     order_bonus = (len(ORDER) - best_rank) * 0.015
     return 0.40 + consensus_bonus + clean_bonus + manual_bonus + order_bonus
@@ -305,7 +153,9 @@ def _score_timing(timing: LyricTiming) -> float:
     if timing.has_duet_bg:
         base += 0.22
     if is_word and timing.source in ("lrcred", "lyricsplus", "spicylyrics", "karalyr"):
-        base += 0.06
+        base += 0.02
+    if has_censor_masks([str(ln.get("text") or "") for ln in timing.lines_json]):
+        base -= 0.35
 
     iqr = timing.drift_iqr_ms
     if iqr is not None:
@@ -360,6 +210,17 @@ async def sync_track_layers(
     existing_timings = list((await s.scalars(
         select(LyricTiming).where(LyricTiming.track_id == track_id).order_by(LyricTiming.id.asc())
     )).all())
+
+    # Scrub any previously persisted section headers or edge credits from existing LyricText clusters
+    for lt in list(existing_texts):
+        scrubbed = clean.clean_lyrics_payload(None, "\n".join(lt.lines_text)).lines_text
+        if scrubbed and scrubbed != lt.lines_text:
+            new_hash = norm_hash_of(scrubbed)
+            clash_lt = next((o for o in existing_texts if o.id != lt.id and o.norm_hash == new_hash), None)
+            if clash_lt is None:
+                lt.lines_text = scrubbed
+                lt.norm_hash = new_hash
+                lt.has_censor_masks = has_censor_masks(scrubbed)
 
     all_stripped: list[str] = []
     variant_text: dict[int, tuple[LyricsVariant, clean.CleanedLyrics, LyricText]] = {}
@@ -450,12 +311,20 @@ async def sync_track_layers(
         if matched_text is not None:
             variant_text[v.id] = (v, cleaned, matched_text)
 
-    # Refresh any pre-existing LyricTiming rows whose parent LyricText just got uncensored
+    track_clean_pool: list[str] = []
+    for lt in existing_texts:
+        for ln_txt in lt.lines_text:
+            if not has_censor_masks([ln_txt]):
+                track_clean_pool.append(ln_txt)
+
+    # Refresh any pre-existing LyricTiming rows whose parent LyricText got uncensored or had headers stripped
     for tm in list(existing_timings):
         parent_lt = next((lt for lt in existing_texts if lt.id == tm.text_id), None)
         if parent_lt is None:
             continue
-        grafted_existing = graft_clean_words_onto_timing(tm.lines_json, parent_lt.lines_text)
+        cleaned_tm = clean.clean_lyrics_payload(tm.lines_json, None).lines_json or tm.lines_json
+        pool_lines = list(parent_lt.lines_text) + track_clean_pool
+        grafted_existing = clamp_runaway_word_ends(graft_clean_words_onto_timing(cleaned_tm, pool_lines))
         if grafted_existing != tm.lines_json:
             new_digest = hashlib.sha256(
                 json.dumps(grafted_existing, sort_keys=True, ensure_ascii=False).encode("utf-8")
@@ -477,7 +346,8 @@ async def sync_track_layers(
     for v_id, (v, cleaned, matched_text) in variant_text.items():
         timing_row: LyricTiming | None = None
         if cleaned.lines_json and v.kind in ("word", "synced"):
-            grafted = clamp_runaway_word_ends(graft_clean_words_onto_timing(cleaned.lines_json, matched_text.lines_text))
+            pool_lines = list(matched_text.lines_text) + track_clean_pool
+            grafted = clamp_runaway_word_ends(graft_clean_words_onto_timing(cleaned.lines_json, pool_lines))
             t_source = "mms_fa" if v.source == "aligned" else v.source
             if t_source == "mms_fa" and is_unsplit_cjk_word_timing(grafted):
                 variant_to_layer[v_id] = (matched_text, None)
@@ -527,9 +397,6 @@ async def sync_track_layers(
                 existing_timings.remove(tm)
                 lt_timings.remove(tm)
                 continue
-            grafted = clamp_runaway_word_ends(graft_clean_words_onto_timing(tm.lines_json, lt.lines_text))
-            if grafted != tm.lines_json:
-                tm.lines_json = grafted
             metrics = evaluate_timing_against_whisper(tm.lines_json, whisper_words)
             tm.offset_ms = 0 if tm.source == "mms_fa" else metrics.offset_ms
             tm.drift_iqr_ms = metrics.drift_iqr_ms
@@ -611,8 +478,6 @@ async def judge_track(
         if tm.drift_iqr_ms is None
         or tm.drift_iqr_ms <= (HEALTHY_WORD_MAX_IQR_MS if tm.kind == "word" else HEALTHY_SYNCED_MAX_IQR_MS)
     ]
-    # Never downgrade a track that already has timed lines to untimed plain text; keep the least-drifted layer
-    # while flagging `needs_gpu_mms_fa = True` so GPU forced alignment builds crisp word-level timestamps.
     win_timing = (
         max(healthy_timings, key=lambda tm: tm.score)
         if healthy_timings

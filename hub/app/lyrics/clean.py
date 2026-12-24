@@ -31,6 +31,15 @@ CREDIT_LINE_RE = re.compile(
     re.I,
 )
 
+SECTION_HEADER_RE = re.compile(
+    r"^\s*[\[\(（【]\s*(?:verse|chorus|hook|bridge|intro|outro|pre-?chorus|post-?chorus|refrain|interlude|skit|solo|instrumental|part"
+    r"|куплет|припев|интро|аутро|бридж|проигрыш|вступление|концовка)"
+    r"(?:\s*[\d#№ivx]+)?(?:\s*[:：\-–—]\s*[^\]\)）】]{1,50})?\s*[\]\)）】]\s*$",
+    re.I,
+)
+
+_TITLE_BANNER_SEP_RE = re.compile(r"\s+[-–—]\s+")
+
 EDGE_PROMO_RE = re.compile(
     r"(?:@\w{3,}"
     r"|\bподпиш(?:ись|итесь)\b|\bподписывай(?:ся|тесь)\b"
@@ -65,6 +74,10 @@ def _is_credit_line(text: str) -> bool:
     return len(val.split()) <= 7 and not val.endswith(("?", "!"))
 
 
+def is_section_header(text: str) -> bool:
+    return bool(SECTION_HEADER_RE.match(text.strip()))
+
+
 def find_junk_indices(lines: list[str]) -> list[int]:
     """Return sorted 0-based indices of strong junk, edge credits, and non-repeated edge promo lines."""
     n = len(lines)
@@ -80,17 +93,27 @@ def find_junk_indices(lines: list[str]) -> list[int]:
         if STRONG_JUNK_RE.search(lines[i].strip()):
             drop.add(i)
 
-    # Leading credit block
-    for i in non_empty:
-        if i in drop:
-            continue
-        if _is_credit_line(lines[i].strip()):
-            drop.add(i)
-        else:
-            break
+    # Leading credit block (including Kugou/NetEase `Title - Artist` line 0 immediately above `Lyrics by: ...`)
+    head_indices = non_empty[:6]
+    head_credits = {i for i in head_indices if _is_credit_line(lines[i].strip())}
+    if head_credits:
+        drop.update(head_credits)
+        first_idx = head_indices[0]
+        first_txt = lines[first_idx].strip()
+        if (
+            first_idx not in drop
+            and len(head_indices) >= 2
+            and head_indices[1] in head_credits
+            and len(first_txt) <= 80
+            and _TITLE_BANNER_SEP_RE.search(first_txt)
+        ):
+            first_norm = _norm(first_txt)
+            repeats = sum(1 for j in non_empty[1:] if _norm(lines[j]) == first_norm)
+            if repeats == 0:
+                drop.add(first_idx)
 
     # Trailing credit block
-    for i in reversed(non_empty):
+    for i in reversed(non_empty[-4:]):
         if i in drop:
             continue
         if _is_credit_line(lines[i].strip()):
@@ -131,6 +154,8 @@ def clean_lyrics_payload(
                 if txt:
                     stripped.append(txt)
                 continue
+            if txt and is_section_header(txt):
+                continue
             kept_json.append(item)
             if txt:
                 kept_texts.append(txt)
@@ -150,6 +175,8 @@ def clean_lyrics_payload(
         if idx in drop_set:
             if line.strip():
                 stripped_plain.append(line.strip())
+            continue
+        if line.strip() and is_section_header(line):
             continue
         kept_raw.append(line)
 
