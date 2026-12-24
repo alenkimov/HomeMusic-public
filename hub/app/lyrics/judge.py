@@ -494,10 +494,11 @@ async def judge_track(
         if tm.drift_iqr_ms is None
         or tm.drift_iqr_ms <= (HEALTHY_WORD_MAX_IQR_MS if tm.kind == "word" else HEALTHY_SYNCED_MAX_IQR_MS)
     ]
+    current_src = "mms_fa" if (lyr is not None and lyr.source == "aligned") else (lyr.source if lyr is not None else None)
     win_timing = (
-        max(healthy_timings, key=lambda tm: tm.score)
+        max(healthy_timings, key=lambda tm: (tm.score, tm.source == current_src))
         if healthy_timings
-        else max(cand_timings, key=lambda tm: tm.score)
+        else max(cand_timings, key=lambda tm: (tm.score, tm.source == current_src))
         if cand_timings
         else None
     )

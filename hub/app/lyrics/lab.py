@@ -25,6 +25,7 @@ from app.lyrics.lab_candidates import (
     BUCKET_TITLES,
     FAST_LAB_SOURCES,
     LabBucket,
+    is_noop_lab_diff,
     select_lab_candidates,
     source_label,
 )
@@ -56,6 +57,7 @@ __all__ = [
     "enqueue_custom_track",
     "ensure_runner_awake",
     "get_overview",
+    "is_noop_lab_diff",
     "pick_timing_layer",
     "process_lab_track",
     "search_library_tracks",
@@ -73,6 +75,7 @@ NEGATIVE_VERDICTS = frozenset({"bad", "keep_old", "both_bad"})
 
 _run_task: asyncio.Task[None] | None = None
 _current_track_id: int | None = None
+_skipped_noop_ids: set[int] = set()
 
 
 @dataclass(frozen=True)
@@ -340,6 +343,39 @@ async def process_lab_track(track_id: int, *, probe_missing: bool = True) -> Non
         item.summary = _summarize_diff(item, sel)
         item.updated_at = utcnow()
 
+        # Never waste operator audition slots on auto-picked cards where «Было» and «Стало» are identical
+        if item.bucket != "custom" and item.verdict is None and is_noop_lab_diff(item):
+            _skipped_noop_ids.add(track_id)
+            target_bucket: LabBucket = item.bucket if item.bucket in ("locked_synced", "timing_conflict", "wrong_lyrics", "edge_ads") else "timing_conflict"
+            await s.delete(item)
+            await s.flush()
+            have_now = set((await s.scalars(select(LyricLabItem.track_id))).all()) | _skipped_noop_ids
+            replacements = await select_lab_candidates(s, per_bucket=12, exclude_ids=have_now)
+            rep_tid = next((tid for tid, b in replacements if b == target_bucket and tid not in have_now), None)
+            if rep_tid is not None:
+                rep_lyr = await s.get(Lyrics, rep_tid)
+                rep_mf = await main_of(s, rep_tid)
+                rep_ana = await s.get(TrackAudioAnalysis, rep_mf.uid) if rep_mf else None
+                rep_vm, rep_iqr = _compute_before_metrics(rep_lyr, rep_ana)
+                s.add(LyricLabItem(
+                    track_id=rep_tid,
+                    bucket=target_bucket,
+                    status="queued",
+                    before_kind=rep_lyr.kind if rep_lyr else "none",
+                    before_source=rep_lyr.source if rep_lyr else None,
+                    before_offset_ms=rep_lyr.offset_ms if rep_lyr else 0,
+                    before_vocal_match=rep_vm,
+                    before_drift_iqr_ms=rep_iqr,
+                    before_lines_json=(
+                        [x for x in rep_lyr.lines_json if isinstance(x, dict)]
+                        if rep_lyr and isinstance(rep_lyr.lines_json, list)
+                        else None
+                    ),
+                    before_plain=rep_lyr.plain if rep_lyr else None,
+                    updated_at=utcnow(),
+                ))
+                await s.flush()
+
 
 async def _runner_loop() -> None:
     global _current_track_id
@@ -390,8 +426,8 @@ async def seed_and_start(s: AsyncSession, *, per_bucket: int = 10, reset: bool =
             await s.delete(row)
         await s.flush()
 
-    have_ids = set((await s.scalars(select(LyricLabItem.track_id))).all())
-    picked = await select_lab_candidates(s, per_bucket=per_bucket)
+    have_ids = set((await s.scalars(select(LyricLabItem.track_id))).all()) | _skipped_noop_ids
+    picked = await select_lab_candidates(s, per_bucket=per_bucket, exclude_ids=have_ids)
     added = 0
     now = utcnow()
     for tid, bucket in picked:

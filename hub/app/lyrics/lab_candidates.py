@@ -11,8 +11,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import vocal
 from app.lyrics import archive, clean
 from app.lyrics.providers import TITLES
+from app.lyrics.timing_eval import norm_word
+from app.lyrics.uncensor import has_censor_masks
 from app.models.library import Track, TrackAudioAnalysis, TrackFile
-from app.models.lyrics import Lyrics, LyricsVariant
+from app.models.lyrics import LyricLabItem, Lyrics, LyricsVariant
 
 LabBucket = Literal["locked_synced", "timing_conflict", "wrong_lyrics", "edge_ads", "custom"]
 
@@ -89,10 +91,58 @@ def _variant_conflict_ms(variants: list[LyricsVariant]) -> int:
     return best_conflict
 
 
-async def select_lab_candidates(s: AsyncSession, *, per_bucket: int = 10) -> list[tuple[int, LabBucket]]:
+def _line_norm_tokens(text: str) -> list[str]:
+    return [w for tok in text.split() if (w := norm_word(tok))]
+
+
+def is_noop_lab_diff(item: LyricLabItem) -> bool:
+    """True when «Было» and «Стало» have identical words, censoring, granularity, duet/bg layout, and timestamps (`±120 ms`)."""
+    if item.before_kind != item.after_kind:
+        return False
+    if abs(item.before_offset_ms - item.after_offset_ms) >= 120:
+        return False
+
+    b_lines = item.before_lines_json
+    a_lines = item.after_lines_json
+    if isinstance(b_lines, list) and isinstance(a_lines, list) and b_lines and a_lines:
+        if len(b_lines) != len(a_lines):
+            return False
+        for bln, aln in zip(b_lines, a_lines, strict=True):
+            if not isinstance(bln, dict) or not isinstance(aln, dict):
+                return False
+            b_txt = str(bln.get("text") or "").strip()
+            a_txt = str(aln.get("text") or "").strip()
+            if has_censor_masks([b_txt]) != has_censor_masks([a_txt]):
+                return False
+            if _line_norm_tokens(b_txt) != _line_norm_tokens(a_txt):
+                return False
+            bt = bln.get("t")
+            at = aln.get("t")
+            if isinstance(bt, (int, float)) and isinstance(at, (int, float)):
+                if abs((int(bt) + item.before_offset_ms) - (int(at) + item.after_offset_ms)) > 120:
+                    return False
+            if bool(bln.get("words")) != bool(aln.get("words")):
+                return False
+            if bool(bln.get("opposite") or bln.get("bg")) != bool(aln.get("opposite") or aln.get("bg")):
+                return False
+        return True
+
+    if not b_lines and not a_lines:
+        b_plain = (item.before_plain or "").strip()
+        a_plain = (item.after_plain or "").strip()
+        return bool(b_plain) and b_plain == a_plain
+    return False
+
+
+async def select_lab_candidates(
+    s: AsyncSession,
+    *,
+    per_bucket: int = 10,
+    exclude_ids: set[int] | None = None,
+) -> list[tuple[int, LabBucket]]:
     """Pick up to `4 * per_bucket` real library tracks across the 4 diagnostic buckets with artist diversity."""
     chosen: list[tuple[int, LabBucket]] = []
-    used_ids: set[int] = set()
+    used_ids: set[int] = set(exclude_ids or ())
 
     def take_diverse(candidates: list[tuple[int, str]], bucket: LabBucket) -> None:
         per_artist: dict[str, int] = {}
@@ -143,11 +193,31 @@ async def select_lab_candidates(s: AsyncSession, *, per_bucket: int = 10) -> lis
         by_tid: dict[int, list[LyricsVariant]] = {}
         for v in v_rows:
             by_tid.setdefault(v.track_id, []).append(v)
+        live_rows = {
+            r.track_id: r
+            for r in (await s.scalars(select(Lyrics).where(Lyrics.track_id.in_(multi_tids)))).all()
+        }
+        analyses_by_tid = {
+            a.track_id: a
+            for a in (await s.scalars(select(TrackAudioAnalysis).where(TrackAudioAnalysis.track_id.in_(multi_tids)))).all()
+        }
         scored_conflicts: list[tuple[int, int]] = []
         for tid, vlist in by_tid.items():
+            if tid in used_ids:
+                continue
             cms = _variant_conflict_ms(vlist)
-            if cms >= 700:
-                scored_conflicts.append((cms, tid))
+            if cms < 700:
+                continue
+            live_lyr = live_rows.get(tid)
+            # Skip tracks that already have tight vocal-verified Apple Music TTML word karaoke with zero censor masks
+            if live_lyr is not None and live_lyr.kind == "word" and live_lyr.source in ("lrcred", "lyricsplus", "spicylyrics"):
+                live_texts = [str(x.get("text") or "") for x in (live_lyr.lines_json or []) if isinstance(x, dict)]
+                if live_texts and not has_censor_masks(live_texts) and not clean.find_junk_indices(live_texts):
+                    ana = analyses_by_tid.get(tid)
+                    if ana is None or (ana.lyrics_match_ratio or 0.0) >= 0.50:
+                        continue
+            upgrade_bonus = 5000 if (live_lyr is not None and live_lyr.kind != "word" and any(v.kind == "word" for v in vlist)) else 0
+            scored_conflicts.append((cms + upgrade_bonus, tid))
         scored_conflicts.sort(reverse=True)
         top_conflict_ids = [tid for _, tid in scored_conflicts[: per_bucket * 6]]
         if top_conflict_ids:

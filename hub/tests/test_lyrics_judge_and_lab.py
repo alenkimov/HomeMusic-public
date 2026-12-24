@@ -177,6 +177,46 @@ def test_cross_length_uncensoring_and_section_header_stripping():
     assert isinstance(grafted[3]["words"], list) and grafted[3]["words"][5]["text"] == "nigga"
 
 
+def test_is_noop_lab_diff_detects_identical_ttml_and_keeps_real_changes():
+    from app.lyrics import lab
+    from app.models.lyrics import LyricLabItem
+
+    same_lines = [
+        {"t": 15068, "text": "Because ya body enticing", "words": [{"t": 15068, "end": 15500, "text": "Because"}]},
+        {"t": 32217, "text": "So rev it up, deh, gal", "words": [{"t": 32217, "end": 32600, "text": "So"}]},
+    ]
+    noop_item = LyricLabItem(
+        track_id=1,
+        bucket="timing_conflict",
+        status="ready",
+        before_kind="word",
+        before_source="lrcred",
+        before_offset_ms=0,
+        before_lines_json=same_lines,
+        after_kind="word",
+        after_timing_source="lrcred",
+        after_offset_ms=0,
+        after_lines_json=same_lines,
+    )
+    assert lab.is_noop_lab_diff(noop_item) is True
+
+    # Uncensoring `****` -> `muthafuckin'` on otherwise identical timestamps is a REAL diff, NOT a no-op!
+    uncensored_item = LyricLabItem(
+        track_id=2,
+        bucket="timing_conflict",
+        status="ready",
+        before_kind="word",
+        before_source="lyricsplus",
+        before_offset_ms=0,
+        before_lines_json=[{"t": 5246, "text": "Eazy ************ E", "words": [{"t": 5246, "text": "Eazy"}]}],
+        after_kind="word",
+        after_timing_source="lyricsplus",
+        after_offset_ms=0,
+        after_lines_json=[{"t": 5246, "text": "Eazy muthafuckin' E", "words": [{"t": 5246, "text": "Eazy"}]}],
+    )
+    assert lab.is_noop_lab_diff(uncensored_item) is False
+
+
 def test_whisper_timing_drift_iqr_distinguishes_tight_vs_drifted():
     from app.lyrics import judge
 
