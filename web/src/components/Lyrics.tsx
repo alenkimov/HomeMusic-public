@@ -2,6 +2,8 @@ import { useSeekAim } from '../lib/seek';
 import { knownLyrics, knownTranslation, loadLyrics, putLyrics, putTranslation, useRememberedLyrics } from '../lib/trackLyrics';
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, errorMessage } from '../api/client';
+import { hubEvents } from '../lib/events';
+import { queryClient } from '../lib/queryClient';
 import { getListenState, seek, useListen } from '../lib/listen';
 import { useDesktop } from '../lib/desktop';
 import { useDocumentVisible } from '../lib/visibility';
@@ -123,6 +125,19 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
       alive = false;
     };
   }, [refId, songId]);
+
+  const activeTrackId = data?.track_id ?? null;
+  useEffect(() => {
+    if (activeTrackId === null) return;
+    return hubEvents.on('audio_intel', (ev) => {
+      if (!ev.lyrics_updated || ev.track_id !== activeTrackId) return;
+      void api.lyrics({ nd_song_id: songId ?? null, ref: refId }).then((fresh) => {
+        setShown(fresh);
+        putLyrics(refId, songId, fresh);
+        void queryClient.invalidateQueries({ queryKey: ['system', 'lyrics-passport', activeTrackId] });
+      }).catch((e) => console.debug('live lyrics refresh failed', e));
+    });
+  }, [activeTrackId, refId, songId]);
 
   // the player reports the position a few times a second: between the reports the clock runs on its own
   useEffect(() => {

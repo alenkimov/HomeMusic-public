@@ -45,6 +45,7 @@ from app.library.acoustic import loop as doubles_loop
 from app.library.cards import keep_fresh
 from app.library.tracks import fold_known
 from app.listenbrainz import loop as listenbrainz_loop
+from app.lyrics import service as lyrics_service
 from app.lyrics.bg_translate import loop as lyrics_translate_loop
 from app.mixes import core as mixes_core
 from app.mixes import discover
@@ -58,6 +59,7 @@ from app.releases import loop as releases_loop
 from app.tidy import ai_flush, lyric_sources, recordings, scan_wrong_audio, spotify_isrc
 from app.uncensor_audio import loop as uncensor_loop
 from app.updates import loop as updates_loop
+from app import vocal as vocal_mod
 from app.vocal import loop as vocal_loop
 
 log = logging.getLogger("app")
@@ -65,7 +67,7 @@ log = logging.getLogger("app")
 # Importing each job module registers its `@handler(...)` callbacks on `app.jobs.queue`.
 JOB_MODULES = (backup_restore, backup_service, discography_pages, probes, imports_core, import_create, import_fetch,
                artist_jobs, downloads, download_covers, nd_scan, mixes_core, discover, playlists_mirror, lyric_sources,
-               recordings, spotify_isrc)
+               lyrics_service, recordings, spotify_isrc, vocal_mod)
 
 _ping_router = APIRouter()
 

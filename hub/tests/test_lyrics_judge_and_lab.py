@@ -704,3 +704,92 @@ async def test_auto_v2_conveyor_order_probes_past_empty_and_feeds_clean_uncensor
     assert steps_by_key["uncensor"]["diffs"] == [
         {"before": "Вторая б*** строка", "after": "Вторая блин строка"}
     ]
+
+
+async def test_reset_purges_intro_skit_corrupted_mms_fa_and_queues_realign(lab_env, monkeypatch):
+    from app.db import session_scope
+    from app.lyrics import archive, judge, service
+    from app.lyrics.providers import Found
+    from app.mixes import embedder as embedder_mod
+    from app.models.library import TrackAudioAnalysis
+    from app.models.system import Job
+
+    monkeypatch.setattr(embedder_mod, "configured", lambda: True)
+    answers: dict[str, object] = lab_env["answers"]
+    answers.clear()
+
+    chorus_lines = [
+        "Это Philippe Patek это мой турбо Benz",
+        "Мы на рублёвке man курим жирный стиль",
+        "Это Philippe Patek это мой турбо Benz",
+        "Мы на рублёвке man курим жирный стиль",
+        "Это Patek Philippe мы весь город зажгли",
+        "На мне костюм на нём костюм мы не твои братаны",
+        "В округе так много звёзд прыгнуть хотят в облака",
+        "И слюни пускают они ведь видят сцена горит",
+        "Работаю много не на заводе деньги идут",
+        "Больше больше больше денег я сделал за год",
+    ]
+    spotify_timed = [{"t": 29_570 + i * 3800, "text": txt} for i, txt in enumerate(chorus_lines)]
+    answers["spotify"] = Found(source="spotify", lines=spotify_timed, plain=None)
+    answers["lrclib"] = Found(source="lrclib", lines=spotify_timed, plain=None)
+
+    tid = await _add_track("LIL KRYSTALLL", "Патек", song_id="nd-patek-skit")
+    async with session_scope() as s:
+        await service.save_settings(s, {"auto_v2": True})
+        from app.models.library import Track, TrackFile
+
+        track = await s.get_one(Track, tid)
+        tf = (await s.scalars(select(TrackFile).where(TrackFile.track_id == tid, TrackFile.main.is_(True)))).one()
+        # Whisper heard an unscripted spoken skit at 11.2s..26.8s before real singing at 29.5s
+        transcript = [
+            {"t": 11_280, "text": "У меня текут руки потому что последним подарком"},
+            *[
+                {
+                    "t": 29_500 + i * 3800,
+                    "text": txt,
+                    "words": [
+                        {"t": 29_500 + i * 3800 + wi * 320, "end": 29_750 + i * 3800 + wi * 320, "text": w}
+                        for wi, w in enumerate(txt.split())
+                    ],
+                }
+                for i, txt in enumerate(chorus_lines)
+            ],
+        ]
+        s.add(
+            TrackAudioAnalysis(
+                file_uid=tf.uid,
+                track_id=tid,
+                vocal_ratio=0.36,
+                language="ru",
+                transcript_json=transcript,
+                lyrics_match_ratio=0.62,
+                aligner_ver=0,
+            )
+        )
+        await service.ensure(s, track, force=True)
+        # Simulate a legacy broken `aligned` variant whose first 5 lines jumped onto the 11.9s spoken skit
+        broken_mms = [
+            {
+                "t": (11_900 + i * 3000) if i < 5 else (29_570 + i * 3800),
+                "text": txt,
+                "words": [{"t": (11_900 + i * 3000) if i < 5 else (29_570 + i * 3800), "end": 12_500 + i * 3800, "text": txt}],
+            }
+            for i, txt in enumerate(chorus_lines)
+        ]
+        await archive.keep(s, tid, "aligned", "word", broken_mms, "\n".join(chorus_lines))
+        # Vocal Judge must detect the 18-second 5-line section jump against verified Spotify/LRCLIB peers!
+        sel = await judge.judge_track(s, tid, file_uid=tf.uid)
+        assert sel.source in ("spotify", "lrclib")
+        assert sel.lines_json is not None and int(sel.lines_json[0]["t"]) >= 29_000
+
+    # Clicking «Пересобрать автоэталон» (`POST /api/lyrics/reset`) purges stale `aligned` rows & enqueues `lyrics_vocal_align`
+    client: httpx.AsyncClient = lab_env["client"]
+    reset_res = await client.post("/api/lyrics/reset", json={"track_id": tid})
+    assert reset_res.status_code == 200
+    reset_body = reset_res.json()
+    assert int(reset_body["lines"][0]["t"]) >= 29_000
+
+    async with session_scope() as s:
+        job = await s.scalar(select(Job).where(Job.kind == "lyrics_vocal_align").order_by(Job.id.desc()))
+        assert job is not None and (job.payload_json or {}).get("track_id") == tid

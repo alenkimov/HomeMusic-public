@@ -230,7 +230,13 @@ export function LyricsInspectorSheet({
     const r = await attempt(() => api.lyricsReset(trackId));
     setEditBusy(null);
     if (r) {
-      toast('Автоэталон пересобран', 'success');
+      if (r.kind === 'none') {
+        toast('Источники пока не отдали текст', 'info');
+      } else if (r.kind === 'word') {
+        toast('Автоэталон пересобран — караоке по вокалу перепроверится в фоне', 'success');
+      } else {
+        toast('Эталон пересобран — пословное караоке по вокалу досчитается в фоне', 'success');
+      }
       onLyricsChanged(r);
     }
   };
@@ -519,6 +525,24 @@ export function LyricsInspectorSheet({
               </div>
             ) : (
               <>
+                <div className="flex items-center justify-between gap-3 rounded-xl border border-line/70 bg-raised/35 p-3.5">
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold">Автоэталон и синхронизация</div>
+                    <div className="text-xs text-muted">
+                      Опросить источники заново, сбросить старую разметку и пересчитать караоке по вокалу
+                    </div>
+                  </div>
+                  <Button
+                    small
+                    icon="refresh"
+                    busy={editBusy === 'reset'}
+                    disabled={editBusy !== null}
+                    onClick={() => void resetAuto()}
+                  >
+                    Пересобрать
+                  </Button>
+                </div>
+
                 <div className="space-y-2.5 rounded-xl border border-line/70 bg-raised/35 p-3.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <label htmlFor={manualInputId} className="text-sm font-semibold">
@@ -546,7 +570,7 @@ export function LyricsInspectorSheet({
                   <p className="text-xs text-muted">
                     Нейросеть автоматически расставит пословное караоке по вокалу и обновит перевод в фоне.
                   </p>
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                  <div className="pt-0.5">
                     <Button
                       small
                       variant="primary"
@@ -554,16 +578,7 @@ export function LyricsInspectorSheet({
                       disabled={editBusy !== null || !manualText.trim()}
                       onClick={() => void saveManual()}
                     >
-                      Сохранить текст
-                    </Button>
-                    <Button
-                      small
-                      icon="refresh"
-                      busy={editBusy === 'reset'}
-                      disabled={editBusy !== null}
-                      onClick={() => void resetAuto()}
-                    >
-                      Пересобрать автоэталон
+                      Сохранить свой текст
                     </Button>
                   </div>
                 </div>

@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -38,7 +38,7 @@ from app.lyrics.providers import ORDER, TITLES, Found, Query
 from app.matching.search_keys import normalize_lyrics_search
 from app.models.base import utcnow
 from app.models.library import Track, TrackAudioAnalysis, TrackCatalogRef, TrackFile, TrackLink
-from app.models.lyrics import Lyrics, LyricsReadStatus, LyricsSourceRead, LyricsVariant
+from app.models.lyrics import Lyrics, LyricsReadStatus, LyricsSourceRead, LyricsVariant, LyricTiming
 from app.models.system import AppSetting, Job
 from app.tidy.recheck import request as check_recordings
 
@@ -327,11 +327,30 @@ async def ensure(s: AsyncSession, track: Track, *, force: bool = False) -> Lyric
         if not stale:
             return row
     active_sources = enabled(settings)
+    if force:
+        await ensure_row(s, track.id)
+        forced_row = await s.get_one(Lyrics, track.id, with_for_update=True, populate_existing=True)
+        forced_row.pinned = False
+        forced_row.text_pinned = False
+        forced_row.offset_ms = 0
+        forced_row.variant_id = None
+        forced_row.timing_id = None
+        await s.flush()
+        await s.execute(delete(LyricTiming).where(LyricTiming.track_id == track.id, LyricTiming.source == "mms_fa"))
+        await s.execute(delete(LyricsVariant).where(LyricsVariant.track_id == track.id, LyricsVariant.source == "aligned"))
+        await s.execute(
+            update(TrackAudioAnalysis)
+            .where(TrackAudioAnalysis.track_id == track.id)
+            .values(aligner_ver=0)
+        )
+        await s.flush()
     if auto_v2:
         instrumental = await _probe_multi_v2(s, track, active_sources, refresh=force)
         variant = None
+        sel_reason: str | None = None
     else:
         variant, instrumental = await find(s, track, active_sources, refresh=force)
+        sel_reason = None
     await ensure_row(s, track.id)
     row = await s.get_one(Lyrics, track.id, with_for_update=True, populate_existing=True)
     if not force and (row.pinned or row.kind != "none"):
@@ -343,6 +362,7 @@ async def ensure(s: AsyncSession, track: Track, *, force: bool = False) -> Lyric
     if auto_v2:
         main_file = await main_of(s, track.id)
         sel = await judge.judge_track(s, track.id, file_uid=main_file.uid if main_file else None)
+        sel_reason = sel.reason
         if sel.kind == "none" and instrumental:
             archive.activate(row, None, empty_source=INSTRUMENTAL)
             row.text_id = None
@@ -359,8 +379,9 @@ async def ensure(s: AsyncSession, track: Track, *, force: bool = False) -> Lyric
         audit.record(
             s, "track", track.id, category="lyrics", kind="lyrics.updated",
             diff={"lyrics_kind": [was_kind, variant.kind]},
-            meta={"source": variant.source, "kind": variant.kind},
-            actor_kind="system", actor_label=variant.source,
+            meta={"source": variant.source, "kind": variant.kind, "auto_v2": auto_v2},
+            reason=sel_reason if force and sel_reason else None,
+            actor_kind="system", actor_label="Vocal Judge v2" if auto_v2 else variant.source,
             ref_type="lyrics_variant", ref_id=variant.id,
         )
     await _retag(s, track.id)

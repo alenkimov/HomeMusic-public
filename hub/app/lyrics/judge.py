@@ -119,7 +119,7 @@ def _mms_peer_divergence_ms(
         p for p in peer_timings
         if p.source != "mms_fa" and (p.drift_iqr_ms is None or p.drift_iqr_ms <= HEALTHY_SYNCED_MAX_IQR_MS)
     ]
-    verified_peers = [p for p in trusted_peers if p.drift_iqr_ms is not None and p.drift_iqr_ms <= 320]
+    verified_peers = [p for p in trusted_peers if p.drift_iqr_ms is not None and p.drift_iqr_ms <= 500]
     pool = verified_peers if (require_verified_peer or verified_peers) else trusted_peers
     if not pool:
         return None
@@ -136,15 +136,20 @@ def _mms_peer_divergence_ms(
         if len(peer_entries) < 4:
             continue
         matcher = difflib.SequenceMatcher(a=mms_keys, b=[k for k, _ in peer_entries], autojunk=False)
-        deltas = [
-            abs(mms_entries[block.a + k][1] - peer_entries[block.b + k][1])
+        signed = [
+            mms_entries[block.a + k][1] - peer_entries[block.b + k][1]
             for block in matcher.get_matching_blocks()
             for k in range(block.size)
         ]
-        if len(deltas) >= 4:
-            deltas.sort()
-            p75_abs = int(deltas[(3 * len(deltas)) // 4])
-            peer_checks.append(p75_abs)
+        if len(signed) >= 4:
+            deltas = sorted(abs(d) for d in signed)
+            worst_metric = int(deltas[(3 * len(deltas)) // 4])
+            if peer in verified_peers and len(signed) >= 8:
+                med_shift = sorted(signed)[len(signed) // 2]
+                centered = sorted(abs(d - med_shift) for d in signed)
+                if centered[-3] > 3200:
+                    worst_metric = max(worst_metric, int(centered[-3]))
+            peer_checks.append(worst_metric)
     return min(peer_checks) if peer_checks else None
 
 

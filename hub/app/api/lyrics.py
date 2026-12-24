@@ -301,6 +301,7 @@ async def save_manual(body: ManualLyricsIn, user: User = Depends(require_perm("e
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
     auto_v2 = bool((await service.get_settings_row(s)).get("auto_v2"))
+    await vocal.enqueue_realign(s, track.id)
     out = await _out(s, row, auto_v2=auto_v2)
     await s.commit()
     vocal.request_wake()
@@ -315,14 +316,17 @@ class ResetIn(Schema):
 @router.post("/reset", response_model=LyricsOut)
 async def reset(body: ResetIn, user: User = Depends(require_perm("edit_lyrics")),
                 s: AsyncSession = Depends(get_session, scope="function")):
-    """Forget the choice made by hand («no lyrics for this track», another source's text) and look for the text
-    again, as for a new track."""
+    """Forget manual overrides or stale AI timing layers, re-probe sources, and queue fresh GPU vocal alignment."""
     track = await _own(s, body.track_id)
     with audit.as_actor("user", user_id=user.id):
         row = await service.ensure(s, track, force=True)
     auto_v2 = bool((await service.get_settings_row(s)).get("auto_v2"))
+    if row.kind != "none":
+        await vocal.enqueue_realign(s, track.id)
     out = await _out(s, row, auto_v2=auto_v2)
     await s.commit()
+    vocal.request_wake()
+    bg_translate.request_wake()
     return out
 
 

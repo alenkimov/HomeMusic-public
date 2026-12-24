@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import activity, audit, background_policy, relay, tags, vocal_queue
 from app.db import session_scope
 from app.events import bus
+from app.jobs.queue import RetryLater, enqueue, handler
 from app.library import versions
 from app.library.layout import library_abs
 from app.lyrics import archive, judge, parse, translate
@@ -35,6 +36,7 @@ from app.mixes import embedder
 from app.models.base import utcnow
 from app.models.library import Track, TrackAudioAnalysis, TrackFile
 from app.models.lyrics import Lyrics
+from app.models.system import Job
 from app.tidy import audio_status, kind_common, kinds, vocal_match
 from app.tidy.scan_subjects import albums_of, track_show, with_open_proposal
 from app.vocal_repair import (
@@ -57,6 +59,8 @@ __all__ = [
     "VocalRequest",
     "analyze_track_file",
     "apply_vocal_result",
+    "enqueue_realign",
+    "handle_lyrics_vocal_align",
     "is_intentional_cut",
     "loop",
     "matches_catalog_duration",
@@ -71,7 +75,7 @@ __all__ = [
 log = logging.getLogger(__name__)
 
 VOCAL_INSTRUMENTAL_MAX = 0.04
-CURRENT_ALIGNER_VER = 2
+CURRENT_ALIGNER_VER = 3
 MIN_WHISPER_WORDS = 20
 WRONG_LYRICS_MAX_MATCH = 0.25
 ALIGN_MIN_MATCH = 0.55
@@ -116,8 +120,9 @@ async def prepare_vocal_request(s: AsyncSession, track: Track, file: TrackFile) 
         if pre_sel.text is not None and pre_sel.text.lines_text:
             lines = list(pre_sel.text.lines_text)
             if pre_sel.lines_json and len(pre_sel.lines_json) == len(lines):
+                cal_off = int(pre_sel.offset_ms or 0)
                 line_starts = [
-                    int(raw_t) if isinstance((raw_t := ln.get("t")), (int, float)) else 0
+                    max(0, int(raw_t) + cal_off) if isinstance((raw_t := ln.get("t")), (int, float)) else 0
                     for ln in pre_sel.lines_json
                 ]
     if not lines and has_lyrics:
@@ -545,6 +550,7 @@ async def apply_vocal_result(
                             ref_type="lyrics_variant" if variant else None,
                             ref_id=variant.id if variant else None,
                         )
+                        bus.broadcast("audio_intel", {"track_id": track.id, "lyrics_updated": True})
 
     if tags_dirty:
         await s.flush()
@@ -552,6 +558,57 @@ async def apply_vocal_result(
     row = await s.get(TrackAudioAnalysis, file.uid)
     assert row is not None
     return row
+
+
+async def enqueue_realign(s: AsyncSession, track_id: int) -> bool:
+    """Queue an immediate single-track GPU vocal alignment job when `embedder` is configured and a main file exists."""
+    if not embedder.configured():
+        return False
+    file_id = await s.scalar(
+        select(TrackFile.id).where(TrackFile.track_id == track_id, TrackFile.main.is_(True)).limit(1)
+    )
+    if file_id is None:
+        return False
+    await enqueue(s, "lyrics_vocal_align", {"track_id": track_id}, priority=15)
+    return True
+
+
+@handler("lyrics_vocal_align")
+async def handle_lyrics_vocal_align(job: Job) -> None:
+    raw_tid = (job.payload_json or {}).get("track_id")
+    track_id = int(raw_tid) if isinstance(raw_tid, (int, float)) else 0
+    if track_id <= 0 or not embedder.configured():
+        return
+    async with session_scope() as s:
+        track = await s.get(Track, track_id)
+        file = await s.scalar(
+            select(TrackFile).where(TrackFile.track_id == track_id, TrackFile.main.is_(True)).limit(1)
+        )
+        if track is None or file is None:
+            return
+        if not await asyncio.to_thread(library_abs(file.path).is_file):
+            return
+        req = await prepare_vocal_request(s, track, file)
+    try:
+        async with embedder.EmbedderClient() as client:
+            res = await client.analyze_vocal(
+                req.file_path,
+                lyrics_lines=req.lines,
+                line_starts_ms=req.line_starts,
+                language=req.lang_hint,
+                watch_words=req.watch,
+                expected_duration_ms=req.expected_duration_ms,
+            )
+    except embedder.EmbedderDown as exc:
+        request_wake()
+        raise RetryLater(45, str(exc)) from exc
+    async with session_scope() as s:
+        track = await s.get(Track, track_id)
+        file = await s.get(TrackFile, req.file_id)
+        if track is None or file is None or file.uid != req.file_uid:
+            return
+        await apply_vocal_result(s, track, file, req, res)
+    bus.broadcast("audio_intel", {"track_id": track_id, "lyrics_updated": True})
 
 
 async def analyze_track_file(s: AsyncSession, track: Track, file: TrackFile,
