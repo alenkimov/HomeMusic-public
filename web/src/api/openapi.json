@@ -14084,7 +14084,7 @@
      "lyrics"
     ],
     "summary": "Reset",
-    "description": "Forget the choice made by hand («no lyrics for this track», another source's text) and look for the text\nagain, as for a new track.",
+    "description": "Forget manual overrides or stale AI timing layers, re-probe sources, and queue fresh GPU vocal alignment.",
     "operationId": "reset_api_lyrics_reset_post",
     "requestBody": {
      "content": {
@@ -54548,7 +54548,7 @@
     "properties": {
      "limit": {
       "type": "integer",
-      "maximum": 60.0,
+      "maximum": 100.0,
       "minimum": 1.0,
       "title": "Limit"
      },
@@ -54558,7 +54558,7 @@
        "maxLength": 512
       },
       "type": "array",
-      "maxItems": 200,
+      "maxItems": 1500,
       "title": "Exclude"
      },
      "session_id": {

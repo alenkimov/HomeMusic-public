@@ -14,6 +14,7 @@ const translations = new Map<string, LyricsTranslation>();
 const askedTranslations = new Map<string, Promise<LyricsTranslation | null>>();
 const subs = new Set<() => void>();
 let version = 0;
+let invalidationEpoch = 0;
 
 const keyOf = (ref: string, songId?: string | null) => `${songId ?? ''}|${ref}`;
 const subscribe = (fn: () => void) => {
@@ -36,6 +37,7 @@ export function putLyrics(ref: string, songId: string | null | undefined, text: 
 
 /** Clear cached in-memory lyrics so the player refetches updated texts immediately after Lab actions. */
 export function invalidateLyrics() {
+  invalidationEpoch++;
   texts.clear();
   asked.clear();
   version++;
@@ -46,11 +48,25 @@ export function invalidateLyrics() {
 // it up to date — a kept track never waits for «Ищу текст»
 type DeviceText = (ref: string, songId?: string | null) => LyricsOut | null | undefined;
 type DeviceTranslation = (trackId: number, key: string) => LyricsTranslation | undefined;
+type AsyncDeviceText = (ref: string, songId?: string | null) => Promise<LyricsOut | null | undefined>;
+type AsyncDeviceTranslation = (trackId: number, key: string) => Promise<LyricsTranslation | undefined>;
 let deviceText: DeviceText = () => undefined;
 let deviceTranslation: DeviceTranslation = () => undefined;
+let asyncDeviceText: AsyncDeviceText = () => Promise.resolve(undefined);
+let asyncDeviceTranslation: AsyncDeviceTranslation = () => Promise.resolve(undefined);
+let onFreshHubLyrics: ((ref: string, songId: string | null | undefined, text: LyricsOut) => void) | null = null;
 export function setDeviceLyrics(text: DeviceText, translation: DeviceTranslation) {
   deviceText = text;
   deviceTranslation = translation;
+}
+export function setFallbackDeviceLyrics(
+  text: AsyncDeviceText,
+  translation: AsyncDeviceTranslation,
+  onFresh?: (ref: string, songId: string | null | undefined, text: LyricsOut) => void,
+) {
+  asyncDeviceText = text;
+  asyncDeviceTranslation = translation;
+  onFreshHubLyrics = onFresh ?? null;
 }
 export const keptTranslation = (trackId: number, key: string) => deviceTranslation(trackId, key);
 
@@ -72,15 +88,29 @@ export function loadLyrics(ref: string, songId?: string | null): Promise<LyricsO
   const kept = deviceText(ref, songId);
   let p = asked.get(key);
   if (!p) {
-    p = api
+    const epoch = invalidationEpoch;
+    let fromHub = false;
+    const net = api
       .lyrics({ nd_song_id: songId ?? null, ref })
       .then(
         (r) => {
+          fromHub = true;
           putLyrics(ref, songId, r);
+          onFreshHubLyrics?.(ref, songId, r);
           return r as LyricsOut | null;
         },
         () => null,
-      )
+      );
+    const local = asyncDeviceText(ref, songId).then(
+      (saved) => {
+        if (saved === undefined || epoch !== invalidationEpoch) return undefined;
+        if (saved && !fromHub && !texts.has(key)) putLyrics(ref, songId, saved);
+        return saved ?? NONE_KEPT;
+      },
+      () => undefined,
+    );
+    p = net
+      .then(async (hubRes) => hubRes ?? (await local) ?? null)
       .finally(() => asked.delete(key));
     asked.set(key, p);
   }
@@ -123,15 +153,26 @@ export function loadTranslation(
   const kept = keptTranslation(trackId, key);
   let p = askedTranslations.get(key);
   if (!p) {
-    p = api
+    let fromHub = false;
+    const net = api
       .lyricsTranslation(trackId, lang, [...skip], false, variantId)
       .then(
         (r) => {
+          fromHub = true;
           putTranslation(key, r);
           return r as LyricsTranslation | null;
         },
         () => null,
-      )
+      );
+    const local = asyncDeviceTranslation(trackId, key).then(
+      (saved) => {
+        if (saved && !fromHub && !translations.has(key)) putTranslation(key, saved);
+        return saved;
+      },
+      () => undefined,
+    );
+    p = net
+      .then(async (hubRes) => hubRes ?? (await local) ?? null)
       .finally(() => askedTranslations.delete(key));
     askedTranslations.set(key, p);
   }

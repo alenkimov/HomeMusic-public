@@ -71,20 +71,27 @@ vi.mock('../lib/offline', () => ({
 }));
 
 vi.mock('../lib/heard', () => ({
+  cancelEarlySkipHeard: () => {},
+  commitHeardTrack: () => Promise.resolve(false),
   dropHeard: () => Promise.resolve(),
   fileReplaced: mocks.fileReplaced,
   heardAudioUrl: () => undefined,
+  heardCacheEnabled: () => true,
   heardInfo: () => null,
   heardPlays: () => false,
   heardRef: () => undefined,
   initHeard: () => Promise.resolve(),
+  meetsHeardCommitThreshold: () => false,
   noteHeard: () => {},
   openHeard: () => Promise.resolve(null),
   pauseHeard: mocks.pauseHeard,
+  prefetchHeardAhead: () => {},
+  scheduleEarlySkipHeard: () => {},
+  setHeardBufferingProbe: () => {},
 }));
 
 vi.mock('../lib/offlineWave', () => ({
-  OFFLINE_WAVE: 'offline-wave',
+  OFFLINE_WAVE: 'wave:offline',
   dropWaveAudio: () => Promise.resolve(),
   openWaveAudio: () => Promise.resolve(null),
   waveAudio: () => null,
@@ -93,6 +100,7 @@ vi.mock('../lib/offlineWave', () => ({
 vi.mock('../lib/audioBlobs', () => ({
   audioBlobId: (kind: string, key: string) => `${kind}:${key}`,
   pinAudioBlob: () => {},
+  pinOutgoingAudioBlob: () => {},
 }));
 
 vi.mock('../lib/dislikes', () => ({

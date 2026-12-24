@@ -14,6 +14,7 @@ from app.ai import llm
 from app.auth import admin_user, current_user, require_perm
 from app.config import get_settings
 from app.db import get_session, session_scope
+from app.jobs import vocal_align
 from app.jobs.queue import notify
 from app.library.files import main_of
 from app.lyrics import (
@@ -301,7 +302,7 @@ async def save_manual(body: ManualLyricsIn, user: User = Depends(require_perm("e
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
     auto_v2 = bool((await service.get_settings_row(s)).get("auto_v2"))
-    await vocal.enqueue_realign(s, track.id)
+    await vocal_align.enqueue_realign(s, track.id)
     out = await _out(s, row, auto_v2=auto_v2)
     await s.commit()
     vocal.request_wake()
@@ -322,7 +323,7 @@ async def reset(body: ResetIn, user: User = Depends(require_perm("edit_lyrics"))
         row = await service.ensure(s, track, force=True)
     auto_v2 = bool((await service.get_settings_row(s)).get("auto_v2"))
     if row.kind != "none":
-        await vocal.enqueue_realign(s, track.id)
+        await vocal_align.enqueue_realign(s, track.id)
     out = await _out(s, row, auto_v2=auto_v2)
     await s.commit()
     vocal.request_wake()

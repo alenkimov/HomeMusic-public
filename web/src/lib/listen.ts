@@ -1,7 +1,6 @@
 import { ApiError, api, errorMessage, isAbort } from '../api/client';
 import type { LaunchOrigin, ShuffleMode } from '../api/types';
 import { applyDeckLoudness, refreshAudioGraph } from './audioGraph';
-import { retryStreamSource } from './karaokeClock';
 import { pinAudioBlob } from './audioBlobs';
 import { castLoadTrack, isCasting } from './chromecast';
 import {
@@ -55,14 +54,20 @@ import {
   restartsFirst,
 } from './listenQueue';
 import {
+  checkPlaybackCommitProgress,
+  clearRecoveryTimers,
+  endedEarly,
+  finalizeTrackCache,
+  handleMediaFailed,
+  onTrackActivated,
+  onTrackBuffering,
+  onTrackNowPlaying,
+} from './listenRecovery';
+import {
   IOS,
-  aacFallback,
   because,
   clearAudio,
-  dropLocalAudio,
-  freshNetworkRetry,
   getListenState,
-  heard,
   markTrackAvailability,
   openLocalAudio,
   playableNow,
@@ -142,7 +147,9 @@ export {
   registerSmart,
   removeFromQueue,
   replaceUpcoming,
+  setPlayingContext,
 } from './listenQueue';
+export { registerWaveRecoveryHooks } from './listenRecovery';
 
 /** Listening to catalog tracks before downloading them, in the page itself: the Hub picks the
  * file a download would take and streams it (GET /api/listen).
@@ -154,44 +161,6 @@ export {
 
 let autoAdvanceOnFailure = false;
 let lastPlayedTrack: ListenTrack | null = null;
-
-// --- an end that is none: iOS says a track ended a moment after it began, though it lasts minutes (its audio was
-// not read whole). Such a track is asked of the Hub anew, past the device's copies, once — not left for the next.
-const retriedEarly = new Set<string>(); // the plays asked anew so (`OpenPlay.playbackId`)
-function endedEarly(a: HTMLAudioElement): boolean {
-  const s = getListenState();
-  const played = getPlayed();
-  // the length the element says is not believed alone: iOS said a moment as the length of a track minutes long
-  const length = Math.max(Number.isFinite(a.duration) ? a.duration : 0, s.track?.duration_s || 0);
-  if (a.currentTime >= 5 || (length > 0 && a.currentTime >= length - 1)) return false;
-  const src = new URL(a.src, window.location.href);
-  notePlayer({
-    why: 'ended-early', ref: played?.ref ?? s.track?.ref, at_s: +a.currentTime.toFixed(2),
-    duration_s: Number.isFinite(a.duration) ? +a.duration.toFixed(1) : String(a.duration), length_s: length,
-    ready: a.readyState, network: a.networkState, buffered: a.buffered.length ? +a.buffered.end(a.buffered.length - 1).toFixed(2) : 0,
-    since_src_ms: Math.round(performance.now() - rt.srcSetAt), src: src.pathname + src.search, retried: !!played && retriedEarly.has(played.playbackId),
-  });
-  if (!played || retriedEarly.has(played.playbackId)) return false;
-  if (a.src.startsWith('blob:') && rt.activeLocal && hubReachable() && s.track) {
-    retriedEarly.add(played.playbackId);
-    const bad = rt.activeLocal;
-    rt.activeLocal = null;
-    pinAudioBlob(null);
-    void dropLocalAudio(bad);
-    setState({ local: false });
-    a.src = sourceOf(s.track, s.context).network;
-    rt.srcSetAt = performance.now();
-    playAudio(a);
-    return true;
-  }
-  if (src.pathname !== '/api/listen/stream') return false;
-  retriedEarly.add(played.playbackId);
-  src.searchParams.set('fresh', '1');
-  a.src = src.href;
-  rt.srcSetAt = performance.now();
-  playAudio(a);
-  return true;
-}
 
 function makeAudio(): HTMLAudioElement {
   const a = new Audio();
@@ -224,12 +193,14 @@ function makeAudio(): HTMLAudioElement {
   });
   a.addEventListener('timeupdate', () => {
     sync();
+    checkPlaybackCommitProgress();
     tickSmartTransition(a, {
       makeAudio,
       nextAutomaticIndex: () => automaticIndex(true),
       startNow,
       advanceNatural: () => {
         if (a !== rt.audio) return;
+        finalizeTrackCache(true);
         reportEnd(true);
         because('ended');
         if (!advance(true)) {
@@ -253,15 +224,18 @@ function makeAudio(): HTMLAudioElement {
     if (a !== rt.audio) return;
     suspendClock();
     if (getListenState().phase === 'playing') setState({ phase: 'loading' });
+    onTrackBuffering(a);
   });
   a.addEventListener('stalled', () => {
     if (a !== rt.audio || a.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) return;
     suspendClock();
     if (getListenState().phase === 'playing') setState({ phase: 'loading' });
+    onTrackBuffering(a);
   });
   // Pauses from outside (audio focus, lock screen); switching tracks also fires one, during 'resolving'.
   a.addEventListener('pause', () => {
     if (a !== rt.audio || !a.paused) return;
+    clearRecoveryTimers();
     suspendClock();
     const s = getListenState();
     if (!a.ended && (s.phase === 'playing' || s.phase === 'loading')) {
@@ -276,13 +250,14 @@ function makeAudio(): HTMLAudioElement {
   a.addEventListener('ended', () => {
     if (a !== rt.audio) return;
     if (endedEarly(a)) return;
+    finalizeTrackCache(true);
     reportEnd(true);
     const s = getListenState();
     if (rt.pendingPlayback || rt.manualOpening) { setState({ phase: 'ended' }); setMediaPlaybackState('paused'); }
     else if (s.repeat === 'one') { because('repeat-one'); start(s.queue, s.index, { auto: true }); }
     else if (!(because('ended'), advance(true))) { rt.cause = null; setState({ phase: 'ended' }); setMediaPlaybackState('paused'); }
   });
-  a.addEventListener('error', () => { if (a === rt.audio) mediaFailed(a); });
+  a.addEventListener('error', () => { if (a === rt.audio) handleMediaFailed(a, playbackFailed); });
   return a;
 }
 
@@ -311,6 +286,7 @@ function nowPlaying() {
       audioMs: +(now - rt.transition.requestedAt).toFixed(2),
     };
   }
+  onTrackNowPlaying();
   setState({ phase: 'playing', error: null });
   setMediaPlaybackState('playing');
   if (rt.audio) {
@@ -322,67 +298,6 @@ function nowPlaying() {
   reportStart();
   const curPlayed = getPlayed();
   if (curPlayed?.started && curPlayed.anchor === null) curPlayed.anchor = performance.now();
-}
-
-function mediaFailed(a: HTMLAudioElement) {
-  // The audio element has no HTTP status. Let the parallel lookup report the cause and decide whether to retry.
-  if (!a.getAttribute('src') || rt.resolving?.pending) return;
-  const s = getListenState();
-  const track = s.track;
-  const code = a.error?.code;
-  if (a.src.startsWith('blob:') && rt.activeLocal
-    && (code === MediaError.MEDIA_ERR_DECODE || code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED)) {
-    const bad = rt.activeLocal;
-    rt.activeLocal = null;
-    pinAudioBlob(null);
-    void dropLocalAudio(bad);
-    if (hubReachable() && track) {
-      setState({ local: false });
-      a.src = sourceOf(track, s.context).network;
-      rt.srcSetAt = performance.now();
-      if (s.phase !== 'paused') playAudio(a);
-      return;
-    }
-  }
-  const fallback = aacFallback(a);
-  if (fallback) {
-    const paused = s.phase === 'paused';
-    if (getPlayed()?.started) {
-      suspendClock();
-      rt.pendingSeek = a.currentTime || rt.pendingSeek || s.position;
-    }
-    if (!paused) setState({ phase: 'loading' });
-    a.src = fallback;
-    if (paused) a.load();
-    else playAudio(a);
-    return;
-  }
-  const freshRetry = freshNetworkRetry(a, track);
-  if (freshRetry) {
-    const paused = s.phase === 'paused';
-    if (getPlayed()?.started) {
-      suspendClock();
-      rt.pendingSeek = a.currentTime || rt.pendingSeek || s.position;
-    }
-    if (!paused) setState({ phase: 'resolving' });
-    clearAudio(a);
-    if (!paused) setState({ phase: 'loading' });
-    a.src = freshRetry;
-    rt.srcSetAt = performance.now();
-    if (paused) a.load();
-    else playAudio(a);
-    return;
-  }
-  if (rt.resolving?.retryMedia) {
-    rt.resolving.retryMedia = false;
-    const paused = s.phase === 'paused';
-    if (!paused) setState({ phase: 'loading' });
-    retryStreamSource(a);
-    if (!paused) playAudio(a);
-    return;
-  }
-  reportEnd(false, true);
-  playbackFailed(s.error ?? 'Не удалось воспроизвести');
 }
 
 function playbackFailed(message: string) {
@@ -408,7 +323,7 @@ function start(queue: readonly ListenTrack[], index: number, options: StartOptio
   resetTransitionTrackState();
   cancelManualOpening();
   cancelPendingPlayback();
-  if (!options.auto) pauseHeard(15_000);
+  if (!options.auto) pauseHeard(12_000);
   const context = options.list?.context ?? rt.listContext;
   const source = sourceOf(track, context);
   const s = getListenState();
@@ -454,6 +369,7 @@ function startNow(queue: readonly ListenTrack[], index: number, { auto = false, 
     index = queue.slice(0, from).filter((entry) => !entry.queued).length;
     queue = queue.filter((entry, i) => i === from || !entry.queued);
   }
+  finalizeTrackCache();
   reportEnd();
   if (list) {
     ({ context: rt.listContext, listId: rt.listId, page: rt.listPage, launch: rt.listLaunch, order: rt.unshuffled } = list);
@@ -491,7 +407,7 @@ function startNow(queue: readonly ListenTrack[], index: number, { auto = false, 
     track, pending: null, queue, index, context: rt.listContext, listId: rt.listId, page: rt.listPage,
     phase: autoplay ? 'resolving' : 'paused', info: source.info ?? said.get(source.ref) ?? source.kept ?? null,
     ...(list ? { shuffle: list.shuffleMode !== 'off', smart: false } : {}),
-    local: !!(source.reserve || source.kept || source.info),
+    local: Boolean(source.localFile),
     error: null, position: prepared?.currentTime ?? rt.pendingSeek,
     duration: prepared && Number.isFinite(prepared.duration) ? prepared.duration : track.duration_s || 0,
     ...(claim ? { manualQueue: curManual.filter((entry) => entry.key !== claim.key) } : {}),
@@ -506,7 +422,9 @@ function startNow(queue: readonly ListenTrack[], index: number, { auto = false, 
       audioMs: null,
     };
   }
-  const { reserve, ref, url, info: deviceInfo, localFile } = source;
+  const { ref, url, info: deviceInfo, localFile } = source;
+  const isLocalNow = Boolean(localFile);
+  onTrackActivated(track, ref, isLocalNow, autoplay);
   rt.activeLocal = localFile;
   pinAudioBlob(localFile?.blobId ?? null);
   a.muted = false;
@@ -574,14 +492,13 @@ function startNow(queue: readonly ListenTrack[], index: number, { auto = false, 
         applyVolume();
       }
       if (a.error) {
-        mediaFailed(a);
+        handleMediaFailed(a, playbackFailed);
         if (getListenState().phase === 'error' || rt.resolving !== resolution) return;
       }
       updateMediaTitle();
       if (getListenState().phase === 'playing') refreshInfo();
       reportStart();
       prefetchNext();
-      if (!reserve) heard(track, ref, { uid: info.file_uid });
     },
     (e: unknown) => {
       if (isAbort(e) || rt.resolving !== resolution) return;
@@ -591,7 +508,10 @@ function startNow(queue: readonly ListenTrack[], index: number, { auto = false, 
         markTrackAvailability(track.ref, true);
         if (ref !== track.ref) markTrackAvailability(ref, true);
       }
-      if (a.error) reportEnd(false, true);
+      if (a.error) {
+        finalizeTrackCache(false, true);
+        reportEnd(false, true);
+      }
       playbackFailed(errorMessage(e));
     },
   );

@@ -9,6 +9,7 @@ import { persistListening } from './listenPersistence';
 import { clearPrefetching } from './listenPrefetch';
 import { aheadIndex, restartsFirst, stepFrom } from './listenQueue';
 import { cancelPendingPlayback } from './listenStandby';
+import { clearRecoveryTimers, finalizeTrackCache } from './listenRecovery';
 import {
   VOLUME_KEY,
   because,
@@ -50,6 +51,7 @@ export function resume() {
 
 /** The sound fades out, then the element pauses; the player shows the pause at once. */
 export function pause() {
+  clearRecoveryTimers();
   cancelCrossfade();
   cancelManualOpening();
   cancelPendingPlayback();
@@ -96,11 +98,13 @@ export function seek(seconds: number) {
 
 /** Stops and hides the player. */
 export function stopListening() {
+  clearRecoveryTimers();
   cancelCrossfade();
   rt.listRevision++;
   cancelManualOpening();
   cancelPendingPlayback();
   releaseManualPlayback();
+  finalizeTrackCache();
   reportEnd();
   rt.resolving?.controller.abort();
   rt.resolving = null;

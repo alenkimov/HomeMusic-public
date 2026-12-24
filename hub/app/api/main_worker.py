@@ -20,7 +20,6 @@ from app.api import telegram as telegram_router_mod
 from app.api.app_common import mount_http, start_common, stop_common
 from app.artist_pages import loop as artist_pages_loop
 from app.audio_features import loop as audio_features_loop
-from app.library.loudness import loop as loudness_loop
 from app.backup import restore as backup_restore
 from app.backup import service as backup_service
 from app.catalog import discography_pages
@@ -36,13 +35,14 @@ from app.imports import core as imports_core
 from app.imports import import_create, import_fetch
 from app.imports.import_state import recovery_loop, resume_orphaned
 from app.jobs import artists as artist_jobs
-from app.jobs import download_covers, downloads, nd_scan
+from app.jobs import download_covers, downloads, nd_scan, vocal_align
 from app.jobs.download_covers import owe_missing_covers
 from app.jobs.downloads import recover_interrupted
 from app.jobs.queue import WorkerPool, recover_stale
 from app.library import artists as artist_names
 from app.library.acoustic import loop as doubles_loop
 from app.library.cards import keep_fresh
+from app.library.loudness import loop as loudness_loop
 from app.library.tracks import fold_known
 from app.listenbrainz import loop as listenbrainz_loop
 from app.lyrics import service as lyrics_service
@@ -59,7 +59,6 @@ from app.releases import loop as releases_loop
 from app.tidy import ai_flush, lyric_sources, recordings, scan_wrong_audio, spotify_isrc
 from app.uncensor_audio import loop as uncensor_loop
 from app.updates import loop as updates_loop
-from app import vocal as vocal_mod
 from app.vocal import loop as vocal_loop
 
 log = logging.getLogger("app")
@@ -67,7 +66,7 @@ log = logging.getLogger("app")
 # Importing each job module registers its `@handler(...)` callbacks on `app.jobs.queue`.
 JOB_MODULES = (backup_restore, backup_service, discography_pages, probes, imports_core, import_create, import_fetch,
                artist_jobs, downloads, download_covers, nd_scan, mixes_core, discover, playlists_mirror, lyric_sources,
-               lyrics_service, recordings, spotify_isrc, vocal_mod)
+               lyrics_service, recordings, spotify_isrc, vocal_align)
 
 _ping_router = APIRouter()
 

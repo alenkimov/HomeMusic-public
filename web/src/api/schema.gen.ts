@@ -4911,8 +4911,7 @@ export interface paths {
         put?: never;
         /**
          * Reset
-         * @description Forget the choice made by hand («no lyrics for this track», another source's text) and look for the text
-         *     again, as for a new track.
+         * @description Forget manual overrides or stale AI timing layers, re-probe sources, and queue fresh GPU vocal alignment.
          */
         post: operations["reset_api_lyrics_reset_post"];
         delete?: never;
