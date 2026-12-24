@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api/client';
 import { Icon } from '../components/Icon';
-import { KaraokeCompareColumn, fmtClockMs } from '../components/LyricsLabStage';
+import { KaraokeCompareColumn, LabTimingLayersBar, fmtClockMs } from '../components/LyricsLabStage';
 import { ServiceBadge } from '../components/ServiceBadge';
 import { Badge, Button, Cover, Empty, ErrorState, Loading, PageHeader, Segmented, Spinner, cx } from '../components/ui';
 import { useDesktop } from '../lib/desktop';
 import { useInterval } from '../lib/hooks';
 import { livePlaybackMs } from '../lib/karaokeClock';
 import { getListenState, listen, seek, toggle, useListen } from '../lib/listen';
-import { KIND_LABEL, type LabSearchHit, type LyricLabItem } from '../lib/lyrics';
+import { KIND_LABEL, type LabSearchHit, type LabVerdict, type LyricLabItem } from '../lib/lyrics';
 import { listenTrack } from '../lib/playList';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
@@ -179,12 +179,23 @@ export function LyricsLabPage() {
     }
   };
 
-  const markVerdict = async (item: LyricLabItem, next: 'good' | 'bad') => {
-    const target = item.verdict === next ? null : next;
+  const markVerdict = async (item: LyricLabItem, next: 'good' | 'keep_old' | 'both_bad') => {
+    const isKeepOld = next === 'keep_old' && (item.verdict === 'keep_old' || item.verdict === 'bad');
+    const target: LabVerdict | null = item.verdict === next || isKeepOld ? null : next;
     setBusyAction(`verdict:${item.track_id}`);
     const r = await attempt(() => api.lyricsLabVerdict(item.track_id, target));
     setBusyAction(null);
     if (r) res.setData(r);
+  };
+
+  const pickTiming = async (item: LyricLabItem, timingId: number) => {
+    setBusyAction(`timing:${item.track_id}`);
+    const r = await attempt(() => api.lyricsLabPickTiming(item.track_id, timingId));
+    setBusyAction(null);
+    if (r) {
+      res.setData(r);
+      toast('Слой караоке переключён в «Стало» для прослушивания', 'success');
+    }
   };
 
   const applyOne = async (item: LyricLabItem) => {
@@ -203,7 +214,7 @@ export function LyricsLabPage() {
       includeUnreviewed &&
       !(await confirmDialog({
         title: 'Применить все готовые треки стенда?',
-        body: 'Обновятся все готовые треки на стенде, кроме отмеченных «Мимо».',
+        body: 'Обновятся все готовые треки на стенде, кроме отмеченных «Было лучше» и «Оба мимо».',
         okLabel: 'Применить все',
       }))
     ) {
@@ -304,12 +315,13 @@ export function LyricsLabPage() {
 
         <div className="card p-3.5">
           <div className="text-xs text-muted">Вердикты на стенде</div>
-          <div className="mt-1 flex items-baseline gap-2.5 text-xl font-bold tabular-nums">
+          <div className="mt-1 flex flex-wrap items-baseline gap-1.5 text-xl font-bold tabular-nums">
             <span>
               {data.ready_count} <span className="text-sm font-normal text-muted">из {totalLab}</span>
             </span>
             <Badge tone="accent">Точно: {data.good_count}</Badge>
-            {data.bad_count > 0 && <Badge tone="warn">Мимо: {data.bad_count}</Badge>}
+            {(data.keep_old_count ?? 0) > 0 && <Badge tone="warn">Было лучше: {data.keep_old_count}</Badge>}
+            {(data.both_bad_count ?? 0) > 0 && <Badge tone="warn">Оба мимо: {data.both_bad_count}</Badge>}
           </div>
           <div className="mt-1 text-xs text-dim">
             {isRunning ? `В очереди: ${data.queued_count} (${donePct}%)` : 'Фоновая очередь свободна'}
@@ -530,8 +542,11 @@ export function LyricsLabPage() {
                             В базе
                           </span>
                         )}
-                        {it.verdict === 'good' && <span className="text-accent" title="Отмечено: Точно">✓</span>}
-                        {it.verdict === 'bad' && <span className="text-warn" title="Отмечено: Мимо">✕</span>}
+                        {it.verdict === 'good' && <span className="text-accent" title="Стало точно">✓</span>}
+                        {(it.verdict === 'keep_old' || it.verdict === 'bad') && (
+                          <span className="text-warn" title="Было лучше">←</span>
+                        )}
+                        {it.verdict === 'both_bad' && <span className="text-danger" title="Оба мимо">✕</span>}
                       </div>
                     </button>
                   </li>
@@ -604,17 +619,28 @@ export function LyricsLabPage() {
                       disabled={busyAction !== null || activeItem.status !== 'ready'}
                       onClick={() => void markVerdict(activeItem, 'good')}
                     >
-                      Точно в голос
+                      Стало точно
                     </Button>
                     <Button
                       small
-                      variant={activeItem.verdict === 'bad' ? 'danger' : 'secondary'}
+                      variant={activeItem.verdict === 'keep_old' || activeItem.verdict === 'bad' ? 'danger' : 'secondary'}
+                      busy={busyAction === `verdict:${activeItem.track_id}`}
+                      disabled={busyAction !== null || activeItem.status !== 'ready'}
+                      onClick={() => void markVerdict(activeItem, 'keep_old')}
+                      title="Старый вариант в плеере попадал лучше — не трогать его"
+                    >
+                      ← Было лучше
+                    </Button>
+                    <Button
+                      small
+                      variant={activeItem.verdict === 'both_bad' ? 'danger' : 'secondary'}
                       icon="x"
                       busy={busyAction === `verdict:${activeItem.track_id}`}
                       disabled={busyAction !== null || activeItem.status !== 'ready'}
-                      onClick={() => void markVerdict(activeItem, 'bad')}
+                      onClick={() => void markVerdict(activeItem, 'both_bad')}
+                      title="И старый, и новый тайминг рассинхронены"
                     >
-                      Мимо
+                      Оба мимо
                     </Button>
                     <Button
                       small
@@ -642,6 +668,12 @@ export function LyricsLabPage() {
                     </span>
                   </div>
                 )}
+
+                <LabTimingLayersBar
+                  timings={activeItem.timings ?? []}
+                  busy={busyAction !== null}
+                  onPick={(tid) => void pickTiming(activeItem, tid)}
+                />
 
                 {activeItem.stripped_ads.length > 0 && (
                   <div className="rounded-xl border border-danger/30 bg-danger/10 px-3 py-2 text-xs">

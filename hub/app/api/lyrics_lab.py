@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import Field
@@ -31,6 +30,19 @@ class LabStatsOut(Schema):
     locked_synced_count: int
 
 
+class LabTimingOptionOut(Schema):
+    timing_id: int
+    text_id: int
+    source: str
+    source_title: str
+    kind: LyricsKind = "synced"
+    drift_iqr_ms: int | None = None
+    offset_ms: int = 0
+    vocal_match: float | None = None
+    n_lines: int = 0
+    selected: bool = False
+
+
 class LyricLabItemOut(Schema):
     track_id: int
     bucket: str
@@ -48,6 +60,7 @@ class LyricLabItemOut(Schema):
     before_plain: str | None = None
     after_kind: LyricsKind = "none"
     after_text_sources: list[str] = []
+    after_timing_id: int | None = None
     after_timing_source: str | None = None
     after_timing_title: str = "—"
     after_offset_ms: int = 0
@@ -56,9 +69,10 @@ class LyricLabItemOut(Schema):
     after_lines: list[LyricsLine] | None = None
     after_plain: str | None = None
     stripped_ads: list[str] = []
+    timings: list[LabTimingOptionOut] = []
     preview_ms: int = 0
     summary: str = ""
-    verdict: Literal["good", "bad"] | None = None
+    verdict: lab.LabVerdict | None = None
     updated_at: datetime
 
 
@@ -70,6 +84,8 @@ class LyricLabOverviewOut(Schema):
     ready_count: int
     good_count: int
     bad_count: int
+    keep_old_count: int = 0
+    both_bad_count: int = 0
     stats: LabStatsOut
     items: list[LyricLabItemOut]
 
@@ -85,7 +101,12 @@ class LabAddTrackIn(Schema):
 
 class LabVerdictIn(Schema):
     track_id: int
-    verdict: Literal["good", "bad"] | None = None
+    verdict: lab.LabVerdict | None = None
+
+
+class LabPickTimingIn(Schema):
+    track_id: int
+    timing_id: int
 
 
 class LabApplyIn(Schema):
@@ -115,9 +136,14 @@ def _as_kind(val: str) -> LyricsKind:
     return "none"
 
 
+def _as_verdict(val: str | None) -> lab.LabVerdict | None:
+    if val in ("good", "keep_old", "both_bad", "bad"):
+        return val
+    return None
+
+
 def _item_out(view: lab.LabRowView) -> LyricLabItemOut:
     it = view.item
-    verdict: Literal["good", "bad"] | None = it.verdict if it.verdict in ("good", "bad") else None
     return LyricLabItemOut(
         track_id=it.track_id,
         bucket=it.bucket,
@@ -135,6 +161,7 @@ def _item_out(view: lab.LabRowView) -> LyricLabItemOut:
         before_plain=it.before_plain,
         after_kind=_as_kind(it.after_kind),
         after_text_sources=list(it.after_text_sources or []),
+        after_timing_id=it.after_timing_id,
         after_timing_source=it.after_timing_source,
         after_timing_title=lab.source_label(it.after_timing_source),
         after_offset_ms=it.after_offset_ms,
@@ -143,9 +170,24 @@ def _item_out(view: lab.LabRowView) -> LyricLabItemOut:
         after_lines=[LyricsLine.model_validate(x) for x in it.after_lines_json] if it.after_lines_json else None,
         after_plain=it.after_plain,
         stripped_ads=list(it.stripped_ads or []),
+        timings=[
+            LabTimingOptionOut(
+                timing_id=c.timing_id,
+                text_id=c.text_id,
+                source=c.source,
+                source_title=c.source_title,
+                kind=c.kind,
+                drift_iqr_ms=c.drift_iqr_ms,
+                offset_ms=c.offset_ms,
+                vocal_match=c.vocal_match,
+                n_lines=c.n_lines,
+                selected=c.selected,
+            )
+            for c in view.timings
+        ],
         preview_ms=it.preview_ms,
         summary=it.summary,
-        verdict=verdict,
+        verdict=_as_verdict(it.verdict),
         updated_at=it.updated_at,
     )
 
@@ -160,6 +202,8 @@ async def _overview_out(s: AsyncSession) -> LyricLabOverviewOut:
         ready_count=ov.ready_count,
         good_count=ov.good_count,
         bad_count=ov.bad_count,
+        keep_old_count=ov.keep_old_count,
+        both_bad_count=ov.both_bad_count,
         stats=LabStatsOut(
             total_filed=ov.stats.total_filed,
             word_count=ov.stats.word_count,
@@ -235,6 +279,20 @@ async def save_lab_verdict(
 ) -> LyricLabOverviewOut:
     try:
         await lab.set_verdict(s, body.track_id, body.verdict)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    await s.commit()
+    return await _overview_out(s)
+
+
+@router.post("/pick-timing", response_model=LyricLabOverviewOut)
+async def pick_lab_timing(
+    body: LabPickTimingIn,
+    user: User = Depends(admin_user),
+    s: AsyncSession = Depends(get_session, scope="function"),
+) -> LyricLabOverviewOut:
+    try:
+        await lab.pick_timing_layer(s, body.track_id, body.timing_id)
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
     await s.commit()

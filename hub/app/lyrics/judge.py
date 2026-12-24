@@ -202,13 +202,33 @@ def graft_clean_words_onto_timing(
             continue
         cloned["text"] = " ".join(new_line_toks)
         words_raw = cloned.get("words")
-        if isinstance(words_raw, list) and len(words_raw) == len(clean_toks):
-            for idx, clean_word in replaced_map.items():
-                w_obj = words_raw[idx]
-                if isinstance(w_obj, dict):
-                    old_w = str(w_obj.get("text") or "")
-                    trailing = " " if old_w.endswith(" ") else ""
-                    w_obj["text"] = f"{clean_word}{trailing}"
+        if isinstance(words_raw, list) and words_raw:
+            span_groups: list[list[dict[str, object]]] = []
+            cur_group: list[dict[str, object]] = []
+            for w_item in words_raw:
+                if not isinstance(w_item, dict):
+                    continue
+                cur_group.append(w_item)
+                if not bool(w_item.get("part")):
+                    span_groups.append(cur_group)
+                    cur_group = []
+            if cur_group:
+                span_groups.append(cur_group)
+            if len(span_groups) == len(clean_toks):
+                rebuilt_words: list[dict[str, object]] = []
+                for idx, grp in enumerate(span_groups):
+                    clean_word = replaced_map.get(idx)
+                    if clean_word is None:
+                        rebuilt_words.extend(grp)
+                    else:
+                        first_w, last_w = grp[0], grp[-1]
+                        old_last = str(last_w.get("text") or "")
+                        trailing = " " if old_last.endswith(" ") else ""
+                        merged_w: dict[str, object] = {"t": first_w.get("t"), "text": f"{clean_word}{trailing}"}
+                        if "end" in last_w:
+                            merged_w["end"] = last_w["end"]
+                        rebuilt_words.append(merged_w)
+                cloned["words"] = rebuilt_words
         out.append(cloned)
     return out
 
@@ -229,7 +249,7 @@ def _score_text(text: LyricText, *, usable_whisper: bool, pinned_manual: bool) -
 
 
 def _mms_peer_divergence_ms(mms_lines: list[dict[str, object]], peer_timings: list[LyricTiming]) -> int | None:
-    """Detect when unguided CTC `mms_fa` latched onto a wrong vocal-sample chop far from agreed external line starts."""
+    """Detect when unguided CTC `mms_fa` mis-latched onto vocal-sample chops or drifted across choruses vs external peers."""
     if not mms_lines or not peer_timings:
         return None
     mms_map: dict[str, list[int]] = {}
@@ -238,7 +258,7 @@ def _mms_peer_divergence_ms(mms_lines: list[dict[str, object]], peer_timings: li
         key = _norm_word(str(ln.get("text") or ""))
         if len(key) >= 4 and isinstance(raw_t, (int, float)):
             mms_map.setdefault(key, []).append(int(raw_t))
-    if len(mms_map) < 3:
+    if sum(len(v) for v in mms_map.values()) < 4:
         return None
 
     trusted_peers = [
@@ -247,9 +267,11 @@ def _mms_peer_divergence_ms(mms_lines: list[dict[str, object]], peer_timings: li
     ]
     if not trusted_peers:
         return None
+    verified_peers = [p for p in trusted_peers if p.drift_iqr_ms is not None and p.drift_iqr_ms <= 450]
+    pool = verified_peers if verified_peers else trusted_peers
 
     peer_checks: list[int] = []
-    for peer in trusted_peers:
+    for peer in pool:
         p_off = peer.offset_ms
         occ_idx: dict[str, int] = {}
         deltas: list[int] = []
@@ -265,30 +287,31 @@ def _mms_peer_divergence_ms(mms_lines: list[dict[str, object]], peer_timings: li
                 deltas.append(abs(m_list[idx] - (int(raw_t) + p_off)))
         if len(deltas) >= 4:
             deltas.sort()
-            med_abs = int(deltas[len(deltas) // 2])
-            peer_checks.append(med_abs)
+            p75_abs = int(deltas[(3 * len(deltas)) // 4])
+            peer_checks.append(p75_abs)
     return min(peer_checks) if peer_checks else None
 
 
-def _score_timing(timing: LyricTiming, *, has_whisper: bool) -> float:
+def _score_timing(timing: LyricTiming) -> float:
     is_word = timing.kind == "word"
     base = 2.0 if is_word else 1.0
     if timing.has_duet_bg:
         base += 0.22
-    if timing.source in ("mms_fa", "aligned"):
-        if timing.drift_iqr_ms is not None and timing.drift_iqr_ms > HEALTHY_WORD_MAX_IQR_MS:
-            return base - 2.5 - min(2.0, timing.drift_iqr_ms / 10_000.0)
-        return base + 0.38
+    if is_word and timing.source in ("lrcred", "lyricsplus", "spicylyrics", "karalyr"):
+        base += 0.06
 
     iqr = timing.drift_iqr_ms
-    if has_whisper and iqr is not None:
+    if iqr is not None:
         max_ok = HEALTHY_WORD_MAX_IQR_MS if is_word else HEALTHY_SYNCED_MAX_IQR_MS
         if iqr > max_ok * 2:
             return base - 2.5 - min(2.0, iqr / 10_000.0)
         if iqr > max_ok:
             return base - 1.2 - (iqr - max_ok) / 2000.0
         precision_bonus = max(0.0, (max_ok - iqr) / max_ok) * 0.45
-        return base + precision_bonus
+        mms_tie = 0.03 if (timing.source in ("mms_fa", "aligned") and iqr <= 220) else 0.0
+        return base + precision_bonus + mms_tie
+    if timing.source in ("mms_fa", "aligned"):
+        return base + 0.04
     return base
 
 
@@ -500,20 +523,18 @@ async def sync_track_layers(
             grafted = clamp_runaway_word_ends(graft_clean_words_onto_timing(tm.lines_json, lt.lines_text))
             if grafted != tm.lines_json:
                 tm.lines_json = grafted
-            if tm.source != "mms_fa":
-                metrics = evaluate_timing_against_whisper(tm.lines_json, whisper_words)
-                tm.offset_ms = metrics.offset_ms
-                tm.drift_iqr_ms = metrics.drift_iqr_ms
-                tm.anchored_lines = metrics.anchored_lines
-                tm.score = round(_score_timing(tm, has_whisper=bool(whisper_words)), 4)
+            metrics = evaluate_timing_against_whisper(tm.lines_json, whisper_words)
+            tm.offset_ms = 0 if tm.source == "mms_fa" else metrics.offset_ms
+            tm.drift_iqr_ms = metrics.drift_iqr_ms
+            tm.anchored_lines = metrics.anchored_lines
+            tm.score = round(_score_timing(tm), 4)
 
         for tm in lt_timings:
             if tm.source == "mms_fa":
                 peer_div = _mms_peer_divergence_ms(tm.lines_json, lt_timings)
-                tm.offset_ms = 0
-                tm.drift_iqr_ms = peer_div if (peer_div is not None and peer_div > 3200) else 0
-                tm.anchored_lines = len(tm.lines_json)
-                tm.score = round(_score_timing(tm, has_whisper=bool(whisper_words)), 4)
+                if peer_div is not None and peer_div > 2600:
+                    tm.drift_iqr_ms = max(tm.drift_iqr_ms or 0, peer_div)
+                tm.score = round(_score_timing(tm), 4)
 
     await s.flush()
     return existing_texts, existing_timings, all_stripped
@@ -557,7 +578,7 @@ async def judge_track(
             .limit(1)
         )
     )
-    whisper_words, whisper_lines, vocal_ratio = extract_whisper_words(analysis)
+    _whisper_words, whisper_lines, vocal_ratio = extract_whisper_words(analysis)
     cleaned_w = vocal_match.strip_whisper_hallucinations(whisper_lines) if whisper_lines else []
     usable_whisper = bool(
         whisper_lines
@@ -576,8 +597,7 @@ async def judge_track(
     healthy_timings = [
         tm
         for tm in cand_timings
-        if not whisper_words
-        or tm.drift_iqr_ms is None
+        if tm.drift_iqr_ms is None
         or tm.drift_iqr_ms <= (HEALTHY_WORD_MAX_IQR_MS if tm.kind == "word" else HEALTHY_SYNCED_MAX_IQR_MS)
     ]
     # Never downgrade a track that already has timed lines to untimed plain text; keep the least-drifted layer

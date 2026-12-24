@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { fmtDuration } from '../lib/format';
-import { KIND_LABEL, activeLine, type LyricsKind, type LyricsLine } from '../lib/lyrics';
+import { KIND_LABEL, activeLine, type LabTimingOption, type LyricsKind, type LyricsLine } from '../lib/lyrics';
 import { BackgroundVocals, KaraokeWords } from './LyricsKaraoke';
 import { Badge, cx } from './ui';
 
@@ -18,6 +18,53 @@ function matchTone(val: number | null | undefined): 'accent' | 'warn' | 'muted' 
   if (val == null) return 'muted';
   if (val >= 0.45) return 'accent';
   return 'warn';
+}
+
+export function LabTimingLayersBar({
+  timings,
+  busy,
+  onPick,
+}: {
+  timings: readonly LabTimingOption[];
+  busy: boolean;
+  onPick: (timingId: number) => void;
+}) {
+  if (timings.length <= 1) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 text-xs">
+      <span className="text-muted">Слои тайминга в базе:</span>
+      {timings.map((tm) => {
+        const badDrift = tm.drift_iqr_ms != null && tm.drift_iqr_ms > 950;
+        return (
+          <button
+            key={tm.timing_id}
+            type="button"
+            disabled={busy || tm.selected}
+            onClick={() => onPick(tm.timing_id)}
+            className={cx(
+              'inline-flex min-h-8 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium tabular-nums transition-colors',
+              tm.selected
+                ? 'bg-accent text-bg'
+                : badDrift
+                  ? 'bg-warn/15 text-warn hover:bg-warn/25'
+                  : 'bg-fg/[0.07] text-fg hover:bg-fg/14',
+            )}
+            title={`Строк: ${tm.n_lines}${tm.offset_ms ? ` · сдвиг ${tm.offset_ms} мс` : ''}`}
+          >
+            <span>{tm.source_title}</span>
+            <span className={cx('text-[11px]', tm.selected ? 'text-bg/80' : 'text-muted')}>
+              {KIND_LABEL[tm.kind]}
+            </span>
+            {tm.drift_iqr_ms != null && (
+              <span className={cx('text-[11px]', tm.selected ? 'text-bg/90' : badDrift ? 'text-warn' : 'text-accent')}>
+                ±{tm.drift_iqr_ms} мс
+              </span>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
 }
 
 export function KaraokeCompareColumn({

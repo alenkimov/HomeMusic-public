@@ -175,6 +175,39 @@ def test_line_synced_offset_ignores_interline_pauses_and_cjk_single_span():
     assert clamped_words[1]["end"] == 58_900 + judge.MAX_SINGLE_WORD_MS
 
 
+def test_syllable_joining_scores_ttml_accurately_against_whisper():
+    from app.lyrics import judge
+
+    # Apple Music TTML (`lrc.red` / `lyricsplus`) splits words into `part: True` syllables ("clas"+"sic", "mot"+"ley")
+    ttml_lines = [
+        {
+            "t": 5000 + li * 4000,
+            "text": "such a classic motley melody",
+            "words": [
+                {"t": 5000 + li * 4000, "end": 5300 + li * 4000, "text": "such"},
+                {"t": 5300 + li * 4000, "end": 5450 + li * 4000, "text": "a"},
+                {"t": 5450 + li * 4000, "end": 5700 + li * 4000, "part": True, "text": "clas"},
+                {"t": 5700 + li * 4000, "end": 6000 + li * 4000, "text": "sic"},
+                {"t": 6000 + li * 4000, "end": 6300 + li * 4000, "part": True, "text": "mot"},
+                {"t": 6300 + li * 4000, "end": 6600 + li * 4000, "text": "ley"},
+                {"t": 6600 + li * 4000, "end": 7200 + li * 4000, "part": True, "text": "mel"},
+                {"t": 7200 + li * 4000, "end": 7500 + li * 4000, "part": True, "text": "o"},
+                {"t": 7500 + li * 4000, "end": 7900 + li * 4000, "text": "dy"},
+            ],
+        }
+        for li in range(6)
+    ]
+    whisper_words: list[judge.WhisperWord] = []
+    for li in range(6):
+        for off, w in [(0, "such"), (310, "a"), (470, "classic"), (1020, "motley"), (1610, "melody")]:
+            st = 5000 + li * 4000 + off
+            whisper_words.append(judge.WhisperWord(start_ms=st, end_ms=st + 250, norm=w))
+
+    m = judge.evaluate_timing_against_whisper(ttml_lines, whisper_words)
+    assert m.drift_iqr_ms is not None and m.drift_iqr_ms <= 60
+    assert m.anchored_lines == 6
+
+
 async def test_tidy_edge_junk_double_space_boundary_fix(lab_env, monkeypatch):
     from app.db import session_scope
     from app.lyrics import archive
@@ -446,7 +479,33 @@ async def test_decoupled_judge_and_shadow_lab_stand(lab_env):
         assert texts[0].has_censor_masks is False
         assert len(timings) == 2
 
-    # Record ear verdict & apply to live player
+    # Test 3-way verdicts (`keep_old`, `both_bad`, `good`) and 1-click timing layer switcher
+    v_both = await client.post("/api/lyrics/lab/verdict", json={"track_id": tid, "verdict": "both_bad"})
+    assert v_both.status_code == 200
+    assert v_both.json()["both_bad_count"] == 1
+    assert v_both.json()["bad_count"] == 1
+
+    v_keep = await client.post("/api/lyrics/lab/verdict", json={"track_id": tid, "verdict": "keep_old"})
+    assert v_keep.status_code == 200
+    assert v_keep.json()["keep_old_count"] == 1
+
+    # Batch apply with include_unreviewed=True must NEVER overwrite `keep_old` or `both_bad`
+    batch_skip = await client.post("/api/lyrics/lab/apply-batch", json={"include_unreviewed": True})
+    assert batch_skip.status_code == 200
+    skipped_item = next(x for x in batch_skip.json()["items"] if x["track_id"] == tid)
+    assert skipped_item["applied"] is False
+    assert len(skipped_item["timings"]) == 2
+
+    # Switch timing layer on Stand and verify preview switches before returning back to karalyr
+    alt_tm = next(t for t in skipped_item["timings"] if not t["selected"])
+    win_tm = next(t for t in skipped_item["timings"] if t["selected"])
+    picked_res = await client.post("/api/lyrics/lab/pick-timing", json={"track_id": tid, "timing_id": alt_tm["timing_id"]})
+    assert picked_res.status_code == 200
+    picked_item = next(x for x in picked_res.json()["items"] if x["track_id"] == tid)
+    assert picked_item["after_timing_id"] == alt_tm["timing_id"]
+    await client.post("/api/lyrics/lab/pick-timing", json={"track_id": tid, "timing_id": win_tm["timing_id"]})
+
+    # Record `good` ear verdict & apply to live player
     vr = await client.post("/api/lyrics/lab/verdict", json={"track_id": tid, "verdict": "good"})
     assert vr.status_code == 200
     ar = await client.post("/api/lyrics/lab/apply", json={"track_id": tid})

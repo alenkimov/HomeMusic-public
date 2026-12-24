@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import statistics
 from dataclasses import dataclass
 from typing import Literal
 
@@ -20,37 +19,57 @@ from app.library import cards
 from app.library.files import main_of
 from app.library.layout import library_abs
 from app.library.schemas import NdSongOut
-from app.lyrics import archive, clean, judge, parse, service, similarity, translate
+from app.lyrics import archive, judge, parse, service, similarity, translate
 from app.lyrics import vocal_math as vocal_match
-from app.lyrics.providers import TITLES
+from app.lyrics.lab_candidates import (
+    BUCKET_TITLES,
+    FAST_LAB_SOURCES,
+    LabBucket,
+    select_lab_candidates,
+    source_label,
+)
 from app.mixes import embedder
 from app.models.base import utcnow
 from app.models.library import Track, TrackAudioAnalysis, TrackFile
-from app.models.lyrics import LyricLabItem, Lyrics, LyricsKind, LyricsSourceRead, LyricsVariant
+from app.models.lyrics import (
+    LyricLabItem,
+    Lyrics,
+    LyricsKind,
+    LyricsSourceRead,
+    LyricText,
+    LyricTiming,
+)
+
+__all__ = [
+    "BUCKET_TITLES",
+    "FAST_LAB_SOURCES",
+    "NEGATIVE_VERDICTS",
+    "LabBucket",
+    "LabOverview",
+    "LabRowView",
+    "LabSearchHit",
+    "LabStats",
+    "LabTimingChoice",
+    "LabVerdict",
+    "apply_batch",
+    "apply_item",
+    "enqueue_custom_track",
+    "ensure_runner_awake",
+    "get_overview",
+    "pick_timing_layer",
+    "process_lab_track",
+    "search_library_tracks",
+    "seed_and_start",
+    "select_lab_candidates",
+    "set_auto_v2",
+    "set_verdict",
+    "source_label",
+]
 
 log = logging.getLogger(__name__)
 
-LabBucket = Literal["locked_synced", "timing_conflict", "wrong_lyrics", "edge_ads", "custom"]
-LabVerdict = Literal["good", "bad"]
-
-BUCKET_TITLES: dict[str, str] = {
-    "locked_synced": "Построчный → Пословный",
-    "timing_conflict": "Конфликт таймингов",
-    "wrong_lyrics": "Чужой текст",
-    "edge_ads": "Реклама на краях",
-    "custom": "Выбран вручную",
-}
-
-FAST_LAB_SOURCES: tuple[str, ...] = (
-    "lrcred",
-    "lyricsplus",
-    "karalyr",
-    "lrclib",
-    "yandex",
-    "spotify",
-    "netease",
-    "genius",
-)
+LabVerdict = Literal["good", "keep_old", "both_bad", "bad"]
+NEGATIVE_VERDICTS = frozenset({"bad", "keep_old", "both_bad"})
 
 _run_task: asyncio.Task[None] | None = None
 _current_track_id: int | None = None
@@ -77,10 +96,25 @@ class LabStats:
 
 
 @dataclass(frozen=True)
+class LabTimingChoice:
+    timing_id: int
+    text_id: int
+    source: str
+    source_title: str
+    kind: LyricsKind
+    drift_iqr_ms: int | None
+    offset_ms: int
+    vocal_match: float | None
+    n_lines: int
+    selected: bool
+
+
+@dataclass(frozen=True)
 class LabRowView:
     item: LyricLabItem
     card: NdSongOut
     applied: bool
+    timings: list[LabTimingChoice]
 
 
 @dataclass(frozen=True)
@@ -92,177 +126,10 @@ class LabOverview:
     ready_count: int
     good_count: int
     bad_count: int
+    keep_old_count: int
+    both_bad_count: int
     stats: LabStats
     items: list[LabRowView]
-
-
-def source_label(src: str | None) -> str:
-    if not src:
-        return "—"
-    if src in ("mms_fa", "aligned"):
-        return "ИИ MMS_FA"
-    if src == "whisper":
-        return "Распознано по аудио"
-    if src == archive.MANUAL_SOURCE:
-        return "Вручную"
-    if src == archive.HUB_SOURCE:
-        return "Эталон Хаба"
-    return TITLES.get(src, src)
-
-
-def _artist_key(artist: str) -> str:
-    return artist.split(",")[0].strip().casefold()
-
-
-def _variant_conflict_ms(variants: list[LyricsVariant]) -> int:
-    """Estimate maximum timing disagreement (ms) between pairs of timed variants on the same track."""
-    best_conflict = 0
-    timed = [v for v in variants if isinstance(v.lines_json, list) and len(v.lines_json) >= 5]
-    for idx in range(len(timed)):
-        la = timed[idx].lines_json or []
-        ta = [
-            (str(x.get("text") or "").strip().casefold(), int(x["t"]))
-            for x in la
-            if isinstance(x, dict) and isinstance(x.get("t"), (int, float)) and str(x.get("text") or "").strip()
-        ]
-        if len(ta) < 5:
-            continue
-        map_a: dict[str, int] = {}
-        for txt, t_ms in ta:
-            if len(txt) >= 6 and txt not in map_a:
-                map_a[txt] = t_ms
-        for jdx in range(idx + 1, len(timed)):
-            lb = timed[jdx].lines_json or []
-            deltas: list[int] = []
-            for x in lb:
-                if not isinstance(x, dict) or not isinstance(x.get("t"), (int, float)):
-                    continue
-                txt = str(x.get("text") or "").strip().casefold()
-                if txt in map_a:
-                    deltas.append(int(x["t"]) - map_a[txt])
-            if len(deltas) < 4:
-                continue
-            ds = sorted(deltas)
-            med = abs(round(statistics.median(ds)))
-            iqr = int(ds[(3 * len(ds)) // 4] - ds[len(ds) // 4])
-            best_conflict = max(best_conflict, med, iqr * 2)
-    return best_conflict
-
-
-async def select_lab_candidates(s: AsyncSession, *, per_bucket: int = 10) -> list[tuple[int, LabBucket]]:
-    """Pick up to `4 * per_bucket` real library tracks across the 4 diagnostic buckets with artist diversity."""
-    chosen: list[tuple[int, LabBucket]] = []
-    used_ids: set[int] = set()
-
-    def take_diverse(candidates: list[tuple[int, str]], bucket: LabBucket) -> None:
-        per_artist: dict[str, int] = {}
-        count = 0
-        for tid, artist in candidates:
-            if count >= per_bucket or tid in used_ids:
-                continue
-            akey = _artist_key(artist)
-            if per_artist.get(akey, 0) >= 2:
-                continue
-            per_artist[akey] = per_artist.get(akey, 0) + 1
-            used_ids.add(tid)
-            chosen.append((tid, bucket))
-            count += 1
-
-    # 1. Locked line-synced tracks ready for GPU MMS_FA word karaoke
-    locked_rows = (await s.execute(
-        select(Track.id, Track.artist)
-        .join(TrackFile, (TrackFile.track_id == Track.id) & TrackFile.main.is_(True))
-        .join(Lyrics, Lyrics.track_id == Track.id)
-        .join(TrackAudioAnalysis, TrackAudioAnalysis.file_uid == TrackFile.uid)
-        .where(
-            Lyrics.kind == "synced",
-            TrackAudioAnalysis.lyrics_match_ratio >= 0.65,
-            TrackAudioAnalysis.aligner_ver < vocal.CURRENT_ALIGNER_VER,
-        )
-        .order_by(TrackAudioAnalysis.lyrics_match_ratio.desc(), Track.id.desc())
-        .limit(per_bucket * 8)
-    )).all()
-    take_diverse([(int(tid), str(art)) for tid, art in locked_rows], "locked_synced")
-
-    # 2. Multi-source tracks with diverging timestamps on identical words
-    multi_tids = list((await s.scalars(
-        select(LyricsVariant.track_id)
-        .join(TrackFile, (TrackFile.track_id == LyricsVariant.track_id) & TrackFile.main.is_(True))
-        .where(LyricsVariant.kind.in_(("word", "synced")), LyricsVariant.source != "whisper")
-        .group_by(LyricsVariant.track_id)
-        .having(func.count(LyricsVariant.id) >= 2)
-        .order_by(func.count(LyricsVariant.id).desc())
-        .limit(180)
-    )).all())
-    if multi_tids:
-        v_rows = list((await s.scalars(
-            select(LyricsVariant).where(
-                LyricsVariant.track_id.in_(multi_tids),
-                LyricsVariant.kind.in_(("word", "synced")),
-                LyricsVariant.source != "whisper",
-            )
-        )).all())
-        by_tid: dict[int, list[LyricsVariant]] = {}
-        for v in v_rows:
-            by_tid.setdefault(v.track_id, []).append(v)
-        scored_conflicts: list[tuple[int, int]] = []
-        for tid, vlist in by_tid.items():
-            cms = _variant_conflict_ms(vlist)
-            if cms >= 700:
-                scored_conflicts.append((cms, tid))
-        scored_conflicts.sort(reverse=True)
-        top_conflict_ids = [tid for _, tid in scored_conflicts[: per_bucket * 6]]
-        if top_conflict_ids:
-            artists_map = dict((await s.execute(
-                select(Track.id, Track.artist).where(Track.id.in_(top_conflict_ids))
-            )).all())
-            take_diverse(
-                [(tid, str(artists_map.get(tid, ""))) for tid in top_conflict_ids if tid in artists_map],
-                "timing_conflict",
-            )
-
-    # 3. Active lyrics mismatching the singer's voice on real full-length vocal songs
-    wrong_rows = (await s.execute(
-        select(Track.id, Track.artist)
-        .join(TrackFile, (TrackFile.track_id == Track.id) & TrackFile.main.is_(True))
-        .join(Lyrics, Lyrics.track_id == Track.id)
-        .join(TrackAudioAnalysis, TrackAudioAnalysis.file_uid == TrackFile.uid)
-        .where(
-            Lyrics.kind != "none",
-            Track.duration_s >= 60,
-            TrackAudioAnalysis.vocal_ratio >= 0.16,
-            TrackAudioAnalysis.lyrics_match_ratio.is_not(None),
-            TrackAudioAnalysis.lyrics_match_ratio < 0.25,
-            func.jsonb_array_length(TrackAudioAnalysis.transcript_json) >= 4,
-        )
-        .order_by(TrackAudioAnalysis.vocal_ratio.desc(), Track.id.desc())
-        .limit(per_bucket * 8)
-    )).all()
-    take_diverse([(int(tid), str(art)) for tid, art in wrong_rows], "wrong_lyrics")
-
-    # 4. Active lyrics polluted with watermarks, URLs, or edge credits/promos
-    ad_scan_rows = (await s.execute(
-        select(Track.id, Track.artist, Lyrics.lines_json, Lyrics.plain)
-        .join(TrackFile, (TrackFile.track_id == Track.id) & TrackFile.main.is_(True))
-        .join(Lyrics, Lyrics.track_id == Track.id)
-        .where(Lyrics.kind != "none")
-        .order_by(Track.id.desc())
-        .limit(2500)
-    )).all()
-    ad_candidates: list[tuple[int, str]] = []
-    for tid, art, ljson, lplain in ad_scan_rows:
-        lines = (
-            [str(x.get("text") or "") for x in ljson if isinstance(x, dict)]
-            if isinstance(ljson, list) and ljson
-            else (str(lplain or "")).splitlines()
-        )
-        if clean.find_junk_indices(lines):
-            ad_candidates.append((int(tid), str(art)))
-            if len(ad_candidates) >= per_bucket * 6:
-                break
-    take_diverse(ad_candidates, "edge_ads")
-
-    return chosen
 
 
 def _compute_before_metrics(
@@ -635,6 +502,51 @@ async def set_verdict(s: AsyncSession, track_id: int, verdict: LabVerdict | None
     return item
 
 
+async def pick_timing_layer(s: AsyncSession, track_id: int, timing_id: int) -> LyricLabItem:
+    """Switch a Stand item's «Стало» column to another stored `LyricTiming` layer for immediate ear comparison."""
+    item = await s.get(LyricLabItem, track_id)
+    if item is None:
+        raise LookupError("Трек не найден на стенде")
+    tm = await s.get(LyricTiming, timing_id)
+    if tm is None or tm.track_id != track_id:
+        raise LookupError("Слой тайминга не найден")
+    lt = await s.get(LyricText, tm.text_id)
+    if lt is None or lt.track_id != track_id:
+        raise LookupError("Связанный текст не найден")
+
+    sel = judge.JudgedSelection(
+        text=lt,
+        timing=tm,
+        kind=tm.kind,
+        source="aligned" if tm.source == "mms_fa" else tm.source,
+        lines_json=tm.lines_json,
+        plain="\n".join(lt.lines_text),
+        offset_ms=tm.offset_ms,
+        vocal_match=lt.vocal_match,
+        drift_iqr_ms=tm.drift_iqr_ms,
+        stripped_ads=list(lt.stripped_ads or []),
+        needs_gpu_mms_fa=False,
+        reason=f"Выбран слой караоке: {source_label(tm.source)}",
+    )
+    item.status = "ready"
+    item.after_text_id = lt.id
+    item.after_timing_id = tm.id
+    item.after_kind = tm.kind
+    item.after_text_sources = [src for src in (lt.sources or []) if src != "aligned"]
+    item.after_timing_source = tm.source
+    item.after_offset_ms = tm.offset_ms
+    item.after_vocal_match = lt.vocal_match
+    item.after_drift_iqr_ms = tm.drift_iqr_ms
+    item.after_lines_json = tm.lines_json
+    item.after_plain = None
+    item.stripped_ads = list(lt.stripped_ads or [])
+    item.preview_ms = judge.pick_preview_ms(tm.lines_json or item.before_lines_json)
+    item.summary = _summarize_diff(item, sel)
+    item.updated_at = utcnow()
+    await s.flush()
+    return item
+
+
 async def apply_item(s: AsyncSession, track_id: int) -> Lyrics:
     item = await s.get(LyricLabItem, track_id)
     if item is None or item.status != "ready":
@@ -643,12 +555,32 @@ async def apply_item(s: AsyncSession, track_id: int) -> Lyrics:
     row = await s.get_one(Lyrics, track_id, with_for_update=True, populate_existing=True)
     main_file = await main_of(s, track_id)
     was_kind = row.kind
-    sel = await judge.judge_track(
-        s,
-        track_id,
-        file_uid=main_file.uid if main_file else None,
-        respect_text_pin=False,
-    )
+
+    picked_tm = await s.get(LyricTiming, item.after_timing_id) if item.after_timing_id else None
+    picked_lt = await s.get(LyricText, item.after_text_id) if item.after_text_id else None
+    if picked_tm is not None and picked_lt is not None and picked_tm.track_id == track_id and picked_lt.track_id == track_id:
+        sel = judge.JudgedSelection(
+            text=picked_lt,
+            timing=picked_tm,
+            kind=picked_tm.kind,
+            source="aligned" if picked_tm.source == "mms_fa" else picked_tm.source,
+            lines_json=picked_tm.lines_json,
+            plain="\n".join(picked_lt.lines_text),
+            offset_ms=picked_tm.offset_ms,
+            vocal_match=picked_lt.vocal_match,
+            drift_iqr_ms=picked_tm.drift_iqr_ms,
+            stripped_ads=list(picked_lt.stripped_ads or []),
+            needs_gpu_mms_fa=False,
+            reason=item.summary or "Применён выбранный слой со стенда",
+        )
+    else:
+        sel = await judge.judge_track(
+            s,
+            track_id,
+            file_uid=main_file.uid if main_file else None,
+            respect_text_pin=False,
+        )
+
     variant = await judge.apply_selection_to_row(s, row, sel)
     if row.source != archive.MANUAL_SOURCE:
         row.pinned = False
@@ -676,7 +608,7 @@ async def apply_batch(s: AsyncSession, *, include_unreviewed: bool = False) -> i
     rows = list((await s.scalars(select(LyricLabItem).where(LyricLabItem.status == "ready"))).all())
     applied = 0
     for item in rows:
-        if item.verdict == "bad":
+        if item.verdict in NEGATIVE_VERDICTS:
             continue
         if not include_unreviewed and item.verdict != "good":
             continue
@@ -689,6 +621,41 @@ async def set_auto_v2(s: AsyncSession, enabled: bool) -> bool:
     saved = await service.save_settings(s, {"auto_v2": enabled})
     await s.flush()
     return bool(saved.get("auto_v2", False))
+
+
+def _build_timing_choices(
+    timings: list[LyricTiming],
+    texts_by_id: dict[int, LyricText],
+    selected_timing_id: int | None,
+) -> list[LabTimingChoice]:
+    ordered = sorted(
+        timings,
+        key=lambda tm: (tm.id == selected_timing_id, tm.score, tm.id),
+        reverse=True,
+    )
+    seen_keys: set[tuple[str, str, int | None, int, int]] = set()
+    choices: list[LabTimingChoice] = []
+    for tm in ordered:
+        n_lines = len(tm.lines_json) if isinstance(tm.lines_json, list) else 0
+        dedup_key = (tm.source, tm.kind, tm.drift_iqr_ms, tm.offset_ms, n_lines)
+        if tm.id != selected_timing_id and dedup_key in seen_keys:
+            continue
+        seen_keys.add(dedup_key)
+        parent_lt = texts_by_id.get(tm.text_id)
+        choices.append(LabTimingChoice(
+            timing_id=tm.id,
+            text_id=tm.text_id,
+            source=tm.source,
+            source_title=source_label(tm.source),
+            kind=tm.kind,
+            drift_iqr_ms=tm.drift_iqr_ms,
+            offset_ms=tm.offset_ms,
+            vocal_match=parent_lt.vocal_match if parent_lt else None,
+            n_lines=n_lines,
+            selected=(tm.id == selected_timing_id),
+        ))
+    choices.sort(key=lambda c: (c.kind == "word", -(c.drift_iqr_ms if c.drift_iqr_ms is not None else 900), c.timing_id), reverse=True)
+    return choices
 
 
 async def get_overview(s: AsyncSession) -> LabOverview:
@@ -729,6 +696,14 @@ async def get_overview(s: AsyncSession) -> LabOverview:
         r.track_id: r
         for r in (await s.scalars(select(Lyrics).where(Lyrics.track_id.in_(tids)))).all()
     } if tids else {}
+    texts_by_id = {
+        lt.id: lt
+        for lt in (await s.scalars(select(LyricText).where(LyricText.track_id.in_(tids)))).all()
+    } if tids else {}
+    timings_by_tid: dict[int, list[LyricTiming]] = {}
+    if tids:
+        for tm in (await s.scalars(select(LyricTiming).where(LyricTiming.track_id.in_(tids)))).all():
+            timings_by_tid.setdefault(tm.track_id, []).append(tm)
 
     views: list[LabRowView] = []
     for it in items:
@@ -751,12 +726,15 @@ async def get_overview(s: AsyncSession) -> LabOverview:
                 or (it.after_text_id is not None and live.text_id == it.after_text_id and live.lines_json == it.after_lines_json)
             )
         )
-        views.append(LabRowView(item=it, card=card, applied=is_applied))
+        choices = _build_timing_choices(timings_by_tid.get(it.track_id, []), texts_by_id, it.after_timing_id)
+        views.append(LabRowView(item=it, card=card, applied=is_applied, timings=choices))
 
     queued_count = sum(1 for it in items if it.status in ("queued", "running"))
     ready_count = sum(1 for it in items if it.status == "ready")
     good_count = sum(1 for it in items if it.verdict == "good")
-    bad_count = sum(1 for it in items if it.verdict == "bad")
+    keep_old_count = sum(1 for it in items if it.verdict in ("keep_old", "bad"))
+    both_bad_count = sum(1 for it in items if it.verdict == "both_bad")
+    bad_count = keep_old_count + both_bad_count
 
     return LabOverview(
         auto_v2=auto_v2,
@@ -766,6 +744,8 @@ async def get_overview(s: AsyncSession) -> LabOverview:
         ready_count=ready_count,
         good_count=good_count,
         bad_count=bad_count,
+        keep_old_count=keep_old_count,
+        both_bad_count=both_bad_count,
         stats=LabStats(
             total_filed=total_filed,
             word_count=int(kind_counts.get("word", 0)),

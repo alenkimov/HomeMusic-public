@@ -139,6 +139,38 @@ def clamp_runaway_word_ends(lines_json: list[dict[str, object]]) -> list[dict[st
     return out if changed else lines_json
 
 
+def join_syllable_words(raw_words: list[object]) -> list[tuple[int, str]]:
+    """Merge consecutive `part: True` syllable spans (`"clas" + "sic"`) into full normalized words at first-syllable `t`."""
+    joined: list[tuple[int, str]] = []
+    buf_t: int | None = None
+    buf_parts: list[str] = []
+    for w in raw_words:
+        if not isinstance(w, dict):
+            continue
+        txt = str(w.get("text") or "").strip()
+        wt = w.get("t")
+        if not txt or not isinstance(wt, (int, float)):
+            if buf_t is not None and buf_parts:
+                if nw := norm_word("".join(buf_parts)):
+                    joined.append((buf_t, nw))
+            buf_t = None
+            buf_parts = []
+            continue
+        if buf_t is None:
+            buf_t = int(wt)
+        buf_parts.append(txt)
+        continues_word = bool(w.get("part")) and not txt.endswith(("-", "–", "—"))
+        if not continues_word:
+            if nw := norm_word("".join(buf_parts)):
+                joined.append((buf_t, nw))
+            buf_t = None
+            buf_parts = []
+    if buf_t is not None and buf_parts:
+        if nw := norm_word("".join(buf_parts)):
+            joined.append((buf_t, nw))
+    return joined
+
+
 def evaluate_timing_against_whisper(
     lines_json: list[dict[str, object]] | None,
     whisper_words: list[WhisperWord],
@@ -153,15 +185,8 @@ def evaluate_timing_against_whisper(
         line_t = int(raw_lt) if isinstance(raw_lt, (int, float)) else 0
         raw_words = ln.get("words")
         if isinstance(raw_words, list) and raw_words:
-            wi_counter = 0
-            for w in raw_words:
-                if not isinstance(w, dict):
-                    continue
-                nw = norm_word(str(w.get("text") or ""))
-                wt = w.get("t")
-                if nw and isinstance(wt, (int, float)):
-                    timed_tokens.append((li, wi_counter, True, int(wt), nw))
-                    wi_counter += 1
+            for wi_counter, (wt_ms, nw) in enumerate(join_syllable_words(raw_words)):
+                timed_tokens.append((li, wi_counter, True, wt_ms, nw))
         else:
             # Line-only synced lyrics only carry the line-start timestamp `line_t`; never stretch words across
             # inter-line silence (`next_t - line_t`), which biases `offset_ms` negative and makes lyrics rush.
@@ -174,7 +199,7 @@ def evaluate_timing_against_whisper(
 
     t_norms = [x[4] for x in timed_tokens]
     w_norms = [w.norm for w in whisper_words]
-    if len(w_norms) < max(8, round(0.40 * len(t_norms))):
+    if len(w_norms) < 8 or (len(w_norms) < 24 and len(w_norms) < round(0.40 * len(t_norms))):
         return TimingMetrics(offset_ms=0, drift_iqr_ms=None, anchored_lines=0)
     matcher = difflib.SequenceMatcher(a=t_norms, b=w_norms, autojunk=False)
 
@@ -199,7 +224,8 @@ def evaluate_timing_against_whisper(
         if li not in word_timed_deltas:
             per_line.append(delta_ms)
 
-    if matched_tokens < max(6, round(0.35 * len(t_norms))) or len(per_line) < 4:
+    enough_anchors = (len(per_line) >= 8 and matched_tokens >= 20) or matched_tokens >= max(6, round(0.35 * len(t_norms)))
+    if not enough_anchors or len(per_line) < 4:
         return TimingMetrics(offset_ms=0, drift_iqr_ms=None, anchored_lines=len(per_line))
 
     per_line_sorted = sorted(per_line)

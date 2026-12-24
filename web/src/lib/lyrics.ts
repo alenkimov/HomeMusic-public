@@ -24,6 +24,10 @@ export type LyricLabOverview = Schemas['LyricLabOverviewOut'];
 
 export type LyricLabItem = Schemas['LyricLabItemOut'];
 
+export type LabTimingOption = Schemas['LabTimingOptionOut'];
+
+export type LabVerdict = NonNullable<LyricLabItem['verdict']>;
+
 export type LabSearchHit = Schemas['LabSearchHitOut'];
 
 export const KIND_LABEL: Record<LyricsKind, string> = { word: 'по словам', synced: 'по строкам', plain: 'без таймингов', none: 'нет текста' };

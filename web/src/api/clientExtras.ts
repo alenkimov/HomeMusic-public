@@ -1,5 +1,6 @@
 import type {
   LabSearchHit,
+  LabVerdict,
   LyricLabOverview,
   LyricsBgTranslateStatus,
   LyricsOut,
@@ -170,8 +171,10 @@ export const clientExtras = {
     request<LyricLabOverview>('POST', '/api/lyrics/lab/run', { json: body }),
   lyricsLabAddTrack: (track_id: number) =>
     request<LyricLabOverview>('POST', '/api/lyrics/lab/add-track', { json: { track_id } }),
-  lyricsLabVerdict: (track_id: number, verdict: 'good' | 'bad' | null) =>
+  lyricsLabVerdict: (track_id: number, verdict: LabVerdict | null) =>
     request<LyricLabOverview>('POST', '/api/lyrics/lab/verdict', { json: { track_id, verdict } }),
+  lyricsLabPickTiming: (track_id: number, timing_id: number) =>
+    request<LyricLabOverview>('POST', '/api/lyrics/lab/pick-timing', { json: { track_id, timing_id } }),
   lyricsLabApply: (track_id: number) =>
     request<LyricLabOverview>('POST', '/api/lyrics/lab/apply', { json: { track_id } }),
   lyricsLabApplyBatch: (include_unreviewed = false) =>

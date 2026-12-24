@@ -19787,6 +19787,47 @@
     }
    }
   },
+  "/api/lyrics/lab/pick-timing": {
+   "post": {
+    "tags": [
+     "lyrics"
+    ],
+    "summary": "Pick Lab Timing",
+    "operationId": "pick_lab_timing_api_lyrics_lab_pick_timing_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/LabPickTimingIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/LyricLabOverviewOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/lyrics/lab/apply": {
    "post": {
     "tags": [
@@ -36082,6 +36123,24 @@
     ],
     "title": "LabAutoV2In"
    },
+   "LabPickTimingIn": {
+    "properties": {
+     "track_id": {
+      "type": "integer",
+      "title": "Track Id"
+     },
+     "timing_id": {
+      "type": "integer",
+      "title": "Timing Id"
+     }
+    },
+    "type": "object",
+    "required": [
+     "track_id",
+     "timing_id"
+    ],
+    "title": "LabPickTimingIn"
+   },
    "LabRunIn": {
     "properties": {
      "per_bucket": {
@@ -36191,6 +36250,88 @@
     ],
     "title": "LabStatsOut"
    },
+   "LabTimingOptionOut": {
+    "properties": {
+     "timing_id": {
+      "type": "integer",
+      "title": "Timing Id"
+     },
+     "text_id": {
+      "type": "integer",
+      "title": "Text Id"
+     },
+     "source": {
+      "type": "string",
+      "title": "Source"
+     },
+     "source_title": {
+      "type": "string",
+      "title": "Source Title"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "word",
+       "synced",
+       "plain",
+       "none"
+      ],
+      "title": "Kind",
+      "default": "synced"
+     },
+     "drift_iqr_ms": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Drift Iqr Ms"
+     },
+     "offset_ms": {
+      "type": "integer",
+      "title": "Offset Ms",
+      "default": 0
+     },
+     "vocal_match": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Vocal Match"
+     },
+     "n_lines": {
+      "type": "integer",
+      "title": "N Lines",
+      "default": 0
+     },
+     "selected": {
+      "type": "boolean",
+      "title": "Selected",
+      "default": false
+     }
+    },
+    "type": "object",
+    "required": [
+     "timing_id",
+     "text_id",
+     "source",
+     "source_title",
+     "kind",
+     "drift_iqr_ms",
+     "offset_ms",
+     "vocal_match",
+     "n_lines",
+     "selected"
+    ],
+    "title": "LabTimingOptionOut"
+   },
    "LabVerdictIn": {
     "properties": {
      "track_id": {
@@ -36203,6 +36344,8 @@
         "type": "string",
         "enum": [
          "good",
+         "keep_old",
+         "both_bad",
          "bad"
         ]
        },
@@ -37404,6 +37547,17 @@
       "title": "After Text Sources",
       "default": []
      },
+     "after_timing_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "After Timing Id"
+     },
      "after_timing_source": {
       "anyOf": [
        {
@@ -37480,6 +37634,14 @@
       "title": "Stripped Ads",
       "default": []
      },
+     "timings": {
+      "items": {
+       "$ref": "#/components/schemas/LabTimingOptionOut"
+      },
+      "type": "array",
+      "title": "Timings",
+      "default": []
+     },
      "preview_ms": {
       "type": "integer",
       "title": "Preview Ms",
@@ -37496,6 +37658,8 @@
         "type": "string",
         "enum": [
          "good",
+         "keep_old",
+         "both_bad",
          "bad"
         ]
        },
@@ -37529,6 +37693,7 @@
      "before_plain",
      "after_kind",
      "after_text_sources",
+     "after_timing_id",
      "after_timing_source",
      "after_timing_title",
      "after_offset_ms",
@@ -37537,6 +37702,7 @@
      "after_lines",
      "after_plain",
      "stripped_ads",
+     "timings",
      "preview_ms",
      "summary",
      "verdict",
@@ -37581,6 +37747,16 @@
       "type": "integer",
       "title": "Bad Count"
      },
+     "keep_old_count": {
+      "type": "integer",
+      "title": "Keep Old Count",
+      "default": 0
+     },
+     "both_bad_count": {
+      "type": "integer",
+      "title": "Both Bad Count",
+      "default": 0
+     },
      "stats": {
       "$ref": "#/components/schemas/LabStatsOut"
      },
@@ -37601,6 +37777,8 @@
      "ready_count",
      "good_count",
      "bad_count",
+     "keep_old_count",
+     "both_bad_count",
      "stats",
      "items"
     ],

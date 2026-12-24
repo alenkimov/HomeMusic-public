@@ -7183,6 +7183,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/lyrics/lab/pick-timing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pick Lab Timing */
+        post: operations["pick_lab_timing_api_lyrics_lab_pick_timing_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/lyrics/lab/apply": {
         parameters: {
             query?: never;
@@ -12809,6 +12826,13 @@ export interface components {
             /** Enabled */
             enabled: boolean;
         };
+        /** LabPickTimingIn */
+        LabPickTimingIn: {
+            /** Track Id */
+            track_id: number;
+            /** Timing Id */
+            timing_id: number;
+        };
         /** LabRunIn */
         LabRunIn: {
             /**
@@ -12859,12 +12883,48 @@ export interface components {
             /** Locked Synced Count */
             locked_synced_count: number;
         };
+        /** LabTimingOptionOut */
+        LabTimingOptionOut: {
+            /** Timing Id */
+            timing_id: number;
+            /** Text Id */
+            text_id: number;
+            /** Source */
+            source: string;
+            /** Source Title */
+            source_title: string;
+            /**
+             * Kind
+             * @default synced
+             * @enum {string}
+             */
+            kind: "word" | "synced" | "plain" | "none";
+            /** Drift Iqr Ms */
+            drift_iqr_ms: number | null;
+            /**
+             * Offset Ms
+             * @default 0
+             */
+            offset_ms: number;
+            /** Vocal Match */
+            vocal_match: number | null;
+            /**
+             * N Lines
+             * @default 0
+             */
+            n_lines: number;
+            /**
+             * Selected
+             * @default false
+             */
+            selected: boolean;
+        };
         /** LabVerdictIn */
         LabVerdictIn: {
             /** Track Id */
             track_id: number;
             /** Verdict */
-            verdict?: ("good" | "bad") | null;
+            verdict?: ("good" | "keep_old" | "both_bad" | "bad") | null;
         };
         /** LangOut */
         LangOut: {
@@ -13252,6 +13312,8 @@ export interface components {
              * @default []
              */
             after_text_sources: string[];
+            /** After Timing Id */
+            after_timing_id: number | null;
             /** After Timing Source */
             after_timing_source: string | null;
             /**
@@ -13278,6 +13340,11 @@ export interface components {
              */
             stripped_ads: string[];
             /**
+             * Timings
+             * @default []
+             */
+            timings: components["schemas"]["LabTimingOptionOut"][];
+            /**
              * Preview Ms
              * @default 0
              */
@@ -13288,7 +13355,7 @@ export interface components {
              */
             summary: string;
             /** Verdict */
-            verdict: ("good" | "bad") | null;
+            verdict: ("good" | "keep_old" | "both_bad" | "bad") | null;
             /**
              * Updated At
              * Format: date-time
@@ -13311,6 +13378,16 @@ export interface components {
             good_count: number;
             /** Bad Count */
             bad_count: number;
+            /**
+             * Keep Old Count
+             * @default 0
+             */
+            keep_old_count: number;
+            /**
+             * Both Bad Count
+             * @default 0
+             */
+            both_bad_count: number;
             stats: components["schemas"]["LabStatsOut"];
             /** Items */
             items: components["schemas"]["LyricLabItemOut"][];
@@ -32057,6 +32134,39 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["LabVerdictIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LyricLabOverviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    pick_lab_timing_api_lyrics_lab_pick_timing_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LabPickTimingIn"];
             };
         };
         responses: {
