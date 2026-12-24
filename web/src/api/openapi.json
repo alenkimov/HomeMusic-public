@@ -7595,6 +7595,49 @@
     }
    }
   },
+  "/api/playlists/peaks/{track_id}": {
+   "get": {
+    "tags": [
+     "playlists"
+    ],
+    "summary": "Playlist Track Peaks",
+    "description": "160-bar normalized waveform envelope of a library track's main audio file for the Playlist Mix transition sheet.",
+    "operationId": "playlist_track_peaks_api_playlists_peaks__track_id__get",
+    "parameters": [
+     {
+      "name": "track_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Track Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PlaylistPeaksOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/playlists/{playlist_id}": {
    "get": {
     "tags": [
@@ -7711,6 +7754,121 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/PlaylistOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/playlists/{playlist_id}/mix": {
+   "put": {
+    "tags": [
+     "playlists"
+    ],
+    "summary": "Set Mix",
+    "description": "Toggle Spotify-style BPM & harmonic key Mix transitions on a user playlist.",
+    "operationId": "set_mix_api_playlists__playlist_id__mix_put",
+    "parameters": [
+     {
+      "name": "playlist_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Playlist Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PlaylistMixIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PlaylistOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/playlists/{playlist_id}/transitions/{track_id}": {
+   "put": {
+    "tags": [
+     "playlists"
+    ],
+    "summary": "Set Transition",
+    "description": "Save or reset the outgoing transition envelope & bar length after `track_id` in this playlist.",
+    "operationId": "set_transition_api_playlists__playlist_id__transitions__track_id__put",
+    "parameters": [
+     {
+      "name": "playlist_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Playlist Id"
+      }
+     },
+     {
+      "name": "track_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Track Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PlaylistTransitionIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PlaylistTransitionOut"
         }
        }
       }
@@ -27619,6 +27777,28 @@
        }
       ],
       "title": "Music End Ms"
+     },
+     "bpm": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Bpm"
+     },
+     "musical_key": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Musical Key"
      }
     },
     "type": "object",
@@ -27631,7 +27811,9 @@
      "loudness_lufs",
      "sample_peak",
      "music_start_ms",
-     "music_end_ms"
+     "music_end_ms",
+     "bpm",
+     "musical_key"
     ],
     "title": "FileOut",
     "description": "The file a track of the library plays from, as a list and the player say it: where it came from (a provider;\n\"upload\"), what it is (mp3, flac, opus…), its bitrate, and what it sounds like when that is less than it says\n(`library.probe.sounds_like`)."
@@ -37308,6 +37490,28 @@
       ],
       "title": "Music End Ms"
      },
+     "bpm": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Bpm"
+     },
+     "musical_key": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Musical Key"
+     },
      "stream_url": {
       "type": "string",
       "title": "Stream Url"
@@ -37334,6 +37538,8 @@
      "sample_peak",
      "music_start_ms",
      "music_end_ms",
+     "bpm",
+     "musical_key",
      "stream_url"
     ],
     "title": "ListenOut",
@@ -42306,6 +42512,19 @@
     ],
     "title": "PlaylistMembershipManyIn"
    },
+   "PlaylistMixIn": {
+    "properties": {
+     "mix_enabled": {
+      "type": "boolean",
+      "title": "Mix Enabled"
+     }
+    },
+    "type": "object",
+    "required": [
+     "mix_enabled"
+    ],
+    "title": "PlaylistMixIn"
+   },
    "PlaylistOfSongOut": {
     "properties": {
      "id": {
@@ -42376,6 +42595,11 @@
       "title": "Is Public",
       "default": true
      },
+     "mix_enabled": {
+      "type": "boolean",
+      "title": "Mix Enabled",
+      "default": false
+     },
      "saved": {
       "type": "boolean",
       "title": "Saved",
@@ -42422,6 +42646,7 @@
      "kind",
      "owners",
      "is_public",
+     "mix_enabled",
      "saved",
      "owner_id",
      "owner_name",
@@ -42499,6 +42724,11 @@
       "title": "Is Public",
       "default": true
      },
+     "mix_enabled": {
+      "type": "boolean",
+      "title": "Mix Enabled",
+      "default": false
+     },
      "saved": {
       "type": "boolean",
       "title": "Saved",
@@ -42545,6 +42775,7 @@
      "kind",
      "owners",
      "is_public",
+     "mix_enabled",
      "saved",
      "owner_id",
      "owner_name",
@@ -42646,6 +42877,11 @@
       "title": "Is Public",
       "default": true
      },
+     "mix_enabled": {
+      "type": "boolean",
+      "title": "Mix Enabled",
+      "default": false
+     },
      "saved": {
       "type": "boolean",
       "title": "Saved",
@@ -42687,6 +42923,7 @@
      "kind",
      "owners",
      "is_public",
+     "mix_enabled",
      "saved",
      "owner_id",
      "owner_name"
@@ -42781,6 +43018,11 @@
       "title": "Is Public",
       "default": true
      },
+     "mix_enabled": {
+      "type": "boolean",
+      "title": "Mix Enabled",
+      "default": false
+     },
      "saved": {
       "type": "boolean",
       "title": "Saved",
@@ -42815,6 +43057,14 @@
       "type": "array",
       "title": "Tracks",
       "default": []
+     },
+     "transitions": {
+      "additionalProperties": {
+       "$ref": "#/components/schemas/PlaylistTransitionOut"
+      },
+      "type": "object",
+      "title": "Transitions",
+      "default": {}
      }
     },
     "type": "object",
@@ -42830,12 +43080,43 @@
      "kind",
      "owners",
      "is_public",
+     "mix_enabled",
      "saved",
      "owner_id",
      "owner_name",
-     "tracks"
+     "tracks",
+     "transitions"
     ],
     "title": "PlaylistPageOut"
+   },
+   "PlaylistPeaksOut": {
+    "properties": {
+     "peaks": {
+      "items": {
+       "type": "integer"
+      },
+      "type": "array",
+      "title": "Peaks",
+      "default": []
+     },
+     "length": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Length"
+     }
+    },
+    "type": "object",
+    "required": [
+     "peaks",
+     "length"
+    ],
+    "title": "PlaylistPeaksOut"
    },
    "PlaylistPositionsIn": {
     "properties": {
@@ -43000,6 +43281,64 @@
      "track_ids"
     ],
     "title": "PlaylistSongsIn"
+   },
+   "PlaylistTransitionIn": {
+    "properties": {
+     "preset": {
+      "type": "string",
+      "enum": [
+       "auto",
+       "fade",
+       "rise",
+       "beat"
+      ],
+      "title": "Preset",
+      "default": "auto"
+     },
+     "bars": {
+      "type": "integer",
+      "enum": [
+       2,
+       4,
+       8
+      ],
+      "title": "Bars",
+      "default": 4
+     }
+    },
+    "type": "object",
+    "title": "PlaylistTransitionIn"
+   },
+   "PlaylistTransitionOut": {
+    "properties": {
+     "preset": {
+      "type": "string",
+      "enum": [
+       "auto",
+       "fade",
+       "rise",
+       "beat"
+      ],
+      "title": "Preset",
+      "default": "auto"
+     },
+     "bars": {
+      "type": "integer",
+      "enum": [
+       2,
+       4,
+       8
+      ],
+      "title": "Bars",
+      "default": 4
+     }
+    },
+    "type": "object",
+    "required": [
+     "preset",
+     "bars"
+    ],
+    "title": "PlaylistTransitionOut"
    },
    "PlaylistVisibilityIn": {
     "properties": {
@@ -51344,6 +51683,28 @@
       ],
       "title": "Music End Ms"
      },
+     "bpm": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Bpm"
+     },
+     "musical_key": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Musical Key"
+     },
      "id": {
       "type": "integer",
       "title": "Id"
@@ -51396,6 +51757,8 @@
      "sample_peak",
      "music_start_ms",
      "music_end_ms",
+     "bpm",
+     "musical_key",
      "id",
      "main",
      "name",

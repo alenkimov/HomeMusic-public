@@ -31,7 +31,7 @@ describe('listenState playbackRef and sourceOf', () => {
     const withFile = sourceOf({
       ...baseTrack,
       library_track_id: 88,
-      file: { uid: 'file-uid-88', source: 'ym', codec: 'mp3', bitrate_kbps: 320, sounds_like_kbps: null, loudness_lufs: null, sample_peak: null, music_start_ms: null, music_end_ms: null },
+      file: { uid: 'file-uid-88', source: 'ym', codec: 'mp3', bitrate_kbps: 320, sounds_like_kbps: null, loudness_lufs: null, sample_peak: null, music_start_ms: null, music_end_ms: null, bpm: null, musical_key: null },
     }, 'liked');
     expect(withFile.network).toContain('v=file-uid-88');
   });
@@ -43,7 +43,7 @@ describe('markTrackAvailability and queue stepping helpers', () => {
       ...baseTrack,
       ref: 'dz:1',
       title: 'Советская',
-      file: { uid: 'u1', source: 'ym', codec: 'mp3', bitrate_kbps: 320, sounds_like_kbps: null, loudness_lufs: null, sample_peak: null, music_start_ms: null, music_end_ms: null },
+      file: { uid: 'u1', source: 'ym', codec: 'mp3', bitrate_kbps: 320, sounds_like_kbps: null, loudness_lufs: null, sample_peak: null, music_start_ms: null, music_end_ms: null, bpm: null, musical_key: null },
     };
     const b: ListenTrack = { ...baseTrack, ref: 'dz:2', library_track_id: 22, title: 'Синяя вечность' };
     const c: ListenTrack = { ...baseTrack, ref: 'dz:3', title: 'Листья' };

@@ -2691,6 +2691,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/playlists/peaks/{track_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Playlist Track Peaks
+         * @description 160-bar normalized waveform envelope of a library track's main audio file for the Playlist Mix transition sheet.
+         */
+        get: operations["playlist_track_peaks_api_playlists_peaks__track_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/playlists/{playlist_id}": {
         parameters: {
             query?: never;
@@ -2709,6 +2729,46 @@ export interface paths {
         post?: never;
         /** Delete */
         delete: operations["delete_api_playlists__playlist_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/playlists/{playlist_id}/mix": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Mix
+         * @description Toggle Spotify-style BPM & harmonic key Mix transitions on a user playlist.
+         */
+        put: operations["set_mix_api_playlists__playlist_id__mix_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/playlists/{playlist_id}/transitions/{track_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Transition
+         * @description Save or reset the outgoing transition envelope & bar length after `track_id` in this playlist.
+         */
+        put: operations["set_transition_api_playlists__playlist_id__transitions__track_id__put"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -9982,6 +10042,10 @@ export interface components {
             music_start_ms: number | null;
             /** Music End Ms */
             music_end_ms: number | null;
+            /** Bpm */
+            bpm: number | null;
+            /** Musical Key */
+            musical_key: string | null;
         };
         /**
          * FileRowOut
@@ -13212,6 +13276,10 @@ export interface components {
             music_start_ms: number | null;
             /** Music End Ms */
             music_end_ms: number | null;
+            /** Bpm */
+            bpm: number | null;
+            /** Musical Key */
+            musical_key: string | null;
             /** Stream Url */
             stream_url: string;
         };
@@ -14843,6 +14911,11 @@ export interface components {
             /** Remove */
             remove?: string[];
         };
+        /** PlaylistMixIn */
+        PlaylistMixIn: {
+            /** Mix Enabled */
+            mix_enabled: boolean;
+        };
         /** PlaylistOfSongOut */
         PlaylistOfSongOut: {
             /** Id */
@@ -14888,6 +14961,11 @@ export interface components {
              * @default true
              */
             is_public: boolean;
+            /**
+             * Mix Enabled
+             * @default false
+             */
+            mix_enabled: boolean;
             /**
              * Saved
              * @default false
@@ -14948,6 +15026,11 @@ export interface components {
              * @default true
              */
             is_public: boolean;
+            /**
+             * Mix Enabled
+             * @default false
+             */
+            mix_enabled: boolean;
             /**
              * Saved
              * @default false
@@ -15016,6 +15099,11 @@ export interface components {
              */
             is_public: boolean;
             /**
+             * Mix Enabled
+             * @default false
+             */
+            mix_enabled: boolean;
+            /**
              * Saved
              * @default false
              */
@@ -15078,6 +15166,11 @@ export interface components {
              */
             is_public: boolean;
             /**
+             * Mix Enabled
+             * @default false
+             */
+            mix_enabled: boolean;
+            /**
              * Saved
              * @default false
              */
@@ -15091,6 +15184,23 @@ export interface components {
              * @default []
              */
             tracks: components["schemas"]["NdSongOut"][];
+            /**
+             * Transitions
+             * @default {}
+             */
+            transitions: {
+                [key: string]: components["schemas"]["PlaylistTransitionOut"];
+            };
+        };
+        /** PlaylistPeaksOut */
+        PlaylistPeaksOut: {
+            /**
+             * Peaks
+             * @default []
+             */
+            peaks: number[];
+            /** Length */
+            length: number | null;
         };
         /** PlaylistPositionsIn */
         PlaylistPositionsIn: {
@@ -15158,6 +15268,36 @@ export interface components {
         PlaylistSongsIn: {
             /** Track Ids */
             track_ids: number[];
+        };
+        /** PlaylistTransitionIn */
+        PlaylistTransitionIn: {
+            /**
+             * Preset
+             * @default auto
+             * @enum {string}
+             */
+            preset?: "auto" | "fade" | "rise" | "beat";
+            /**
+             * Bars
+             * @default 4
+             * @enum {integer}
+             */
+            bars?: 2 | 4 | 8;
+        };
+        /** PlaylistTransitionOut */
+        PlaylistTransitionOut: {
+            /**
+             * Preset
+             * @default auto
+             * @enum {string}
+             */
+            preset: "auto" | "fade" | "rise" | "beat";
+            /**
+             * Bars
+             * @default 4
+             * @enum {integer}
+             */
+            bars: 2 | 4 | 8;
         };
         /** PlaylistVisibilityIn */
         PlaylistVisibilityIn: {
@@ -17788,6 +17928,10 @@ export interface components {
             music_start_ms: number | null;
             /** Music End Ms */
             music_end_ms: number | null;
+            /** Bpm */
+            bpm: number | null;
+            /** Musical Key */
+            musical_key: string | null;
             /** Id */
             id: number;
             /**
@@ -24086,6 +24230,37 @@ export interface operations {
             };
         };
     };
+    playlist_track_peaks_api_playlists_peaks__track_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                track_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaylistPeaksOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_playlist_api_playlists__playlist_id__get: {
         parameters: {
             query?: never;
@@ -24170,6 +24345,77 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OkOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_mix_api_playlists__playlist_id__mix_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                playlist_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlaylistMixIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaylistOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_transition_api_playlists__playlist_id__transitions__track_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                playlist_id: string;
+                track_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlaylistTransitionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaylistTransitionOut"];
                 };
             };
             /** @description Validation Error */

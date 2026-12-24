@@ -109,6 +109,8 @@ export function heardToListenTrack(h: HeardTrack): ListenTrack {
             sample_peak: h.info.sample_peak ?? null,
             music_start_ms: h.info.music_start_ms ?? null,
             music_end_ms: h.info.music_end_ms ?? null,
+            bpm: h.info.bpm ?? null,
+            musical_key: h.info.musical_key ?? null,
           }
         : undefined,
       verified_audio_ref: h.info.audio_ref ?? null,

@@ -50,7 +50,15 @@ import { filteredListId, likedListId, ndAlbumListId, playlistListId, selectionLi
 import { titleWithVersion } from '../lib/versionLabels';
 import { linkAlbumAlias } from '../lib/stars';
 import { PlaylistRecs } from '../components/PlaylistRecs';
+import {
+  PlaylistMixToolbar,
+  PlaylistTransitionSheet,
+  TrackMixMetaBadge,
+  TransitionConnectorRow,
+} from '../components/PlaylistMixSheet';
 import { VirtualRows } from '../components/VirtualRows';
+import { IOS } from '../lib/listenState';
+import { normalizeMixTransition, syncPlaylistMixState, type MixTransitionConfig } from '../lib/playlistMix';
 
 /** The Navidrome library as a player shows it. Songs are `NdSongOut` (owned catalog-like tracks), so `TrackRow` plays them. */
 
@@ -79,7 +87,13 @@ export function useShown(tracks: readonly TrackOut[], found: Found[] | null, fil
 
 const songRowKey = (row: { t: TrackOut; i: number }) => `${row.t.ref}:${row.i}`;
 
-export function SongList<T extends TrackOut>({ tracks, extra, found, sort, onSort, period, listId }: { period?: { label: string; of: Record<string, number> }; tracks: readonly T[]; extra?: (t: T, i: number) => Parameters<typeof TrackRow>[0]['menuExtra']; found?: Found[] | null; sort: ListSort; onSort: (next: ListSort) => void; listId?: string | null }) {
+export interface SongListMixOptions<T extends TrackOut> {
+  enabled: boolean;
+  transitions?: Record<string, { preset?: string | null; bars?: number | null }> | null;
+  onInspect: (outTrack: T, inTrack: T) => void;
+}
+
+export function SongList<T extends TrackOut>({ tracks, extra, found, sort, onSort, period, listId, mix }: { period?: { label: string; of: Record<string, number> }; tracks: readonly T[]; extra?: (t: T, i: number) => Parameters<typeof TrackRow>[0]['menuExtra']; found?: Found[] | null; sort: ListSort; onSort: (next: ListSort) => void; listId?: string | null; mix?: SongListMixOptions<T> }) {
   const setSort = onSort;
   const dated = useMemo(() => tracks.some((t) => t.added_at), [tracks]);
   const counts = usePlayCounts();
@@ -100,9 +114,39 @@ export function SongList<T extends TrackOut>({ tracks, extra, found, sort, onSor
           <VirtualRows
             items={primary}
             rowKey={songRowKey}
-            render={({ t, i }, at) => (
-              <TrackRow track={t} queue={queue} listId={listId} rows={displayed} showAlbum showTags showPlays playsOf={period ? (period.of[t.nd_song_id ?? ''] ?? 0) : undefined} showAdded={dated} menuExtra={extra?.(t, i)} index={sort || ranked ? at + 1 : i + 1} />
-            )}
+            render={({ t, i }, at) => {
+              const mixActive = Boolean(mix?.enabled && !IOS);
+              const nextRow = mixActive && at + 1 < primary.length ? primary[at + 1] : null;
+              const cfg: MixTransitionConfig = normalizeMixTransition(
+                t.library_track_id != null ? mix?.transitions?.[String(t.library_track_id)] : undefined,
+              );
+              return (
+                <>
+                  <TrackRow
+                    track={t}
+                    queue={queue}
+                    listId={listId}
+                    rows={displayed}
+                    showAlbum
+                    showTags
+                    showPlays
+                    playsOf={period ? (period.of[t.nd_song_id ?? ''] ?? 0) : undefined}
+                    showAdded={dated}
+                    menuExtra={extra?.(t, i)}
+                    note={mixActive ? <TrackMixMetaBadge track={t} /> : undefined}
+                    index={sort || ranked ? at + 1 : i + 1}
+                  />
+                  {nextRow && mix && (
+                    <TransitionConnectorRow
+                      outTrack={t}
+                      inTrack={nextRow.t}
+                      config={cfg}
+                      onOpen={() => mix.onInspect(t, nextRow.t)}
+                    />
+                  )}
+                </>
+              );
+            }}
           />
         </TrackTable>
       )}
@@ -412,7 +456,12 @@ export function PlaylistPage({ id }: { id: string }) {
   const [tagsOpen, setTagsOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [savingPublic, setSavingPublic] = useState(false);
+  const [inspectPair, setInspectPair] = useState<{ out: NdSongOut; in: NdSongOut } | null>(null);
   const shown = useShown(all, search.found, filter);
+  const plListId = playlistListId(id);
+  useEffect(() => {
+    syncPlaylistMixState(plListId, Boolean(p?.mix_enabled), p?.transitions);
+  }, [plListId, p?.mix_enabled, p?.transitions]);
   const counts = usePlayCounts();
   const sortCounts = sort === 'most' || sort === 'least' ? counts : undefined;
   const songIds = useMemo(() => all.map(tagKey), [all]);
@@ -537,8 +586,40 @@ export function PlaylistPage({ id }: { id: string }) {
         </div>
       )}
       {!editing && all.length > 1 && !search.alone && (
-        <PlaylistOrder tracks={all} editable={p.editable !== false && !shown} pending={pending.length > 0} sort={sort} setSort={setSort}
-          edit={edit} />
+        <>
+          <PlaylistMixToolbar
+            tracks={all}
+            mixEnabled={Boolean(p.mix_enabled)}
+            editable={p.editable !== false}
+            filtered={Boolean(shown || sort)}
+            onToggleMix={async (nextEnabled) => {
+              const updated = await attempt(
+                () => api.playlistSetMix(id, nextEnabled),
+                nextEnabled ? 'Режим «Микс» включён' : 'Режим «Микс» выключен',
+              );
+              if (updated) {
+                res.setData((prev) => (prev ? { ...prev, mix_enabled: updated.mix_enabled } : prev));
+              }
+            }}
+            onHarmonicallySorted={async (sortedTracks) => {
+              const previous = all.map((t) => t.library_track_id);
+              const track_ids = sortedTracks.map((t) => t.library_track_id);
+              res.setData({ ...p, tracks: sortedTracks });
+              try {
+                await request('PUT', '/api/playlists/' + encodeURIComponent(id) + '/order', { json: { previous, track_ids } });
+                setSort(null);
+                toast('Треки выстроены по темпу и тональности', 'success');
+              } catch (e) {
+                res.setData((latest) => (latest ? { ...latest, tracks: all } : latest));
+                toastError(e);
+              } finally {
+                res.reload(true);
+              }
+            }}
+          />
+          <PlaylistOrder tracks={all} editable={p.editable !== false && !shown} pending={pending.length > 0} sort={sort} setSort={setSort}
+            edit={edit} />
+        </>
       )}
       {editing ? <OrderEditor rows={all} close={close}
         identify={(t) => String(t.library_track_id)}
@@ -567,7 +648,39 @@ export function PlaylistPage({ id }: { id: string }) {
               count={shown ? shown.length : all.length}
             />
           )}
-          <SongList tracks={all} found={shown} sort={sort} onSort={setSort} listId={effectiveListId} extra={(t) => [{ icon: 'x', label: 'Убрать из плейлиста', shortcut: 'Del', onClick: () => remove(t) }]} />
+          <SongList
+            tracks={all}
+            found={shown}
+            sort={sort}
+            onSort={setSort}
+            listId={effectiveListId}
+            mix={{
+              enabled: Boolean(p.mix_enabled),
+              transitions: p.transitions,
+              onInspect: (outTrack, inTrack) => setInspectPair({ out: outTrack, in: inTrack }),
+            }}
+            extra={(t) => [{ icon: 'x', label: 'Убрать из плейлиста', shortcut: 'Del', onClick: () => remove(t) }]}
+          />
+          {inspectPair && (
+            <PlaylistTransitionSheet
+              playlistId={id}
+              listId={effectiveListId ?? plListId}
+              outTrack={inspectPair.out}
+              inTrack={inspectPair.in}
+              initial={inspectPair.out.library_track_id != null ? p.transitions?.[String(inspectPair.out.library_track_id)] : undefined}
+              editable={p.editable !== false}
+              onSaved={(trackId, cfg) => {
+                res.setData((prev) => {
+                  if (!prev) return prev;
+                  const nextTransitions = { ...prev.transitions };
+                  if (cfg.preset === 'auto' && cfg.bars === 4) delete nextTransitions[String(trackId)];
+                  else nextTransitions[String(trackId)] = cfg;
+                  return { ...prev, transitions: nextTransitions };
+                });
+              }}
+              onClose={() => setInspectPair(null)}
+            />
+          )}
           {p.editable !== false && !shown && !search.alone && <PlaylistRecs key={id} playlistId={id} trackCount={all.length} />}
         </>
       ) : (

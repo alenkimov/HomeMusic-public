@@ -27,6 +27,7 @@ import type {
   ReportReason,
   TrackAudience,
   TrackAudienceRequest,
+  TrackPeaksOut,
   UserAccessIn,
   UserCardOut,
   UserProfileOut,
@@ -240,6 +241,20 @@ export const clientExtras = {
   // Public playlists visibility & save
   playlistSetVisibility: (id: string, is_public: boolean) =>
     request<PlaylistOut>('PUT', `/api/playlists/${enc(id)}/visibility`, { json: { is_public } }),
+  playlistSetMix: (id: string, mix_enabled: boolean) =>
+    request<PlaylistOut>('PUT', `/api/playlists/${enc(id)}/mix`, { json: { mix_enabled } }),
+  playlistSetTransition: (
+    id: string,
+    trackId: number,
+    body: { preset: 'auto' | 'fade' | 'rise' | 'beat'; bars: 2 | 4 | 8 },
+  ) =>
+    request<{ preset: 'auto' | 'fade' | 'rise' | 'beat'; bars: 2 | 4 | 8 }>(
+      'PUT',
+      `/api/playlists/${enc(id)}/transitions/${trackId}`,
+      { json: body },
+    ),
+  playlistTrackPeaks: (trackId: number, signal?: AbortSignal) =>
+    request<TrackPeaksOut>('GET', `/api/playlists/peaks/${trackId}`, { signal }),
   playlistSave: (id: string) =>
     request<OkOut>('POST', `/api/playlists/${enc(id)}/save`),
   playlistUnsave: (id: string) =>

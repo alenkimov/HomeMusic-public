@@ -78,6 +78,8 @@ async def resolve(ref: str, ahead: Literal["whole", "head"] | None = None, cant:
         sample_peak=file.sample_peak if file else None,
         music_start_ms=file.music_start_ms if file else None,
         music_end_ms=file.music_end_ms if file else None,
+        bpm=file.bpm if file else None,
+        musical_key=file.musical_key if file else None,
         stream_url=f"/api/listen/stream?ref={quote(c.ref, safe='')}",
     )
 

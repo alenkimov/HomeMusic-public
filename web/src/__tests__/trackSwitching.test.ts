@@ -447,6 +447,8 @@ function asFakeAudio(el: HTMLAudioElement | null): FakeAudio {
         sample_peak: null,
         music_start_ms: null,
         music_end_ms: null,
+        bpm: null,
+        musical_key: null,
       },
     };
     mocks.listenApi
