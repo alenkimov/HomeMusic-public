@@ -24,6 +24,10 @@ export type PlaylistPageOut = Omit<Schemas['PlaylistPageOut'], keyof PlaylistSoc
   };
 
 export type BackupOut = Schemas['BackupOut'];
+export type BackupCopyOut = Schemas['BackupCopyOut'];
+export type BackupVerifyOut = Schemas['VerifyOut'];
+export type BackupRestoreIn = Schemas['RestoreIn'];
+export type BackupRestoreOut = Schemas['RestoreOut'];
 export type ProxyOut = Schemas['ProxyOut'];
 export type ProxiesOut = Schemas['ProxiesOut'];
 export type OutboundSummaryRow = Schemas['OutboundSummaryRow'];

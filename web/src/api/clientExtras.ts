@@ -13,6 +13,10 @@ import type {
 import type {
   AdminUserDetailOut,
   Answer,
+  BackupOut,
+  BackupRestoreIn,
+  BackupRestoreOut,
+  BackupVerifyOut,
   CommunityMapOut,
   ImportActivityOut,
   ImportIn,
@@ -280,4 +284,13 @@ export const clientExtras = {
   deleteBanner: () => request<OkOut>('DELETE', '/api/profile/banner'),
   communityMap: (signal?: AbortSignal) =>
     request<CommunityMapOut>('GET', '/api/community/map', { signal }),
+  // Backup BK-03 / BK-05 / BK-06 operations
+  backupSaveCredentials: (client_secret_json: string) =>
+    request<BackupOut>('POST', '/api/backup/credentials', { json: { client_secret_json } }),
+  backupDeleteCredentials: () =>
+    request<BackupOut>('DELETE', '/api/backup/credentials'),
+  backupVerify: (snapshot_id?: string | null, prefer_remote = true) =>
+    request<BackupVerifyOut>('POST', '/api/backup/verify', { json: { snapshot_id: snapshot_id ?? null, prefer_remote } }),
+  backupRestore: (body: BackupRestoreIn) =>
+    request<BackupRestoreOut>('POST', '/api/backup/restore', { json: body }),
 };

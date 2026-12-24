@@ -1,17 +1,9 @@
-"""A restore from the backups on Google Drive, on a new server (or the same one, wiped).
+"""Safe UI and CLI restore from local or Google Drive snapshots (`BK-06`).
 
-Run with the Hub stopped and its database up (scripts/restore-server.ps1 does it): `python -m app.backup restore`.
-
-1. Sign in to Google Drive (a code to type at google.com/device, as when the backups were connected).
-2. The copy of a day (the newest, or `--day`): the database is wiped and the copy put in its place, then brought to
-   the Hub's version of it (the migrations).
-3. The uploaded files and the covers set by hand, from the Drive to where the database says they are.
-4. The downloaded files are not in the backups: the rows of the files missing are dropped and their tracks queued to
-   be downloaded again (in the background, at the pace of a transfer) — each for who brought it.
-5. The listeners' Navidrome accounts are made again when the Hub starts (`restore_accounts`): their passwords are in
-   the database, encrypted with `HUB_SECRET_KEY` — the `.env` of the old server must be this server's.
-
-Everybody signs in again: the sign-ins are not in the copies.
+Before mutating live state, `restore_from_ui`:
+1. Verifies the target snapshot (`BK-03`: path-traversal & secret guard, SHA-256 checksums, scratch-DB `pg_restore`).
+2. Creates an automatic local `pre-restore` safety snapshot (`hub-pre-restore-YYYYMMDD-HHMMSS.dump` + `manifest`).
+3. Restores the selected components (PostgreSQL schema, manual uploads/covers, `config.yaml`) atomically.
 """
 
 from __future__ import annotations
@@ -23,28 +15,33 @@ import logging
 import os
 import subprocess
 from collections import defaultdict
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
-from typing import Any
+from tempfile import TemporaryDirectory
 
+from pydantic import BaseModel
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import db as hub_db
-from app.backup import drive, service
+from app import relay
+from app.backup import drive, manifest, service, verify
 from app.catalog.models import CatalogTrack
 from app.config import get_settings
 from app.db import get_database_url, session_scope
+from app.errors import ExternalError
 from app.jobs.download_meta import meta_from_catalog
-from app.jobs.queue import PRIORITY_IMPORT, enqueue, handler
+from app.jobs.queue import PRIORITY_IMPORT, enqueue, handler, notify
 from app.library import files as library_files
 from app.library.importer import album_reldir
 from app.library.layout import library_abs
 from app.library.navidrome import NavidromeAdmin, NavidromeUserExists
-from app.models.accounts import User
+from app.models.accounts import ND_USERNAME_KEY, Session, User, nd_username_key
+from app.models.base import utcnow
 from app.models.downloads import DownloadBatch, DownloadItem
 from app.models.library import Album, Track, TrackFile
 from app.models.system import BackupFile, Job
+from app.permissions import effective_role
 from app.providers.base import TrackQuery
 from app.security import decrypt, encrypt
 
@@ -53,18 +50,40 @@ log = logging.getLogger(__name__)
 ACCOUNTS_JOB = "restore_accounts"
 
 
+class RestoreError(ExternalError):
+    """Raised when a restore request is invalid or fails pre-flight safety checks."""
+
+
+class RestoreOutcome(BaseModel):
+    ok: bool = True
+    snapshot_id: str
+    pre_restore_id: str
+    restored_db: bool
+    files_restored: int = 0
+    files_missing: int = 0
+    tracks_queued: int = 0
+    config_restored: bool = False
+    config_note: str | None = None
+    reauth_required: bool = False
+
+
+@relay.on("db.pool_reset")
+def _on_pool_reset(_msg: dict[str, object]) -> None:
+    if hub_db._engine is not None:
+        hub_db._engine.sync_engine.dispose(close=False)
+
+
 def say(text: str) -> None:
     print(text, flush=True)
 
 
-# ---------------------------------------------------------------- the Drive
-
-
 async def sign_in() -> str:
-    """The refresh token of the Drive the copies are on: the admin types the code shown."""
+    """Interactive Device OAuth sign-in used by `python -m app.backup restore` on a new host."""
     code = await drive.device_start()
-    say(f"\nОткройте {code.url} и введите код:  {code.user_code}\n"
-        "Войдите в тот Google-аккаунт, куда сохранялись копии, и разрешите доступ.\n")
+    say(
+        f"\nОткройте {code.url} и введите код:  {code.user_code}\n"
+        "Войдите в тот Google-аккаунт, куда сохранялись копии, и разрешите доступ.\n"
+    )
     waited = 0
     while waited < code.expires_in:
         await asyncio.sleep(code.interval)
@@ -77,58 +96,71 @@ async def sign_in() -> str:
 
 
 async def find_copies(d: drive.Drive) -> tuple[str, list[drive.DriveFile]]:
-    """The folder of the copies and the database's copies in it, the newest first."""
-    root = await _find_folder(d, service.ROOT, None)
+    """Locate `HomeMusic backups/database` on Google Drive and return scheduled dumps newest-first."""
+    root = await d.find_folder(service.ROOT, None)
     if root is None:
         raise drive.DriveError(f"На этом Google Drive нет папки «{service.ROOT}» с копиями HomeMusic")
-    db = await _find_folder(d, service.DB_FOLDER, root)
-    dumps = [f for f in (await d.list(db)) if service._dump_day(f.name)] if db else []
+    db = await d.find_folder(service.DB_FOLDER, root)
+    dumps = [f for f in (await d.list(db)) if service._dump_day(f.name) is not None] if db else []
     if not dumps:
         raise drive.DriveError("В папке копий нет ни одной копии базы")
     return root, sorted(dumps, key=lambda f: f.name, reverse=True)
 
 
-async def _find_folder(d: drive.Drive, name: str, parent: str | None) -> str | None:
-    q = f"name = '{drive._quote(name)}' and mimeType = '{drive.FOLDER}' and trashed = false"
-    q += f" and '{parent}' in parents" if parent else " and 'root' in parents"
-    found = (await d._call("GET", f"{drive.API}/files", params={"q": q, "fields": "files(id)", "spaces": "drive"})).json()
-    return found["files"][0]["id"] if found.get("files") else None
-
-
-# ---------------------------------------------------------------- the database
-
-
 def load_dump(path: Path) -> None:
-    """The database wiped and the copy put in its place; then the Hub's migrations bring it to this version."""
+    """Wipe `public` schema, restore custom PostgreSQL dump, and run Alembic migrations to head."""
     database = get_database_url().set(drivername="postgresql")
     target = database._replace(password=None).render_as_string()
     env = os.environ | {"PGPASSWORD": database.password or ""}
-    subprocess.run(["psql", f"--dbname={target}", "-v", "ON_ERROR_STOP=1", "-c",
-                    "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"], env=env, check=True, timeout=600,
-                   capture_output=True)
-    subprocess.run(["pg_restore", "--no-owner", "--no-privileges", "--exit-on-error", f"--dbname={target}", str(path)],
-                   env=env, check=True, timeout=3600, capture_output=True)
+    subprocess.run(
+        ["psql", f"--dbname={target}", "-v", "ON_ERROR_STOP=1", "-c", "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"],
+        env=env,
+        check=True,
+        timeout=600,
+        capture_output=True,
+    )
+    subprocess.run(
+        ["pg_restore", "--no-owner", "--no-privileges", "--exit-on-error", f"--dbname={target}", str(path)],
+        env=env,
+        check=True,
+        timeout=3600,
+        capture_output=True,
+    )
     hub_db.run_migrations()
 
 
-# ---------------------------------------------------------------- the files
+def _safe_library_dest(rel_path: str) -> Path:
+    clean = manifest.validate_not_secret_path(rel_path)
+    lib_root = get_settings().library_dir.resolve()
+    dest = (lib_root / clean).resolve()
+    if not dest.is_relative_to(lib_root):
+        raise RestoreError(f"Путь файла выходит за пределы библиотеки: {rel_path!r}")
+    return dest
 
 
 async def put_back_files(s: AsyncSession, d: drive.Drive) -> tuple[int, int]:
-    """The uploaded files and the covers set by hand, from the Drive to where the database says they are.
-    Returns (put back, missing on the Drive)."""
-
+    """Download missing manual uploads and user-set covers from Google Drive into `library_dir`."""
+    lib_root = get_settings().library_dir.resolve()
     done = missing = 0
     for b in (await s.execute(select(BackupFile))).scalars().all():
         kind, _, uid = b.key.partition(":")
         dest: Path | None = None
         if kind == "upload":
-            path = await s.scalar(select(TrackFile.path).where(TrackFile.uid == uid))
-            dest = library_abs(path) if path else None
+            rel = await s.scalar(select(TrackFile.path).where(TrackFile.uid == uid))
+            if rel:
+                dest = _safe_library_dest(rel)
         elif kind == "cover":
             album = await s.scalar(select(Album).where(Album.uid == uid))
             if album is not None:
-                dest = library_abs(album.cover_path) if album.cover_path else library_abs(album_reldir(album)) / "cover.jpg"
+                raw_dest = (
+                    library_abs(album.cover_path)
+                    if album.cover_path
+                    else library_abs(album_reldir(album)) / "cover.jpg"
+                ).resolve()
+                if not raw_dest.is_relative_to(lib_root):
+                    raise RestoreError(f"Путь обложки выходит за пределы библиотеки: {raw_dest}")
+                manifest.validate_not_secret_path(raw_dest.relative_to(lib_root).as_posix())
+                dest = raw_dest
         if dest is None or dest.is_file():
             continue
         try:
@@ -141,9 +173,7 @@ async def put_back_files(s: AsyncSession, d: drive.Drive) -> tuple[int, int]:
 
 
 async def queue_missing(s: AsyncSession) -> int:
-    """The files the database names and the disk has not: their rows go, and the tracks left with no file are
-    downloaded again — in the background, each for who brought it (else the first admin). Returns how many."""
-
+    """Drop DB file pointers missing on disk and enqueue background downloads for re-downloadable tracks."""
     admin = await s.scalar(select(User.id).where(User.is_admin).order_by(User.id).limit(1))
     gone: dict[int, int | None] = {}
     for f in (await s.execute(select(TrackFile))).scalars().all():
@@ -151,7 +181,11 @@ async def queue_missing(s: AsyncSession) -> int:
             gone.setdefault(f.track_id, f.added_by)
             await library_files.lost(s, f)
     await s.flush()
-    left = set((await s.execute(select(TrackFile.track_id).where(TrackFile.track_id.in_(list(gone))))).scalars()) if gone else set()
+    left = (
+        set((await s.execute(select(TrackFile.track_id).where(TrackFile.track_id.in_(list(gone))))).scalars())
+        if gone
+        else set()
+    )
     by_user: dict[int, list[Track]] = defaultdict(list)
     for t in (await s.execute(select(Track).where(Track.id.in_([i for i in gone if i not in left])))).scalars():
         who = gone[t.id] or t.created_by or admin
@@ -163,10 +197,19 @@ async def queue_missing(s: AsyncSession) -> int:
         s.add(batch)
         await s.flush()
         for t in tracks:
-            q = TrackQuery(artist=t.artist, title=t.title, album=t.album, duration_s=t.duration_s, isrc=t.isrc,
-                           explicit=t.explicit)
-            item = DownloadItem(batch_id=batch.id, user_id=user_id,
-                                query_json={"query": q.model_dump(), "meta": _meta(t)})
+            q = TrackQuery(
+                artist=t.artist,
+                title=t.title,
+                album=t.album,
+                duration_s=t.duration_s,
+                isrc=t.isrc,
+                explicit=t.explicit,
+            )
+            item = DownloadItem(
+                batch_id=batch.id,
+                user_id=user_id,
+                query_json={"query": q.model_dump(), "meta": _meta(t)},
+            )
             s.add(item)
             await s.flush()
             await enqueue(s, "download_item", {"item_id": item.id}, priority=PRIORITY_IMPORT)
@@ -174,13 +217,11 @@ async def queue_missing(s: AsyncSession) -> int:
     return n
 
 
-def _meta(t: Track) -> dict[str, Any]:
-    """What the catalog said of the track, as a download wants it, and the track the file is for."""
-
-    meta: dict[str, Any] = {}
+def _meta(t: Track) -> dict[str, object]:
+    meta: dict[str, object] = {}
     if t.catalog:
         try:
-            meta = meta_from_catalog(CatalogTrack.model_validate(t.catalog))
+            meta = dict(meta_from_catalog(CatalogTrack.model_validate(t.catalog)))
         except ValueError:
             meta = {}
     return {**meta, "track_id": t.id}
@@ -188,8 +229,8 @@ def _meta(t: Track) -> dict[str, Any]:
 
 @handler(ACCOUNTS_JOB)
 async def handle_accounts(job: Job) -> None:
-    """The listeners' Navidrome accounts, made again on a new Navidrome (one there is left as it is)."""
-
+    """Re-create listeners' Navidrome accounts after a database restore."""
+    _ = job
     async with session_scope() as s:
         users = [(u.nd_username, u.nd_password_enc) for u in (await s.execute(select(User))).scalars()]
     made = failed = 0
@@ -200,43 +241,336 @@ async def handle_accounts(job: Job) -> None:
             try:
                 password = decrypt(enc)
             except (RuntimeError, ValueError):
-                log.warning("restore: the password of %s cannot be read: is HUB_SECRET_KEY the old server's?", name)
+                log.warning("restore: password of %s cannot be decrypted — check HUB_SECRET_KEY", name)
                 failed += 1
                 continue
             with contextlib.suppress(NavidromeUserExists):
                 await nd.create_user(name, password)
                 made += 1
-    log.info("restore: %s Navidrome accounts made, %s could not be", made, failed)
+    log.info("restore: %s Navidrome accounts created, %s failed", made, failed)
 
 
-# ---------------------------------------------------------------- the whole of it
+async def _stage_and_verify_target(
+    snapshot_id: str,
+    tmp_dir: Path,
+    *,
+    need_files: bool,
+    need_config: bool,
+) -> tuple[Path, manifest.BackupManifest, Path | None, dict[str, Path], verify.VerifyResult, int]:
+    """Stage `dump`, `manifest`, and requested files/config into `tmp_dir` and run full `BK-03` verification."""
+    local_hit = verify.find_local_dump(snapshot_id)
+    token = drive.vault_refresh_token()
+    can_drive = bool(token and drive.configured() and not snapshot_id.startswith("pre-restore-"))
+
+    dump_staged = tmp_dir / manifest.dump_filename(snapshot_id)
+    mf_staged = tmp_dir / manifest.manifest_filename(snapshot_id)
+    source: verify.VerifySource = "local"
+
+    if local_hit is not None:
+        _sid, local_dump = local_hit
+        local_mf = local_dump.parent / manifest.manifest_filename(snapshot_id)
+        if not local_mf.is_file():
+            raise verify.BackupVerifyError(f"Для локальной копии {snapshot_id} нет manifest.json")
+        dump_staged = local_dump
+        mf_staged = local_mf
+        source = "local"
+    elif can_drive and token is not None:
+        source = "drive"
+        async with drive.Drive(token) as d:
+            root_id = await d.find_folder(service.ROOT, None)
+            db_id = await d.find_folder(service.DB_FOLDER, root_id) if root_id else None
+            if not root_id or not db_id:
+                raise RestoreError("На Google Диске не найдена папка резервных копий HomeMusic")
+            db_items = {item.name: item for item in await d.list(db_id)}
+            r_dump = db_items.get(manifest.dump_filename(snapshot_id))
+            r_mf = db_items.get(manifest.manifest_filename(snapshot_id))
+            if r_dump is None:
+                raise RestoreError(f"Копия {snapshot_id} не найдена ни на сервере, ни на Google Диске")
+            if r_mf is None:
+                raise verify.BackupVerifyError(
+                    f"Для копии {snapshot_id} на Google Диске нет manifest.json — восстановление отклонено"
+                )
+            await d.download(r_mf.id, mf_staged)
+            await d.download(r_dump.id, dump_staged)
+    else:
+        raise RestoreError(f"Резервная копия {snapshot_id} не найдена")
+
+    try:
+        mf = manifest.read_manifest(mf_staged)
+    except manifest.ManifestError as e:
+        raise verify.BackupVerifyError(str(e)) from e
+
+    staged_cfg: Path | None = None
+    cfg_digest: tuple[str, int] | None = None
+    if mf.config is not None and need_config:
+        if can_drive and token is not None:
+            async with drive.Drive(token) as d:
+                root_id = await d.find_folder(service.ROOT, None)
+                tops = {item.name: item for item in (await d.list(root_id) if root_id else [])}
+                if r_cfg := tops.get("config.yaml"):
+                    staged_cfg = tmp_dir / "config.yaml"
+                    await d.download(r_cfg.id, staged_cfg)
+                    cfg_digest = await asyncio.to_thread(manifest.sha256_file, staged_cfg)
+        if staged_cfg is None and get_settings().config_file.is_file():
+            staged_cfg = get_settings().config_file
+            cfg_digest = await asyncio.to_thread(manifest.sha256_file, staged_cfg)
+        if staged_cfg is None:
+            raise verify.BackupVerifyError("В резервной копии не найден файл config.yaml для восстановления")
+
+    staged_files: dict[str, Path] = {}
+    file_digests: dict[str, tuple[str, int]] = {}
+    missing_files = 0
+    if mf.files:
+        remote_map: dict[str, drive.DriveFile] = {}
+        if can_drive and token is not None:
+            async with drive.Drive(token) as d:
+                root_id = await d.find_folder(service.ROOT, None)
+                files_id = await d.find_folder(service.FILES_FOLDER, root_id) if root_id else None
+                if files_id:
+                    remote_map = {item.name: item for item in await d.list(files_id)}
+
+                for entry in mf.files:
+                    local_dest = _safe_library_dest(entry.rel_path)
+                    if local_dest.is_file():
+                        dig = await asyncio.to_thread(manifest.sha256_file, local_dest)
+                        if dig == (entry.sha256, entry.size):
+                            file_digests[entry.key] = dig
+                            continue
+                    rf = remote_map.get(entry.drive_name)
+                    if rf is not None:
+                        if need_files:
+                            dl_dest = tmp_dir / "files" / entry.drive_name
+                            await d.download(rf.id, dl_dest)
+                            staged_files[entry.rel_path] = dl_dest
+                            file_digests[entry.key] = await asyncio.to_thread(manifest.sha256_file, dl_dest)
+                        else:
+                            file_digests[entry.key] = await d.digest(rf.id)
+                    elif not need_files:
+                        missing_files += 1
+        else:
+            for entry in mf.files:
+                local_dest = _safe_library_dest(entry.rel_path)
+                if local_dest.is_file():
+                    file_digests[entry.key] = await asyncio.to_thread(manifest.sha256_file, local_dest)
+                elif not need_files:
+                    missing_files += 1
+
+    mf_for_verify = mf_staged
+    if not need_files and missing_files > 0:
+        trimmed = mf.model_copy(update={"files": [e for e in mf.files if e.key in file_digests]})
+        mf_for_verify = tmp_dir / "manifest-db-only.json"
+        await asyncio.to_thread(manifest.write_manifest, mf_for_verify, trimmed)
+
+    v_res = await asyncio.to_thread(
+        verify.verify_staged_files,
+        manifest_path=mf_for_verify,
+        dump_path=dump_staged,
+        source=source,
+        config_digest=cfg_digest,
+        file_digests=file_digests,
+    )
+    return dump_staged, mf, staged_cfg, staged_files, v_res, missing_files
+
+
+async def restore_from_ui(
+    *,
+    snapshot_id: str,
+    restore_db: bool = True,
+    restore_files: bool = True,
+    restore_config: bool = False,
+    admin_username: str | None = None,
+    admin_session_hash: str | None = None,
+) -> RestoreOutcome:
+    """Verify snapshot (`BK-03`), create local `pre-restore` snapshot (`BK-06`), and restore selected components."""
+    if not (restore_db or restore_files or restore_config):
+        raise RestoreError("Выберите хотя бы один компонент для восстановления")
+
+    async with session_scope() as s:
+        if await service.running(s):
+            raise RestoreError("Дождитесь завершения текущего резервного копирования")
+        prior_state = await service.load_state(s)
+
+    staging_root = get_settings().staging_dir / "restore"
+    staging_root.mkdir(parents=True, exist_ok=True)
+
+    with TemporaryDirectory(dir=staging_root, prefix="ui-restore-") as tmp_str:
+        tmp_dir = Path(tmp_str)
+        try:
+            dump_path, _mf, staged_cfg, staged_files, v_res, missing_files = await _stage_and_verify_target(
+                snapshot_id,
+                tmp_dir,
+                need_files=restore_files,
+                need_config=restore_config,
+            )
+        except verify.BackupVerifyError as e:
+            async with session_scope() as s:
+                st = await service.load_state(s)
+                service._record_verification(
+                    st,
+                    snapshot_id=snapshot_id,
+                    ok=False,
+                    source="local",
+                    error=str(e),
+                )
+                await service.save_state(s, st)
+            raise
+
+        _pre_path, pre_mf = await service.create_local_snapshot(kind="pre_restore")
+        pre_restore_id = pre_mf.snapshot_id
+        service._record_verification(
+            prior_state,
+            snapshot_id=snapshot_id,
+            ok=True,
+            source=v_res.source,
+            sha256=v_res.sha256,
+        )
+
+        reauth_required = False
+        tracks_queued = 0
+
+        if restore_db:
+            relay.send("db.pool_reset")
+            if hub_db._engine is not None:
+                hub_db._engine.sync_engine.dispose(close=False)
+            try:
+                await asyncio.to_thread(load_dump, dump_path)
+            except subprocess.CalledProcessError as e:
+                stderr = (e.stderr or b"").decode("utf-8", errors="replace").strip()
+                raise RestoreError(f"База данных не восстановилась: {stderr[-400:]}") from e
+            if hub_db._engine is not None:
+                hub_db._engine.sync_engine.dispose(close=False)
+            relay.send("db.pool_reset")
+
+            async with session_scope() as s:
+                await service.save_state(s, prior_state)
+                await s.execute(delete(Job).where(Job.kind == service.JOB))
+                if admin_username and admin_session_hash:
+                    restored_admin = await s.scalar(
+                        select(User).where(ND_USERNAME_KEY == nd_username_key(admin_username))
+                    )
+                    if restored_admin is not None and effective_role(restored_admin) == "admin":
+                        s.add(
+                            Session(
+                                id=admin_session_hash,
+                                user_id=restored_admin.id,
+                                expires_at=utcnow() + timedelta(days=get_settings().session_days),
+                            )
+                        )
+                    else:
+                        reauth_required = True
+                else:
+                    reauth_required = True
+        else:
+            async with session_scope() as s:
+                await service.save_state(s, prior_state)
+
+        files_restored = 0
+        if restore_files:
+            for rel_path, staged_file in staged_files.items():
+                dest = _safe_library_dest(rel_path)
+                payload = await asyncio.to_thread(staged_file.read_bytes)
+                await asyncio.to_thread(manifest.atomic_write_bytes, dest, payload)
+                files_restored += 1
+
+        config_restored = False
+        config_note: str | None = None
+        if restore_config and staged_cfg is not None:
+            cfg_bytes = await asyncio.to_thread(staged_cfg.read_bytes)
+            live_cfg = get_settings().config_file
+            if service._config_is_writable() and staged_cfg.resolve() != live_cfg.resolve():
+                await asyncio.to_thread(manifest.atomic_write_bytes, live_cfg, cfg_bytes)
+                config_restored = True
+            elif service._config_is_writable() and staged_cfg.resolve() == live_cfg.resolve():
+                config_restored = True
+            else:
+                fallback_cfg = get_settings().backups_dir / "hub" / f"config-restored-{snapshot_id}.yaml"
+                await asyncio.to_thread(manifest.atomic_write_bytes, fallback_cfg, cfg_bytes)
+                config_restored = True
+                config_note = (
+                    f"В контейнере config.yaml подключён только для чтения — копия сохранена в {fallback_cfg.name}"
+                )
+
+        if restore_db:
+            async with session_scope() as s:
+                tracks_queued = await queue_missing(s)
+                await enqueue(s, ACCOUNTS_JOB, {})
+            notify()
+
+        return RestoreOutcome(
+            ok=True,
+            snapshot_id=snapshot_id,
+            pre_restore_id=pre_restore_id,
+            restored_db=restore_db,
+            files_restored=files_restored,
+            files_missing=missing_files,
+            tracks_queued=tracks_queued,
+            config_restored=config_restored,
+            config_note=config_note,
+            reauth_required=reauth_required,
+        )
 
 
 async def restore(day: str | None = None, *, yes: bool = False) -> None:
+    """CLI disaster-recovery entrypoint (`python -m app.backup restore`)."""
     if not drive.configured():
-        raise SystemExit("В .env нет GOOGLE_DRIVE_CLIENT_ID и GOOGLE_DRIVE_CLIENT_SECRET — "
-                         "перенесите .env со старого сервера (README, «Резервные копии»)")
+        raise SystemExit(
+            "В .env нет GOOGLE_DRIVE_CLIENT_ID и GOOGLE_DRIVE_CLIENT_SECRET — "
+            "перенесите .env со старого сервера (README, «Резервные копии»)"
+        )
     token = await sign_in()
     staging = get_settings().staging_dir / "restore"
     staging.mkdir(parents=True, exist_ok=True)
     async with drive.Drive(token) as d:
-        _root, dumps = await find_copies(d)
-        say("Копии базы: " + ", ".join(service._dump_day(f.name).strftime("%d.%m.%Y") for f in dumps))
+        root, dumps = await find_copies(d)
+        days_list = [d_val for f in dumps if (d_val := service._dump_day(f.name)) is not None]
+        say("Копии базы: " + ", ".join(d_val.strftime("%d.%m.%Y") for d_val in days_list))
         chosen = dumps[0]
         if day:
             wanted = date.fromisoformat(day)
-            chosen = next((f for f in dumps if service._dump_day(f.name) == wanted), None)
-            if chosen is None:
+            picked = next((f for f in dumps if service._dump_day(f.name) == wanted), None)
+            if picked is None:
                 raise SystemExit(f"Копии за {wanted:%d.%m.%Y} нет")
+            chosen = picked
         when = service._dump_day(chosen.name)
+        if when is None:
+            raise SystemExit("Некорректное имя файла дампа")
         if not yes:
-            answer = await asyncio.to_thread(input, f"\nВосстановить копию за {when:%d.%m.%Y}? Всё, что сейчас в базе этого сервера, "
-                           "будет заменено. Введите «да»: ")
+            answer = await asyncio.to_thread(
+                input,
+                f"\nВосстановить копию за {when:%d.%m.%Y}? Всё, что сейчас в базе этого сервера, "
+                "будет заменено. Введите «да»: ",
+            )
             if answer.strip().lower() not in ("да", "yes", "y"):
                 raise SystemExit("Отменено")
         say(f"Скачиваю копию за {when:%d.%m.%Y} ({chosen.size / 1e6:.1f} МБ)…")
         dump = staging / chosen.name
         await d.download(chosen.id, dump)
+
+        db_folder = await d.find_folder(service.DB_FOLDER, root)
+        if db_folder:
+            db_items = {item.name: item for item in await d.list(db_folder)}
+            if mf_remote := db_items.get(manifest.manifest_filename(when.isoformat())):
+                say("Проверяю контрольную сумму SHA-256 и целостность дампа (dry-run)…")
+                mf_local = staging / mf_remote.name
+                await d.download(mf_remote.id, mf_local)
+                try:
+                    mf = manifest.read_manifest(mf_local)
+                    trimmed = mf.model_copy(update={"files": [], "config": None})
+                    mf_db = staging / "manifest-cli-verify.json"
+                    manifest.write_manifest(mf_db, trimmed)
+                    await asyncio.to_thread(
+                        verify.verify_staged_files,
+                        manifest_path=mf_db,
+                        dump_path=dump,
+                        source="drive",
+                    )
+                except (manifest.ManifestError, verify.BackupVerifyError) as e:
+                    dump.unlink(missing_ok=True)
+                    raise SystemExit(f"Проверка копии провалилась — восстановление отменено: {e}") from e
+                finally:
+                    mf_local.unlink(missing_ok=True)
+                    (staging / "manifest-cli-verify.json").unlink(missing_ok=True)
+
         say("Восстанавливаю базу…")
         try:
             await asyncio.to_thread(load_dump, dump)
@@ -247,12 +581,21 @@ async def restore(day: str | None = None, *, yes: bool = False) -> None:
         async with session_scope() as s:
             done, missing = await put_back_files(s, d)
         say(f"  возвращено: {done}" + (f", не нашлось на Drive: {missing}" if missing else ""))
+
+    vault = drive.read_vault()
+    vault.refresh_token_enc = encrypt(token)
+    vault.root_id = None
+    vault.db_id = None
+    vault.files_id = None
+    drive.save_vault(vault)
+
     async with session_scope() as s:
         queued = await queue_missing(s)
         await enqueue(s, ACCOUNTS_JOB, {})
-        # the Drive this server goes on sending its copies to
         await s.execute(delete(Job).where(Job.kind == service.JOB))
-        await service.save(s, token=encrypt(token), error=None, root=None, db=None, files=None)
+        st = await service.load_state(s)
+        st.error = None
+        await service.save_state(s, st)
     dump.unlink(missing_ok=True)
     say(f"Поставлено на скачивание заново: {queued} треков. Они скачаются в фоне после запуска Хаба.")
     say("Готово. Запустите Хаб; всем пользователям нужно будет войти заново.")
@@ -270,4 +613,3 @@ def main(argv: list[str]) -> None:
         asyncio.run(restore(args.day, yes=args.yes))
     except drive.DriveError as e:
         raise SystemExit(str(e)) from e
-

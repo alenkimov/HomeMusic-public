@@ -18,6 +18,7 @@ const SERVICES: Record<string, { name: string; aliases?: string[]; initials?: st
   listenbrainz: { name: 'ListenBrainz' },
   navidrome: { name: 'Navidrome' },
   telegram: { name: 'Telegram', aliases: ['Телеграм'] },
+  googledrive: { name: 'Google Диск', aliases: ['Google Drive'] },
   google: { name: 'Google' },
   spicylyrics: { name: 'Spicy Lyrics' },
   lrclib: { name: 'LRCLIB', initials: 'LRC' },

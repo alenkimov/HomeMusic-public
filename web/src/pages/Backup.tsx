@@ -1,203 +1,359 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api/client';
-import type { BackupOut } from '../api/types';
+import type { BackupCopyOut, BackupRestoreOut } from '../api/types';
+import {
+  BackupInspectorDrawer,
+  CopyVerifyBadge,
+  GoogleDriveSetupDrawer,
+  SafeRestoreModal,
+  StorageBadges,
+  backupHealthBadge,
+  fmtBackupStamp,
+  fmtNbspSize,
+  toNbsp,
+} from '../components/BackupDialogs';
+import { DataTable, type DataColumn } from '../components/DataTable';
 import { Icon } from '../components/Icon';
-import { Button, ErrorState, Notice, PageHeader, SectionTitle, SkeletonRows } from '../components/ui';
-import { fmtSize, fmtWhen } from '../lib/format';
+import { ServiceIcon } from '../components/ServiceBadge';
+import { Badge, Button, Empty, ErrorState, Notice, PageHeader, ProgressBar, SkeletonRows, cx } from '../components/ui';
+import { fmtNum, fmtWhen, parseTime } from '../lib/format';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
-import { attempt, confirmDialog, toast } from '../lib/ui';
+import { attempt, toast } from '../lib/ui';
 
-/** «Резервные копии» (admins, from «Меню»): every night the Hub sends the database and the files uploaded by hand to
- * Google Drive. Here: connecting the Drive (a code typed at google.com/device), the last copy, a copy now, the copies
- * kept, and what to keep oneself for a restore (`.env`). */
 export function BackupPage() {
   const res = useHubQuery({ queryKey: qk.system.backup(), queryFn: (s) => api.backup(s), keep: 'backup' });
   const b = res.data;
-  const [busy, setBusy] = useState<'connect' | 'run' | 'off' | null>(null);
 
-  // while a copy is on its way, its end is asked for now and then
+  const [busyRun, setBusyRun] = useState(false);
+  const [verifyingId, setVerifyingId] = useState<string | null>(null);
+  const [setupOpen, setSetupOpen] = useState(false);
+  const [inspectedId, setInspectedId] = useState<string | null>(null);
+  const [restoreTargetId, setRestoreTargetId] = useState<string | null>(null);
+  const [restoreOpen, setRestoreOpen] = useState(false);
+
   useEffect(() => {
     if (!b?.running) return;
-    const t = window.setInterval(() => res.reload(true), 4000);
+    const t = window.setInterval(() => res.reload(true), 3500);
     return () => window.clearInterval(t);
   }, [b?.running, res]);
 
-  const run = async () => {
-    setBusy('run');
-    const next = await attempt(() => api.backupRun(), 'Копия началась');
-    setBusy(null);
+  const inspectedCopy = useMemo(
+    () => (b && inspectedId ? b.copies.find((c) => c.id === inspectedId) ?? null : null),
+    [b, inspectedId],
+  );
+
+  const runBackup = async () => {
+    setBusyRun(true);
+    const next = await attempt(() => api.backupRun(), 'Создание резервной копии запущено');
+    setBusyRun(false);
     if (next) res.setData(next);
   };
 
-  const off = async () => {
-    const ok = await confirmDialog({
-      title: 'Отключить Google Drive?',
-      body: 'Копии перестанут отправляться. Уже сохранённые останутся на Drive.',
-      okLabel: 'Отключить',
-      danger: true,
-    });
-    if (!ok) return;
-    setBusy('off');
-    const next = await attempt(() => api.backupDisconnect(), 'Google Drive отключён');
-    setBusy(null);
-    if (next) res.setData(next);
-  };
+  const runVerify = useCallback(async (copy?: BackupCopyOut | null) => {
+    const targetId = copy?.id ?? b?.copies[0]?.id ?? null;
+    const preferRemote = copy ? copy.locations.includes('drive') : Boolean(b?.connected);
+    setVerifyingId(targetId ?? 'latest');
+    try {
+      const out = await api.backupVerify(targetId, preferRemote);
+      res.setData(out.backup);
+      const tracksCount = out.result.tables.tracks;
+      const summary =
+        tracksCount != null
+          ? `Копия ${out.result.day} проверена (pg_restore · ${fmtNum(tracksCount)}\u00A0треков)`
+          : `Копия ${out.result.day} успешно проверена`;
+      toast(summary, 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Проверка резервной копии не прошла';
+      toast(msg, 'error');
+      res.reload(true);
+    } finally {
+      setVerifyingId(null);
+    }
+  }, [b, res]);
 
-  return (
-    <div className="pb-10">
-      <PageHeader title="Резервные копии" back="/more?section=admin" />
-      <div className="max-w-3xl space-y-4 px-4 lg:px-6">
-        <p className="text-[15px] leading-relaxed text-muted">
-          Каждую ночь Хаб отправляет в Google Drive базу — историю прослушиваний, лайки, плейлисты, теги, правки — и файлы,
-          загруженные вручную. Скачанную музыку после восстановления Хаб скачает заново.
-        </p>
-        {!b ? (
-          res.error ? <ErrorState text={res.error} onRetry={() => res.reload()} /> : <SkeletonRows n={3} />
-        ) : !b.configured ? (
-          <Notice kind="info">
-            Чтобы подключить Google Drive, добавьте в <code>.env</code> сервера <code className="wrap-anywhere">GOOGLE_DRIVE_CLIENT_ID</code> и{' '}
-            <code className="wrap-anywhere">GOOGLE_DRIVE_CLIENT_SECRET</code> и перезапустите Хаб. Как их получить — в README, раздел «Резервные копии».
-          </Notice>
-        ) : !b.connected ? (
-          <Connect pending={b.pending} busy={busy === 'connect'} setBusy={(on) => setBusy(on ? 'connect' : null)} onConnected={(next) => res.setData(next)} />
-        ) : (
-          <Connected b={b} busy={busy} onRun={run} onOff={off} />
-        )}
-      </div>
-      {b?.connected && b.copies.length > 0 && (
-        <div className="max-w-3xl">
-          <SectionTitle page note={`${b.copies.length}`}>Сохранённые копии базы</SectionTitle>
-          <ul className="mx-4 overflow-hidden rounded-2xl bg-surface lg:mx-6">
-            {b.copies.map((c) => (
-              <li key={c.day} className="flex min-h-12 items-center justify-between gap-3 border-b border-line/60 px-4 last:border-0">
-                <span>{new Date(c.day + 'T00:00:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', weekday: 'short' })}</span>
-                <span className="text-sm text-muted">{fmtSize(c.size)}</span>
-              </li>
-            ))}
-          </ul>
-          <p className="px-4 pt-2 text-xs text-dim lg:px-6">Хранятся копии за последние 7 дней и по одной за каждую из 4 недель до них.</p>
-        </div>
-      )}
-      <div className="max-w-3xl">
-        <SectionTitle page>Если сервер умрёт</SectionTitle>
-        <div className="space-y-3 px-4 text-[15px] leading-relaxed text-muted lg:px-6">
-          <Notice kind="warn">
-            Сохраните у себя копию файла <code>.env</code> с сервера — в менеджере паролей или на флешке. В нём ключ, которым
-            зашифрованы пароли пользователей и подключения сервисов. В Google Drive он не отправляется: без него копия
-            восстановится, но пользователям придётся заново задать пароли.
-          </Notice>
-          <p>
-            На новом сервере установите HomeMusic, положите сохранённый <code>.env</code> и запустите{' '}
-            <code>scripts\restore-server.ps1</code>: он попросит войти в тот же Google-аккаунт и вернёт базу и загруженные
-            файлы. Остальную музыку Хаб скачает сам, а пользователи войдут под прежними логинами.
-          </p>
-        </div>
-      </div>
-    </div>
-  );
-}
+  const openRestore = useCallback((copy?: BackupCopyOut | null) => {
+    setRestoreTargetId(copy?.id ?? inspectedCopy?.id ?? b?.copies[0]?.id ?? null);
+    setRestoreOpen(true);
+  }, [b, inspectedCopy]);
 
-function Connected({ b, busy, onRun, onOff }: { b: BackupOut; busy: string | null; onRun: () => void; onOff: () => void }) {
-  const last = b.last_ok ? `Последняя копия: ${fmtWhen(b.last_ok)}` : 'Копий ещё не было';
-  return (
-    <div className="space-y-3 rounded-2xl bg-surface p-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent/15 text-accent">
-          <Icon name="check" size={20} />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block font-semibold">Google Drive подключён</span>
-          <span className="block truncate text-[13px] text-muted">{b.email ?? 'аккаунт Google'}</span>
-        </span>
-        <Button small variant="outline" busy={busy === 'off'} onClick={onOff}>Отключить</Button>
-      </div>
-      <p className={b.stale ? 'font-semibold text-danger' : 'text-[15px]'}>
-        {b.running ? 'Копия отправляется…' : b.stale && b.last_ok ? `${last} — больше двух суток назад` : last}
-      </p>
-      {b.error && <Notice kind="error">Последняя попытка не удалась: {b.error}</Notice>}
-      <p className="text-[13px] text-muted">
-        Загруженных файлов в копии: {b.files_count}{b.files_size ? ` (${fmtSize(b.files_size)})` : ''}
-        {b.drive_used != null && ` · Занято на Drive: ${fmtSize(b.drive_used)}${b.drive_limit ? ` из ${fmtSize(b.drive_limit)}` : ''}`}
-      </p>
-      <Button small variant="primary" icon="upload" busy={busy === 'run' || b.running} disabled={b.running} onClick={onRun}>
-        Сделать копию сейчас
-      </Button>
-    </div>
-  );
-}
-
-/** «Подключить Google Drive»: the Hub gets a code, the admin types it at google.com/device and allows access to the
- * files the Hub makes (nothing else of the Drive); meanwhile the page asks whether it is done. */
-function Connect({ pending, busy, setBusy, onConnected }: {
-  pending: BackupOut['pending']; busy: boolean; setBusy: (on: boolean) => void; onConnected: (b: BackupOut) => void;
-}) {
-  const [code, setCode] = useState(pending);
-  const [interval, setIntervalS] = useState(5);
-  const alive = useRef(true);
-  useEffect(() => () => { alive.current = false; }, []);
-
-  useEffect(() => {
-    if (!code) return;
-    let stop = false;
-    const tick = async () => {
-      if (stop || !alive.current) return;
-      try {
-        const r = await api.backupPoll();
-        if (r.state === 'connected') {
-          toast('Google Drive подключён — первая копия уже отправляется', 'success');
-          onConnected(r.backup);
-          return;
-        }
-        if (r.state === 'failed') {
-          toast(r.error ?? 'Не получилось подключить', 'error');
-          setCode(null);
-          return;
-        }
-      } catch { /* the network blinked: the next tick asks again */ }
-      window.setTimeout(tick, interval * 1000);
-    };
-    const t = window.setTimeout(tick, interval * 1000);
-    return () => { stop = true; window.clearTimeout(t); };
-  }, [code, interval, onConnected]);
-
-  const start = async () => {
-    setBusy(true);
-    const r = await attempt(() => api.backupConnect());
-    setBusy(false);
-    if (r) {
-      setIntervalS(r.interval);
-      setCode({ user_code: r.user_code, url: r.url });
-      window.open(r.url, '_blank', 'noopener');
+  const handleRestored = (out: BackupRestoreOut) => {
+    res.setData(out.backup);
+    const parts = [`Восстановлена копия ${out.snapshot_id} (откат: ${out.pre_restore_id})`];
+    if (out.files_restored > 0) parts.push(`файлов: ${out.files_restored}`);
+    if (out.tracks_queued > 0) parts.push(`в очереди скачивания: ${out.tracks_queued}`);
+    toast(parts.join(' · '), 'success');
+    if (out.config_note) toast(out.config_note, 'info');
+    if (out.reauth_required) {
+      toast('База восстановлена — войдите в аккаунт заново', 'info');
     }
   };
 
-  if (!code) {
-    return (
-      <div className="space-y-3 rounded-2xl bg-surface p-4">
-        <p className="font-semibold">Google Drive не подключён</p>
-        <p className="text-[13px] text-muted">
-          Хаб получит доступ только к своей папке «HomeMusic backups» — остальное на вашем Drive он не видит. Пароль от
-          аккаунта Хаб не узнаёт, а доступ можно отозвать в настройках аккаунта Google.
-        </p>
-        <Button variant="primary" busy={busy} onClick={start}>Подключить Google Drive</Button>
-      </div>
-    );
-  }
+  const columns = useMemo<DataColumn<BackupCopyOut>[]>(
+    () => [
+      {
+        id: 'date',
+        header: 'Копия',
+        cannotHide: true,
+        sortValue: (c) => (c.created_at ? parseTime(c.created_at).getTime() : new Date(`${c.day}T00:00:00`).getTime()),
+        render: (c) => (
+          <span className="inline-flex min-w-0 items-center gap-2">
+            <span className="truncate font-medium tabular-nums whitespace-nowrap">
+              {fmtBackupStamp(c.created_at, c.day)}
+            </span>
+            {c.kind === 'pre_restore' && <Badge tone="warn">pre-restore</Badge>}
+          </span>
+        ),
+      },
+      {
+        id: 'locations',
+        header: 'Хранилище',
+        width: '215px',
+        hideBelowPx: 540,
+        sortValue: (c) => c.locations.join('+'),
+        render: (c) => <StorageBadges locations={c.locations} />,
+      },
+      {
+        id: 'verify',
+        header: 'Проверка',
+        width: '156px',
+        cannotHide: true,
+        sortValue: (c) => (c.verify_ok === true ? 2 : c.verify_ok === false ? 0 : 1),
+        render: (c) => <CopyVerifyBadge copy={c} />,
+      },
+      {
+        id: 'size',
+        header: 'Размер',
+        width: '112px',
+        numeric: true,
+        sortValue: (c) => c.size,
+        render: (c) => fmtNbspSize(c.size),
+      },
+      {
+        id: 'rows',
+        header: 'База',
+        width: '190px',
+        hideBelowPx: 860,
+        numeric: true,
+        sortValue: (c) => c.tables.tracks ?? -1,
+        render: (c) =>
+          c.tables.tracks != null
+            ? `${toNbsp(fmtNum(c.tables.tracks))}\u00A0тр. · ${toNbsp(fmtNum(c.tables.albums ?? 0))}\u00A0альб.`
+            : '—',
+      },
+      {
+        id: 'sha256',
+        header: 'SHA-256',
+        width: '150px',
+        defaultHidden: true,
+        sortValue: (c) => c.sha256 ?? '',
+        render: (c) =>
+          c.sha256 ? <code className="font-mono text-xs text-muted whitespace-nowrap">{c.sha256.slice(0, 12)}…</code> : '—',
+      },
+      {
+        id: 'actions',
+        header: 'Действия',
+        width: '132px',
+        hideBelowPx: 680,
+        hoverActions: true,
+        render: (c) => (
+          <>
+            <button
+              type="button"
+              disabled={verifyingId !== null}
+              onClick={() => void runVerify(c)}
+              title="Проверить эту копию (SHA-256 + pg_restore)"
+              className="rounded-full bg-raised px-2.5 py-1 text-xs font-medium text-fg hover:bg-[#2d2d31] disabled:opacity-40"
+            >
+              Проверить
+            </button>
+            <button
+              type="button"
+              disabled={verifyingId !== null || Boolean(b?.running)}
+              onClick={() => openRestore(c)}
+              title="Восстановить из этой копии"
+              className="rounded-full bg-raised px-2.5 py-1 text-xs font-medium text-fg hover:bg-[#2d2d31] disabled:opacity-40"
+            >
+              Откат
+            </button>
+          </>
+        ),
+      },
+    ],
+    [b, openRestore, runVerify, verifyingId],
+  );
+
+  const health = b ? backupHealthBadge(b) : null;
+  const quotaRatio = b?.drive_used != null && b?.drive_limit ? b.drive_used / b.drive_limit : null;
+
   return (
-    <div className="space-y-3 rounded-2xl bg-surface p-4">
-      <p className="font-semibold">Введите код на странице Google</p>
-      <p className="text-[13px] text-muted">
-        Откройте <a href={code.url} target="_blank" rel="noopener noreferrer" className="text-accent underline">{code.url.replace(/^https?:\/\//, '')}</a>,
-        войдите в аккаунт Google, куда сохранять копии, введите код и разрешите доступ.
-      </p>
-      <div className="flex items-center gap-3">
-        <span className="select-all rounded-lg bg-raised px-4 py-2 font-mono text-2xl font-bold tracking-widest">{code.user_code}</span>
-        <Button small icon="copy" onClick={() => void navigator.clipboard?.writeText(code.user_code).then(() => toast('Код скопирован', 'success'))}>
-          Скопировать
-        </Button>
+    <div className="pb-12">
+      <PageHeader
+        title="Резервные копии"
+        back="/more?section=admin"
+        right={
+          b && (
+            <button
+              type="button"
+              onClick={() => setSetupOpen(true)}
+              className="mr-2 inline-flex min-h-9 items-center gap-2 rounded-full border border-line bg-surface px-3 text-xs font-medium text-fg transition-colors hover:bg-raised"
+            >
+              <ServiceIcon service="googledrive" size={16} />
+              <span className="hidden sm:inline">{b.connected ? (b.email ?? 'Google Диск') : 'Google Диск'}</span>
+              <span
+                aria-hidden="true"
+                className={cx(
+                  'h-2 w-2 rounded-full',
+                  b.connected ? (b.stale ? 'bg-danger' : 'bg-accent') : b.configured ? 'bg-warn' : 'bg-dim',
+                )}
+              />
+            </button>
+          )
+        }
+      />
+
+      <div className="w-full space-y-4 px-4 lg:px-6">
+        {!b ? (
+          res.error ? <ErrorState text={res.error} onRetry={() => res.reload()} /> : <SkeletonRows n={4} />
+        ) : (
+          <>
+            <div className="space-y-3 rounded-2xl border border-line/70 bg-surface p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {health && <Badge tone={health.tone} size="md">{health.label}</Badge>}
+                  <span className="text-[13px] text-muted tabular-nums">
+                    {b.last_ok ? `Копия: ${fmtWhen(b.last_ok)}` : 'Копий ещё не было'}
+                    {b.last_verified_at && ` · Проверка: ${fmtWhen(b.last_verified_at)}`}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    small
+                    variant="primary"
+                    icon="upload"
+                    busy={busyRun || b.running}
+                    disabled={b.running || verifyingId !== null}
+                    onClick={() => void runBackup()}
+                  >
+                    Создать бэкап
+                  </Button>
+                  <Button
+                    small
+                    variant="secondary"
+                    icon="check"
+                    busy={verifyingId !== null}
+                    disabled={b.running || b.copies.length === 0}
+                    onClick={() => void runVerify(null)}
+                  >
+                    Проверить копию
+                  </Button>
+                  <Button
+                    small
+                    variant="secondary"
+                    icon="undo"
+                    disabled={b.running || verifyingId !== null || b.copies.length === 0}
+                    onClick={() => openRestore(null)}
+                  >
+                    Восстановить
+                  </Button>
+                </div>
+              </div>
+
+              {(b.error || b.verify_error) && (
+                <Notice kind="error">{b.verify_error ?? b.error}</Notice>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t border-line/60 pt-3 text-xs text-muted">
+                <div className="flex flex-wrap items-center gap-x-5 gap-y-1 tabular-nums">
+                  <span className="whitespace-nowrap">
+                    Копий: <strong className="text-fg">{toNbsp(fmtNum(b.copies.length))}</strong> (7 дневных + 4 недельных)
+                  </span>
+                  <span className="whitespace-nowrap">
+                    Файлы и обложки: <strong className="text-fg">{toNbsp(fmtNum(b.files_count))}</strong>
+                    {b.files_size > 0 && ` (${fmtNbspSize(b.files_size)})`}
+                  </span>
+                </div>
+
+                {b.drive_used != null && (
+                  <div className="flex min-w-48 items-center gap-2.5 tabular-nums">
+                    <ServiceIcon service="googledrive" size={14} />
+                    <span className="whitespace-nowrap">
+                      {fmtNbspSize(b.drive_used)}
+                      {b.drive_limit != null && ` из ${fmtNbspSize(b.drive_limit)}`}
+                    </span>
+                    {quotaRatio != null && <ProgressBar value={quotaRatio} label="Занято на Google Диске" className="w-20" />}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {!b.connected && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line/70 bg-surface/70 px-4 py-2.5 text-[13px]">
+                <span className="inline-flex min-w-0 items-center gap-2 text-muted">
+                  <ServiceIcon service="googledrive" size={16} />
+                  <span>
+                    {b.configured
+                      ? 'Облачное копирование не подключено — копии пока хранятся только на диске сервера.'
+                      : 'Загрузите client_secret.json и подключите Google Диск для облачного хранения 3-2-1.'}
+                  </span>
+                </span>
+                <Button small variant="secondary" onClick={() => setSetupOpen(true)}>
+                  {b.configured ? 'Подключить Google Диск' : 'Настроить Google Диск'}
+                </Button>
+              </div>
+            )}
+
+            <DataTable
+              caption="Список резервных копий HomeMusic"
+              rows={b.copies}
+              columns={columns}
+              rowKey={(c) => c.id}
+              selectedKey={inspectedId}
+              onRowClick={(c) => setInspectedId(c.id)}
+              emptyState={
+                <Empty
+                  icon="folder"
+                  title="Резервных копий пока нет"
+                  text="Нажмите «Создать бэкап» — Хаб снимет дамп PostgreSQL, запишет manifest.json с SHA-256 и проверит разворачивание."
+                />
+              }
+            />
+
+            <p className="flex items-center gap-2 px-1 text-xs text-dim">
+              <Icon name="lock" size={14} className="shrink-0 text-muted" />
+              <span>
+                Файл <code>.env</code> с мастер-ключом <code>HUB_SECRET_KEY</code>, сессии и OAuth-токены никогда не включаются в
+                бэкапы — храните копию <code>.env</code> отдельно в менеджере паролей.
+              </span>
+            </p>
+
+            <BackupInspectorDrawer
+              copy={inspectedCopy}
+              verifying={verifyingId !== null}
+              onClose={() => setInspectedId(null)}
+              onVerify={(copy) => void runVerify(copy)}
+              onRestore={(copy) => openRestore(copy)}
+            />
+
+            <GoogleDriveSetupDrawer
+              open={setupOpen}
+              backup={b}
+              onClose={() => setSetupOpen(false)}
+              onUpdated={(next) => res.setData(next)}
+            />
+
+            <SafeRestoreModal
+              open={restoreOpen}
+              copies={b.copies}
+              configWritable={b.config_writable}
+              initialSnapshotId={restoreTargetId}
+              onClose={() => setRestoreOpen(false)}
+              onRestored={handleRestored}
+            />
+          </>
+        )}
       </div>
-      <p className="flex items-center gap-2 text-[13px] text-muted"><Icon name="refresh" size={14} className="animate-spin" /> Жду подтверждения…</p>
     </div>
   );
 }

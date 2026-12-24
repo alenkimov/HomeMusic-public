@@ -1,3 +1,4 @@
+import googledrive from './service-icons/googledrive.svg';
 import navidrome from './service-icons/navidrome.svg';
 import soulseek from './service-icons/soulseek.svg';
 
@@ -32,7 +33,7 @@ const BRANDS: Record<string, { color: string; d: string; box?: number; plate?: s
   kugou: { color: '#FFFFFF', plate: '#00A9FF', d: 'M7.2 6h2.7v5.2L14.7 6h3.2l-5 5.4L18.2 18h-3.3l-4-5.2-1 1.1V18H7.2V6Z' },
 };
 
-const LOGOS: Record<string, string> = { navidrome, soulseek };
+const LOGOS: Record<string, string> = { googledrive, navidrome, soulseek };
 export const hasBrand = (service: string): boolean => Object.hasOwn(BRANDS, service) || Object.hasOwn(LOGOS, service);
 
 export function BrandIcon({ service, size = 22, className = '' }: { service: string; size?: number; className?: string }) {

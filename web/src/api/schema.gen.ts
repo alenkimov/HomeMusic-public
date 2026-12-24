@@ -6406,6 +6406,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/backup/credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Save Credentials
+         * @description Save and encrypt Google Cloud Console `client_secret.json` in the local vault (`BK-05`).
+         */
+        post: operations["save_credentials_api_backup_credentials_post"];
+        /** Delete Credentials */
+        delete: operations["delete_credentials_api_backup_credentials_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/backup/connect": {
         parameters: {
             query?: never;
@@ -6417,7 +6438,7 @@ export interface paths {
         put?: never;
         /**
          * Connect
-         * @description A code for google.com/device: the admin types it and allows the Hub its own files of their Drive.
+         * @description Start Google Device OAuth (`google.com/device`) with narrow `drive.file` scope.
          */
         post: operations["connect_api_backup_connect_post"];
         /** Disconnect */
@@ -6455,9 +6476,49 @@ export interface paths {
         put?: never;
         /**
          * Run Now
-         * @description «Сделать копию сейчас»: a fresh dump of the database, sent with what is not on the Drive yet.
+         * @description Create a fresh DB dump + SHA-256 manifest, upload to Google Drive if connected, and run BK-03 verification.
          */
         post: operations["run_now_api_backup_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/backup/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify Now
+         * @description 1-click dry-run verification (`BK-03`): SHA-256 manifest check + scratch-DB `pg_restore`.
+         */
+        post: operations["verify_now_api_backup_verify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/backup/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore Now
+         * @description Safe 2-step UI restore (`BK-06`) with mandatory `BK-03` pre-check and `pre-restore` safety snapshot.
+         */
+        post: operations["restore_now_api_backup_restore_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8610,15 +8671,52 @@ export interface components {
         };
         /** BackupCopyOut */
         BackupCopyOut: {
+            /** Id */
+            id: string;
             /** Day */
             day: string;
+            /** Created At */
+            created_at: string | null;
+            /**
+             * Kind
+             * @default scheduled
+             * @enum {string}
+             */
+            kind: "scheduled" | "pre_restore";
             /** Size */
             size: number;
+            /** Locations */
+            locations: ("local" | "drive")[];
+            /** Sha256 */
+            sha256: string | null;
+            /** Verified At */
+            verified_at: string | null;
+            /** Verify Ok */
+            verify_ok: boolean | null;
+            /** Verify Error */
+            verify_error: string | null;
+            /** Tables */
+            tables: {
+                [key: string]: number;
+            };
+            /**
+             * Files Count
+             * @default 0
+             */
+            files_count: number;
         };
         /** BackupOut */
         BackupOut: {
             /** Configured */
             configured: boolean;
+            /**
+             * Credentials Source
+             * @default none
+             * @enum {string}
+             */
+            credentials_source: "ui" | "env" | "none";
+            /** Masked Client Id */
+            masked_client_id: string | null;
             /** Connected */
             connected: boolean;
             /** Email */
@@ -8633,10 +8731,15 @@ export interface components {
             error: string | null;
             /** Stale */
             stale: boolean;
-            /**
-             * Copies
-             * @default []
-             */
+            /** Last Verified At */
+            last_verified_at: string | null;
+            /** Verify Ok */
+            verify_ok: boolean | null;
+            /** Verify Error */
+            verify_error: string | null;
+            /** Verified Id */
+            verified_id: string | null;
+            /** Copies */
             copies: components["schemas"]["BackupCopyOut"][];
             /**
              * Files Count
@@ -8652,6 +8755,11 @@ export interface components {
             drive_used: number | null;
             /** Drive Limit */
             drive_limit: number | null;
+            /**
+             * Config Writable
+             * @default false
+             */
+            config_writable: boolean;
             pending: components["schemas"]["BackupPendingOut"] | null;
         };
         /** BackupPendingOut */
@@ -9388,6 +9496,11 @@ export interface components {
              * @default false
              */
             follows_album: boolean;
+        };
+        /** CredentialsIn */
+        CredentialsIn: {
+            /** Client Secret Json */
+            client_secret_json: string;
         };
         /** Credit */
         "Credit-Input": {
@@ -15306,8 +15419,11 @@ export interface components {
         };
         /** PollOut */
         PollOut: {
-            /** State */
-            state: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "pending" | "connected" | "failed";
             /** Error */
             error: string | null;
             backup: components["schemas"]["BackupOut"];
@@ -16036,6 +16152,70 @@ export interface components {
         ResetIn: {
             /** Track Id */
             track_id: number;
+        };
+        /** RestoreIn */
+        RestoreIn: {
+            /** Snapshot Id */
+            snapshot_id: string;
+            /**
+             * Restore Db
+             * @default true
+             */
+            restore_db?: boolean;
+            /**
+             * Restore Files
+             * @default true
+             */
+            restore_files?: boolean;
+            /**
+             * Restore Config
+             * @default false
+             */
+            restore_config?: boolean;
+            /** Confirm */
+            confirm: string;
+        };
+        /** RestoreOut */
+        RestoreOut: {
+            /**
+             * Ok
+             * @default true
+             */
+            ok: boolean;
+            /** Snapshot Id */
+            snapshot_id: string;
+            /** Pre Restore Id */
+            pre_restore_id: string;
+            /** Restored Db */
+            restored_db: boolean;
+            /**
+             * Files Restored
+             * @default 0
+             */
+            files_restored: number;
+            /**
+             * Files Missing
+             * @default 0
+             */
+            files_missing: number;
+            /**
+             * Tracks Queued
+             * @default 0
+             */
+            tracks_queued: number;
+            /**
+             * Config Restored
+             * @default false
+             */
+            config_restored: boolean;
+            /** Config Note */
+            config_note: string | null;
+            /**
+             * Reauth Required
+             * @default false
+             */
+            reauth_required: boolean;
+            backup: components["schemas"]["BackupOut"];
         };
         /** RetranslateIn */
         RetranslateIn: {
@@ -18857,6 +19037,51 @@ export interface components {
             coverage: {
                 [key: string]: number;
             } | null;
+        };
+        /** VerifyIn */
+        VerifyIn: {
+            /** Snapshot Id */
+            snapshot_id?: string | null;
+            /**
+             * Prefer Remote
+             * @default true
+             */
+            prefer_remote?: boolean;
+        };
+        /** VerifyOut */
+        VerifyOut: {
+            result: components["schemas"]["VerifyResultOut"];
+            backup: components["schemas"]["BackupOut"];
+        };
+        /** VerifyResultOut */
+        VerifyResultOut: {
+            /** Ok */
+            ok: boolean;
+            /** Snapshot Id */
+            snapshot_id: string;
+            /** Day */
+            day: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "local" | "drive";
+            /**
+             * Verified At
+             * Format: date-time
+             */
+            verified_at: string;
+            /** Sha256 */
+            sha256: string;
+            /** Tables */
+            tables: {
+                [key: string]: number;
+            };
+            /**
+             * Files Checked
+             * @default 0
+             */
+            files_checked: number;
         };
         /**
          * VersionIn
@@ -31046,6 +31271,59 @@ export interface operations {
             };
         };
     };
+    save_credentials_api_backup_credentials_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CredentialsIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_credentials_api_backup_credentials_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupOut"];
+                };
+            };
+        };
+    };
     connect_api_backup_connect_post: {
         parameters: {
             query?: never;
@@ -31122,6 +31400,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BackupOut"];
+                };
+            };
+        };
+    };
+    verify_now_api_backup_verify_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VerifyIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VerifyOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_now_api_backup_restore_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RestoreIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestoreOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

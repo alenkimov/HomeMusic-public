@@ -81,8 +81,7 @@ async def run_daily() -> None:
         path = await asyncio.to_thread(backup.backup_hub_db)
         log.info("hub db backup: %s", path)
         async with session_scope() as s:  # and off the server, where Google Drive is connected
-            if (await backup.state(s)).get("token"):
-                await backup.request(s)
+            await backup.request(s)
         notify()
     except Exception:
         log.exception("hub db backup failed")

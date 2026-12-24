@@ -17933,13 +17933,74 @@
     }
    }
   },
+  "/api/backup/credentials": {
+   "post": {
+    "tags": [
+     "backup"
+    ],
+    "summary": "Save Credentials",
+    "description": "Save and encrypt Google Cloud Console `client_secret.json` in the local vault (`BK-05`).",
+    "operationId": "save_credentials_api_backup_credentials_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CredentialsIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/BackupOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "backup"
+    ],
+    "summary": "Delete Credentials",
+    "operationId": "delete_credentials_api_backup_credentials_delete",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/BackupOut"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/backup/connect": {
    "post": {
     "tags": [
      "backup"
     ],
     "summary": "Connect",
-    "description": "A code for google.com/device: the admin types it and allows the Hub its own files of their Drive.",
+    "description": "Start Google Device OAuth (`google.com/device`) with narrow `drive.file` scope.",
     "operationId": "connect_api_backup_connect_post",
     "responses": {
      "200": {
@@ -18001,7 +18062,7 @@
      "backup"
     ],
     "summary": "Run Now",
-    "description": "«Сделать копию сейчас»: a fresh dump of the database, sent with what is not on the Drive yet.",
+    "description": "Create a fresh DB dump + SHA-256 manifest, upload to Google Drive if connected, and run BK-03 verification.",
     "operationId": "run_now_api_backup_run_post",
     "responses": {
      "200": {
@@ -18010,6 +18071,90 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/BackupOut"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/backup/verify": {
+   "post": {
+    "tags": [
+     "backup"
+    ],
+    "summary": "Verify Now",
+    "description": "1-click dry-run verification (`BK-03`): SHA-256 manifest check + scratch-DB `pg_restore`.",
+    "operationId": "verify_now_api_backup_verify_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/VerifyIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/VerifyOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/backup/restore": {
+   "post": {
+    "tags": [
+     "backup"
+    ],
+    "summary": "Restore Now",
+    "description": "Safe 2-step UI restore (`BK-06`) with mandatory `BK-03` pre-check and `pre-restore` safety snapshot.",
+    "operationId": "restore_now_api_backup_restore_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RestoreIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RestoreOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
         }
        }
       }
@@ -23658,19 +23803,122 @@
    },
    "BackupCopyOut": {
     "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
      "day": {
       "type": "string",
       "title": "Day"
      },
+     "created_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Created At"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "scheduled",
+       "pre_restore"
+      ],
+      "title": "Kind",
+      "default": "scheduled"
+     },
      "size": {
       "type": "integer",
       "title": "Size"
+     },
+     "locations": {
+      "items": {
+       "type": "string",
+       "enum": [
+        "local",
+        "drive"
+       ]
+      },
+      "type": "array",
+      "title": "Locations"
+     },
+     "sha256": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Sha256"
+     },
+     "verified_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Verified At"
+     },
+     "verify_ok": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Verify Ok"
+     },
+     "verify_error": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Verify Error"
+     },
+     "tables": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "type": "object",
+      "title": "Tables"
+     },
+     "files_count": {
+      "type": "integer",
+      "title": "Files Count",
+      "default": 0
      }
     },
     "type": "object",
     "required": [
+     "id",
      "day",
-     "size"
+     "created_at",
+     "kind",
+     "size",
+     "locations",
+     "sha256",
+     "verified_at",
+     "verify_ok",
+     "verify_error",
+     "tables",
+     "files_count"
     ],
     "title": "BackupCopyOut"
    },
@@ -23679,6 +23927,27 @@
      "configured": {
       "type": "boolean",
       "title": "Configured"
+     },
+     "credentials_source": {
+      "type": "string",
+      "enum": [
+       "ui",
+       "env",
+       "none"
+      ],
+      "title": "Credentials Source",
+      "default": "none"
+     },
+     "masked_client_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Masked Client Id"
      },
      "connected": {
       "type": "boolean",
@@ -23738,13 +24007,57 @@
       "type": "boolean",
       "title": "Stale"
      },
+     "last_verified_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Last Verified At"
+     },
+     "verify_ok": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Verify Ok"
+     },
+     "verify_error": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Verify Error"
+     },
+     "verified_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Verified Id"
+     },
      "copies": {
       "items": {
        "$ref": "#/components/schemas/BackupCopyOut"
       },
       "type": "array",
-      "title": "Copies",
-      "default": []
+      "title": "Copies"
      },
      "files_count": {
       "type": "integer",
@@ -23778,6 +24091,11 @@
       ],
       "title": "Drive Limit"
      },
+     "config_writable": {
+      "type": "boolean",
+      "title": "Config Writable",
+      "default": false
+     },
      "pending": {
       "anyOf": [
        {
@@ -23792,6 +24110,8 @@
     "type": "object",
     "required": [
      "configured",
+     "credentials_source",
+     "masked_client_id",
      "connected",
      "email",
      "running",
@@ -23799,11 +24119,16 @@
      "last_try",
      "error",
      "stale",
+     "last_verified_at",
+     "verify_ok",
+     "verify_error",
+     "verified_id",
      "copies",
      "files_count",
      "files_size",
      "drive_used",
      "drive_limit",
+     "config_writable",
      "pending"
     ],
     "title": "BackupOut"
@@ -25815,6 +26140,19 @@
     ],
     "title": "CoversOut",
     "description": "The pictures of an album or a track, the main one (★) first. A track with no main one shows its album's."
+   },
+   "CredentialsIn": {
+    "properties": {
+     "client_secret_json": {
+      "type": "string",
+      "title": "Client Secret Json"
+     }
+    },
+    "type": "object",
+    "required": [
+     "client_secret_json"
+    ],
+    "title": "CredentialsIn"
    },
    "Credit-Input": {
     "properties": {
@@ -43357,6 +43695,11 @@
     "properties": {
      "state": {
       "type": "string",
+      "enum": [
+       "pending",
+       "connected",
+       "failed"
+      ],
       "title": "State"
      },
      "error": {
@@ -45880,6 +46223,114 @@
      "track_id"
     ],
     "title": "ResetIn"
+   },
+   "RestoreIn": {
+    "properties": {
+     "snapshot_id": {
+      "type": "string",
+      "title": "Snapshot Id"
+     },
+     "restore_db": {
+      "type": "boolean",
+      "title": "Restore Db",
+      "default": true
+     },
+     "restore_files": {
+      "type": "boolean",
+      "title": "Restore Files",
+      "default": true
+     },
+     "restore_config": {
+      "type": "boolean",
+      "title": "Restore Config",
+      "default": false
+     },
+     "confirm": {
+      "type": "string",
+      "title": "Confirm"
+     }
+    },
+    "type": "object",
+    "required": [
+     "snapshot_id",
+     "confirm"
+    ],
+    "title": "RestoreIn"
+   },
+   "RestoreOut": {
+    "properties": {
+     "ok": {
+      "type": "boolean",
+      "title": "Ok",
+      "default": true
+     },
+     "snapshot_id": {
+      "type": "string",
+      "title": "Snapshot Id"
+     },
+     "pre_restore_id": {
+      "type": "string",
+      "title": "Pre Restore Id"
+     },
+     "restored_db": {
+      "type": "boolean",
+      "title": "Restored Db"
+     },
+     "files_restored": {
+      "type": "integer",
+      "title": "Files Restored",
+      "default": 0
+     },
+     "files_missing": {
+      "type": "integer",
+      "title": "Files Missing",
+      "default": 0
+     },
+     "tracks_queued": {
+      "type": "integer",
+      "title": "Tracks Queued",
+      "default": 0
+     },
+     "config_restored": {
+      "type": "boolean",
+      "title": "Config Restored",
+      "default": false
+     },
+     "config_note": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Config Note"
+     },
+     "reauth_required": {
+      "type": "boolean",
+      "title": "Reauth Required",
+      "default": false
+     },
+     "backup": {
+      "$ref": "#/components/schemas/BackupOut"
+     }
+    },
+    "type": "object",
+    "required": [
+     "ok",
+     "snapshot_id",
+     "pre_restore_id",
+     "restored_db",
+     "files_restored",
+     "files_missing",
+     "tracks_queued",
+     "config_restored",
+     "config_note",
+     "reauth_required",
+     "backup"
+    ],
+    "title": "RestoreOut"
    },
    "RetranslateIn": {
     "properties": {
@@ -54334,6 +54785,101 @@
      "coverage"
     ],
     "title": "VariantOut"
+   },
+   "VerifyIn": {
+    "properties": {
+     "snapshot_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Snapshot Id"
+     },
+     "prefer_remote": {
+      "type": "boolean",
+      "title": "Prefer Remote",
+      "default": true
+     }
+    },
+    "type": "object",
+    "title": "VerifyIn"
+   },
+   "VerifyOut": {
+    "properties": {
+     "result": {
+      "$ref": "#/components/schemas/VerifyResultOut"
+     },
+     "backup": {
+      "$ref": "#/components/schemas/BackupOut"
+     }
+    },
+    "type": "object",
+    "required": [
+     "result",
+     "backup"
+    ],
+    "title": "VerifyOut"
+   },
+   "VerifyResultOut": {
+    "properties": {
+     "ok": {
+      "type": "boolean",
+      "title": "Ok"
+     },
+     "snapshot_id": {
+      "type": "string",
+      "title": "Snapshot Id"
+     },
+     "day": {
+      "type": "string",
+      "title": "Day"
+     },
+     "source": {
+      "type": "string",
+      "enum": [
+       "local",
+       "drive"
+      ],
+      "title": "Source"
+     },
+     "verified_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Verified At"
+     },
+     "sha256": {
+      "type": "string",
+      "title": "Sha256"
+     },
+     "tables": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "type": "object",
+      "title": "Tables"
+     },
+     "files_checked": {
+      "type": "integer",
+      "title": "Files Checked",
+      "default": 0
+     }
+    },
+    "type": "object",
+    "required": [
+     "ok",
+     "snapshot_id",
+     "day",
+     "source",
+     "verified_at",
+     "sha256",
+     "tables",
+     "files_checked"
+    ],
+    "title": "VerifyResultOut"
    },
    "VersionIn": {
     "properties": {

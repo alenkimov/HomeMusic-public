@@ -1,4 +1,4 @@
-"""The connection to Google Drive, the nightly copy and what the admin's page shows of it."""
+"""Google Drive + local 3-2-1 backup orchestration, GFS retention, and status reporting (`BK-01..BK-08`)."""
 
 from __future__ import annotations
 
@@ -9,20 +9,18 @@ import subprocess
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import Any
+from typing import Literal
 
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.backup import drive
+from app.backup import drive, manifest, verify
 from app.config import get_settings
 from app.db import get_database_url, session_scope
 from app.jobs.queue import PermanentError, enqueue, handler
-from app.library.importer import album_reldir
-from app.library.layout import library_abs
 from app.models.base import utcnow
-from app.models.library import Album, LibraryEvent, TrackFile
 from app.models.system import AppSetting, BackupFile, Job
 from app.security import decrypt, encrypt
 
@@ -33,103 +31,248 @@ JOB = "backup_drive"
 ROOT = "HomeMusic backups"
 DB_FOLDER, FILES_FOLDER = "database", "files"
 KEEP_DAILY, KEEP_WEEKLY = 7, 4
+KEEP_BACKUPS = 7
+KEEP_PRE_RESTORE = 5
 STALE_AFTER = timedelta(hours=48)
+NOT_KEPT = manifest.NOT_KEPT
+
+StorageLocation = Literal["local", "drive"]
 
 
-# ---------------------------------------------------------------- what is kept of the connection and the runs
+class RemoteCopyMeta(BaseModel):
+    day: str
+    size: int
+    sha256: str | None = None
+    created_at: str | None = None
 
 
-async def state(s: AsyncSession) -> dict[str, Any]:
+class SnapshotVerification(BaseModel):
+    verified_at: str
+    ok: bool
+    source: verify.VerifySource
+    error: str | None = None
+    sha256: str | None = None
+
+
+class BackupState(BaseModel):
+    last_ok: str | None = None
+    last_try: str | None = None
+    error: str | None = None
+    copies: list[RemoteCopyMeta] = Field(default_factory=list)
+    files_count: int = 0
+    files_size: int = 0
+    drive_used: int | None = None
+    drive_limit: int | None = None
+    last_verified_at: str | None = None
+    verify_ok: bool | None = None
+    verify_error: str | None = None
+    verified_id: str | None = None
+    verifications: dict[str, SnapshotVerification] = Field(default_factory=dict)
+
+
+class PendingDeviceInfo(BaseModel):
+    user_code: str
+    url: str
+
+
+class SnapshotOut(BaseModel):
+    id: str
+    day: str
+    created_at: datetime | None = None
+    kind: manifest.SnapshotKind = "scheduled"
+    size: int
+    locations: list[StorageLocation]
+    sha256: str | None = None
+    verified_at: datetime | None = None
+    verify_ok: bool | None = None
+    verify_error: str | None = None
+    tables: dict[str, int] = Field(default_factory=dict)
+    files_count: int = 0
+
+
+class ConnectInfo(BaseModel):
+    user_code: str
+    url: str
+    interval: int
+
+
+class StatusInfo(BaseModel):
+    configured: bool
+    credentials_source: drive.CredentialsSource
+    masked_client_id: str | None = None
+    connected: bool
+    email: str | None = None
+    running: bool
+    last_ok: datetime | None = None
+    last_try: datetime | None = None
+    error: str | None = None
+    stale: bool
+    last_verified_at: datetime | None = None
+    verify_ok: bool | None = None
+    verify_error: str | None = None
+    verified_id: str | None = None
+    copies: list[SnapshotOut] = Field(default_factory=list)
+    files_count: int = 0
+    files_size: int = 0
+    drive_used: int | None = None
+    drive_limit: int | None = None
+    config_writable: bool = False
+    pending: PendingDeviceInfo | None = None
+
+
+def _parse_iso(ts: str | None) -> datetime | None:
+    if not ts:
+        return None
+    try:
+        return datetime.fromisoformat(ts)
+    except ValueError:
+        return None
+
+
+async def _migrate_legacy_row(s: AsyncSession, row: AppSetting | None) -> BackupState:
+    """Move any pre-BK-05 OAuth `token` / `pending` out of PostgreSQL `app_settings` into the local vault."""
+    if row is None or not isinstance(row.value_json, dict):
+        return BackupState()
+    raw = dict(row.value_json)
+    legacy_token = raw.pop("token", None)
+    legacy_email = raw.pop("email", None)
+    legacy_pending = raw.pop("pending", None)
+    legacy_root = raw.pop("root", None)
+    legacy_db = raw.pop("db", None)
+    legacy_files = raw.pop("files", None)
+    changed = any(x is not None for x in (legacy_token, legacy_pending, legacy_root, legacy_db, legacy_files))
+
+    if changed:
+        vault = drive.read_vault()
+        if isinstance(legacy_token, str) and legacy_token and not vault.refresh_token_enc:
+            vault.refresh_token_enc = legacy_token
+        if isinstance(legacy_email, str) and legacy_email and not vault.email:
+            vault.email = legacy_email
+        if isinstance(legacy_root, str) and not vault.root_id:
+            vault.root_id = legacy_root
+        if isinstance(legacy_db, str) and not vault.db_id:
+            vault.db_id = legacy_db
+        if isinstance(legacy_files, str) and not vault.files_id:
+            vault.files_id = legacy_files
+        if isinstance(legacy_pending, dict) and not vault.pending and legacy_pending.get("code"):
+            vault.pending = drive.PendingDeviceVault(
+                code_enc=str(legacy_pending["code"]),
+                user_code=str(legacy_pending.get("user_code") or ""),
+                url=str(legacy_pending.get("url") or "https://www.google.com/device"),
+                interval=int(legacy_pending.get("interval") or 5),
+                until=str(legacy_pending.get("until") or utcnow().isoformat()),
+            )
+        drive.save_vault(vault)
+        row.value_json = raw
+        await s.flush()
+
+    try:
+        return BackupState.model_validate(raw)
+    except ValidationError:
+        return BackupState()
+
+
+async def load_state(s: AsyncSession) -> BackupState:
     row = await s.get(AppSetting, KEY)
-    return dict(row.value_json) if row is not None else {}
+    return await _migrate_legacy_row(s, row)
 
 
-async def save(s: AsyncSession, **changes: Any) -> dict[str, Any]:
+async def save_state(s: AsyncSession, st: BackupState) -> BackupState:
+    payload = st.model_dump(mode="json", exclude_none=True)
     row = await s.get(AppSetting, KEY)
-    value = {**(row.value_json if row is not None else {}), **changes}
-    value = {k: v for k, v in value.items() if v is not None}
     if row is None:
-        s.add(AppSetting(key=KEY, value_json=value))
+        s.add(AppSetting(key=KEY, value_json=payload))
     else:
-        row.value_json = value
+        row.value_json = payload
     await s.flush()
-    return value
+    return st
 
 
-def refresh_token(st: dict[str, Any]) -> str | None:
-    enc = st.get("token")
-    return decrypt(enc) if enc else None
+def is_connected() -> bool:
+    return drive.vault_refresh_token() is not None
 
 
-# ---------------------------------------------------------------- connecting
-
-
-async def connect_start(s: AsyncSession) -> dict[str, Any]:
-    """A code for the admin to type at google.com/device; the Hub waits for it (`connect_poll`)."""
+async def connect_start(s: AsyncSession) -> ConnectInfo:
+    """Request a Google Device OAuth code (`google.com/device`) and store it encrypted in the local vault."""
+    _ = await load_state(s)
     code = await drive.device_start()
-    pending = {"code": encrypt(code.device_code), "user_code": code.user_code, "url": code.url,
-               "interval": code.interval, "until": (utcnow() + timedelta(seconds=code.expires_in)).isoformat()}
-    await save(s, pending=pending)
-    return {"user_code": code.user_code, "url": code.url, "interval": code.interval}
+    vault = drive.read_vault()
+    vault.pending = drive.PendingDeviceVault(
+        code_enc=encrypt(code.device_code),
+        user_code=code.user_code,
+        url=code.url,
+        interval=code.interval,
+        until=(utcnow() + timedelta(seconds=code.expires_in)).isoformat(),
+    )
+    drive.save_vault(vault)
+    return ConnectInfo(user_code=code.user_code, url=code.url, interval=code.interval)
 
 
 async def connect_poll(s: AsyncSession) -> str:
-    """pending / connected / failed:<why>. Connected: the folders are made and the first copy is queued."""
-    st = await state(s)
-    pending = st.get("pending")
-    if not pending:
-        return "connected" if st.get("token") else "failed:Вход не начат"
-    if datetime.fromisoformat(pending["until"]) < utcnow():
-        await _forget_pending(s)
+    """Return `pending`, `connected`, or `failed:<reason>`. Queues initial backup on first connection."""
+    st = await load_state(s)
+    vault = drive.read_vault()
+    pending = vault.pending
+    if pending is None:
+        return "connected" if drive.vault_refresh_token() else "failed:Вход не начат"
+    until = _parse_iso(pending.until)
+    if until is not None and until < utcnow():
+        vault.pending = None
+        drive.save_vault(vault)
         return "failed:Код устарел — начните заново"
     try:
-        grant = await drive.device_poll(decrypt(pending["code"]))
-    except drive.DriveError as e:
-        await _forget_pending(s)
+        device_code = decrypt(pending.code_enc)
+        grant = await drive.device_poll(device_code)
+    except (drive.DriveError, RuntimeError, ValueError) as e:
+        vault.pending = None
+        drive.save_vault(vault)
         return f"failed:{e}"
     if grant is None:
         return "pending"
-    old = refresh_token(st)
-    if old and old != grant.refresh_token:
-        await drive.revoke(old)
-    await _forget_pending(s)
-    await save(s, token=encrypt(grant.refresh_token), email=grant.email, error=None, root=None, db=None, files=None)
-    if st.get("email") and grant.email and st["email"] != grant.email:
-        # another account: the files sent to the old one are not on this Drive
+
+    old_token = drive.vault_refresh_token()
+    old_email = vault.email
+    if old_token and old_token != grant.refresh_token:
+        await drive.revoke(old_token)
+
+    vault.pending = None
+    vault.refresh_token_enc = encrypt(grant.refresh_token)
+    vault.email = grant.email
+    vault.root_id = None
+    vault.db_id = None
+    vault.files_id = None
+    drive.save_vault(vault)
+
+    st.error = None
+    await save_state(s, st)
+    if old_email and grant.email and old_email != grant.email:
         await s.execute(delete(BackupFile))
-    await request(s)
+    await request(s, dump=True)
     return "connected"
 
 
-async def _forget_pending(s: AsyncSession) -> None:
-    row = await s.get(AppSetting, KEY)
-    if row is not None and "pending" in row.value_json:
-        row.value_json = {k: v for k, v in row.value_json.items() if k != "pending"}
-        await s.flush()
-
-
 async def disconnect(s: AsyncSession) -> None:
-    """The Hub forgets the Drive (and gives the access back to Google). The copies stay on the Drive."""
-    st = await state(s)
-    if token := refresh_token(st):
+    """Revoke Google Drive refresh token and clear connection state while keeping local & cloud snapshots."""
+    _ = await load_state(s)
+    vault = drive.read_vault()
+    if token := drive.vault_refresh_token():
         await drive.revoke(token)
-    row = await s.get(AppSetting, KEY)
-    if row is not None:
-        row.value_json = {k: v for k, v in row.value_json.items() if k in ("last_ok", "copies")}
-    await s.flush()
-
-
-# ---------------------------------------------------------------- the copy
+    vault.refresh_token_enc = None
+    vault.email = None
+    vault.pending = None
+    vault.root_id = None
+    vault.db_id = None
+    vault.files_id = None
+    drive.save_vault(vault)
 
 
 async def running(s: AsyncSession) -> bool:
-    return (await s.scalar(select(func.count(Job.id)).where(Job.kind == JOB, Job.status.in_(("queued", "running"))))) > 0
+    cnt = await s.scalar(select(func.count(Job.id)).where(Job.kind == JOB, Job.status.in_(("queued", "running"))))
+    return int(cnt or 0) > 0
 
 
 async def request(s: AsyncSession, *, dump: bool = False) -> bool:
-    """Queue a copy unless one is on its way. `dump`: make a fresh dump of the database first (a copy asked for by
-    hand; the nightly one sends the dump the night made)."""
-
+    """Queue a backup job unless one is already running."""
     if await running(s):
         return False
     await enqueue(s, JOB, {"dump": dump}, max_attempts=3)
@@ -137,132 +280,347 @@ async def request(s: AsyncSession, *, dump: bool = False) -> bool:
 
 
 def keep(days: list[date]) -> set[date]:
-    """Which daily copies to keep: the newest 7, and the first day of each of the 4 newest weeks besides them."""
+    """GFS cloud retention: newest 7 daily snapshots + earliest snapshot of each of the 4 preceding ISO weeks."""
     days = sorted(set(days), reverse=True)
     daily = days[:KEEP_DAILY]
     first: dict[tuple[int, int], date] = {}
-    for d in days:  # back in time: the last one a week gets is its earliest
+    for d in days:
         first[d.isocalendar()[:2]] = d
     weekly = [first[w] for w in sorted(first, reverse=True) if first[w] not in daily][:KEEP_WEEKLY]
     return set(daily) | set(weekly)
 
 
 def _dump_day(name: str) -> date | None:
-    try:
-        return date.fromisoformat(name.removeprefix("hub-").removesuffix(".dump"))
-    except ValueError:
+    parsed = manifest.parse_dump_filename(name)
+    if parsed is None or parsed[2] != "scheduled":
         return None
+    return date.fromisoformat(parsed[1])
 
 
-def _latest_dump() -> Path | None:
-    dumps = sorted((get_settings().backups_dir / "hub").glob("hub-*.dump"))
-    return dumps[-1] if dumps else None
+def _run_pg_dump(dest: Path) -> Path:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    database = get_database_url().set(drivername="postgresql")
+    target = database._replace(password=None).render_as_string()
+    env = os.environ | {"PGPASSWORD": database.password or ""}
+    with NamedTemporaryFile(dir=dest.parent, prefix=".hub-backup-", suffix=".part", delete=False) as file:
+        tmp = Path(file.name)
+    try:
+        subprocess.run(
+            [
+                "pg_dump",
+                "--format=custom",
+                f"--dbname={target}",
+                f"--file={tmp}",
+                *(f"--exclude-table-data={t}" for t in NOT_KEPT),
+            ],
+            env=env,
+            check=True,
+            timeout=3600,
+            capture_output=True,
+        )
+        tmp.replace(dest)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return dest
 
 
-async def _folders(d: drive.Drive, s: AsyncSession, st: dict[str, Any]) -> tuple[str, str, str]:
-    root = st.get("root") or await d.folder(ROOT)
-    db = st.get("db") or await d.folder(DB_FOLDER, root)
-    files = st.get("files") or await d.folder(FILES_FOLDER, root)
-    if (root, db, files) != (st.get("root"), st.get("db"), st.get("files")):
-        await save(s, root=root, db=db, files=files)
+def _prune_local_snapshots(dest_dir: Path) -> None:
+    scheduled: list[tuple[str, Path]] = []
+    pre_restores: list[tuple[str, Path]] = []
+    for p in sorted(dest_dir.glob("hub-*.dump")):
+        parsed = manifest.parse_dump_filename(p.name)
+        if parsed is None:
+            continue
+        sid, _day, kind = parsed
+        if kind == "pre_restore":
+            pre_restores.append((sid, p))
+        else:
+            scheduled.append((sid, p))
+
+    for sid, old in sorted(scheduled, key=lambda x: x[0])[:-KEEP_BACKUPS]:
+        old.unlink(missing_ok=True)
+        (dest_dir / manifest.manifest_filename(sid)).unlink(missing_ok=True)
+
+    for sid, old in sorted(pre_restores, key=lambda x: x[0])[:-KEEP_PRE_RESTORE]:
+        old.unlink(missing_ok=True)
+        (dest_dir / manifest.manifest_filename(sid)).unlink(missing_ok=True)
+
+
+def backup_hub_db() -> Path:
+    """Create a local custom PostgreSQL dump + atomic SHA-256 `manifest.json` for today."""
+    dest_dir = get_settings().backups_dir / "hub"
+    today = date.today().isoformat()
+    dest = _run_pg_dump(dest_dir / manifest.dump_filename(today))
+    manifest.build_and_write_manifest(snapshot_id=today, day=today, kind="scheduled", dump_path=dest)
+    _prune_local_snapshots(dest_dir)
+    return dest
+
+
+async def create_local_snapshot(*, kind: manifest.SnapshotKind = "scheduled") -> tuple[Path, manifest.BackupManifest]:
+    """Create a full local snapshot (`hub-*.dump` + `manifest-*.json`) including library upload checksums."""
+    async with session_scope() as s:
+        wanted = await manifest.collect_wanted_files(s)
+    wanted_seq = [(key, p, rel) for key, (p, rel, _stamp) in wanted.items()]
+    now = datetime.now()
+    day = now.date().isoformat()
+    sid = f"pre-restore-{now:%Y%m%d-%H%M%S}" if kind == "pre_restore" else day
+    dest_dir = get_settings().backups_dir / "hub"
+
+    def _write_all() -> tuple[Path, manifest.BackupManifest]:
+        dump_path = _run_pg_dump(dest_dir / manifest.dump_filename(sid))
+        _mf_path, mf = manifest.build_and_write_manifest(
+            snapshot_id=sid,
+            day=day,
+            kind=kind,
+            dump_path=dump_path,
+            wanted_files=wanted_seq,
+        )
+        _prune_local_snapshots(dest_dir)
+        return dump_path, mf
+
+    return await asyncio.to_thread(_write_all)
+
+
+async def _ensure_manifest_for_dump(dump_path: Path, s: AsyncSession) -> tuple[Path, manifest.BackupManifest]:
+    parsed = manifest.parse_dump_filename(dump_path.name)
+    sid, day, kind = parsed if parsed is not None else (date.today().isoformat(), date.today().isoformat(), "scheduled")
+    wanted = await manifest.collect_wanted_files(s)
+    wanted_seq = [(key, p, rel) for key, (p, rel, _stamp) in wanted.items()]
+    return await asyncio.to_thread(
+        manifest.build_and_write_manifest,
+        snapshot_id=sid,
+        day=day,
+        kind=kind,
+        dump_path=dump_path,
+        wanted_files=wanted_seq,
+    )
+
+
+async def _folders(d: drive.Drive) -> tuple[str, str, str]:
+    vault = drive.read_vault()
+    root = vault.root_id or await d.folder(ROOT)
+    db = vault.db_id or await d.folder(DB_FOLDER, root)
+    files = vault.files_id or await d.folder(FILES_FOLDER, root)
+    if (root, db, files) != (vault.root_id, vault.db_id, vault.files_id):
+        vault.root_id, vault.db_id, vault.files_id = root, db, files
+        drive.save_vault(vault)
     return root, db, files
 
 
-async def _wanted(s: AsyncSession) -> dict[str, tuple[Path, str]]:
-    """What of the library goes to the Drive: key -> (the file, its stamp). The uploaded tracks' files, and the
-    covers of the albums whose picture somebody set."""
-
-    out: dict[str, tuple[Path, str]] = {}
-    for uid, path in (await s.execute(select(TrackFile.uid, TrackFile.path).where(TrackFile.source == "upload"))).all():
-        p = library_abs(path)
-        if p.is_file():
-            st = p.stat()
-            out[f"upload:{uid}"] = (p, f"{st.st_size}:{st.st_mtime_ns}")
-    covered = select(LibraryEvent.entity_id).where(
-        LibraryEvent.entity_type == "album",
-        LibraryEvent.kind == "cover.changed",
+def _record_verification(
+    st: BackupState,
+    *,
+    snapshot_id: str,
+    ok: bool,
+    source: verify.VerifySource,
+    sha256: str | None = None,
+    error: str | None = None,
+) -> None:
+    now_iso = utcnow().isoformat()
+    st.last_verified_at = now_iso
+    st.verify_ok = ok
+    st.verify_error = error
+    st.verified_id = snapshot_id
+    st.verifications[snapshot_id] = SnapshotVerification(
+        verified_at=now_iso,
+        ok=ok,
+        source=source,
+        error=error,
+        sha256=sha256,
     )
-    for album in (await s.execute(select(Album).where(Album.id.in_(covered)))).scalars():
-        p = library_abs(album.cover_path) if album.cover_path else library_abs(album_reldir(album)) / "cover.jpg"
-        if p.is_file():
-            st = p.stat()
-            out[f"cover:{album.uid}"] = (p, f"{st.st_size}:{st.st_mtime_ns}")
-    return out
 
 
-async def run(*, dump: bool = False) -> dict[str, Any]:
-    """Send the copy: the database's dump of the day, the files not sent yet, config.yaml; then drop the copies
-    and the files no longer kept. Returns what the page shows."""
+async def verify_and_record(
+    snapshot_id: str | None = None,
+    *,
+    prefer_remote: bool = True,
+) -> verify.VerifyResult:
+    """Run `BK-03` verification (Drive or local), persist outcome into `AppSetting('backup')`, and return result."""
+    token = drive.vault_refresh_token() if prefer_remote else None
+    use_remote = bool(token and drive.configured() and prefer_remote)
+    if use_remote and snapshot_id is not None and snapshot_id.startswith("pre-restore-"):
+        use_remote = False
+
+    source: verify.VerifySource = "drive" if use_remote else "local"
+    try:
+        if use_remote and token is not None:
+            res = await verify.verify_remote_snapshot(
+                token,
+                root_name=ROOT,
+                db_folder_name=DB_FOLDER,
+                files_folder_name=FILES_FOLDER,
+                snapshot_id=snapshot_id,
+            )
+        else:
+            res = await asyncio.to_thread(verify.verify_local_snapshot_sync, snapshot_id)
+    except (verify.BackupVerifyError, drive.DriveError) as e:
+        failed_id = snapshot_id or "latest"
+        async with session_scope() as s:
+            st = await load_state(s)
+            _record_verification(st, snapshot_id=failed_id, ok=False, source=source, error=str(e))
+            await save_state(s, st)
+        if isinstance(e, verify.BackupVerifyError):
+            raise
+        raise verify.BackupVerifyError(str(e)) from e
+
     async with session_scope() as s:
-        st = await state(s)
-        token = refresh_token(st)
-        await save(s, last_try=utcnow().isoformat())
-    if not token or not drive.configured():
-        raise drive.DriveError("Google Drive не подключён")
-    path = await asyncio.to_thread(backup_hub_db) if dump else _latest_dump()
+        st = await load_state(s)
+        _record_verification(st, snapshot_id=res.snapshot_id, ok=True, source=res.source, sha256=res.sha256)
+        await save_state(s, st)
+    return res
+
+
+def _latest_scheduled_local_dump() -> Path | None:
+    hit = verify.find_local_dump(None)
+    return hit[1] if hit is not None else None
+
+
+async def run(*, dump: bool = False) -> BackupState:
+    """Create/refresh today's snapshot + manifest, sync to Google Drive if connected, and run BK-03 verification."""
+    async with session_scope() as s:
+        st = await load_state(s)
+        st.last_try = utcnow().isoformat()
+        await save_state(s, st)
+
+    token = drive.vault_refresh_token()
+    has_drive = bool(token and drive.configured())
+
+    path = await asyncio.to_thread(backup_hub_db) if dump else _latest_scheduled_local_dump()
     if path is None:
         path = await asyncio.to_thread(backup_hub_db)
-    day = datetime.strptime(path.stem.removeprefix("hub-"), "%Y%m%d").date()
+
+    async with session_scope() as s:
+        mf_path, mf = await _ensure_manifest_for_dump(path, s)
+
+    if not has_drive or token is None:
+        await verify_and_record(mf.snapshot_id, prefer_remote=False)
+        async with session_scope() as s:
+            st = await load_state(s)
+            st.last_ok = utcnow().isoformat()
+            st.error = None
+            return await save_state(s, st)
+
+    day = date.fromisoformat(mf.day)
     try:
         async with drive.Drive(token) as d, session_scope() as s:
-            root, db, files = await _folders(d, s, st)
-            # the database: the day's copy replaces one of the same day
-            name = f"hub-{day.isoformat()}.dump"
-            sent = await d.upload(path, name, db)
-            dumps = await d.list(db)
-            for f in dumps:
-                if f.name == name and f.id != sent.id:
+            st = await load_state(s)
+            root, db_folder, files_folder = await _folders(d)
+
+            dump_name = manifest.dump_filename(day.isoformat())
+            mf_name = manifest.manifest_filename(day.isoformat())
+            sent_dump = await d.upload(path, dump_name, db_folder)
+            sent_mf = await d.upload(mf_path, mf_name, db_folder)
+
+            db_items = await d.list(db_folder)
+            for f in db_items:
+                if (f.name == dump_name and f.id != sent_dump.id) or (f.name == mf_name and f.id != sent_mf.id):
                     await d.delete(f.id)
-            kept_days = keep([x for f in dumps if (x := _dump_day(f.name))])
-            for f in dumps:
-                if (x := _dump_day(f.name)) is not None and x not in kept_days:
+
+            kept_days = keep([d_item for f in db_items if (d_item := _dump_day(f.name)) is not None])
+            for f in db_items:
+                f_day = _dump_day(f.name) or manifest.parse_manifest_day(f.name)
+                if f_day is not None and f_day not in kept_days:
                     await d.delete(f.id)
-            # config.yaml: one, the newest
+
+            tops = await d.list(root)
+            latest_mf_up = await d.upload(mf_path, "manifest.json", root)
+            for f in tops:
+                if f.name == "manifest.json" and f.id != latest_mf_up.id:
+                    await d.delete(f.id)
+
             cfg = get_settings().config_file
             if cfg.is_file():
-                tops = await d.list(root)
-                new = await d.upload(cfg, "config.yaml", root)
+                new_cfg = await d.upload(cfg, "config.yaml", root)
                 for f in tops:
-                    if f.name == "config.yaml" and f.id != new.id:
+                    if f.name == "config.yaml" and f.id != new_cfg.id:
                         await d.delete(f.id)
-            # the files: each sent once, again when it changed
-            wanted = await _wanted(s)
+
+            wanted = await manifest.collect_wanted_files(s)
             have = {b.key: b for b in (await s.execute(select(BackupFile))).scalars()}
-            for key, (p, stamp) in wanted.items():
+            for key, (p, _rel, stamp) in wanted.items():
                 old = have.get(key)
                 if old is not None and old.stamp == stamp:
                     if old.gone_at is not None:
                         old.gone_at = None
                     continue
-                up = await d.upload(p, key.replace(":", "-") + p.suffix, files)
+                up = await d.upload(p, key.replace(":", "-") + p.suffix, files_folder)
                 if old is not None:
                     await d.delete(old.drive_id)
-                await s.execute(insert(BackupFile).values(key=key, drive_id=up.id, size=up.size, stamp=stamp,
-                                                          uploaded_at=utcnow(), gone_at=None)
-                                .on_conflict_do_update(index_elements=[BackupFile.key], set_={
-                                    "drive_id": up.id, "size": up.size, "stamp": stamp, "uploaded_at": utcnow(),
-                                    "gone_at": None}))
-                await s.commit()  # what was sent is known even if a later file fails
-            # a file gone from the library is kept while the trash keeps things: an older copy may still name it
+                await s.execute(
+                    insert(BackupFile)
+                    .values(
+                        key=key,
+                        drive_id=up.id,
+                        size=up.size,
+                        stamp=stamp,
+                        uploaded_at=utcnow(),
+                        gone_at=None,
+                    )
+                    .on_conflict_do_update(
+                        index_elements=[BackupFile.key],
+                        set_={
+                            "drive_id": up.id,
+                            "size": up.size,
+                            "stamp": stamp,
+                            "uploaded_at": utcnow(),
+                            "gone_at": None,
+                        },
+                    )
+                )
+                await s.commit()
+
             now = utcnow()
-            await s.execute(update(BackupFile).where(BackupFile.key.not_in(list(wanted) or [""]), BackupFile.gone_at.is_(None))
-                            .values(gone_at=now))
+            await s.execute(
+                update(BackupFile)
+                .where(BackupFile.key.not_in(list(wanted) or [""]), BackupFile.gone_at.is_(None))
+                .values(gone_at=now)
+            )
             keep_for = timedelta(days=get_settings().cfg.library.trash_days)
             for b in (await s.execute(select(BackupFile).where(BackupFile.gone_at < now - keep_for))).scalars().all():
                 await d.delete(b.drive_id)
                 await s.delete(b)
+
             about = await d.about()
-            dumps = await d.list(db)
-            copies = sorted(({"day": x.isoformat(), "size": f.size} for f in dumps if (x := _dump_day(f.name))),
-                            key=lambda c: c["day"], reverse=True)
+            if about.email:
+                vault = drive.read_vault()
+                if vault.email != about.email:
+                    vault.email = about.email
+                    drive.save_vault(vault)
+
+            refreshed_items = await d.list(db_folder)
+            copies: list[RemoteCopyMeta] = []
+            for f in refreshed_items:
+                if (d_item := _dump_day(f.name)) is not None:
+                    iso_day = d_item.isoformat()
+                    copies.append(
+                        RemoteCopyMeta(
+                            day=iso_day,
+                            size=f.size,
+                            sha256=mf.dump.sha256 if iso_day == day.isoformat() else None,
+                            created_at=f.created or None,
+                        )
+                    )
+            copies.sort(key=lambda c: c.day, reverse=True)
+
             stored = await s.scalar(select(func.coalesce(func.sum(BackupFile.size), 0)))
-            return await save(s, last_ok=utcnow().isoformat(), error=None, copies=copies,
-                              files_count=await s.scalar(select(func.count()).select_from(BackupFile)),
-                              files_size=int(stored or 0), drive_used=about["used"], drive_limit=about["limit"],
-                              email=about["email"] or st.get("email"))
-    except drive.DriveError as e:
+            files_total = await s.scalar(select(func.count()).select_from(BackupFile))
+            st.last_ok = utcnow().isoformat()
+            st.error = None
+            st.copies = copies
+            st.files_count = int(files_total or 0)
+            st.files_size = int(stored or 0)
+            st.drive_used = about.used
+            st.drive_limit = about.limit
+            await save_state(s, st)
+
+        await verify_and_record(day.isoformat(), prefer_remote=True)
         async with session_scope() as s:
-            await save(s, error=str(e))
+            return await load_state(s)
+    except (drive.DriveError, verify.BackupVerifyError) as e:
+        async with session_scope() as s:
+            st = await load_state(s)
+            st.error = str(e)
+            await save_state(s, st)
         raise
 
 
@@ -272,60 +630,115 @@ async def handle_backup(job: Job) -> None:
         await run(dump=bool(job.payload_json.get("dump")))
     except drive.Unauthorized as e:
         raise PermanentError(str(e)) from e
-    log.info("backup: sent to Google Drive")
+    log.info("backup: completed and verified")
 
 
-# ---------------------------------------------------------------- the admin's page
+def _config_is_writable() -> bool:
+    cfg = get_settings().config_file
+    if cfg.exists():
+        return os.access(cfg, os.W_OK) and os.access(cfg.parent, os.W_OK)
+    return cfg.parent.is_dir() and os.access(cfg.parent, os.W_OK)
 
 
-async def status(s: AsyncSession) -> dict[str, Any]:
-    st = await state(s)
-    last_ok = datetime.fromisoformat(st["last_ok"]) if st.get("last_ok") else None
-    connected = bool(st.get("token"))
-    return {
-        "configured": drive.configured(),
-        "connected": connected,
-        "email": st.get("email") if connected else None,
-        "running": await running(s),
-        "last_ok": last_ok,
-        "last_try": datetime.fromisoformat(st["last_try"]) if st.get("last_try") else None,
-        "error": st.get("error"),
-        # nothing sent for two days, or never since connecting: the page says so in red
-        "stale": connected and (last_ok is None or utcnow() - last_ok > STALE_AFTER),
-        "copies": st.get("copies") or [],
-        "files_count": int(st.get("files_count") or 0),
-        "files_size": int(st.get("files_size") or 0),
-        "drive_used": st.get("drive_used"),
-        "drive_limit": st.get("drive_limit"),
-        "pending": ({"user_code": st["pending"]["user_code"], "url": st["pending"]["url"]}
-                    if st.get("pending") else None),
-    }
+def _merge_snapshots(st: BackupState, *, connected: bool) -> list[SnapshotOut]:
+    merged: dict[str, SnapshotOut] = {}
+    hub_dir = get_settings().backups_dir / "hub"
+    if hub_dir.is_dir():
+        for p in sorted(hub_dir.glob("hub-*.dump")):
+            parsed = manifest.parse_dump_filename(p.name)
+            if parsed is None:
+                continue
+            sid, day, kind = parsed
+            st_stat = p.stat()
+            created = datetime.fromtimestamp(st_stat.st_mtime)
+            mf_path = hub_dir / manifest.manifest_filename(sid)
+            mf: manifest.BackupManifest | None = None
+            if mf_path.is_file():
+                try:
+                    mf = manifest.read_manifest(mf_path)
+                except manifest.ManifestError:
+                    mf = None
+            v_rec = st.verifications.get(sid)
+            merged[sid] = SnapshotOut(
+                id=sid,
+                day=day,
+                created_at=mf.created_at if mf is not None else created,
+                kind=kind,
+                size=st_stat.st_size,
+                locations=["local"],
+                sha256=mf.dump.sha256 if mf is not None else (v_rec.sha256 if v_rec else None),
+                verified_at=_parse_iso(v_rec.verified_at) if v_rec else None,
+                verify_ok=v_rec.ok if v_rec else None,
+                verify_error=v_rec.error if v_rec else None,
+                tables=mf.tables if mf is not None else {},
+                files_count=len(mf.files) if mf is not None else 0,
+            )
+
+    if connected:
+        for rc in st.copies:
+            sid = rc.day
+            v_rec = st.verifications.get(sid)
+            if sid in merged:
+                existing = merged[sid]
+                if "drive" not in existing.locations:
+                    existing.locations.append("drive")
+                if not existing.sha256 and rc.sha256:
+                    existing.sha256 = rc.sha256
+            else:
+                merged[sid] = SnapshotOut(
+                    id=sid,
+                    day=rc.day,
+                    created_at=_parse_iso(rc.created_at.removesuffix("Z")) if rc.created_at else None,
+                    kind="scheduled",
+                    size=rc.size,
+                    locations=["drive"],
+                    sha256=rc.sha256 or (v_rec.sha256 if v_rec else None),
+                    verified_at=_parse_iso(v_rec.verified_at) if v_rec else None,
+                    verify_ok=v_rec.ok if v_rec else None,
+                    verify_error=v_rec.error if v_rec else None,
+                    tables={},
+                    files_count=st.files_count,
+                )
+
+    return sorted(merged.values(), key=lambda item: (item.day, item.created_at or datetime.min, item.id), reverse=True)
 
 
-KEEP_BACKUPS = 7
-
-
-# what a dump leaves out, the tables themselves kept: the sign-ins (after a restore everybody signs in again — a
-# copy that leaks lets nobody in), the codes in letters, the catalogs' cache and the queue of jobs (both made anew)
-NOT_KEPT = ("sessions", "email_codes", "catalog_cache", "jobs", "integration_auth_attempts")
-
-
-def backup_hub_db() -> Path:
-    dest_dir = get_settings().backups_dir / "hub"
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    dest = dest_dir / f"hub-{datetime.now():%Y%m%d}.dump"
-    database = get_database_url().set(drivername="postgresql")
-    target = database._replace(password=None).render_as_string()
-    env = os.environ | {"PGPASSWORD": database.password or ""}
-    with NamedTemporaryFile(dir=dest_dir, prefix=".hub-backup-", suffix=".part", delete=False) as file:
-        tmp = Path(file.name)
-    try:
-        subprocess.run(["pg_dump", "--format=custom", f"--dbname={target}", f"--file={tmp}",
-                        *(f"--exclude-table-data={t}" for t in NOT_KEPT)],
-                       env=env, check=True, timeout=3600)
-        tmp.replace(dest)
-    finally:
-        tmp.unlink(missing_ok=True)
-    for old in sorted(dest_dir.glob("hub-*.dump"))[:-KEEP_BACKUPS]:
-        old.unlink(missing_ok=True)
-    return dest
+async def status(s: AsyncSession) -> StatusInfo:
+    st = await load_state(s)
+    vault = drive.read_vault()
+    connected = drive.vault_refresh_token() is not None
+    last_ok = _parse_iso(st.last_ok)
+    last_verified = _parse_iso(st.last_verified_at)
+    copies = _merge_snapshots(st, connected=connected)
+    if last_ok is None and copies:
+        newest_local = next((c for c in copies if c.created_at is not None), None)
+        if newest_local is not None and not connected:
+            last_ok = newest_local.created_at
+    stale = (st.verify_ok is False) or (connected and (last_ok is None or utcnow() - last_ok > STALE_AFTER))
+    return StatusInfo(
+        configured=drive.configured(),
+        credentials_source=drive.credentials_source(),
+        masked_client_id=drive.masked_client_id(),
+        connected=connected,
+        email=vault.email if connected else None,
+        running=await running(s),
+        last_ok=last_ok,
+        last_try=_parse_iso(st.last_try),
+        error=st.error,
+        stale=stale,
+        last_verified_at=last_verified,
+        verify_ok=st.verify_ok,
+        verify_error=st.verify_error,
+        verified_id=st.verified_id,
+        copies=copies,
+        files_count=st.files_count,
+        files_size=st.files_size,
+        drive_used=st.drive_used,
+        drive_limit=st.drive_limit,
+        config_writable=_config_is_writable(),
+        pending=(
+            PendingDeviceInfo(user_code=vault.pending.user_code, url=vault.pending.url)
+            if vault.pending is not None
+            else None
+        ),
+    )
