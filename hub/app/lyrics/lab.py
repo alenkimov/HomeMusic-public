@@ -655,6 +655,8 @@ async def apply_batch(s: AsyncSession, *, include_unreviewed: bool = False) -> i
 
 async def set_auto_v2(s: AsyncSession, enabled: bool) -> bool:
     saved = await service.save_settings(s, {"auto_v2": enabled})
+    if enabled:
+        await service.enqueue_scan_once(s, forced=True)
     await s.flush()
     return bool(saved.get("auto_v2", False))
 

@@ -259,17 +259,73 @@ async def _probe_multi_v2(
 INSTRUMENTAL = "instrumental"  # `Lyrics.source` of a track a source called an instrumental
 
 
+async def _upgrade_existing_row_v2(
+    s: AsyncSession,
+    track: Track,
+    row: Lyrics,
+    settings: dict[str, Any],
+    *,
+    allow_network: bool = True,
+) -> Lyrics:
+    """Upgrade a legacy unpinned `v1` lyrics row (`row.text_id is None`) through the `v2` clean/uncensor/Vocal Judge
+    conveyor. Probes external sources only when the stored text still carries censor masks, mismatches vocals, or
+    lacks timings altogether."""
+    prev_kind = row.kind
+    prev_source = row.source
+    prev_offset = row.offset_ms
+    main_file = await main_of(s, track.id)
+    file_uid = main_file.uid if main_file else None
+    sel = await judge.judge_track(s, track.id, file_uid=file_uid)
+
+    needs_probe = allow_network and (
+        sel.text is None
+        or sel.text.has_censor_masks
+        or sel.kind == "plain"
+        or (sel.vocal_match is not None and sel.vocal_match < 0.45)
+    )
+    if needs_probe:
+        await _probe_multi_v2(s, track, enabled(settings), refresh=False)
+        sel = await judge.judge_track(s, track.id, file_uid=file_uid)
+
+    if sel.kind == "none":
+        return row
+
+    keep_manual_offset = (
+        prev_offset != 0
+        and sel.offset_ms == 0
+        and (sel.timing is None or sel.timing.anchored_lines == 0)
+        and prev_source == sel.source
+    )
+    variant = await judge.apply_selection_to_row(s, row, sel)
+    if keep_manual_offset:
+        row.offset_ms = prev_offset
+    await s.flush()
+    await similarity.sync_signatures(s, {track.id})
+    if variant is not None and (prev_kind != row.kind or prev_source != row.source):
+        audit.record(
+            s, "track", track.id, category="lyrics", kind="lyrics.updated",
+            diff={"lyrics_kind": [prev_kind, row.kind]},
+            meta={"source": row.source, "kind": row.kind, "auto_v2": True},
+            reason=sel.reason,
+            actor_kind="system", actor_label="Vocal Judge v2",
+            ref_type="lyrics_variant", ref_id=variant.id,
+        )
+    return row
+
+
 async def ensure(s: AsyncSession, track: Track, *, force: bool = False) -> Lyrics:
     """The track's lyrics row: from the database, or found now and stored."""
 
     row = await s.get(Lyrics, track.id)
     settings = await get_settings_row(s)
+    auto_v2 = bool(settings.get("auto_v2", False))
     if row is not None and not force:
+        if auto_v2 and row.text_id is None and not row.pinned and row.kind != "none":
+            return await _upgrade_existing_row_v2(s, track, row, settings, allow_network=True)
         retry = settings["retry_days"]
         stale = row.kind == "none" and not row.pinned and retry and utcnow() - row.fetched_at > timedelta(days=retry)
         if not stale:
             return row
-    auto_v2 = bool(settings.get("auto_v2", False))
     active_sources = enabled(settings)
     if auto_v2:
         instrumental = await _probe_multi_v2(s, track, active_sources, refresh=force)
@@ -594,10 +650,12 @@ async def enqueue_scan_once(s: AsyncSession, *, delay_s: float = 0, forced: bool
 
 @handler("lyrics_scan")
 async def handle_scan(job: Job) -> None:
-    """Find the lyrics of a batch of tracks that have no row yet; queue itself again while there are more."""
+    """Find the lyrics of a batch of tracks that have no row yet (and, when `auto_v2` is active, migrate legacy
+    unpinned `v1` rows into clean/uncensored `v2` layers); queue itself again while there are more."""
     forced = bool((job.payload_json or {}).get("forced"))
     async with session_scope() as s:
-        if not forced and not (await get_settings_row(s))["on_add"]:
+        settings = await get_settings_row(s)
+        if not forced and not settings["on_add"]:
             return
         # one scan at a time: a second one (queued while the first read its batch) would read the same tracks beside
         # it and hold one more worker. It waits its turn: what came while the first was reading is its to read
@@ -606,18 +664,51 @@ async def handle_scan(job: Job) -> None:
         ids = list((await s.execute(
             select(Track.id).outerjoin(Lyrics, Lyrics.track_id == Track.id).where(Lyrics.track_id.is_(None))
             .order_by(Track.id.desc()).limit(SCAN_BATCH))).scalars())
-    for track_id in ids:
-        try:
+        auto_v2 = bool(settings.get("auto_v2", False))
+        v2_upgrade_ids: list[int] = []
+        if not ids and auto_v2:
+            v2_upgrade_ids = list((await s.execute(
+                select(Lyrics.track_id)
+                .where(Lyrics.text_id.is_(None), Lyrics.pinned.is_(False), Lyrics.kind != "none")
+                .order_by((Lyrics.kind == "plain").desc(), Lyrics.track_id.desc())
+                .limit(SCAN_BATCH * 2)
+            )).scalars())
+    if ids:
+        for track_id in ids:
+            try:
+                async with session_scope() as s:
+                    track = await s.get(Track, track_id)
+                    if track is not None:
+                        await ensure(s, track)
+            except (*EXTERNAL_ERRORS, SQLAlchemyError, ValueError) as e:
+                log.warning("lyrics: track %s failed: %r", track_id, e)
+            await asyncio.sleep(SCAN_PAUSE_S)
+        if len(ids) == SCAN_BATCH:
             async with session_scope() as s:
-                track = await s.get(Track, track_id)
-                if track is not None:
-                    await ensure(s, track)
-        except (*EXTERNAL_ERRORS, SQLAlchemyError, ValueError) as e:
-            log.warning("lyrics: track %s failed: %r", track_id, e)
-        await asyncio.sleep(SCAN_PAUSE_S)
-    if len(ids) == SCAN_BATCH:
-        async with session_scope() as s:
-            await enqueue_scan_once(s, forced=forced)
+                await enqueue_scan_once(s, forced=forced)
+        return
+
+    if v2_upgrade_ids:
+        for track_id in v2_upgrade_ids:
+            probed_net = False
+            try:
+                async with session_scope() as s:
+                    cur_settings = await get_settings_row(s)
+                    if not cur_settings.get("auto_v2"):
+                        return
+                    track = await s.get(Track, track_id)
+                    row = await s.get(Lyrics, track_id)
+                    if track is not None and row is not None and row.text_id is None and not row.pinned and row.kind != "none":
+                        was_masked = "*" in (row.plain or "") or "*" in str(row.lines_json or "")
+                        probed_net = was_masked or row.kind == "plain"
+                        await _upgrade_existing_row_v2(s, track, row, cur_settings, allow_network=True)
+            except (*EXTERNAL_ERRORS, SQLAlchemyError, ValueError) as e:
+                log.warning("lyrics v2 upgrade: track %s failed: %r", track_id, e)
+            if probed_net:
+                await asyncio.sleep(SCAN_PAUSE_S)
+        if len(v2_upgrade_ids) == SCAN_BATCH * 2:
+            async with session_scope() as s:
+                await enqueue_scan_once(s, delay_s=1.0, forced=forced)
 
 
 async def variants(s: AsyncSession, track_id: int) -> list[LyricsVariant]:
