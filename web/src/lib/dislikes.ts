@@ -82,6 +82,10 @@ function isDisliked(t: DislikeTarget): boolean {
   return rows.some((d) => matches(d, t));
 }
 
+export function isDislikedTrack(t: DislikeTarget): boolean {
+  return isDisliked(t);
+}
+
 /** Every mark, as last read; re-renders on changes. */
 export function useDislikes(): readonly DislikeOut[] {
   useEffect(() => {
