@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import difflib
 import hashlib
 import json
 import re
@@ -248,43 +249,49 @@ def _score_text(text: LyricText, *, usable_whisper: bool, pinned_manual: bool) -
     return 0.40 + consensus_bonus + clean_bonus + manual_bonus + order_bonus
 
 
-def _mms_peer_divergence_ms(mms_lines: list[dict[str, object]], peer_timings: list[LyricTiming]) -> int | None:
+def _mms_peer_divergence_ms(
+    mms_lines: list[dict[str, object]],
+    peer_timings: list[LyricTiming],
+    *,
+    require_verified_peer: bool = False,
+) -> int | None:
     """Detect when unguided CTC `mms_fa` mis-latched onto vocal-sample chops or drifted across choruses vs external peers."""
     if not mms_lines or not peer_timings:
         return None
-    mms_map: dict[str, list[int]] = {}
-    for ln in mms_lines:
-        raw_t = ln.get("t")
-        key = _norm_word(str(ln.get("text") or ""))
-        if len(key) >= 4 and isinstance(raw_t, (int, float)):
-            mms_map.setdefault(key, []).append(int(raw_t))
-    if sum(len(v) for v in mms_map.values()) < 4:
+    mms_entries = [
+        (_norm_word(str(ln.get("text") or "")), int(raw_t))
+        for ln in mms_lines
+        if isinstance((raw_t := ln.get("t")), (int, float)) and len(_norm_word(str(ln.get("text") or ""))) >= 4
+    ]
+    if len(mms_entries) < 4:
         return None
 
     trusted_peers = [
         p for p in peer_timings
         if p.source != "mms_fa" and (p.drift_iqr_ms is None or p.drift_iqr_ms <= HEALTHY_SYNCED_MAX_IQR_MS)
     ]
-    if not trusted_peers:
+    verified_peers = [p for p in trusted_peers if p.drift_iqr_ms is not None and p.drift_iqr_ms <= 320]
+    pool = verified_peers if (require_verified_peer or verified_peers) else trusted_peers
+    if not pool:
         return None
-    verified_peers = [p for p in trusted_peers if p.drift_iqr_ms is not None and p.drift_iqr_ms <= 450]
-    pool = verified_peers if verified_peers else trusted_peers
 
+    mms_keys = [k for k, _ in mms_entries]
     peer_checks: list[int] = []
     for peer in pool:
         p_off = peer.offset_ms
-        occ_idx: dict[str, int] = {}
-        deltas: list[int] = []
-        for ln in peer.lines_json:
-            raw_t = ln.get("t")
-            key = _norm_word(str(ln.get("text") or ""))
-            if key not in mms_map or not isinstance(raw_t, (int, float)):
-                continue
-            idx = occ_idx.get(key, 0)
-            occ_idx[key] = idx + 1
-            m_list = mms_map[key]
-            if idx < len(m_list):
-                deltas.append(abs(m_list[idx] - (int(raw_t) + p_off)))
+        peer_entries = [
+            (_norm_word(str(ln.get("text") or "")), int(raw_t) + p_off)
+            for ln in peer.lines_json
+            if isinstance((raw_t := ln.get("t")), (int, float)) and len(_norm_word(str(ln.get("text") or ""))) >= 4
+        ]
+        if len(peer_entries) < 4:
+            continue
+        matcher = difflib.SequenceMatcher(a=mms_keys, b=[k for k, _ in peer_entries], autojunk=False)
+        deltas = [
+            abs(mms_entries[block.a + k][1] - peer_entries[block.b + k][1])
+            for block in matcher.get_matching_blocks()
+            for k in range(block.size)
+        ]
         if len(deltas) >= 4:
             deltas.sort()
             p75_abs = int(deltas[(3 * len(deltas)) // 4])
@@ -531,7 +538,11 @@ async def sync_track_layers(
 
         for tm in lt_timings:
             if tm.source == "mms_fa":
-                peer_div = _mms_peer_divergence_ms(tm.lines_json, lt_timings)
+                peer_div = _mms_peer_divergence_ms(
+                    tm.lines_json,
+                    lt_timings,
+                    require_verified_peer=(tm.drift_iqr_ms is not None),
+                )
                 if peer_div is not None and peer_div > 2600:
                     tm.drift_iqr_ms = max(tm.drift_iqr_ms or 0, peer_div)
                 tm.score = round(_score_timing(tm), 4)
