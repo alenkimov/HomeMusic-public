@@ -33,7 +33,7 @@ from app.library import catalog_tracks
 from app.library.files import main_of
 from app.library.tracks import dz_id
 from app.library.versions import label_of
-from app.lyrics import archive, clean, judge, parse, providers, similarity
+from app.lyrics import archive, clean, judge, parse, providers, similarity, uncensor
 from app.lyrics.providers import ORDER, TITLES, Found, Query
 from app.matching.search_keys import normalize_lyrics_search
 from app.models.base import utcnow
@@ -209,6 +209,53 @@ AT_BEST = {
 }  # the best kind of text a source ever has, where that is not «timed by the word»
 
 
+async def _probe_multi_v2(
+    s: AsyncSession,
+    track: Track,
+    sources: list[str],
+    *,
+    refresh: bool = False,
+) -> bool:
+    """Walk enabled sources in priority order until at least 3 real texts (including >= 1 uncensored) are collected."""
+    q = await query_of(s, track)
+    instrumental = False
+    found_variants: list[LyricsVariant] = []
+    has_uncensored = False
+    asked: set[str] = set()
+
+    for src in sources:
+        if len(found_variants) >= 3 and has_uncensored:
+            break
+        asked.add(src)
+        rd = await read_source(s, track, q, src, refresh=refresh)
+        if rd.variant is None:
+            instrumental |= rd.status == "instrumental"
+            continue
+        found_variants.append(rd.variant)
+        v_lines = (
+            [str(x.get("text") or "") for x in rd.variant.lines_json if isinstance(x, dict)]
+            if isinstance(rd.variant.lines_json, list) and rd.variant.lines_json
+            else (rd.variant.plain or "").splitlines()
+        )
+        if v_lines and not uncensor.has_censor_masks(v_lines):
+            has_uncensored = True
+
+    # If all collected timed sources carried `****` censor masks, explicitly probe an uncensored text source
+    if found_variants and not has_uncensored:
+        for clean_src in ("genius", "fkcensor", "lrclib", "ovh"):
+            if clean_src in sources and clean_src not in asked:
+                rd = await read_source(s, track, q, clean_src, refresh=refresh)
+                if rd.variant is not None:
+                    v_lines = (
+                        [str(x.get("text") or "") for x in rd.variant.lines_json if isinstance(x, dict)]
+                        if isinstance(rd.variant.lines_json, list) and rd.variant.lines_json
+                        else (rd.variant.plain or "").splitlines()
+                    )
+                    if v_lines and not uncensor.has_censor_masks(v_lines):
+                        break
+    return instrumental and not found_variants
+
+
 INSTRUMENTAL = "instrumental"  # `Lyrics.source` of a track a source called an instrumental
 
 
@@ -225,15 +272,7 @@ async def ensure(s: AsyncSession, track: Track, *, force: bool = False) -> Lyric
     auto_v2 = bool(settings.get("auto_v2", False))
     active_sources = enabled(settings)
     if auto_v2:
-        q = await query_of(s, track)
-        top_sources = active_sources[:4]
-        if "genius" in active_sources and "genius" not in top_sources:
-            top_sources = [*top_sources, "genius"]
-        instrumental = False
-        for src in top_sources:
-            rd = await read_source(s, track, q, src, refresh=force)
-            if rd.variant is None and rd.status == "instrumental":
-                instrumental = True
+        instrumental = await _probe_multi_v2(s, track, active_sources, refresh=force)
         variant = None
     else:
         variant, instrumental = await find(s, track, active_sources, refresh=force)

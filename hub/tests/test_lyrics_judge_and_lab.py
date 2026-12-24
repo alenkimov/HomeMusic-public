@@ -595,3 +595,52 @@ async def test_decoupled_judge_and_shadow_lab_stand(lab_env):
     assert tr.status_code == 200 and tr.json()["auto_v2"] is True
     st = await client.get("/api/lyrics/settings")
     assert st.status_code == 200 and st.json()["auto_v2"] is True
+
+
+async def test_auto_v2_conveyor_order_probes_past_empty_and_feeds_clean_uncensored_to_mms_fa(lab_env):
+    from app.db import session_scope
+    from app.lyrics import service
+    from app.lyrics.providers import Found
+    from app.models.library import Track, TrackFile
+    from app.vocal import prepare_vocal_request
+
+    answers: dict[str, object] = lab_env["answers"]
+    answers.clear()
+
+    # First 5 sources in ORDER return None; yandex (#6), lrclib (#8, censored), and genius (#13, uncensored) answer!
+    answers["yandex"] = Found(
+        source="yandex",
+        lines=[
+            {"t": 500, "text": "Synced by @spam_bot"},
+            {"t": 10_000, "text": "Первая строка куплета"},
+            {"t": 14_000, "text": "Вторая б*** строка"},
+        ],
+        plain=None,
+    )
+    answers["lrclib"] = Found(
+        source="lrclib",
+        lines=[
+            {"t": 10_000, "text": "Первая строка куплета"},
+            {"t": 14_000, "text": "Вторая б*** строка"},
+        ],
+        plain=None,
+    )
+    answers["genius"] = Found(
+        source="genius",
+        lines=None,
+        plain="[Куплет 1]\nПервая строка куплета\nВторая блин строка\n12 Contributors",
+    )
+
+    tid = await _add_track("Русский Инди", "Редкий Трек", song_id="nd-conveyor-v2")
+    async with session_scope() as s:
+        await service.save_settings(s, {"auto_v2": True})
+        track = await s.get_one(Track, tid)
+        tf = (await s.scalars(select(TrackFile).where(TrackFile.track_id == tid, TrackFile.main.is_(True)))).one()
+        lyr = await service.ensure(s, track, force=True)
+        assert lyr.kind == "synced"
+        assert "блин" in str(lyr.lines_json)
+        assert "spam_bot" not in str(lyr.lines_json)
+
+        # Stage 6 (`prepare_vocal_request`) MUST feed clean, ad-free, header-free, uncensored lines to GPU MMS_FA!
+        vreq = await prepare_vocal_request(s, track, tf)
+        assert vreq.lines == ["Первая строка куплета", "Вторая блин строка"]

@@ -35,6 +35,7 @@ from app.lyrics.uncensor import (
     has_censor_masks,
     is_masked_token,
     norm_hash_of,
+    uncensor_text_lines,
 )
 from app.matching.search_keys import normalize_lyrics_search
 from app.models.base import utcnow
@@ -316,6 +317,21 @@ async def sync_track_layers(
         for ln_txt in lt.lines_text:
             if not has_censor_masks([ln_txt]):
                 track_clean_pool.append(ln_txt)
+
+    # Uncensor canonical LyricText clusters themselves (e.g. from cross-cluster clean lines) BEFORE building timings or GPU MMS_FA
+    if track_clean_pool:
+        for lt in list(existing_texts):
+            if not lt.has_censor_masks:
+                continue
+            unmasked_lines = uncensor_text_lines(lt.lines_text, track_clean_pool)
+            if unmasked_lines != lt.lines_text:
+                new_hash = norm_hash_of(unmasked_lines)
+                clash_lt = next((o for o in existing_texts if o.id != lt.id and o.norm_hash == new_hash), None)
+                if clash_lt is None:
+                    lt.lines_text = unmasked_lines
+                    lt.norm_hash = new_hash
+                    lt.has_censor_masks = has_censor_masks(unmasked_lines)
+        await s.flush()
 
     # Refresh any pre-existing LyricTiming rows whose parent LyricText got uncensored or had headers stripped
     for tm in list(existing_timings):

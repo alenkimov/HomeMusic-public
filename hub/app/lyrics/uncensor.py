@@ -6,6 +6,7 @@ import copy
 import difflib
 import hashlib
 import re
+from collections.abc import Sequence
 
 from rapidfuzz import fuzz
 
@@ -34,7 +35,7 @@ def is_masked_token(token: str) -> bool:
     return False
 
 
-def has_censor_masks(lines_text: list[str]) -> bool:
+def has_censor_masks(lines_text: Sequence[str]) -> bool:
     for line in lines_text:
         for raw_tok in line.split():
             if is_masked_token(raw_tok):
@@ -184,6 +185,15 @@ def _try_match_masked_tokens(timed_toks: list[str], clean_toks: list[str]) -> tu
         return None
     base_sim = float(fuzz.ratio(unmasked_t, unmasked_c)) if (unmasked_t and unmasked_c) else 85.0
     return replaced_var, base_sim
+
+
+def uncensor_text_lines(lines_text: list[str], clean_lines: list[str]) -> list[str]:
+    """Uncensor masked tokens inside plain `lines_text` of a `LyricText` cluster before building timings or running GPU `MMS_FA`."""
+    if not lines_text or not clean_lines or not has_censor_masks(lines_text):
+        return lines_text
+    pseudo_timed: list[dict[str, object]] = [{"t": idx * 1000, "text": ln} for idx, ln in enumerate(lines_text)]
+    grafted = graft_clean_words_onto_timing(pseudo_timed, clean_lines)
+    return [str(item.get("text") or "") for item in grafted]
 
 
 def graft_clean_words_onto_timing(
