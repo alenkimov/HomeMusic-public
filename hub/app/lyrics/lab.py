@@ -745,9 +745,10 @@ async def get_overview(s: AsyncSession) -> LabOverview:
             it.status == "ready"
             and live is not None
             and live.kind == it.after_kind
+            and live.offset_ms == it.after_offset_ms
             and (
                 (it.after_text_id is not None and live.text_id == it.after_text_id and live.timing_id == it.after_timing_id)
-                or (it.after_lines_json is not None and live.lines_json == it.after_lines_json)
+                or (it.after_text_id is not None and live.text_id == it.after_text_id and live.lines_json == it.after_lines_json)
             )
         )
         views.append(LabRowView(item=it, card=card, applied=is_applied))

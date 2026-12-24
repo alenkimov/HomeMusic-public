@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import copy
-import difflib
 import hashlib
 import json
 import re
-import statistics
 from dataclasses import dataclass
 
 from rapidfuzz import fuzz
@@ -17,10 +15,47 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.lyrics import archive, clean, parse
 from app.lyrics import vocal_math as vocal_match
 from app.lyrics.providers import ORDER
+from app.lyrics.timing_eval import (
+    HEALTHY_MAX_OFFSET_MS,
+    HEALTHY_SYNCED_MAX_IQR_MS,
+    HEALTHY_WORD_MAX_IQR_MS,
+    MAX_SINGLE_WORD_MS,
+    TimingMetrics,
+    WhisperWord,
+    clamp_runaway_word_ends,
+    evaluate_timing_against_whisper,
+    extract_whisper_words,
+    is_unsplit_cjk_word_timing,
+    pick_preview_ms,
+)
+from app.lyrics.timing_eval import (
+    norm_word as _norm_word,
+)
 from app.matching.search_keys import normalize_lyrics_search
 from app.models.base import utcnow
 from app.models.library import TrackAudioAnalysis
 from app.models.lyrics import Lyrics, LyricsKind, LyricsSourceRead, LyricsVariant, LyricText, LyricTiming
+
+__all__ = [
+    "HEALTHY_MAX_OFFSET_MS",
+    "HEALTHY_SYNCED_MAX_IQR_MS",
+    "HEALTHY_WORD_MAX_IQR_MS",
+    "MAX_SINGLE_WORD_MS",
+    "JudgedSelection",
+    "TimingMetrics",
+    "WhisperWord",
+    "apply_selection_to_row",
+    "clamp_runaway_word_ends",
+    "cluster_similarity",
+    "evaluate_timing_against_whisper",
+    "extract_whisper_words",
+    "graft_clean_words_onto_timing",
+    "is_unsplit_cjk_word_timing",
+    "judge_track",
+    "norm_hash_of",
+    "pick_preview_ms",
+    "sync_track_layers",
+]
 
 EXTERNAL_SOURCES = frozenset(ORDER)
 _TOKEN_RE = re.compile(r"[\w\*✱'\-\[\]()]+", re.UNICODE)
@@ -31,24 +66,6 @@ _BLEEP_TOKEN_RE = re.compile(
     re.I,
 )
 _EDGE_PUNCT = "\"'«»„“”.,!?:;…—–"
-
-HEALTHY_WORD_MAX_IQR_MS = 950
-HEALTHY_SYNCED_MAX_IQR_MS = 1150
-HEALTHY_MAX_OFFSET_MS = 18_000
-
-
-@dataclass(frozen=True)
-class WhisperWord:
-    start_ms: int
-    end_ms: int
-    norm: str
-
-
-@dataclass(frozen=True)
-class TimingMetrics:
-    offset_ms: int
-    drift_iqr_ms: int | None
-    anchored_lines: int
 
 
 @dataclass(frozen=True)
@@ -84,10 +101,6 @@ def has_censor_masks(lines_text: list[str]) -> bool:
             if is_masked_token(raw_tok):
                 return True
     return False
-
-
-def _norm_word(token: str) -> str:
-    return "".join(_ALNUM_RE.findall(token.casefold().replace("ё", "е")))
 
 
 def _mask_matches_clean(masked_tok: str, clean_tok: str) -> bool:
@@ -200,131 +213,6 @@ def graft_clean_words_onto_timing(
     return out
 
 
-def extract_whisper_words(analysis: TrackAudioAnalysis | None) -> tuple[list[WhisperWord], list[str], float | None]:
-    if analysis is None:
-        return [], [], None
-    vr = float(analysis.vocal_ratio) if analysis.vocal_ratio is not None else None
-    if not isinstance(analysis.transcript_json, list):
-        return [], [], vr
-    words: list[WhisperWord] = []
-    lines: list[str] = []
-    for ln in analysis.transcript_json:
-        if not isinstance(ln, dict):
-            continue
-        txt = str(ln.get("text") or "").strip()
-        if not txt or vocal_match.is_hallucination_line(txt):
-            continue
-        lines.append(txt)
-        raw_words = ln.get("words")
-        if isinstance(raw_words, list) and raw_words:
-            for w in raw_words:
-                if not isinstance(w, dict):
-                    continue
-                nw = _norm_word(str(w.get("text") or ""))
-                t_val = w.get("t")
-                e_val = w.get("end")
-                if nw and isinstance(t_val, (int, float)):
-                    st = int(t_val)
-                    en = int(e_val) if isinstance(e_val, (int, float)) else st + 240
-                    words.append(WhisperWord(start_ms=st, end_ms=max(st + 60, en), norm=nw))
-        else:
-            raw_tl = ln.get("t")
-            t_line = int(raw_tl) if isinstance(raw_tl, (int, float)) else 0
-            toks = [_norm_word(t) for t in txt.split() if _norm_word(t)]
-            for idx, nw in enumerate(toks):
-                st = t_line + idx * 280
-                words.append(WhisperWord(start_ms=st, end_ms=st + 240, norm=nw))
-    return words, lines, vr
-
-
-def evaluate_timing_against_whisper(
-    lines_json: list[dict[str, object]] | None,
-    whisper_words: list[WhisperWord],
-) -> TimingMetrics:
-    """Measure timing offset and internal drift IQR (ms) of `lines_json` against actual Whisper vocal word stamps."""
-    if not lines_json or len(whisper_words) < 6:
-        return TimingMetrics(offset_ms=0, drift_iqr_ms=None, anchored_lines=0)
-
-    timed_tokens: list[tuple[int, int, str]] = []
-    for li, ln in enumerate(lines_json):
-        raw_lt = ln.get("t")
-        line_t = int(raw_lt) if isinstance(raw_lt, (int, float)) else 0
-        raw_nt = lines_json[li + 1].get("t") if li + 1 < len(lines_json) else None
-        next_t = int(raw_nt) if isinstance(raw_nt, (int, float)) else line_t + 3000
-        span_ms = max(400, min(6000, next_t - line_t))
-        raw_words = ln.get("words")
-        if isinstance(raw_words, list) and raw_words:
-            for w in raw_words:
-                if not isinstance(w, dict):
-                    continue
-                nw = _norm_word(str(w.get("text") or ""))
-                wt = w.get("t")
-                if nw and isinstance(wt, (int, float)):
-                    timed_tokens.append((li, int(wt), nw))
-        else:
-            toks = [_norm_word(t) for t in str(ln.get("text") or "").split() if _norm_word(t)]
-            step = span_ms / max(1, len(toks))
-            for wi, nw in enumerate(toks):
-                timed_tokens.append((li, round(line_t + wi * step), nw))
-
-    if len(timed_tokens) < 4:
-        return TimingMetrics(offset_ms=0, drift_iqr_ms=None, anchored_lines=0)
-
-    t_norms = [x[2] for x in timed_tokens]
-    w_norms = [w.norm for w in whisper_words]
-    # When Whisper VAD dropped most of a repetitive electronic/phonk track, whole-song SequenceMatcher can jump across
-    # repeated hooks; require at least 40% vocal token coverage before judging internal drift IQR.
-    if len(w_norms) < max(8, round(0.40 * len(t_norms))):
-        return TimingMetrics(offset_ms=0, drift_iqr_ms=None, anchored_lines=0)
-    matcher = difflib.SequenceMatcher(a=t_norms, b=w_norms, autojunk=False)
-
-    matched_tokens = 0
-    line_deltas: dict[int, list[int]] = {}
-    for block in matcher.get_matching_blocks():
-        matched_tokens += block.size
-        for k in range(block.size):
-            li, t_ms, _ = timed_tokens[block.a + k]
-            w_ms = whisper_words[block.b + k].start_ms
-            # Positive offset_ms delays lyrics (atMs = ms - offsetMs), matching vocal_ms - lyric_t_ms.
-            line_deltas.setdefault(li, []).append(w_ms - t_ms)
-
-    if matched_tokens < max(6, round(0.35 * len(t_norms))):
-        return TimingMetrics(offset_ms=0, drift_iqr_ms=None, anchored_lines=len(line_deltas))
-
-    per_line = [round(statistics.median(ds)) for ds in line_deltas.values() if ds]
-    if len(per_line) < 4:
-        return TimingMetrics(offset_ms=0, drift_iqr_ms=None, anchored_lines=len(per_line))
-
-    per_line_sorted = sorted(per_line)
-    med = round(statistics.median(per_line_sorted))
-    q25 = per_line_sorted[len(per_line_sorted) // 4]
-    q75 = per_line_sorted[(3 * len(per_line_sorted)) // 4]
-    iqr = int(q75 - q25)
-    applied_offset = med if (200 <= abs(med) <= HEALTHY_MAX_OFFSET_MS and iqr <= HEALTHY_SYNCED_MAX_IQR_MS) else 0
-    return TimingMetrics(offset_ms=applied_offset, drift_iqr_ms=iqr, anchored_lines=len(per_line))
-
-
-def pick_preview_ms(lines_json: list[dict[str, object]] | None) -> int:
-    """Choose a good singing timestamp (14s..75s into the track, 1.2s before line start) for 1-click ear audition."""
-    if not lines_json:
-        return 15_000
-    candidates: list[int] = []
-    for ln in lines_json:
-        t_val = ln.get("t")
-        txt = str(ln.get("text") or "").strip()
-        if not isinstance(t_val, (int, float)) or len(txt.split()) < 3:
-            continue
-        t_ms = int(t_val)
-        if 14_000 <= t_ms <= 75_000:
-            return max(0, t_ms - 1200)
-        if t_ms > 2000:
-            candidates.append(t_ms)
-    if candidates:
-        pick = candidates[min(2, len(candidates) - 1)]
-        return max(0, pick - 1200)
-    return 0
-
-
 def _score_text(text: LyricText, *, usable_whisper: bool, pinned_manual: bool) -> float:
     if pinned_manual and text.is_manual:
         return 100.0
@@ -340,13 +228,56 @@ def _score_text(text: LyricText, *, usable_whisper: bool, pinned_manual: bool) -
     return 0.40 + consensus_bonus + clean_bonus + manual_bonus + order_bonus
 
 
+def _mms_peer_divergence_ms(mms_lines: list[dict[str, object]], peer_timings: list[LyricTiming]) -> int | None:
+    """Detect when unguided CTC `mms_fa` latched onto a wrong vocal-sample chop far from agreed external line starts."""
+    if not mms_lines or not peer_timings:
+        return None
+    mms_map: dict[str, list[int]] = {}
+    for ln in mms_lines:
+        raw_t = ln.get("t")
+        key = _norm_word(str(ln.get("text") or ""))
+        if len(key) >= 4 and isinstance(raw_t, (int, float)):
+            mms_map.setdefault(key, []).append(int(raw_t))
+    if len(mms_map) < 3:
+        return None
+
+    trusted_peers = [
+        p for p in peer_timings
+        if p.source != "mms_fa" and (p.drift_iqr_ms is None or p.drift_iqr_ms <= HEALTHY_SYNCED_MAX_IQR_MS)
+    ]
+    if not trusted_peers:
+        return None
+
+    peer_checks: list[int] = []
+    for peer in trusted_peers:
+        p_off = peer.offset_ms
+        occ_idx: dict[str, int] = {}
+        deltas: list[int] = []
+        for ln in peer.lines_json:
+            raw_t = ln.get("t")
+            key = _norm_word(str(ln.get("text") or ""))
+            if key not in mms_map or not isinstance(raw_t, (int, float)):
+                continue
+            idx = occ_idx.get(key, 0)
+            occ_idx[key] = idx + 1
+            m_list = mms_map[key]
+            if idx < len(m_list):
+                deltas.append(abs(m_list[idx] - (int(raw_t) + p_off)))
+        if len(deltas) >= 4:
+            deltas.sort()
+            med_abs = int(deltas[len(deltas) // 2])
+            peer_checks.append(med_abs)
+    return min(peer_checks) if peer_checks else None
+
+
 def _score_timing(timing: LyricTiming, *, has_whisper: bool) -> float:
     is_word = timing.kind == "word"
     base = 2.0 if is_word else 1.0
     if timing.has_duet_bg:
         base += 0.22
     if timing.source in ("mms_fa", "aligned"):
-        # Frame-level CTC forced alignment directly on the isolated vocal stem is acoustic ground truth.
+        if timing.drift_iqr_ms is not None and timing.drift_iqr_ms > HEALTHY_WORD_MAX_IQR_MS:
+            return base - 2.5 - min(2.0, timing.drift_iqr_ms / 10_000.0)
         return base + 0.38
 
     iqr = timing.drift_iqr_ms
@@ -516,8 +447,11 @@ async def sync_track_layers(
     for v_id, (v, cleaned, matched_text) in variant_text.items():
         timing_row: LyricTiming | None = None
         if cleaned.lines_json and v.kind in ("word", "synced"):
-            grafted = graft_clean_words_onto_timing(cleaned.lines_json, matched_text.lines_text)
+            grafted = clamp_runaway_word_ends(graft_clean_words_onto_timing(cleaned.lines_json, matched_text.lines_text))
             t_source = "mms_fa" if v.source == "aligned" else v.source
+            if t_source == "mms_fa" and is_unsplit_cjk_word_timing(grafted):
+                variant_to_layer[v_id] = (matched_text, None)
+                continue
             digest = hashlib.sha256(
                 json.dumps(grafted, sort_keys=True, ensure_ascii=False).encode("utf-8")
             ).hexdigest()
@@ -556,20 +490,30 @@ async def sync_track_layers(
         if usable_whisper:
             sim_val, _ = vocal_match.vocal_lyrics_similarity(lt.lines_text, whisper_lines, cleaned_w=cleaned_w)
             lt.vocal_match = sim_val
-        for tm in [x for x in existing_timings if x.text_id == lt.id]:
-            grafted = graft_clean_words_onto_timing(tm.lines_json, lt.lines_text)
+        lt_timings = [x for x in existing_timings if x.text_id == lt.id]
+        for tm in list(lt_timings):
+            if tm.source == "mms_fa" and is_unsplit_cjk_word_timing(tm.lines_json):
+                await s.delete(tm)
+                existing_timings.remove(tm)
+                lt_timings.remove(tm)
+                continue
+            grafted = clamp_runaway_word_ends(graft_clean_words_onto_timing(tm.lines_json, lt.lines_text))
             if grafted != tm.lines_json:
                 tm.lines_json = grafted
-            if tm.source == "mms_fa":
-                tm.offset_ms = 0
-                tm.drift_iqr_ms = 0
-                tm.anchored_lines = len(tm.lines_json)
-            else:
+            if tm.source != "mms_fa":
                 metrics = evaluate_timing_against_whisper(tm.lines_json, whisper_words)
                 tm.offset_ms = metrics.offset_ms
                 tm.drift_iqr_ms = metrics.drift_iqr_ms
                 tm.anchored_lines = metrics.anchored_lines
-            tm.score = round(_score_timing(tm, has_whisper=bool(whisper_words)), 4)
+                tm.score = round(_score_timing(tm, has_whisper=bool(whisper_words)), 4)
+
+        for tm in lt_timings:
+            if tm.source == "mms_fa":
+                peer_div = _mms_peer_divergence_ms(tm.lines_json, lt_timings)
+                tm.offset_ms = 0
+                tm.drift_iqr_ms = peer_div if (peer_div is not None and peer_div > 3200) else 0
+                tm.anchored_lines = len(tm.lines_json)
+                tm.score = round(_score_timing(tm, has_whisper=bool(whisper_words)), 4)
 
     await s.flush()
     return existing_texts, existing_timings, all_stripped
@@ -632,8 +576,7 @@ async def judge_track(
     healthy_timings = [
         tm
         for tm in cand_timings
-        if tm.source == "mms_fa"
-        or not whisper_words
+        if not whisper_words
         or tm.drift_iqr_ms is None
         or tm.drift_iqr_ms <= (HEALTHY_WORD_MAX_IQR_MS if tm.kind == "word" else HEALTHY_SYNCED_MAX_IQR_MS)
     ]

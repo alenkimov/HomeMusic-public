@@ -137,6 +137,44 @@ def test_whisper_timing_drift_iqr_distinguishes_tight_vs_drifted():
     assert sparse_m.drift_iqr_ms is None
 
 
+def test_line_synced_offset_ignores_interline_pauses_and_cjk_single_span():
+    from app.lyrics import judge
+
+    # Line starts at 10.0s, 15.0s, 20.0s, 25.0s (5s apart), singer sings 4 words in 1.6s with -750ms uniform offset:
+    # must report ~ -750ms, NOT -1350ms from spreading words across the 5s inter-line pause!
+    synced_lines = [
+        {"t": 10_000 + li * 5000, "text": f"будь{li} или{li} не{li} будь{li}"}
+        for li in range(6)
+    ]
+    whisper_words: list[judge.WhisperWord] = []
+    for li in range(6):
+        vocal_line_start = 10_000 + li * 5000 - 750
+        for wi, prefix in enumerate(["будь", "или", "не", "будь"]):
+            st = vocal_line_start + wi * 380
+            whisper_words.append(judge.WhisperWord(start_ms=st, end_ms=st + 300, norm=f"{prefix}{li}"))
+
+    metrics = judge.evaluate_timing_against_whisper(synced_lines, whisper_words)
+    assert -800 <= metrics.offset_ms <= -700
+    assert metrics.drift_iqr_ms == 0
+
+    # Unspaced Japanese 1-token-per-line MMS_FA is flagged as fake word granularity
+    fake_jp = [
+        {"t": i * 4000, "text": "見覚えがあるコーヒーのしみ", "words": [{"t": i * 4000, "end": i * 4000 + 3500, "text": "見覚えがあるコーヒーのしみ"}]}
+        for i in range(5)
+    ]
+    assert judge.is_unsplit_cjk_word_timing(fake_jp) is True
+
+    # Runaway 49-second word end across rave break is clamped to <= 4500ms
+    runaway = [{"t": 58_000, "end": 107_800, "text": "need nobody", "words": [
+        {"t": 58_000, "end": 58_500, "text": "need "},
+        {"t": 58_900, "end": 107_800, "text": "nobody"},
+    ]}]
+    clamped = judge.clamp_runaway_word_ends(runaway)
+    clamped_words = clamped[0]["words"]
+    assert isinstance(clamped_words, list)
+    assert clamped_words[1]["end"] == 58_900 + judge.MAX_SINGLE_WORD_MS
+
+
 async def test_tidy_edge_junk_double_space_boundary_fix(lab_env, monkeypatch):
     from app.db import session_scope
     from app.lyrics import archive
