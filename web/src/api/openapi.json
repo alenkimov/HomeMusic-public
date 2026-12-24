@@ -2447,6 +2447,22 @@
        "default": false,
        "title": "Fresh"
       }
+     },
+     {
+      "name": "v",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "V"
+      }
      }
     ],
     "responses": {

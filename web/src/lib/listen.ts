@@ -5,8 +5,12 @@ import { retryStreamSource } from './karaokeClock';
 import { pinAudioBlob } from './audioBlobs';
 import { castLoadTrack, isCasting } from './chromecast';
 import {
+  fileTaken,
   initListenLifecycle,
+  next,
   pause,
+  playQueueAt,
+  prev,
   resume,
   seek,
   setVolume,
@@ -44,13 +48,11 @@ import {
 import { persistListening } from './listenPersistence';
 import { clearPrefetching, prefetchNext, refreshInfo, resetRefreshed } from './listenPrefetch';
 import {
-  aheadIndex,
   automaticIndex,
   hasNext,
   manualCandidate,
   previewStep,
   restartsFirst,
-  stepFrom,
 } from './listenQueue';
 import {
   IOS,
@@ -58,6 +60,7 @@ import {
   because,
   clearAudio,
   dropLocalAudio,
+  freshNetworkRetry,
   getListenState,
   heard,
   markTrackAvailability,
@@ -92,7 +95,7 @@ import { hubReachable, recheckHub } from './reach';
 import { toast } from './ui';
 
 export { downloadRef, markQueued } from './listenDownloads';
-export { pause, seek, setVolume, stopListening, toggle };
+export { fileTaken, next, pause, playQueueAt, prev, seek, setVolume, stopListening, toggle };
 
 export {
   getLastTransitionMetrics,
@@ -350,6 +353,22 @@ function mediaFailed(a: HTMLAudioElement) {
     }
     if (!paused) setState({ phase: 'loading' });
     a.src = fallback;
+    if (paused) a.load();
+    else playAudio(a);
+    return;
+  }
+  const freshRetry = freshNetworkRetry(a, track);
+  if (freshRetry) {
+    const paused = s.phase === 'paused';
+    if (getPlayed()?.started) {
+      suspendClock();
+      rt.pendingSeek = a.currentTime || rt.pendingSeek || s.position;
+    }
+    if (!paused) setState({ phase: 'resolving' });
+    clearAudio(a);
+    if (!paused) setState({ phase: 'loading' });
+    a.src = freshRetry;
+    rt.srcSetAt = performance.now();
     if (paused) a.load();
     else playAudio(a);
     return;
@@ -714,22 +733,6 @@ export function listenAll(
   run(list);
 }
 
-/** A tap on a track of the queue: it plays now, the queue stays as it is. */
-export function playQueueAt(index: number) {
-  const s = getListenState();
-  if (index === s.index) return toggle();
-  if (index < 0 || index >= s.queue.length) return;
-  if (!playableNow(s.queue[index], s.context)) return notOnDevice();
-  because('queue-tap');
-  start(s.queue, index);
-}
-
-/** Plays the next track of the queue; false at its end. */
-export function next(why = 'next'): boolean {
-  because(why);
-  return advance(false);
-}
-
 export { previewStep, restartsFirst };
 
 function advance(auto: boolean, wrap = true): boolean {
@@ -757,32 +760,6 @@ function nextAutomatic(auto: boolean, wrap: boolean): boolean {
   if (index < 0) return false;
   start(getListenState().queue, index, { auto, dir: 'next' });
   return true;
-}
-
-/** ⏮: back to the start of the track, or (near its start) the previous track. */
-export function prev() {
-  because(rt.cause ?? 'prev');
-  rt.skippedManualKeys.clear();
-  const s = getListenState();
-  const from = stepFrom();
-  const target = aheadIndex(from, -1);
-  if (from > 0 && target >= 0 && !restartsFirst()) start(s.queue, target, { dir: 'prev' });
-  else if (s.track) {
-    cancelManualOpening();
-    cancelPendingPlayback();
-    seek(0);
-    if (s.phase === 'ended' || s.phase === 'paused') resume();
-  }
-}
-
-/** The file of a library track was put in another's place («Найти другой файл», `api.fileTake`). */
-export function fileTaken(libraryTrackId: number) {
-  const s = getListenState();
-  const playing = s.track;
-  if (!playing || (playing.library_track_id !== libraryTrackId && s.info?.track_id !== libraryTrackId)) return;
-  said.clear();
-  because('file-taken');
-  start(s.queue, s.index, { immediate: true, position: 0, autoplay: true });
 }
 
 /** `track` from `seconds` in: the one playing is taken there (and plays on), another starts there. */

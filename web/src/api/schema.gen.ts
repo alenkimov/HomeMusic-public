@@ -20628,6 +20628,7 @@ export interface operations {
                 cant?: string | null;
                 can?: string | null;
                 fresh?: boolean;
+                v?: string | null;
             };
             header?: never;
             path?: never;

@@ -146,7 +146,7 @@ def accel_path(request: Request, path: Path) -> str | None:
 
 @router.get("/stream", response_class=Response)
 async def stream(ref: str, request: Request, q: str | None = None, cant: str | None = None, can: str | None = None,
-                 fresh: bool = False, user: User = Depends(current_user)):
+                 fresh: bool = False, v: str | None = None, user: User = Depends(current_user)):
     """Audio of the chosen file (Range → 206): the library file, the server copy of the picked file (read while
     it downloads), or the copy of a file of a source without plain HTTP audio.
     `q=mobile`: the light variant for a metered network (Opus copy of a heavy file, `app.light`); the answer says

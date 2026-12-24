@@ -32,11 +32,22 @@ interface HeardTrack {
   at: number; // last heard timestamp
 }
 
+interface QueuedHeardItem {
+  ref: string;
+  alias: string;
+  like: LikeTarget;
+  songId: string | null;
+  uid: string | null;
+  cancelled?: boolean;
+}
+
 const index = new Map<string, HeardTrack>();
 const byAlias = new Map<string, string>();
-const queue: { ref: string; alias: string; like: LikeTarget; songId: string | null; uid: string | null }[] = [];
+const queue: QueuedHeardItem[] = [];
+const pendingTimers = new Map<string, number>();
 let running = false;
 let activeFetch: AbortController | null = null;
+let activeItem: QueuedHeardItem | null = null;
 let pausedUntil = 0;
 let resumeTimer: number | undefined;
 let version = 0;
@@ -163,12 +174,14 @@ export function noteHeard(ref: string, alias: string, like: LikeTarget, songId: 
       void heardDb.run((db) => db.put('tracks', next)).catch((e) => console.debug('heard store write failed', e));
       return;
     }
-    if (isKeptRef(ref) || isKeptRef(alias) || queue.some((q) => q.ref === ref)) return;
-    const item = { ref, alias, like, songId, uid: uidOf(file) };
-    window.setTimeout(() => {
-      queue.push(item);
+    if (isKeptRef(ref) || isKeptRef(alias) || queue.some((q) => q.ref === ref) || pendingTimers.has(ref)) return;
+    const item: QueuedHeardItem = { ref, alias, like, songId, uid: uidOf(file) };
+    const timer = window.setTimeout(() => {
+      pendingTimers.delete(ref);
+      if (!item.cancelled && !queue.some((q) => q.ref === ref)) queue.push(item);
       void pump();
     }, now ? 0 : WAIT_MS);
+    pendingTimers.set(ref, timer);
   });
 }
 
@@ -207,12 +220,14 @@ async function pump() {
       }
       const q = queue.shift();
       if (!q) break;
+      if (q.cancelled) continue;
       const ctl = new AbortController();
       activeFetch = ctl;
+      activeItem = q;
       try {
         await fetchOne(q.ref, q.alias, q.like, q.songId, ctl.signal);
       } catch (e) {
-        if (ctl.signal.aborted && Date.now() < pausedUntil) {
+        if (ctl.signal.aborted && !q.cancelled && Date.now() < pausedUntil) {
           if (!queue.some((item) => item.ref === q.ref)) queue.unshift(q);
           scheduleResume();
           break;
@@ -221,9 +236,12 @@ async function pump() {
           queue.length = 0;
           break;
         }
-        console.info('heard: not kept', q.ref, e);
+        if (!q.cancelled) console.info('heard: not kept', q.ref, e);
       } finally {
-        if (activeFetch === ctl) activeFetch = null;
+        if (activeFetch === ctl) {
+          activeFetch = null;
+          activeItem = null;
+        }
       }
     }
   } finally {
@@ -234,7 +252,7 @@ async function pump() {
 async function fetchOne(ref: string, alias: string, like: LikeTarget, songId: string | null, signal: AbortSignal) {
   const info = await api.listen(ref, signal, undefined, true);
   // `X-HomeMusic-Prefetch`: no listen of its own (the Hub counts a stream as one)
-  const res = await fetch(listenStreamUrl(ref), { signal, credentials: 'include', headers: { 'X-HomeMusic-Prefetch': '1' } });
+  const res = await fetch(listenStreamUrl(ref, undefined, info.file_uid), { signal, credentials: 'include', headers: { 'X-HomeMusic-Prefetch': '1' } });
   if (!res.ok) throw new Error(`сервер ответил ${res.status}`);
   const blob = await res.blob();
   if (!blob.size) throw new Error('пустой файл');
@@ -283,10 +301,35 @@ async function drop(ref: string) {
   }
 }
 
+function matchesReplacedTrack(ref: string, alias: string, track: { ref?: string | null; library_track_id?: number | null }): boolean {
+  const libRef = track.library_track_id != null ? `lib:${track.library_track_id}` : null;
+  return Boolean(
+    (track.ref && (ref === track.ref || alias === track.ref))
+    || (libRef && (ref === libRef || alias === libRef)),
+  );
+}
+
 /** The file of a track was put another in its place: its copy here goes (the next listen fetches the new one). */
 function heardFileReplaced(track: { ref?: string | null; library_track_id?: number | null }) {
-  const refs = [...index.values()].filter((h) => h.ref === track.ref || h.alias === track.ref
-    || (track.library_track_id != null && h.ref === `lib:${track.library_track_id}`)).map((h) => h.ref);
+  for (const [pendingRef, timer] of pendingTimers) {
+    if (matchesReplacedTrack(pendingRef, pendingRef, track)) {
+      window.clearTimeout(timer);
+      pendingTimers.delete(pendingRef);
+    }
+  }
+  for (let i = queue.length - 1; i >= 0; i--) {
+    if (matchesReplacedTrack(queue[i].ref, queue[i].alias, track)) {
+      queue[i].cancelled = true;
+      queue.splice(i, 1);
+    }
+  }
+  if (activeItem && matchesReplacedTrack(activeItem.ref, activeItem.alias, track)) {
+    activeItem.cancelled = true;
+    activeFetch?.abort();
+  }
+  const refs = [...index.values()]
+    .filter((h) => matchesReplacedTrack(h.ref, h.alias, track))
+    .map((h) => h.ref);
   if (!refs.length) return;
   void Promise.all(refs.map(drop)).then(emit);
 }
@@ -304,8 +347,12 @@ export async function clearHeard() {
     window.clearTimeout(resumeTimer);
     resumeTimer = undefined;
   }
+  for (const timer of pendingTimers.values()) window.clearTimeout(timer);
+  pendingTimers.clear();
+  if (activeItem) activeItem.cancelled = true;
   activeFetch?.abort();
   activeFetch = null;
+  activeItem = null;
   index.clear();
   byAlias.clear();
   queue.length = 0;
