@@ -79,6 +79,7 @@ CURRENT_ALIGNER_VER = 3
 MIN_WHISPER_WORDS = 20
 WRONG_LYRICS_MAX_MATCH = 0.25
 ALIGN_MIN_MATCH = 0.55
+AUTO_V2_ALIGN_MIN_MATCH = 0.42
 MANUAL_ALIGN_MIN_MATCH = 0.35
 SYNCED_UPGRADE_MIN_MATCH = 0.65
 OFFSET_MIN_APPLY_MS = 200
@@ -290,7 +291,7 @@ async def apply_vocal_result(
         auto_v2 = bool((await lyrics_service.get_settings_row(s)).get("auto_v2"))
         mratio = float(res.match_ratio) if res.match_ratio is not None else None
         is_manual = lyr.source == archive.MANUAL_SOURCE or bool(lyr.text_pinned)
-        min_match = MANUAL_ALIGN_MIN_MATCH if is_manual else ALIGN_MIN_MATCH
+        min_match = MANUAL_ALIGN_MIN_MATCH if is_manual else (AUTO_V2_ALIGN_MIN_MATCH if auto_v2 else ALIGN_MIN_MATCH)
         if mratio is not None and mratio >= min_match:
             full_length = matches_catalog_duration(track)
             if auto_v2:
