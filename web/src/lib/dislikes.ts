@@ -136,12 +136,12 @@ export async function setDisliked(t: DislikeTarget, on: boolean, quiet = false):
   rows = on
     ? [localMark(t), ...rows]
     : rows.filter((d) => !matches(d, t));
-  if (on && !t.artist_ref) void dropDislikedHeard(t);
   emit();
   try {
     if (on) {
       const row = await api.dislike({ ...what, artist: t.artist, title: t.title, context: routeContext(), client: 'pwa' });
       rows = [row, ...rows.filter((d) => d.id !== 0 && d.id !== row.id)];
+      if (!t.artist_ref) void dropDislikedHeard(t);
       emit();
       if (!quiet)
         toast(t.artist_ref ? 'Исполнитель скрыт: его треки не включаются сами' : 'Трек не будет попадать в миксы', 'success', {
@@ -156,6 +156,7 @@ export async function setDisliked(t: DislikeTarget, on: boolean, quiet = false):
   } catch (e) {
     // no Hub now: the mark stays and waits on the device (`lib/outbox.ts`)
     if (waits(e) && keepChange({ kind: 'dislike', key: keyOf(t), on, body: { ...what, artist: t.artist, title: t.title, context: routeContext(), client: 'pwa' } })) {
+      if (on && !t.artist_ref) void dropDislikedHeard(t);
       if (!quiet) toast(`Нет связи с сервером — ${on ? 'отмечу' : 'сниму отметку'}, когда он будет доступен`);
       return true;
     }

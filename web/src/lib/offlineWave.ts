@@ -123,15 +123,27 @@ function read(account: number): Saved {
   return EMPTY;
 }
 
-function write(active: Scope, data: Saved) {
-  if (scope !== active) return;
+function compactTrack(t: WaveTrackOut): WaveTrackOut {
+  return {
+    ...t,
+    alternate_titles: [],
+    corrections: [],
+    hub_artist_ids: [],
+  };
+}
+
+function write(active: Scope, data: Saved): boolean {
+  if (scope !== active) return false;
+  saved = data;
+  let stored = true;
   try {
     localStorage.setItem(KEY + active.account, JSON.stringify(data));
   } catch (e) {
+    stored = false;
     console.warn('offline wave: failed to save metadata', e);
   }
-  saved = data;
   emit();
+  return stored;
 }
 
 async function withLock(active: Scope, run: () => Promise<void>, ifAvailable = false) {
@@ -156,16 +168,18 @@ async function deleteEntryFile(account: number, ref: string): Promise<boolean> {
 }
 
 async function flushDeferredDeletes(active: Scope) {
-  const pending = saved.deferredDeletes ?? [];
+  const pending = [...(saved.deferredDeletes ?? [])];
   if (!pending.length) return;
-  const stillPinned: string[] = [];
+  const deletedNow = new Set<string>();
   for (const ref of pending) {
-    const removed = await deleteEntryFile(active.account, ref);
-    if (!removed) stillPinned.push(ref);
+    if (scope !== active) return;
+    if (await deleteEntryFile(active.account, ref)) deletedNow.add(ref);
   }
-  if (stillPinned.length !== pending.length && scope === active) {
-    const latest = read(active.account);
-    write(active, { ...latest, deferredDeletes: stillPinned });
+  if (deletedNow.size > 0 && scope === active) {
+    write(active, {
+      ...saved,
+      deferredDeletes: (saved.deferredDeletes ?? []).filter((ref) => !deletedNow.has(ref)),
+    });
   }
 }
 
@@ -203,32 +217,42 @@ export async function sweepExpiredWaveSkips(now = Date.now()): Promise<number> {
   const active = scope;
   if (!active) return 0;
   await flushDeferredDeletes(active);
-  const latest = read(active.account);
-  const expired = latest.entries.filter((e) => e.pendingDeleteAt != null && e.pendingDeleteAt <= now);
+  if (scope !== active) return 0;
+  const expired = saved.entries.filter((e) => e.pendingDeleteAt != null && e.pendingDeleteAt <= now);
   if (!expired.length) {
     scheduleSkipSweep();
     return 0;
   }
-  const expiredRefs = new Set(expired.map((e) => e.track.ref));
-  const deferred = new Set(latest.deferredDeletes ?? []);
+  const removedRefs = new Set<string>();
+  const newlyDeferred = new Set<string>();
   for (const entry of expired) {
+    if (scope !== active) return 0;
+    const current = saved.entries.find((e) => e.track.ref === entry.track.ref);
+    // Skip if listener cancelled pendingDeleteAt via ⏮ Back while another file was deleting!
+    if (!current || current.pendingDeleteAt == null || current.pendingDeleteAt > now) continue;
+    removedRefs.add(entry.track.ref);
     const deleted = await deleteEntryFile(active.account, entry.track.ref);
-    if (!deleted) deferred.add(entry.track.ref);
+    if (!deleted) newlyDeferred.add(entry.track.ref);
   }
+  if (!removedRefs.size || scope !== active) {
+    scheduleSkipSweep();
+    return 0;
+  }
+  const deferred = new Set([...(saved.deferredDeletes ?? []), ...newlyDeferred]);
   const recent = [
-    ...expired.map((e) => e.track.ref),
-    ...latest.recent.filter((r) => !expiredRefs.has(r)),
+    ...Array.from(removedRefs),
+    ...saved.recent.filter((r) => !removedRefs.has(r)),
   ].slice(0, RECENT_LIMIT);
   write(active, {
-    ...latest,
-    entries: latest.entries.filter((e) => !expiredRefs.has(e.track.ref)),
+    ...saved,
+    entries: saved.entries.filter((e) => !removedRefs.has(e.track.ref)),
     recent,
     deferredDeletes: Array.from(deferred),
   });
   scheduleSkipSweep();
   active.attemptedAt = 0;
   scheduleTopUp(1_500);
-  return expired.length;
+  return removedRefs.size;
 }
 
 /** Read an OPFS `wave/` file so `listenRecovery` can promote a finished (`>= 70%`) track into `heard/` with 0 network bytes. */
@@ -251,10 +275,8 @@ export async function readWaveEntryCopy(ref: string): Promise<{ blob: Blob; type
  * and schedule a quiet 1-track background refill when online. */
 export function graduateWaveTrack(ref: string) {
   const active = scope;
-  if (!active) return;
-  const latest = read(active.account);
-  if (!latest.entries.some((e) => e.track.ref === ref)) return;
-  const deferred = new Set(latest.deferredDeletes ?? []);
+  if (!active || !saved.entries.some((e) => e.track.ref === ref)) return;
+  const deferred = new Set(saved.deferredDeletes ?? []);
   const key = fileKey(active.account, ref);
   if (isAudioBlobPinned('wave', key)) {
     releaseAudioBlob('wave', key);
@@ -263,9 +285,9 @@ export function graduateWaveTrack(ref: string) {
     void deleteEntryFile(active.account, ref);
   }
   write(active, {
-    ...latest,
-    entries: latest.entries.filter((e) => e.track.ref !== ref),
-    recent: [ref, ...latest.recent.filter((old) => old !== ref)].slice(0, RECENT_LIMIT),
+    ...saved,
+    entries: saved.entries.filter((e) => e.track.ref !== ref),
+    recent: [ref, ...saved.recent.filter((old) => old !== ref)].slice(0, RECENT_LIMIT),
     deferredDeletes: Array.from(deferred),
   });
   active.attemptedAt = 0;
@@ -276,12 +298,11 @@ export function graduateWaveTrack(ref: string) {
 export function scheduleSkipWaveTrack(ref: string, delayMs = SKIP_GRACE_MS) {
   const active = scope;
   if (!active) return;
-  const latest = read(active.account);
-  const idx = latest.entries.findIndex((e) => e.track.ref === ref);
+  const idx = saved.entries.findIndex((e) => e.track.ref === ref);
   if (idx < 0) return;
-  const entries = [...latest.entries];
+  const entries = [...saved.entries];
   entries[idx] = { ...entries[idx], pendingDeleteAt: Date.now() + Math.max(0, delayMs) };
-  write(active, { ...latest, entries });
+  write(active, { ...saved, entries });
   scheduleSkipSweep();
 }
 
@@ -289,46 +310,51 @@ export function scheduleSkipWaveTrack(ref: string, delayMs = SKIP_GRACE_MS) {
 export function cancelSkipWaveTrack(ref: string) {
   const active = scope;
   if (!active) return;
-  const latest = read(active.account);
-  const idx = latest.entries.findIndex((e) => e.track.ref === ref);
-  if (idx < 0 || latest.entries[idx].pendingDeleteAt == null) return;
-  const entries = [...latest.entries];
+  const idx = saved.entries.findIndex((e) => e.track.ref === ref);
+  if (idx < 0 || saved.entries[idx].pendingDeleteAt == null) return;
+  const entries = [...saved.entries];
   entries[idx] = { ...entries[idx], pendingDeleteAt: null };
   write(active, {
-    ...latest,
+    ...saved,
     entries,
-    recent: latest.recent.filter((r) => r !== ref),
+    recent: saved.recent.filter((r) => r !== ref),
   });
 }
 
 /** Remove spent/excess entries when resizing down. */
 async function fit(active: Scope, count: number, resize: boolean) {
-  const latest = read(active.account);
-  const kept = [...latest.entries];
-  const removed: Entry[] = [];
-  while (kept.length > count) {
-    let at = kept.findIndex(
+  const snapshot = [...saved.entries];
+  const removedRefs = new Set<string>();
+  while (snapshot.length > count) {
+    let at = snapshot.findIndex(
       (entry) =>
         (!isUnplayed(entry) || entry.pendingDeleteAt != null)
-        && entry.track.ref !== latest.recent[0]
+        && entry.track.ref !== saved.recent[0]
         && !isAudioBlobPinned('wave', fileKey(active.account, entry.track.ref)),
     );
     if (at === -1 && resize) {
-      at = kept.findIndex((entry) => !isAudioBlobPinned('wave', fileKey(active.account, entry.track.ref)));
+      at = snapshot.findIndex((entry) => !isAudioBlobPinned('wave', fileKey(active.account, entry.track.ref)));
     }
-    if (at === -1) return false;
-    const [entry] = kept.splice(at, 1);
-    removed.push(entry);
+    if (at === -1) break;
+    const [entry] = snapshot.splice(at, 1);
+    if (entry) removedRefs.add(entry.track.ref);
   }
-  if (removed.length) {
-    const deferred = new Set(latest.deferredDeletes ?? []);
-    for (const entry of removed) {
-      const deleted = await deleteEntryFile(active.account, entry.track.ref);
-      if (!deleted) deferred.add(entry.track.ref);
+  if (removedRefs.size) {
+    const newlyDeferred = new Set<string>();
+    for (const ref of removedRefs) {
+      if (scope !== active) return false;
+      const deleted = await deleteEntryFile(active.account, ref);
+      if (!deleted) newlyDeferred.add(ref);
     }
-    write(active, { ...latest, entries: kept, deferredDeletes: Array.from(deferred) });
+    if (scope !== active) return false;
+    const deferred = new Set([...(saved.deferredDeletes ?? []), ...newlyDeferred]);
+    write(active, {
+      ...saved,
+      entries: saved.entries.filter((e) => !removedRefs.has(e.track.ref)),
+      deferredDeletes: Array.from(deferred),
+    });
   }
-  return true;
+  return saved.entries.length <= count;
 }
 
 async function checkFiles(active: Scope) {
@@ -338,23 +364,27 @@ async function checkFiles(active: Scope) {
       await caches.delete(LEGACY_CACHE).catch((e) => console.debug('offline wave: legacy cache delete failed', e));
     }
     await sweepExpiredWaveSkips();
-    saved = read(active.account);
-    const verified: Entry[] = [];
-    for (const entry of saved.entries) {
+    if (scope !== active) return;
+    const snapshot = [...saved.entries];
+    const invalidRefs = new Set<string>();
+    for (const entry of snapshot) {
+      if (scope !== active) return;
       if (cantPlayType(entry.type)) {
         await deleteEntryFile(active.account, entry.track.ref);
+        invalidRefs.add(entry.track.ref);
         continue;
       }
       try {
         const file = await readFile('wave', fileKey(active.account, entry.track.ref));
-        if (file && file.size === entry.bytes) verified.push(entry);
+        if (!file || file.size !== entry.bytes) invalidRefs.add(entry.track.ref);
       } catch (e) {
         console.debug('offline wave: reconcile read skipped', entry.track.ref, e);
-        verified.push(entry);
       }
     }
     if (scope !== active) return;
-    if (verified.length !== saved.entries.length) write(active, { ...saved, entries: verified });
+    if (invalidRefs.size > 0) {
+      write(active, { ...saved, entries: saved.entries.filter((e) => !invalidRefs.has(e.track.ref)) });
+    }
     await fit(active, saved.size, true);
   });
 }
@@ -451,9 +481,9 @@ export async function dropWaveAudio(key: string): Promise<void> {
   if (!key.startsWith(prefix)) return;
   const ref = key.slice(prefix.length);
   await deleteEntryFile(active.account, ref);
-  const latest = read(active.account);
-  const next = latest.entries.filter((e) => e.track.ref !== ref);
-  if (next.length !== latest.entries.length) write(active, { ...latest, entries: next });
+  if (scope !== active) return;
+  const next = saved.entries.filter((e) => e.track.ref !== ref);
+  if (next.length !== saved.entries.length) write(active, { ...saved, entries: next });
 }
 
 export async function setWaveReserveSize(rawSize: number) {
@@ -465,7 +495,7 @@ export async function setWaveReserveSize(rawSize: number) {
   active.attemptedAt = 0;
   problem = null;
   try {
-    write(active, { ...read(active.account), size });
+    write(active, { ...saved, size });
     if (size) void navigator.storage?.persist?.().catch((e) => console.debug('storage persist failed', e));
     await checkFiles(active);
     if (scope === active && saved.size) await refreshWaveReserve(true);
@@ -485,8 +515,7 @@ export function heardWaveTrack(ref: string) {
   // If the track was NOT one of our `wave/` pool entries, record it in `recent` so reserve never downloads what was just heard.
   const inPool = saved.entries.some((e) => e.track.ref === ref);
   if (!inPool && saved.recent[0] !== ref) {
-    const data = read(active.account);
-    write(active, { ...data, recent: [ref, ...data.recent.filter((old) => old !== ref)].slice(0, RECENT_LIMIT) });
+    write(active, { ...saved, recent: [ref, ...saved.recent.filter((old) => old !== ref)].slice(0, RECENT_LIMIT) });
   }
   scheduleTopUp();
 }
@@ -561,12 +590,20 @@ function isAlreadyOnDevice(track: WaveTrackOut): boolean {
   return isKeptRef(canonical) || isKeptRef(track.ref) || isCommittedHeard(track.ref, track.library_track_id);
 }
 
-function buildExcludeList(current: Saved): string[] {
+function buildExcludeList(current: Saved, priorityExcluded: ReadonlySet<string> = new Set()): string[] {
   const poolRefs = current.entries.flatMap(({ track }) => [
     track.ref,
     track.nd_song_id ? `nd:${track.nd_song_id}` : track.library_track_id ? `lib:${track.library_track_id}` : track.ref,
   ]);
-  const combined = new Set<string>([...current.recent, ...poolRefs]);
+  const combined = new Set<string>();
+  for (const r of priorityExcluded) {
+    if (combined.size >= MAX_EXCLUDE_REFS) break;
+    combined.add(r);
+  }
+  for (const r of [...current.recent, ...poolRefs]) {
+    if (combined.size >= MAX_EXCLUDE_REFS) break;
+    combined.add(r);
+  }
   for (const r of keptExcludedRefs()) {
     if (combined.size >= MAX_EXCLUDE_REFS) break;
     combined.add(r);
@@ -599,11 +636,11 @@ export async function refreshWaveReserve(force = false) {
   try {
     await withLock(active, async () => {
       signal.throwIfAborted();
-      saved = read(active.account);
       const size = saved.size;
       if (!size) return;
       let added = 0;
       let rounds = 0;
+      const roundExcluded = new Set<string>();
       const maxRounds = Math.max(2, Math.ceil(size / 25) + 1);
 
       while (rounds++ < maxRounds) {
@@ -612,7 +649,6 @@ export async function refreshWaveReserve(force = false) {
           scheduleTopUp(4_000);
           return;
         }
-        saved = read(active.account);
         if (saved.size !== size) return;
         const activeCount = saved.entries.filter(isActivePoolEntry).length;
         const remaining = size - activeCount;
@@ -621,9 +657,15 @@ export async function refreshWaveReserve(force = false) {
         active.attemptedAt = Date.now();
         const batchAsk = Math.min(80, Math.max(RESERVE_BATCH_LIMIT, remaining * 2));
         const candidates = await api.waveReserve(
-          { limit: batchAsk, exclude: buildExcludeList(saved), session_id: active.session },
+          { limit: batchAsk, exclude: buildExcludeList(saved, roundExcluded), session_id: active.session },
           signal,
         );
+        if (!candidates.length) {
+          if (!saved.entries.length && !added) {
+            problem = 'Пока нет новых рекомендаций для запаса — послушайте немного музыки или выберите исполнителей';
+          }
+          return;
+        }
         const freshCandidates = candidates.filter(
           (t) =>
             !saved.recent.includes(t.ref)
@@ -631,10 +673,8 @@ export async function refreshWaveReserve(force = false) {
             && !isAlreadyOnDevice(t),
         );
         if (!freshCandidates.length) {
-          if (!saved.entries.length && !added) {
-            problem = 'Пока нет новых рекомендаций для запаса — послушайте немного музыки или выберите исполнителей';
-          }
-          return;
+          for (const c of candidates) roundExcluded.add(c.ref);
+          continue;
         }
 
         let roundAdded = 0;
@@ -644,9 +684,9 @@ export async function refreshWaveReserve(force = false) {
             scheduleTopUp(4_000);
             return;
           }
-          saved = read(active.account);
           if (saved.size !== size || saved.entries.filter(isActivePoolEntry).length >= size) return;
           if (saved.recent.includes(track.ref) || saved.entries.some((e) => e.track.ref === track.ref) || isAlreadyOnDevice(track)) {
+            roundExcluded.add(track.ref);
             continue;
           }
           let readyCopy: Awaited<ReturnType<typeof download>>;
@@ -655,31 +695,37 @@ export async function refreshWaveReserve(force = false) {
           } catch (e) {
             signal.throwIfAborted();
             if (!hubReachable()) return;
+            roundExcluded.add(track.ref);
             console.info('offline wave: track skipped', errorMessage(e));
             continue;
           }
           signal.throwIfAborted();
-          saved = read(active.account);
           if (saved.size !== size) return;
-          if (!readyCopy || saved.recent.includes(track.ref)) continue;
+          if (!readyCopy || saved.recent.includes(track.ref) || saved.entries.some((e) => e.track.ref === track.ref)) continue;
 
           const key = fileKey(active.account, track.ref);
           await writeFile('wave', key, readyCopy.blob);
           releaseAudioBlob('wave', key);
           try {
             signal.throwIfAborted();
-            const latest = read(active.account);
-            if (latest.size !== size || latest.recent.includes(track.ref)) {
+            if (saved.size !== size || saved.recent.includes(track.ref) || saved.entries.some((e) => e.track.ref === track.ref)) {
               await deleteEntryFile(active.account, track.ref);
               continue;
             }
-            write(active, {
-              ...latest,
-              entries: [...latest.entries, { track, info: readyCopy.info, bytes: readyCopy.blob.size, type: readyCopy.type, pendingDeleteAt: null }],
+            const stored = write(active, {
+              ...saved,
+              entries: [
+                ...saved.entries,
+                { track: compactTrack(track), info: readyCopy.info, bytes: readyCopy.blob.size, type: readyCopy.type, pendingDeleteAt: null },
+              ],
             });
             void cacheWaveCover(track);
             added++;
             roundAdded++;
+            if (!stored) {
+              problem = 'Память браузера для списка запаса заполнена — уменьшите число треков';
+              return;
+            }
           } catch (e) {
             await deleteEntryFile(active.account, track.ref);
             throw e;

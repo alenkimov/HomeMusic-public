@@ -120,8 +120,7 @@ async function keptCopy(input: string, headers?: HeadersInit): Promise<Response 
     if (acct) {
       const scoped = new URL(base.href);
       scoped.searchParams.set('__hm_acct', acct);
-      const hit = await cache.match(scoped.href);
-      if (hit) return hit;
+      return await cache.match(scoped.href);
     }
     return await cache.match(base.href);
   } catch {

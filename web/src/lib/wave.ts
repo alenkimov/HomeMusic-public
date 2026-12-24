@@ -50,7 +50,9 @@ import { toast, toastError } from './ui';
  *     upcoming queue WITHOUT interrupting the currently playing `<audio>`! */
 
 const RETRY_MS = 4000;
-const OFFLINE_QUEUE_BATCH = 60;
+const OFFLINE_QUEUE_BATCH = 40;
+const MAX_QUEUED_NEXT = 50;
+const MAX_PLAYED_BATCH = 200;
 const OFFLINE_ARTIST_GAP = 4;
 
 interface Session {
@@ -420,7 +422,7 @@ export function startOfflineWave(modeOverride?: MixMode): boolean {
   return true;
 }
 
-function playFromReserve(s: Session): boolean {
+function playFromReserve(s: Session, preserveBuffered = true): boolean {
   const state = getListenState();
   if (!s.personal || state.context !== s.context || !state.track) return false;
   const playedSlice = state.queue.slice(0, state.index + 1);
@@ -428,10 +430,10 @@ function playFromReserve(s: Session): boolean {
     ...s.refs,
     ...playedSlice.flatMap((t) => [t.ref, canonicalDeviceId(t)]),
   ]);
-  // Keep any immediate upcoming tracks that are ALREADY buffered locally on device (e.g. hot 1–2 track lookahead!).
-  const preservedLocal = state.queue
-    .slice(state.index + 1)
-    .filter((t) => onDevice(t, state.context) && !blockedOfflineTrack(t));
+  // Keep any immediate upcoming tracks that are ALREADY buffered locally on device (unless switching mode explicitly).
+  const preservedLocal = preserveBuffered
+    ? state.queue.slice(state.index + 1).filter((t) => onDevice(t, state.context) && !blockedOfflineTrack(t))
+    : [];
   for (const t of preservedLocal) {
     excludeIds.add(t.ref);
     excludeIds.add(canonicalDeviceId(t));
@@ -512,7 +514,7 @@ export function setWaveMode(mode: MixMode): boolean {
   s.mode = mode;
   if (!hubReachable() || s.usingReserve || !s.id) {
     s.pendingMode = mode;
-    playFromReserve(s);
+    playFromReserve(s, false);
     return true;
   }
   s.pendingMode = mode;
@@ -613,8 +615,10 @@ async function ask() {
     return;
   }
   const wasReserve = s.usingReserve;
+  let handedOff = false;
   s.busy = true;
-  const played = s.pending.splice(0);
+  const played = s.pending.splice(0, MAX_PLAYED_BATCH);
+  if (s.pending.length > 0) s.again = true;
   const mode = s.pendingMode;
   s.pendingMode = undefined;
   const tagFilter = s.pendingTagFilter;
@@ -622,7 +626,7 @@ async function ask() {
   s.inFlight = played;
   persistWave();
   const st = getListenState();
-  const queued = st.queue.slice(st.index + 1).map((t) => t.ref);
+  const queued = st.queue.slice(st.index + 1, st.index + 1 + MAX_QUEUED_NEXT).map((t) => t.ref);
   try {
     const w = await api.waveNext(s.id, {
       played,
@@ -664,25 +668,34 @@ async function ask() {
       if (s.personal && session === s) {
         const expiredId = s.id;
         s.id = '';
-        s.busy = false;
         s.inFlight = [];
+        s.busy = false;
+        handedOff = true;
         await bootstrapOnlineSession(s, expiredId);
         return;
       }
       end();
     } else {
-      s.pending.unshift(...played);
+      const permanentClientReject =
+        e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429;
+      if (permanentClientReject) {
+        console.warn('wave: rejected batch dropped', e);
+      } else {
+        s.pending.unshift(...played);
+      }
       if (mode && !s.pendingMode) s.pendingMode = mode;
       if (tagFilter !== undefined && s.pendingTagFilter === undefined) s.pendingTagFilter = tagFilter;
       if (session === s && e instanceof ApiError && e.status === 0 && !s.usingReserve) playFromReserve(s);
     }
   } finally {
-    s.inFlight = [];
-    persistWave();
-    s.busy = false;
-    if (s.again && session === s) {
-      s.again = false;
-      void ask();
+    if (!handedOff) {
+      s.inFlight = [];
+      persistWave();
+      s.busy = false;
+      if (s.again && session === s) {
+        s.again = false;
+        void ask();
+      }
     }
   }
 }

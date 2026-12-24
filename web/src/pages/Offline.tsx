@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Icon } from '../components/Icon';
 import { Button, Empty, Notice, PageHeader, Spinner } from '../components/ui';
-import { fmtSize, tracksWord } from '../lib/format';
+import { fmtSize, plural, tracksWord } from '../lib/format';
 import { api } from '../api/client';
 import { clearHeard, HEARD_LIMITS_GB, setHeardLimit, useHeardUsage } from '../lib/heard';
 import { useHubQuery } from '../lib/query';
@@ -219,7 +219,7 @@ export function OfflinePage() {
                 />
                 {parsedCustom !== null && parsedCustom !== reserve.size && (
                   <Button small variant="primary" type="submit">
-                    Применить ({parsedCustom ? `${tracksWord(parsedCustom)} · ≈ ${fmtSize(estimateWaveReserveBytes(parsedCustom))}` : 'выкл'})
+                    Применить ({parsedCustom ? `${tracksWord(parsedCustom)} · ≈ ${fmtSize(estimateWaveReserveBytes(parsedCustom))}` : 'выключить'})
                   </Button>
                 )}
               </form>
@@ -239,7 +239,7 @@ export function OfflinePage() {
               <>
                 <p className="text-sm tabular-nums text-muted" role="status">
                   Готово {reserve.ready} из {reserve.size} · {fmtSize(reserve.bytes)} (оценка ≈ {fmtSize(estimateWaveReserveBytes(reserve.size))})
-                  {reserve.pendingSkips > 0 && ` · ${tracksWord(reserve.pendingSkips)} удалится через 5 мин`}
+                  {reserve.pendingSkips > 0 && ` · ${tracksWord(reserve.pendingSkips)} ${plural(reserve.pendingSkips, ['удалится', 'удалятся', 'удалятся'])} через 5 мин`}
                   {reserve.busy && ' · докачивается'}
                 </p>
                 {reserve.problem && <p className="text-sm text-muted">{reserve.problem}</p>}
@@ -307,7 +307,7 @@ export function OfflinePage() {
             <div role="group" aria-label="Лимит скачанных списков" className="flex flex-wrap gap-2">
               {OFFLINE_LIMITS_GB.map((gb) => (
                 <button key={gb} type="button" aria-pressed={offlineLimitGb === gb}
-                  className={`rounded-full px-3 py-2 text-sm ${offlineLimitGb === gb ? 'bg-fg font-semibold text-bg' : 'bg-raised hover:bg-hover'}`}
+                  className={`min-h-11 rounded-full px-3.5 py-2 text-sm tabular-nums ${offlineLimitGb === gb ? 'bg-fg font-semibold text-bg' : 'bg-raised hover:bg-hover'}`}
                   onClick={() => setOfflineLimitGb(gb)}>
                   {gb ? `${gb} ГБ` : 'Без лимита'}
                 </button>

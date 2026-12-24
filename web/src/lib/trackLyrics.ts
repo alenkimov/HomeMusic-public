@@ -86,9 +86,8 @@ export function loadLyrics(ref: string, songId?: string | null): Promise<LyricsO
     const local = asyncDeviceText(ref, songId).then(
       (saved) => {
         if (saved === undefined) return undefined;
-        const resolved = saved ?? NONE_KEPT;
-        if (!fromHub && !texts.has(key)) putLyrics(ref, songId, resolved);
-        return resolved;
+        if (saved && !fromHub && !texts.has(key)) putLyrics(ref, songId, saved);
+        return saved ?? NONE_KEPT;
       },
       () => undefined,
     );

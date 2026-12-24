@@ -61,7 +61,7 @@ export function WaveHero() {
     enabled: online,
     keep: 'mix-settings',
   });
-  const mode: MixMode = (personal && !usingReserve && sessionMode) || settings.data?.mode || 'normal';
+  const mode: MixMode = (personal && sessionMode) || settings.data?.mode || 'normal';
   const activeMode = WAVE_MODES.find((m) => m.value === mode) ?? WAVE_MODES[0];
 
   const busy = starting === '';

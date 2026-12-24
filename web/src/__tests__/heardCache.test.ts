@@ -245,6 +245,7 @@ describe('heard cache: 70% commit threshold, zero-network wave graduation, and 5
     // Stage uncommitted lookahead + permanently committed track
     heard.prefetchHeardAhead([{ track: lookahead, ref: lookahead.ref }]);
     await vi.advanceTimersByTimeAsync(4500);
+    await vi.waitFor(() => expect(heard.heardRef('ym:202')).toBe('ym:202'));
     await heard.commitHeardTrack(saved, saved.ref, {
       waveCopy: { blob: new Blob(['saved-opus']), type: 'audio/ogg', info: makeListenOut(saved.ref) },
     });

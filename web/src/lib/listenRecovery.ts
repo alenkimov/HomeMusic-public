@@ -3,6 +3,8 @@ import { pinAudioBlob } from './audioBlobs';
 import {
   cancelEarlySkipHeard,
   commitHeardTrack,
+  heardCacheEnabled,
+  heardInfo,
   meetsHeardCommitThreshold,
   scheduleEarlySkipHeard,
   setHeardBufferingProbe,
@@ -20,9 +22,12 @@ import {
   rt,
   setState,
   sourceOf,
+  type LocalAudioSource,
 } from './listenState';
 import { accrue, getPlayed, notePlayer, suspendClock } from './listenTelemetry';
 import type { ListenTrack } from './listenTrack';
+import { keptInfo } from './offline';
+import { waveAudio } from './offlineWave';
 import { onPlayEvent } from './plays';
 import { hubReachable, recheckHub } from './reach';
 
@@ -81,9 +86,36 @@ setHeardBufferingProbe(() => {
 async function promoteTrackToHeard(track: ListenTrack, ref: string, info: ListenOut | null) {
   const waveCopy = waveHooks ? await waveHooks.readWaveCopy(track.ref) : null;
   const ok = await commitHeardTrack(track, ref, { info, waveCopy });
-  if (ok && waveCopy && waveHooks) {
+  if (waveCopy && waveHooks && (ok || !heardCacheEnabled())) {
     waveHooks.graduateWaveTrack(track.ref);
   }
+}
+
+function activateRescuedLocal(
+  a: HTMLAudioElement,
+  track: ListenTrack,
+  localFile: LocalAudioSource,
+  url: string,
+  seekSec?: number,
+) {
+  if (rt.resolving) {
+    rt.resolving.pending = false;
+    rt.resolving.controller.abort();
+    rt.resolving = null;
+  }
+  const info = getListenState().info
+    ?? (localFile.kind === 'kept'
+      ? keptInfo(localFile.key)
+      : localFile.kind === 'heard'
+        ? heardInfo(localFile.key)
+        : waveAudio(track.ref)?.info ?? null);
+  rt.activeLocal = localFile;
+  pinAudioBlob(localFile.blobId);
+  if (seekSec != null && seekSec > 0) rt.pendingSeek = seekSec;
+  setState({ local: true, error: null, ...(info ? { info } : {}) });
+  a.src = url;
+  rt.srcSetAt = performance.now();
+  if (getListenState().phase !== 'paused') playAudio(a);
 }
 
 /** Called when a track is activated in `startNow`: clears stale timers, cancels 5-min skip deletion on ⏮ undo,
@@ -117,15 +149,11 @@ async function rescueStalledResolve(expectedTrack: ListenTrack) {
   if (onDevice(expectedTrack, s.context)) {
     const src = sourceOf(expectedTrack, s.context);
     if (src.localFile) {
-      const url = src.localFile.url ?? (await openLocalAudio(src.localFile));
+      const localFile = src.localFile;
+      const url = localFile.url ?? (await openLocalAudio(localFile));
       const cur = getListenState();
       if (url && cur.track === expectedTrack && cur.phase === 'resolving' && rt.audio) {
-        rt.activeLocal = src.localFile;
-        pinAudioBlob(src.localFile.blobId);
-        setState({ local: true });
-        rt.audio.src = url;
-        rt.srcSetAt = performance.now();
-        playAudio(rt.audio);
+        activateRescuedLocal(rt.audio, expectedTrack, localFile, url);
         return;
       }
     }
@@ -135,7 +163,7 @@ async function rescueStalledResolve(expectedTrack: ListenTrack) {
   const after = getListenState();
   if (after.track !== expectedTrack || after.phase !== 'resolving') return;
   if (!alive) {
-    if (waveHooks?.onStreamUnreachable()) return;
+    if (waveHooks?.onStreamUnreachable() && getListenState().track !== expectedTrack) return;
     because('network-stall');
     rt.advance(true, false);
   }
@@ -170,16 +198,11 @@ async function rescueMidStreamStall(
   if (onDevice(expectedTrack, cur0.context)) {
     const src = sourceOf(expectedTrack, cur0.context);
     if (src.localFile) {
-      const url = src.localFile.url ?? (await openLocalAudio(src.localFile));
+      const localFile = src.localFile;
+      const url = localFile.url ?? (await openLocalAudio(localFile));
       const cur = getListenState();
       if (url && a === rt.audio && cur.track === expectedTrack && cur.phase === 'loading') {
-        rt.activeLocal = src.localFile;
-        pinAudioBlob(src.localFile.blobId);
-        rt.pendingSeek = resumeSec;
-        setState({ local: true });
-        a.src = url;
-        rt.srcSetAt = performance.now();
-        playAudio(a);
+        activateRescuedLocal(a, expectedTrack, localFile, url, resumeSec);
         return;
       }
     }
@@ -202,11 +225,8 @@ async function rescueMidStreamStall(
 
   // 3. Hub is offline: switch to local Wave mix or next local queue track instead of hanging silently in pocket.
   if (!alive) {
-    if (waveHooks?.onStreamUnreachable()) {
-      because('mid-stream-offline');
-      rt.advance(true, false);
-      return;
-    }
+    waveHooks?.onStreamUnreachable();
+    if (getListenState().track !== expectedTrack) return;
     because('mid-stream-offline');
     rt.advance(true, false);
   }
@@ -248,6 +268,7 @@ export function finalizeTrackCache(ended = false, failed = false) {
 
   // Early skip (< 70%): arm 5-minute undoable deletion for uncommitted `heard/` lookahead and `wave/` pool entries.
   scheduleEarlySkipHeard(ref, s.track.library_track_id);
+  if (s.track.ref !== ref) scheduleEarlySkipHeard(s.track.ref, s.track.library_track_id);
   waveHooks?.scheduleSkipWaveTrack(s.track.ref);
 }
 
@@ -273,7 +294,7 @@ if (typeof window !== 'undefined') {
     const s = getListenState();
     const a = rt.audio;
     if (!a || !s.track || s.local || s.phase !== 'loading') return;
-    if (a.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) return;
+    if (a.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) return;
     rt.pendingSeek = a.currentTime || s.position;
     a.src = sourceOf(s.track, s.context).network;
     rt.srcSetAt = performance.now();
@@ -345,15 +366,10 @@ export function handleMediaFailed(
   if (!a.src.startsWith('blob:') && track && onDevice(track, s.context)) {
     const localSrc = sourceOf(track, s.context);
     if (localSrc.localFile) {
-      void openLocalAudio(localSrc.localFile).then((localUrl) => {
+      const localFile = localSrc.localFile;
+      void openLocalAudio(localFile).then((localUrl) => {
         if (!localUrl || a !== rt.audio || getListenState().track !== track) return;
-        rt.activeLocal = localSrc.localFile;
-        pinAudioBlob(localSrc.localFile?.blobId ?? null);
-        rt.pendingSeek = a.currentTime || s.position;
-        setState({ local: true, error: null });
-        a.src = localUrl;
-        rt.srcSetAt = performance.now();
-        if (getListenState().phase !== 'paused') playAudio(a);
+        activateRescuedLocal(a, track, localFile, localUrl, a.currentTime || s.position);
       });
       return;
     }
@@ -379,13 +395,12 @@ export function handleMediaFailed(
     if (!paused) playAudio(a);
     return;
   }
+  finalizeTrackCache(false, true);
+  rt.reportEnd(false, true);
   if (!a.src.startsWith('blob:') && !hubReachable() && waveHooks?.onStreamUnreachable()) {
-    finalizeTrackCache(false, true);
-    rt.reportEnd(false, true);
+    if (getListenState().track !== track) return;
     because('stream-offline');
     if (rt.advance(true, false)) return;
   }
-  finalizeTrackCache(false, true);
-  rt.reportEnd(false, true);
   onPlaybackFailed(s.error ?? 'Не удалось воспроизвести');
 }

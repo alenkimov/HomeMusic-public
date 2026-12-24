@@ -73,6 +73,7 @@ vi.mock('../lib/heard', () => ({
   commitHeardTrack: () => Promise.resolve(false),
   dropHeard: () => Promise.resolve(),
   heardAudioUrl: () => undefined,
+  heardCacheEnabled: () => true,
   heardInfo: () => null,
   heardPlays: () => false,
   heardRef: () => undefined,
@@ -96,6 +97,7 @@ vi.mock('../lib/offlineWave', () => ({
 vi.mock('../lib/audioBlobs', () => ({
   audioBlobId: (kind: string, key: string) => `${kind}:${key}`,
   pinAudioBlob: () => {},
+  pinOutgoingAudioBlob: () => {},
 }));
 
 vi.mock('../lib/dislikes', () => ({

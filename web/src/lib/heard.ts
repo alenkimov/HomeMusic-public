@@ -60,6 +60,8 @@ const protectedLookahead = new Set<string>();
 let running = false;
 let activeFetch: AbortController | null = null;
 let activeRef: string | null = null;
+let activeCommitted = false;
+let activeTrackMeta: HeardTrackMeta | undefined;
 let pausedUntil = 0;
 let resumeTimer: number | undefined;
 let skipSweepTimer: number | undefined;
@@ -180,6 +182,8 @@ function heardLimit(): number {
   return DEFAULT_GB * 2 ** 30;
 }
 
+export const heardCacheEnabled = (): boolean => offlineSupported() && heardLimit() > 0;
+
 export function setHeardLimit(gb: number) {
   try { localStorage.setItem(LIMIT_KEY, String(gb)); } catch { /* storage unavailable */ }
   emit();
@@ -257,7 +261,7 @@ export function scheduleEarlySkipHeard(ref: string, libraryId?: number | null, d
       queue.splice(i, 1);
     }
   }
-  if (activeRef === ref && activeFetch) {
+  if (activeRef === ref && activeFetch && !activeCommitted) {
     const inFlightCommitted = queue.some((q) => q.ref === ref && q.committed);
     if (!inFlightCommitted) activeFetch.abort();
   }
@@ -336,8 +340,8 @@ export async function commitHeardTrack(
     emit();
     void cacheCover(h);
     void cacheLyrics(h);
-    await evict();
-    return true;
+    await evict(ref);
+    return index.has(ref);
   }
 
   const existing = index.get(ref);
@@ -361,6 +365,11 @@ export async function commitHeardTrack(
     return true;
   }
 
+  if (activeRef === ref) {
+    activeCommitted = true;
+    activeTrackMeta = meta;
+    return true;
+  }
   const queued = queue.find((q) => q.ref === ref);
   if (queued) {
     queued.committed = true;
@@ -435,13 +444,16 @@ async function pump() {
       const ctl = new AbortController();
       activeFetch = ctl;
       activeRef = q.ref;
+      activeCommitted = q.committed;
+      activeTrackMeta = q.track;
       try {
         await fetchOne(q, ctl.signal);
       } catch (e) {
         if (ctl.signal.aborted && Date.now() < pausedUntil) {
-          if ((q.committed || protectedLookahead.has(q.ref)) && !queue.some((item) => item.ref === q.ref)) {
-            if (q.committed) queue.unshift(q);
-            else queue.push(q);
+          const merged = { ...q, committed: q.committed || activeCommitted, track: activeTrackMeta ?? q.track };
+          if ((merged.committed || protectedLookahead.has(merged.ref)) && !queue.some((item) => item.ref === merged.ref)) {
+            if (merged.committed) queue.unshift(merged);
+            else queue.push(merged);
           }
           scheduleResume();
           break;
@@ -455,6 +467,8 @@ async function pump() {
         if (activeFetch === ctl) {
           activeFetch = null;
           activeRef = null;
+          activeCommitted = false;
+          activeTrackMeta = undefined;
         }
       }
     }
@@ -473,13 +487,18 @@ async function fetchOne(q: QueueItem, signal: AbortSignal) {
   });
   if (!res.ok) throw new Error(`сервер ответил ${res.status}`);
   const blob = await res.blob();
+  signal.throwIfAborted();
   if (!blob.size) throw new Error('пустой файл');
   const type = res.headers.get('content-type') || 'audio/mpeg';
   const audioRef = res.headers.get('x-homemusic-audio-ref');
   await writeFile('heard', q.ref, blob);
+  if (signal.aborted) {
+    await removeFile('heard', q.ref).catch((e) => console.debug('heard: abort cleanup failed', e));
+    signal.throwIfAborted();
+  }
   releaseAudioBlob('heard', q.ref);
   const existing = index.get(q.ref);
-  const promotedWhileInFlight = q.committed || (existing ? isCommitted(existing) : false);
+  const promotedWhileInFlight = q.committed || activeCommitted || (existing ? isCommitted(existing) : false);
   const h: HeardTrack = {
     ref: q.ref,
     alias: q.alias,
@@ -491,7 +510,7 @@ async function fetchOne(q: QueueItem, signal: AbortSignal) {
     at: Date.now(),
     committed: promotedWhileInFlight,
     pendingDeleteAt: null,
-    track: q.track,
+    track: activeTrackMeta ?? q.track,
   };
   await heardDb.run((db) => db.put('tracks', h));
   const before = byAlias.get(q.alias);
@@ -501,15 +520,15 @@ async function fetchOne(q: QueueItem, signal: AbortSignal) {
   emit();
   void cacheCover(h);
   if (h.committed) void cacheLyrics(h);
-  await evict();
+  await evict(promotedWhileInFlight ? q.ref : undefined);
 }
 
-async function evict() {
+async function evict(protectRef?: string) {
   for (const h of Array.from(index.values())) {
     if (isKeptRef(h.ref) || isKeptRef(h.alias)) await drop(h.ref);
   }
   const uncommitted = Array.from(index.values())
-    .filter((h) => !isCommitted(h) && !protectedLookahead.has(h.ref))
+    .filter((h) => !isCommitted(h) && !protectedLookahead.has(h.ref) && h.ref !== protectRef)
     .sort((a, b) => a.at - b.at);
   while (uncommitted.length > MAX_UNCOMMITTED) {
     const victim = uncommitted.shift();
@@ -523,7 +542,9 @@ async function evict() {
     if (!isCommitted(h)) return protectedLookahead.has(h.ref) ? 1 : 0;
     return isLiked(h.like) || inPlaylists(h.songId) || isKeptRef(h.alias) ? 3 : 2;
   };
-  const order = Array.from(index.values()).sort((a, b) => tier(a) - tier(b) || a.at - b.at);
+  const order = Array.from(index.values())
+    .filter((h) => h.ref !== protectRef)
+    .sort((a, b) => tier(a) - tier(b) || a.at - b.at);
   for (const h of order) {
     if (total <= limit) break;
     await drop(h.ref);
@@ -574,6 +595,8 @@ export async function clearHeard() {
   activeFetch?.abort();
   activeFetch = null;
   activeRef = null;
+  activeCommitted = false;
+  activeTrackMeta = undefined;
   index.clear();
   byAlias.clear();
   queue.length = 0;

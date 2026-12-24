@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -185,7 +185,8 @@ def eligible_for_reserve(st: State, profile: Profile, exclude: set[str]) -> int:
             if ref in seen or ref in exclude or not exclude.isdisjoint(_recording_keys(cand)):
                 continue
             t = cand.track
-            if fp_of(cand) in st.heard or profile.disliked(
+            fp = fp_of(cand)
+            if fp in st.heard or fp in st.offered or profile.disliked(
                 ref=t.ref if t.source in ("dz", "file") else None,
                 nd_song_id=cand.nd_song_id,
                 artist=t.artist,
@@ -216,6 +217,8 @@ async def top_up_reserve_state(
     if cached is not None and cached[0] > now and cached[1] == session_id:
         st = State.load(cached[2].dump())
         if base is not None:
+            st.heard.update(base.heard)
+            st.offered.update(base.offered)
             for ref, cand in base.pool.items():
                 st.pool.setdefault(ref, cand)
             for ref, cand in base.out.items():
@@ -227,18 +230,10 @@ async def top_up_reserve_state(
 
     cfg = get_settings().cfg.mixes
     rt = Runtime(user_id=user_id, mode=mode, state=st, profile=profile, download_finished=False)
-    tails: list[tuple[str, Callable[[], Awaitable[list[build.GenResult]]]]] = []
-
-    def _on_tail(name: str, coro_fn: Callable[[], Awaitable[list[build.GenResult]]]) -> None:
-        tails.append((name, coro_fn))
-
-    async def _run_tail(fn: Callable[[], Awaitable[list[build.GenResult]]]) -> list[build.GenResult]:
-        return await fn()
 
     for _ in range(RESERVE_MAX_ROUNDS):
         if eligible_for_reserve(st, profile, exclude) >= limit:
             break
-        tails.clear()
 
         seeds: list[TasteTrack] = []
         if not st.seeds_used:
@@ -263,24 +258,20 @@ async def top_up_reserve_state(
             if not seeds:
                 break
 
-        hook_token = wave_sources.tail_hook.set(_on_tail)
-        try:
-            gens = wave_sources.generators(profile, None, None, seeds)
-        finally:
-            wave_sources.tail_hook.reset(hook_token)
+        # Do not set `tail_hook`: offline reserve batches want all hits resolved in one pass rather than deferred tails.
+        gens = wave_sources.generators(profile, None, None, seeds)
         if "lastfm_similar" in gens and not await sources.lastfm_configured():
             gens.pop("lastfm_similar", None)
         if "yandex_wave" in gens:
             yw_enabled = cfg.yandex_wave_enabled and cfg.weights.get("yandex_wave", 0.35) > 0
             if not yw_enabled or not await build.yandex_token(user_id):
                 gens.pop("yandex_wave", None)
-        if not gens and not tails:
+        if not gens:
             break
 
         before = len(st.pool)
         wait_s = min(get_settings().wave_wait_s, RESERVE_GATHER_MAX_S)
         tasks = [asyncio.create_task(build.run_generators({n: f})) for n, f in gens.items()]
-        tasks.extend(asyncio.create_task(_run_tail(coro_fn)) for _, coro_fn in tails)
         done, pending = await asyncio.wait(tasks, timeout=wait_s)
         for p in pending:
             p.cancel()

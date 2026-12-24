@@ -329,9 +329,35 @@ describe('wave bidirectional Online <-> Offline handoff & full-device-cache mixe
     expect(sim.player.queue.map((t) => t.ref)).not.toContain('ym:netOnly');
     expect(sim.player.queue.map((t) => t.ref)).toContain('ym:res1');
 
-    // 2. Reconnect after >24h -> waveNext returns 404 -> seamlessly re-bootstraps new-sess with restart_of='old-sess'
+    // 2. Accumulate 65 upcoming local tracks + an offline play event, then reconnect after >24h (404):
+    // queued must be capped <= 50 (no HTTP 422!), and pending offline events must flush after 404 re-bootstrap!
+    sim.player.queue = [
+      sim.player.queue[0]!,
+      ...Array.from({ length: 65 }, (_, idx) => ({
+        ref: `ym:q${idx}`,
+        title: `Очередь ${idx}`,
+        artist: `Артист ${idx}`,
+        duration_s: 180,
+      })),
+    ];
+    for (const fn of sim.playSubs) {
+      fn({
+        event_id: 'ev-after-24h',
+        ts: '2026-12-25T00:00:00Z',
+        kind: 'like',
+        ref: 'ym:cur',
+        context: 'wave:old-sess',
+        client: 'pwa',
+      });
+    }
     const { ApiError } = await import('../api/client');
-    sim.waveNextMock.mockRejectedValueOnce(new ApiError(404, 'Сессия волны истекла'));
+    sim.waveNextMock
+      .mockRejectedValueOnce(new ApiError(404, 'Сессия волны истекла'))
+      .mockResolvedValueOnce({
+        ...initialOut,
+        session_id: 'new-sess',
+        tracks: [makeWaveTrack('ym:fresh3', 'Свежий 3')],
+      });
     sim.waveStartMock.mockResolvedValueOnce({
       ...initialOut,
       session_id: 'new-sess',
@@ -341,11 +367,19 @@ describe('wave bidirectional Online <-> Offline handoff & full-device-cache mixe
     sim.reachable = true;
     for (const fn of sim.reachSubs) fn(true);
 
-    await vi.waitFor(() => expect(sim.player.context).toBe('wave:new-sess'));
+    await vi.waitFor(() => expect(sim.waveNextMock).toHaveBeenCalledTimes(2));
+    // First waveNext call (against old-sess) capped queued to 50 refs instead of sending 65!
+    expect(sim.waveNextMock.mock.calls[0]?.[1]?.queued).toHaveLength(50);
+    expect(sim.player.context).toBe('wave:new-sess');
     expect(sim.waveStartMock).toHaveBeenLastCalledWith(
       expect.objectContaining({ origin: 'restart', restart_of: 'old-sess' }),
     );
+    // Second waveNext call (against new-sess) delivered the preserved ev-after-24h event!
+    expect(sim.waveNextMock.mock.calls[1]?.[0]).toBe('new-sess');
+    expect(sim.waveNextMock.mock.calls[1]?.[1]?.played).toEqual([
+      expect.objectContaining({ event_id: 'ev-after-24h' }),
+    ]);
     expect(sim.listenAllCalls).toBe(1);
-    expect(sim.player.queue.slice(1).map((t) => t.ref)).toEqual(['ym:fresh1', 'ym:fresh2']);
+    expect(sim.player.queue.slice(1).map((t) => t.ref)).toEqual(['ym:fresh3']);
   });
 });
