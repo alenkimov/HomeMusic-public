@@ -87,7 +87,7 @@ vi.mock('../lib/heard', () => ({
 }));
 
 vi.mock('../lib/offlineWave', () => ({
-  OFFLINE_WAVE: 'offline-wave',
+  OFFLINE_WAVE: 'wave:offline',
   dropWaveAudio: () => Promise.resolve(),
   openWaveAudio: () => Promise.resolve(null),
   waveAudio: () => null,

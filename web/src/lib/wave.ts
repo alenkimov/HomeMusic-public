@@ -572,13 +572,13 @@ async function bootstrapOnlineSession(s: Session, expiredId?: string): Promise<v
       ...s.refs,
       ...after.queue.slice(0, after.index + 1).map((t) => t.ref),
     ]);
+    const freshTracks = w.tracks.filter((t) => !playedBefore.has(t.ref) && !ofHiddenArtist(listenTrack(t)));
+    if (freshTracks.length) s.usingReserve = false;
     setPlayingContext(nextContext);
     notePersonalWave(w.session_id);
     remember(s, w);
 
-    const freshTracks = w.tracks.filter((t) => !playedBefore.has(t.ref) && !ofHiddenArtist(listenTrack(t)));
     if (freshTracks.length) {
-      s.usingReserve = false;
       replaceUpcoming(freshTracks.map(listenTrack));
     }
     emit();
@@ -720,23 +720,21 @@ subscribeListening(() => {
   }
   if (!s || st.context !== s.context || !st.track || st.track.queued || st.track === s.refillAt) return;
   const remainingAhead = st.queue.length - (st.index + 1);
-  // Keep offline full-cache mix endlessly topped up before reaching the last track; online refills when queue runs out.
-  if (!hubReachable() || s.usingReserve || !s.id) {
-    if (remainingAhead <= 2) {
-      s.refillAt = st.track;
-      queueMicrotask(() => {
-        if (session === s && getListenState().context === s.context) {
-          if (hubReachable()) reconnectWave();
-          else playFromReserve(s);
-        }
-      });
-    }
-    return;
-  }
-  if (remainingAhead > 0) return;
+  const offlineOrReserve = !hubReachable() || s.usingReserve || !s.id;
+  if (offlineOrReserve ? remainingAhead > 2 : remainingAhead > 0) return;
   s.refillAt = st.track;
   queueMicrotask(() => {
-    if (session === s && getListenState().context === s.context) void ask();
+    const cur = getListenState();
+    if (session !== s || cur.context !== s.context || !cur.track) return;
+    const ahead = cur.queue.length - (cur.index + 1);
+    if (!hubReachable() || s.usingReserve || !s.id) {
+      if (ahead <= 2) {
+        if (hubReachable()) reconnectWave();
+        else playFromReserve(s);
+      }
+    } else if (ahead === 0) {
+      void ask();
+    }
   });
 });
 
