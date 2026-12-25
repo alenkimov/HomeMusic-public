@@ -97,6 +97,7 @@ import { initEqualizerSync } from './equalizer';
 import { subscribePlaybackSettings } from './playbackSettings';
 import { artistRefFromListId, clampShuffleMode, getListShuffle, isFilteredListId, listPolicy } from './playbackModes';
 import { hubReachable, recheckHub } from './reach';
+import { createNativeIosAudioDeck, isNativeIos } from './nativeIos';
 import { toast } from './ui';
 
 export { downloadRef, markQueued } from './listenDownloads';
@@ -163,7 +164,7 @@ let autoAdvanceOnFailure = false;
 let lastPlayedTrack: ListenTrack | null = null;
 
 function makeAudio(): HTMLAudioElement {
-  const a = new Audio();
+  const a = isNativeIos() ? createNativeIosAudioDeck() : new Audio();
   a.crossOrigin = 'anonymous';
   a.preload = 'auto';
   a.volume = getListenState().volume;

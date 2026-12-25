@@ -23,6 +23,7 @@ import type {
   ImportOut,
   ImportSource,
   ImportStartIn,
+  IosLatestOut,
   OkOut,
   PendingUploadOut,
   PlaylistOut,
@@ -293,4 +294,6 @@ export const clientExtras = {
     request<BackupVerifyOut>('POST', '/api/backup/verify', { json: { snapshot_id: snapshot_id ?? null, prefer_remote } }),
   backupRestore: (body: BackupRestoreIn) =>
     request<BackupRestoreOut>('POST', '/api/backup/restore', { json: body }),
+  iosLatest: (signal?: AbortSignal) =>
+    request<IosLatestOut>('GET', '/api/ios/latest', { signal }),
 };

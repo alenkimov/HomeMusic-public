@@ -11,6 +11,7 @@ import { dropKept, keptAudioUrl, keptInfo, keptPlays, keptRef, openKept } from '
 import { OFFLINE_WAVE, dropWaveAudio, openWaveAudio, waveAudio } from './offlineWave';
 import { newLaunch, type Launch } from './plays';
 import { hubReachable } from './reach';
+import { isNativeIos } from './nativeIos';
 
 /** off; all: the queue starts over after its end; one: the track plays again. */
 export type RepeatMode = 'off' | 'all' | 'one';
@@ -132,6 +133,8 @@ const savedModes = ((): { repeat: RepeatMode; autoplay: boolean } => {
 })();
 
 export const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+/** True only in mobile Safari / iOS browser tabs where `HTMLAudioElement.volume` is locked to `1.0` (false inside our native Swift iOS app). */
+export const IOS_BROWSER = IOS && !isNativeIos();
 /** How many tracks of the queue are loaded ahead (`prefetchNext`): the next one whole, the rest only their start. */
 export const AHEAD = 3;
 /** Seconds into a track after which ⏮ restarts it instead of going to the previous one. */

@@ -1,5 +1,5 @@
 import type { ListenOut } from '../api/types';
-import { IOS } from './listenState';
+import { IOS_BROWSER } from './listenState';
 import type { ListenTrack } from './listenTrack';
 
 export type MixPreset = 'auto' | 'fade' | 'rise' | 'beat';
@@ -288,7 +288,7 @@ export function resolveActiveMixTransition(
   inTrack: ListenTrack,
   inInfo: ListenOut | null,
 ): ActiveMixPlan | null {
-  if (IOS) return null;
+  if (IOS_BROWSER) return null;
   const outBpm = outInfo?.bpm ?? outTrack.file?.bpm ?? null;
   const outKey = outInfo?.musical_key ?? outTrack.file?.musical_key ?? null;
   const inBpm = inInfo?.bpm ?? inTrack.file?.bpm ?? null;

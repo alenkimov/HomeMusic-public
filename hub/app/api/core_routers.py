@@ -21,6 +21,7 @@ from app.api import (
     imports,
     insights,
     integrations,
+    ios,
     jam,
     library,
     library_covers,
@@ -70,5 +71,5 @@ CORE_ROUTERS: tuple[APIRouter, ...] = (
     stats.router, releases.router, quality.router, discoveries.router, listenbrainz.router, for_you.router,
     subsonic.router, integrations.router, tidy.router, backup.router, outbound.router, version.router, checks.router,
     diag.router, android.router, android.well_known_router, integrations.callback_router, now_playing.router, cast.router,
-    reports.router, social.router, lyrics_lab.router,
+    reports.router, social.router, lyrics_lab.router, ios.router,
 )

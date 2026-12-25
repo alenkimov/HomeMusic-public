@@ -27,7 +27,9 @@ import {
 import { useActiveDownloads } from '../lib/activeDownloads';
 import { Link, useRoute } from '../lib/router';
 import { openAndroidUpdate } from '../lib/androidUpdate';
+import { IOS_BROWSER } from '../lib/listenState';
 import { getNativeAndroid, isAndroidBrowser } from '../lib/nativeAndroid';
+import { getNativeIos, openIosServerPrompt } from '../lib/nativeIos';
 import { WEB_VERSION, useVersion } from '../lib/version';
 import { confirmDialog } from '../lib/ui';
 
@@ -84,6 +86,7 @@ export function MorePage() {
   const telegramLabel = telegram.data?.ready ? 'подключён' : telegram.data?.configured ? 'не подключён' : telegram.data ? 'не настроен' : undefined;
   const standalone = window.matchMedia('(display-mode: standalone)').matches;
   const nativeApp = getNativeAndroid();
+  const nativeIos = getNativeIos();
   const androidBrowser = isAndroidBrowser();
   const androidLatest = useHubQuery({
     queryKey: qk.system.androidLatest(),
@@ -91,13 +94,27 @@ export function MorePage() {
     enabled: nativeApp !== null || androidBrowser,
     keep: 'menu:android',
   }).data;
+  const iosLatest = useHubQuery({
+    queryKey: qk.system.iosLatest(),
+    queryFn: (s) => api.iosLatest(s),
+    enabled: nativeIos !== null || IOS_BROWSER,
+    keep: 'menu:ios',
+  }).data;
   const nativeVersionCode = nativeApp?.getVersionCode() ?? 0;
   const nativeVersionName = nativeApp?.getVersionName() ?? '';
+  const iosVersionCode = nativeIos?.getVersionCode?.() ?? nativeIos?.versionCode ?? 0;
+  const iosVersionName = nativeIos?.getVersionName?.() ?? nativeIos?.versionName ?? '';
   const androidHasUpdate = Boolean(
     nativeApp && androidLatest?.available && androidLatest.version_code > nativeVersionCode,
   );
+  const iosHasUpdate = Boolean(
+    nativeIos && iosLatest?.available && (iosLatest.version_code ?? 0) > iosVersionCode,
+  );
   const apkSizeLabel = androidLatest?.size_bytes
     ? `${(androidLatest.size_bytes / (1024 * 1024)).toFixed(1).replace('.', ',')} МБ`
+    : undefined;
+  const ipaSizeLabel = iosLatest?.size_bytes
+    ? `${(iosLatest.size_bytes / (1024 * 1024)).toFixed(1).replace('.', ',')} МБ`
     : undefined;
 
   useEffect(() => {
@@ -259,13 +276,12 @@ export function MorePage() {
               <Item icon="external" brand="navidrome" href={me.public_music_url} title="Navidrome" />
             </Group>
           )}
-          {(nativeApp || (androidBrowser && androidLatest?.available) || (canInstall && !standalone)) && (
+          {(nativeApp || nativeIos || (androidBrowser && androidLatest?.available) || (IOS_BROWSER && iosLatest?.available) || (canInstall && !standalone)) && (
             <Group title="Это устройство">
               {nativeApp && (
                 <>
                   <Item
                     icon="install"
-
                     title="Приложение Android"
                     value={androidHasUpdate ? undefined : `v${nativeVersionName}`}
                     badge={androidHasUpdate ? 'Обновить' : undefined}
@@ -273,23 +289,46 @@ export function MorePage() {
                   />
                   <Item
                     icon="sliders"
-
                     title="Работа в фоне (батарея)"
                     value="Настройки"
                     onClick={() => nativeApp.openBatterySettings()}
                   />
                 </>
               )}
+              {nativeIos && (
+                <>
+                  <Item
+                    icon="install"
+                    title="Приложение iPhone"
+                    value={iosHasUpdate ? undefined : `v${iosVersionName}`}
+                    badge={iosHasUpdate ? 'Скачать IPA' : undefined}
+                    href={iosHasUpdate ? (iosLatest?.download_url ?? undefined) : undefined}
+                  />
+                  <Item
+                    icon="link"
+                    title="Адрес сервера"
+                    value={nativeIos.serverUrl.replace(/^https?:\/\//, '')}
+                    onClick={openIosServerPrompt}
+                  />
+                </>
+              )}
               {!nativeApp && androidBrowser && androidLatest?.available && (
                 <Item
                   icon="download"
-
                   title="Приложение Android"
                   value={apkSizeLabel ?? (androidLatest.version_name ? `v${androidLatest.version_name}` : 'APK')}
                   href={androidLatest.download_url ?? '/api/android/apk'}
                 />
               )}
-              {!nativeApp && canInstall && !standalone && (
+              {!nativeIos && IOS_BROWSER && iosLatest?.available && iosLatest.download_url && (
+                <Item
+                  icon="download"
+                  title="Приложение iPhone (IPA для GBox)"
+                  value={ipaSizeLabel ?? (iosLatest.version_name ? `v${iosLatest.version_name}` : 'IPA')}
+                  href={iosLatest.download_url}
+                />
+              )}
+              {!nativeApp && !nativeIos && canInstall && !standalone && (
                 <Item icon="install" title="Установить веб-приложение" onClick={install} />
               )}
             </Group>
@@ -358,7 +397,7 @@ export function MorePage() {
             </Group>
           )}
           <Group title="Управление">
-            <Item icon="sliders" to="/more?section=settings" title="Настройки" value={androidHasUpdate ? 'Есть обновление' : undefined} />
+            <Item icon="sliders" to="/more?section=settings" title="Настройки" value={androidHasUpdate || iosHasUpdate ? 'Есть обновление' : undefined} />
             <Item icon="transfer" to="/more?section=import" title="Перенести музыку" />
             {me.is_admin && <Item icon="menu" to="/more?section=admin" title="Администрирование" />}
           </Group>

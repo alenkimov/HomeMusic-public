@@ -57,7 +57,7 @@ import {
   TransitionConnectorRow,
 } from '../components/PlaylistMixSheet';
 import { VirtualRows } from '../components/VirtualRows';
-import { IOS } from '../lib/listenState';
+import { IOS_BROWSER } from '../lib/listenState';
 import { normalizeMixTransition, syncPlaylistMixState, type MixTransitionConfig } from '../lib/playlistMix';
 
 /** The Navidrome library as a player shows it. Songs are `NdSongOut` (owned catalog-like tracks), so `TrackRow` plays them. */
@@ -115,7 +115,7 @@ export function SongList<T extends TrackOut>({ tracks, extra, found, sort, onSor
             items={primary}
             rowKey={songRowKey}
             render={({ t, i }, at) => {
-              const mixActive = Boolean(mix?.enabled && !IOS);
+              const mixActive = Boolean(mix?.enabled && !IOS_BROWSER);
               const nextRow = mixActive && at + 1 < primary.length ? primary[at + 1] : null;
               const cfg: MixTransitionConfig = normalizeMixTransition(
                 t.library_track_id != null ? mix?.transitions?.[String(t.library_track_id)] : undefined,

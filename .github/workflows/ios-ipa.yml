@@ -1,0 +1,96 @@
+name: Build iOS IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      server_url:
+        description: "HomeMusic server URL baked into IPA"
+        required: false
+        default: "https://music.pleasedonthackme.ru"
+      version_code:
+        description: "iOS build version number (optional; auto-derived from VERSION)"
+        required: false
+        default: ""
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compute version and server metadata
+        run: |
+          VNAME=$(tr -d '\r\n' < VERSION)
+          VCODE="${{ inputs.version_code }}"
+          if [ -z "$VCODE" ]; then
+            VCODE=$(python3 -c "import re; m=re.match(r'^(\d{4})\.(\d{1,2})\.(\d{1,2})$', '$VNAME'); print(int(m[1])*10000+int(m[2])*100+int(m[3]) if m else 1)")
+          fi
+          RAW_URL="${{ inputs.server_url || 'https://music.pleasedonthackme.ru' }}"
+          SCHEME=$(python3 -c "from urllib.parse import urlparse; u=urlparse('$RAW_URL'); print(u.scheme or 'https')")
+          HOST_PATH=$(python3 -c "from urllib.parse import urlparse; u=urlparse('$RAW_URL'); print(((u.netloc + u.path).rstrip('/')) or 'music.pleasedonthackme.ru')")
+          echo "HM_VERSION_NAME=$VNAME" >> "$GITHUB_ENV"
+          echo "HM_VERSION_CODE=$VCODE" >> "$GITHUB_ENV"
+          echo "HM_SERVER_SCHEME=$SCHEME" >> "$GITHUB_ENV"
+          echo "HM_SERVER_HOST=$HOST_PATH" >> "$GITHUB_ENV"
+
+      - name: Generate Xcode project
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          cd ios
+          xcodegen generate
+
+      - name: Build Release iOS app
+        working-directory: ios
+        run: |
+          xcodebuild \
+            -project HomeMusic.xcodeproj \
+            -scheme HomeMusic \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath build \
+            MARKETING_VERSION="$HM_VERSION_NAME" \
+            CURRENT_PROJECT_VERSION="$HM_VERSION_CODE" \
+            HM_VERSION_NAME="$HM_VERSION_NAME" \
+            HM_VERSION_CODE="$HM_VERSION_CODE" \
+            HM_SERVER_SCHEME="$HM_SERVER_SCHEME" \
+            HM_SERVER_HOST="$HM_SERVER_HOST" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            build
+
+      - name: Package HomeMusic.ipa for GBox / Feather / AltStore
+        run: |
+          APP_PATH=$(find ios/build/Build/Products/Release-iphoneos -maxdepth 1 -name "HomeMusic.app" | head -n 1)
+          if [ -z "$APP_PATH" ] || [ ! -d "$APP_PATH" ]; then
+            echo "HomeMusic.app not found in build products" >&2
+            exit 1
+          fi
+          rm -rf Payload HomeMusic.ipa
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/HomeMusic.app
+          codesign --force --deep --sign - --timestamp=none Payload/HomeMusic.app
+          ditto -c -k --sequesterRsrc --keepParent Payload HomeMusic.ipa
+          ls -lh HomeMusic.ipa
+
+      - name: Upload HomeMusic.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: HomeMusic-ipa-${{ env.HM_VERSION_NAME }}
+          path: HomeMusic.ipa
+
+      - name: Attach HomeMusic.ipa to GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: HomeMusic.ipa

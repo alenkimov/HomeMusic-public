@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { api } from '../api/client';
 import type { NdSongOut, TrackOut } from '../api/types';
 import { listenAll, seek } from '../lib/listen';
-import { IOS } from '../lib/listenState';
+import { IOS_BROWSER } from '../lib/listenState';
 import { listenTrack } from '../lib/playList';
 import {
   DEFAULT_MIX_TRANSITION,
@@ -64,7 +64,7 @@ export function PlaylistMixToolbar({
 }) {
   const [busyMix, setBusyMix] = useState(false);
   const [busySort, setBusySort] = useState(false);
-  if (IOS || tracks.length < 2) return null;
+  if (IOS_BROWSER || tracks.length < 2) return null;
   if (!editable && !mixEnabled) return null;
 
   const analyzedCount = tracks.filter((t) => Boolean(t.file?.bpm || toCamelot(t.file?.musical_key))).length;
@@ -137,7 +137,7 @@ export function TransitionConnectorRow({
   config: MixTransitionConfig;
   onOpen: () => void;
 }) {
-  if (IOS) return null;
+  if (IOS_BROWSER) return null;
   const bpm = outTrack.file?.bpm ?? inTrack.file?.bpm ?? null;
   const seconds = barsToSeconds(bpm, config.bars);
   const dist = camelotDistance(outTrack.file?.musical_key, inTrack.file?.musical_key);

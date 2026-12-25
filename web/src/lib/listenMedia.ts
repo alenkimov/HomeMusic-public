@@ -4,7 +4,7 @@ import { getListenState, rt, setState } from './listenState';
 import type { ListenTrack } from './listenTrack';
 import {
   clearNativeSession,
-  isNativeAndroid,
+  isNativeMobile,
   pushNativeMetadata,
   pushNativePlaybackState,
   pushNativePosition,
@@ -149,7 +149,7 @@ let lastNativeDurationMs = 0;
 let lastNativeHasNext = false;
 
 function pushCurrentNativeMetadata(track: ListenTrack, durationMs: number, hasNext: boolean) {
-  if (!isNativeAndroid()) return;
+  if (!isNativeMobile()) return;
   lastNativeDurationMs = durationMs;
   lastNativeHasNext = hasNext;
   const cover = track.cover_url ? absUrl(imageUrl(track.cover_url)) : '';
@@ -190,7 +190,7 @@ function artworkOf(track: ListenTrack): MediaImage[] {
 }
 
 export function setMediaPlaybackState(state: MediaSessionPlaybackState) {
-  if (isNativeAndroid()) {
+  if (isNativeMobile()) {
     pushNativePlaybackState(state === 'none' ? 'stopped' : state);
     return;
   }
@@ -206,7 +206,7 @@ export function updateMediaPosition(duration: number, position: number, playback
   const validDur = Number.isFinite(duration) && duration > 0;
   const pos = validDur && Number.isFinite(position) ? Math.min(duration, Math.max(0, position)) : 0;
   const rate = Number.isFinite(playbackRate) && playbackRate > 0 ? playbackRate : 1;
-  if (isNativeAndroid()) {
+  if (isNativeMobile()) {
     if (validDur) {
       const durMs = Math.round(duration * 1000);
       if (Math.abs(durMs - lastNativeDurationMs) > 1000) {
@@ -228,7 +228,7 @@ export function updateMediaPosition(duration: number, position: number, playback
 
 export function clearMediaSession() {
   lastNativeDurationMs = 0;
-  if (isNativeAndroid()) {
+  if (isNativeMobile()) {
     clearNativeSession();
     return;
   }
@@ -256,7 +256,7 @@ export function updateMediaSession(
   const durMs = track.duration_s && track.duration_s > 0 ? Math.round(track.duration_s * 1000) : 0;
   setNativeMediaHandlers(handlers);
   pushCurrentNativeMetadata(track, durMs, handlers.next !== null);
-  if (isNativeAndroid()) {
+  if (isNativeMobile()) {
     if (getListenState().phase !== 'paused') pushNativePlaybackState('buffering', 0, 1);
     return;
   }

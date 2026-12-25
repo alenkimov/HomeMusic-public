@@ -20322,6 +20322,27 @@
      }
     }
    }
+  },
+  "/api/ios/latest": {
+   "get": {
+    "tags": [
+     "ios"
+    ],
+    "summary": "Latest",
+    "operationId": "latest_api_ios_latest_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/IosLatestOut"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -36054,6 +36075,79 @@
      "used_by"
     ],
     "title": "InviteOut"
+   },
+   "IosLatestOut": {
+    "properties": {
+     "available": {
+      "type": "boolean",
+      "title": "Available"
+     },
+     "bundle_id": {
+      "type": "string",
+      "title": "Bundle Id",
+      "default": "ru.homemusic.app"
+     },
+     "version_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Version Name"
+     },
+     "version_code": {
+      "type": "integer",
+      "title": "Version Code",
+      "default": 0
+     },
+     "size_bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Size Bytes"
+     },
+     "sha256": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Sha256"
+     },
+     "download_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Download Url"
+     }
+    },
+    "type": "object",
+    "required": [
+     "available",
+     "bundle_id",
+     "version_name",
+     "version_code",
+     "size_bytes",
+     "sha256",
+     "download_url"
+    ],
+    "title": "IosLatestOut"
    },
    "JamAnchor-Input": {
     "properties": {

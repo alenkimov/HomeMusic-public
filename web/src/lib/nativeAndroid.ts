@@ -6,6 +6,8 @@
  * helper is a safe no-op.
  */
 
+import { isNativeIos, postIosCommand } from './nativeIos';
+
 export interface HomeMusicAndroidBridge {
   getVersionCode(): number;
   getVersionName(): string;
@@ -69,6 +71,10 @@ export function isNativeAndroid(): boolean {
   return getNativeAndroid() !== null;
 }
 
+export function isNativeMobile(): boolean {
+  return isNativeAndroid() || isNativeIos();
+}
+
 export function isAndroidBrowser(): boolean {
   if (typeof navigator === 'undefined' || isNativeAndroid()) return false;
   return /Android/i.test(navigator.userAgent);
@@ -86,9 +92,21 @@ export function pushNativeMetadata(meta: {
   durationMs: number;
   hasNext: boolean;
 }) {
+  const liked = appCallbacks?.getCurrentLiked() ?? false;
+  if (isNativeIos()) {
+    postIosCommand('setMetadata', {
+      title: meta.title,
+      artist: meta.artist,
+      album: meta.album,
+      coverUrl: meta.coverUrl,
+      durationMs: Math.max(0, Math.round(meta.durationMs)),
+      liked,
+      hasNext: meta.hasNext,
+    });
+    return;
+  }
   const bridge = getNativeAndroid();
   if (!bridge) return;
-  const liked = appCallbacks?.getCurrentLiked() ?? false;
   try {
     bridge.setMetadata(
       meta.title,
@@ -109,11 +127,15 @@ export function pushNativePlaybackState(
   positionMs?: number,
   speed?: number,
 ) {
-  const bridge = getNativeAndroid();
-  if (!bridge) return;
   lastState = state;
   if (typeof positionMs === 'number' && Number.isFinite(positionMs)) lastPositionMs = Math.max(0, Math.round(positionMs));
   if (typeof speed === 'number' && Number.isFinite(speed) && speed > 0) lastSpeed = speed;
+  if (isNativeIos()) {
+    postIosCommand('setPlaybackState', { state: lastState, positionMs: lastPositionMs, speed: lastSpeed });
+    return;
+  }
+  const bridge = getNativeAndroid();
+  if (!bridge) return;
   try {
     bridge.setPlaybackState(lastState, lastPositionMs, lastSpeed);
   } catch {
@@ -122,11 +144,15 @@ export function pushNativePlaybackState(
 }
 
 export function pushNativePosition(positionMs: number, speed = 1) {
+  if (Number.isFinite(positionMs)) lastPositionMs = Math.max(0, Math.round(positionMs));
+  if (Number.isFinite(speed) && Number.isFinite(speed) && speed > 0) lastSpeed = speed;
+  if (lastState === 'stopped') return;
+  if (isNativeIos()) {
+    postIosCommand('setPlaybackState', { state: lastState, positionMs: lastPositionMs, speed: lastSpeed });
+    return;
+  }
   const bridge = getNativeAndroid();
   if (!bridge) return;
-  if (Number.isFinite(positionMs)) lastPositionMs = Math.max(0, Math.round(positionMs));
-  if (Number.isFinite(speed) && speed > 0) lastSpeed = speed;
-  if (lastState === 'stopped') return;
   try {
     bridge.setPlaybackState(lastState, lastPositionMs, lastSpeed);
   } catch {
@@ -135,6 +161,10 @@ export function pushNativePosition(positionMs: number, speed = 1) {
 }
 
 export function pushNativeLiked(liked: boolean) {
+  if (isNativeIos()) {
+    postIosCommand('setLiked', { liked });
+    return;
+  }
   const bridge = getNativeAndroid();
   if (!bridge) return;
   try {
@@ -148,6 +178,10 @@ export function clearNativeSession() {
   lastState = 'stopped';
   lastPositionMs = 0;
   mediaHandlers = null;
+  if (isNativeIos()) {
+    postIosCommand('clearSession');
+    return;
+  }
   const bridge = getNativeAndroid();
   if (!bridge) return;
   try {

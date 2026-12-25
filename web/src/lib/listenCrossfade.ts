@@ -4,7 +4,7 @@ import { applyDeckLoudness } from './audioGraph';
 import { applyVolume, hardPause } from './listenMedia';
 import { finalizeTrackCache } from './listenRecovery';
 import {
-  IOS,
+  IOS_BROWSER,
   clearAudio,
   getListenState,
   rt,
@@ -151,7 +151,7 @@ export function tickSmartTransition(audio: HTMLAudioElement, hooks: CrossfadeHoo
     return;
   }
 
-  const cfSec = mixPlan ? mixPlan.durationSec : IOS ? 0 : settings.crossfadeSec;
+  const cfSec = mixPlan ? mixPlan.durationSec : IOS_BROWSER ? 0 : settings.crossfadeSec;
   if (cfSec <= 0) return;
   if (remaining > cfSec || audio.currentTime < Math.min(3, cfSec)) return;
 

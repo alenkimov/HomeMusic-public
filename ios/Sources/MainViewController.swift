@@ -1,0 +1,520 @@
+import UIKit
+import WebKit
+
+private final class WeakScriptHandler: NSObject, WKScriptMessageHandler {
+    weak var target: WKScriptMessageHandler?
+    init(_ target: WKScriptMessageHandler) {
+        self.target = target
+    }
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        target?.userContentController(userContentController, didReceive: message)
+    }
+}
+
+final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKHTTPCookieStoreObserver {
+    private let bgColor = UIColor(red: 11.0 / 255.0, green: 11.0 / 255.0, blue: 11.0 / 255.0, alpha: 1.0)
+    private let accentColor = UIColor(red: 30.0 / 255.0, green: 215.0 / 255.0, blue: 96.0 / 255.0, alpha: 1.0)
+
+    private var webView: WKWebView!
+    private var webBottomConstraint: NSLayoutConstraint!
+    private var offlineOverlay: UIView!
+    private var serverLabel: UILabel!
+    private let audioEngine = NativeAudioEngine()
+
+    private var pageReady = false
+    private var pendingRoute: String?
+
+    override var preferredStatusBarStyle: UIStatusBarStyle {
+        .lightContent
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        overrideUserInterfaceStyle = .dark
+        view.backgroundColor = bgColor
+
+        setupAudioCallbacks()
+        setupWebView()
+        setupOfflineOverlay()
+        setupKeyboardObservers()
+
+        WKWebsiteDataStore.default().httpCookieStore.add(self)
+        syncCookiesToEngine()
+        loadInitialServer()
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+        WKWebsiteDataStore.default().httpCookieStore.remove(self)
+        webView?.configuration.userContentController.removeScriptMessageHandler(forName: "homemusic")
+    }
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        injectSafeAreaInsets()
+    }
+
+    // MARK: - Setup
+
+    private func setupAudioCallbacks() {
+        audioEngine.onRemoteAction = { [weak self] action, arg in
+            self?.dispatchNativeAction(action, arg: arg)
+        }
+        audioEngine.onDeckEvent = { [weak self] deckId, event, payload in
+            self?.dispatchDeckEvent(deckId: deckId, event: event, payload: payload)
+        }
+    }
+
+    private func setupWebView() {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .default()
+        config.allowsInlineMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = []
+
+        let prefs = WKWebpagePreferences()
+        prefs.allowsContentJavaScript = true
+        config.defaultWebpagePreferences = prefs
+
+        let controller = WKUserContentController()
+        controller.add(WeakScriptHandler(self), name: "homemusic")
+        controller.addUserScript(makeBootUserScript())
+        config.userContentController = controller
+
+        let wv = WKWebView(frame: .zero, configuration: config)
+        wv.translatesAutoresizingMaskIntoConstraints = false
+        wv.isOpaque = false
+        wv.backgroundColor = bgColor
+        wv.scrollView.backgroundColor = bgColor
+        wv.scrollView.contentInsetAdjustmentBehavior = .never
+        wv.scrollView.bounces = false
+        wv.scrollView.showsVerticalScrollIndicator = false
+        wv.scrollView.showsHorizontalScrollIndicator = false
+        wv.scrollView.keyboardDismissMode = .interactive
+        wv.allowsBackForwardNavigationGestures = false
+        wv.navigationDelegate = self
+        wv.uiDelegate = self
+        wv.customUserAgent = (wv.value(forKey: "userAgent") as? String ?? "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko)") + " HomeMusicIOS/\(AppConfig.versionName)"
+
+        view.addSubview(wv)
+        let bottom = wv.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        NSLayoutConstraint.activate([
+            wv.topAnchor.constraint(equalTo: view.topAnchor),
+            wv.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            wv.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            bottom,
+        ])
+        webView = wv
+        webBottomConstraint = bottom
+    }
+
+    private func makeBootUserScript() -> WKUserScript {
+        let vName = Self.jsString(AppConfig.versionName)
+        let vCode = AppConfig.versionCode
+        let srv = Self.jsString(AppConfig.serverURLString)
+        let source = """
+        window.HomeMusicIOS = {
+          versionName: \(vName),
+          versionCode: \(vCode),
+          serverUrl: \(srv),
+          getVersionName: function() { return \(vName); },
+          getVersionCode: function() { return \(vCode); }
+        };
+        """
+        return WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+    }
+
+    private func refreshBootScript() {
+        guard let uc = webView?.configuration.userContentController else { return }
+        uc.removeAllUserScripts()
+        uc.addUserScript(makeBootUserScript())
+    }
+
+    private func setupOfflineOverlay() {
+        let overlay = UIView()
+        overlay.translatesAutoresizingMaskIntoConstraints = false
+        overlay.backgroundColor = bgColor
+        overlay.isHidden = true
+
+        let title = UILabel()
+        title.text = "Нет связи с сервером"
+        title.textColor = UIColor(white: 0.96, alpha: 1.0)
+        title.font = .systemFont(ofSize: 21, weight: .bold)
+        title.textAlignment = .center
+
+        let hint = UILabel()
+        hint.text = "Проверьте подключение к интернету или адрес вашего сервера HomeMusic."
+        hint.textColor = UIColor(white: 0.62, alpha: 1.0)
+        hint.font = .systemFont(ofSize: 14, weight: .regular)
+        hint.textAlignment = .center
+        hint.numberOfLines = 0
+
+        let srv = UILabel()
+        srv.text = AppConfig.serverURLString
+        srv.textColor = UIColor(white: 0.48, alpha: 1.0)
+        srv.font = .monospacedSystemFont(ofSize: 12, weight: .medium)
+        srv.textAlignment = .center
+        srv.numberOfLines = 2
+        serverLabel = srv
+
+        var retryCfg = UIButton.Configuration.filled()
+        retryCfg.title = "Повторить"
+        retryCfg.baseBackgroundColor = accentColor
+        retryCfg.baseForegroundColor = bgColor
+        retryCfg.cornerStyle = .capsule
+        retryCfg.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 28, bottom: 12, trailing: 28)
+        let retryBtn = UIButton(configuration: retryCfg)
+        retryBtn.addTarget(self, action: #selector(retryTapped), for: .touchUpInside)
+
+        var changeCfg = UIButton.Configuration.plain()
+        changeCfg.title = "Сменить адрес сервера"
+        changeCfg.baseForegroundColor = UIColor(white: 0.72, alpha: 1.0)
+        let changeBtn = UIButton(configuration: changeCfg)
+        changeBtn.addTarget(self, action: #selector(changeServerTapped), for: .touchUpInside)
+
+        let stack = UIStackView(arrangedSubviews: [title, hint, srv, retryBtn, changeBtn])
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.axis = .vertical
+        stack.alignment = .center
+        stack.spacing = 14
+        stack.setCustomSpacing(22, after: srv)
+
+        overlay.addSubview(stack)
+        view.addSubview(overlay)
+
+        NSLayoutConstraint.activate([
+            overlay.topAnchor.constraint(equalTo: view.topAnchor),
+            overlay.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            overlay.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            overlay.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            stack.centerYAnchor.constraint(equalTo: overlay.centerYAnchor),
+            stack.leadingAnchor.constraint(equalTo: overlay.leadingAnchor, constant: 32),
+            stack.trailingAnchor.constraint(equalTo: overlay.trailingAnchor, constant: -32),
+        ])
+        offlineOverlay = overlay
+    }
+
+    // MARK: - Keyboard & Safe Areas ([F-028])
+
+    private func setupKeyboardObservers() {
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(keyboardWillChange(_:)),
+            name: UIResponder.keyboardWillChangeFrameNotification,
+            object: nil
+        )
+    }
+
+    @objc private func keyboardWillChange(_ note: Notification) {
+        guard let info = note.userInfo,
+              let endFrame = (info[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue else { return }
+        let localEnd = view.convert(endFrame, from: nil)
+        let overlap = max(0, view.bounds.maxY - localEnd.minY)
+        let duration = (info[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0.25
+        let rawCurve = (info[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt) ?? 7
+        let options = UIView.AnimationOptions(rawValue: rawCurve << 16)
+
+        webBottomConstraint.constant = -overlap
+        UIView.animate(withDuration: duration, delay: 0, options: options) {
+            self.view.layoutIfNeeded()
+        }
+    }
+
+    private func injectSafeAreaInsets() {
+        guard pageReady else { return }
+        let top = Int(view.safeAreaInsets.top.rounded())
+        let bot = Int((webBottomConstraint.constant < 0 ? 0 : view.safeAreaInsets.bottom).rounded())
+        let js = """
+        document.documentElement.style.setProperty('--hm-safe-top', '\(top)px');
+        document.documentElement.style.setProperty('--hm-safe-bottom', '\(bot)px');
+        """
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    // MARK: - Navigation & Deep Links
+
+    private func loadInitialServer() {
+        offlineOverlay?.isHidden = true
+        serverLabel?.text = AppConfig.serverURLString
+        refreshBootScript()
+
+        var urlString = AppConfig.serverURLString
+        if let route = pendingRoute, !route.isEmpty {
+            pendingRoute = nil
+            let cleanRoute = route.hasPrefix("/") ? route : "/\(route)"
+            urlString += "/#\(cleanRoute)"
+        }
+        if let url = URL(string: urlString) {
+            webView.load(URLRequest(url: url))
+        }
+    }
+
+    func handleIncomingURL(_ url: URL) {
+        guard let route = Self.extractRoute(from: url) else { return }
+        if pageReady {
+            dispatchNativeAction("openRoute", arg: route)
+        } else {
+            pendingRoute = route
+            if isViewLoaded {
+                loadInitialServer()
+            }
+        }
+    }
+
+    private static func extractRoute(from url: URL) -> String? {
+        if url.scheme?.lowercased() == "homemusic" {
+            if url.host?.lowercased() == "open", let query = url.query, !query.isEmpty {
+                return "/open?\(query)"
+            }
+            let combined = "/" + [url.host, url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))]
+                .compactMap { $0 }
+                .filter { !$0.isEmpty }
+                .joined(separator: "/")
+            if let q = url.query, !q.isEmpty {
+                return "\(combined)?\(q)"
+            }
+            return combined == "/" ? "/home" : combined
+        }
+
+        if url.host?.lowercased() == AppConfig.serverHost {
+            if let frag = url.fragment, !frag.isEmpty {
+                return frag.hasPrefix("/") ? frag : "/\(frag)"
+            }
+            let path = url.path
+            if !path.isEmpty && path != "/" {
+                if let q = url.query, !q.isEmpty {
+                    return "\(path)?\(q)"
+                }
+                return path
+            }
+        }
+        return nil
+    }
+
+    @objc private func retryTapped() {
+        loadInitialServer()
+    }
+
+    @objc private func changeServerTapped() {
+        let alert = UIAlertController(
+            title: "Адрес сервера HomeMusic",
+            message: "Укажите HTTPS-адрес вашего сервера (оставьте пустым для адреса по умолчанию).",
+            preferredStyle: .alert
+        )
+        alert.addTextField { tf in
+            tf.placeholder = AppConfig.bakedServerURL
+            tf.text = AppConfig.serverURLString
+            tf.keyboardType = .URL
+            tf.autocapitalizationType = .none
+            tf.autocorrectionType = .no
+        }
+        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Сохранить", style: .default) { [weak self] _ in
+            let text = alert.textFields?.first?.text
+            if AppConfig.setCustomServerURL(text) {
+                self?.pageReady = false
+                self?.loadInitialServer()
+            }
+        })
+        present(alert, animated: true)
+    }
+
+    // MARK: - WKHTTPCookieStoreObserver
+
+    func cookiesDidChange(in cookieStore: WKHTTPCookieStore) {
+        syncCookiesToEngine()
+    }
+
+    private func syncCookiesToEngine() {
+        WKWebsiteDataStore.default().httpCookieStore.getAllCookies { [weak self] cookies in
+            self?.audioEngine.updateCookies(cookies)
+        }
+    }
+
+    // MARK: - WKNavigationDelegate & WKUIDelegate
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+    ) {
+        guard let url = navigationAction.request.url else {
+            decisionHandler(.allow)
+            return
+        }
+        let scheme = url.scheme?.lowercased() ?? ""
+        if scheme == "blob" || scheme == "data" || scheme == "about" {
+            decisionHandler(.allow)
+            return
+        }
+        if scheme != "http" && scheme != "https" {
+            UIApplication.shared.open(url, options: [:], completionHandler: nil)
+            decisionHandler(.cancel)
+            return
+        }
+        if let host = url.host?.lowercased(),
+           host != AppConfig.serverHost && navigationAction.targetFrame?.isMainFrame == true {
+            UIApplication.shared.open(url, options: [:], completionHandler: nil)
+            decisionHandler(.cancel)
+            return
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        createWebViewWith configuration: WKWebViewConfiguration,
+        for navigationAction: WKNavigationAction,
+        windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        if let url = navigationAction.request.url {
+            if url.host?.lowercased() == AppConfig.serverHost {
+                webView.load(navigationAction.request)
+            } else {
+                UIApplication.shared.open(url, options: [:], completionHandler: nil)
+            }
+        }
+        return nil
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        syncCookiesToEngine()
+        if offlineOverlay.isHidden {
+            pageReady = true
+            injectSafeAreaInsets()
+            if let route = pendingRoute {
+                pendingRoute = nil
+                dispatchNativeAction("openRoute", arg: route)
+            }
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        let nsErr = error as NSError
+        if nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled {
+            return
+        }
+        if !pageReady {
+            offlineOverlay.isHidden = false
+        }
+    }
+
+    // MARK: - JS <-> Swift Bridge
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.name == "homemusic",
+              let body = message.body as? [String: Any],
+              let cmd = body["cmd"] as? String else { return }
+
+        switch cmd {
+        case "deckLoad":
+            if let deckId = body["deckId"] as? Int, let url = body["url"] as? String {
+                syncCookiesToEngine()
+                audioEngine.deckLoad(deckId: deckId, urlString: url)
+            }
+        case "deckPlay":
+            if let deckId = body["deckId"] as? Int {
+                audioEngine.deckPlay(deckId: deckId)
+            }
+        case "deckPause":
+            if let deckId = body["deckId"] as? Int {
+                audioEngine.deckPause(deckId: deckId)
+            }
+        case "deckSeek":
+            if let deckId = body["deckId"] as? Int, let sec = Self.asDouble(body["seconds"]) {
+                audioEngine.deckSeek(deckId: deckId, seconds: sec)
+            }
+        case "deckVolume":
+            if let deckId = body["deckId"] as? Int {
+                let vol = Float(Self.asDouble(body["volume"]) ?? 1.0)
+                let muted = (body["muted"] as? Bool) ?? false
+                audioEngine.deckSetVolume(deckId: deckId, volume: vol, muted: muted)
+            }
+        case "deckRate":
+            if let deckId = body["deckId"] as? Int {
+                let rate = Float(Self.asDouble(body["rate"]) ?? 1.0)
+                audioEngine.deckSetRate(deckId: deckId, rate: rate)
+            }
+        case "deckClear":
+            if let deckId = body["deckId"] as? Int {
+                audioEngine.deckClear(deckId: deckId)
+            }
+        case "blobBegin":
+            if let deckId = body["deckId"] as? Int {
+                let mime = (body["mime"] as? String) ?? ""
+                audioEngine.blobBegin(deckId: deckId, mime: mime)
+            }
+        case "blobChunk":
+            if let deckId = body["deckId"] as? Int, let b64 = body["data"] as? String {
+                audioEngine.blobChunk(deckId: deckId, base64: b64)
+            }
+        case "blobCommit":
+            if let deckId = body["deckId"] as? Int {
+                audioEngine.blobCommit(deckId: deckId)
+            }
+        case "setMetadata":
+            let meta = NowPlayingMeta(
+                title: (body["title"] as? String) ?? "",
+                artist: (body["artist"] as? String) ?? "",
+                album: (body["album"] as? String) ?? "",
+                coverUrl: (body["coverUrl"] as? String) ?? "",
+                durationMs: Int64(Self.asDouble(body["durationMs"]) ?? 0),
+                liked: (body["liked"] as? Bool) ?? false,
+                hasNext: (body["hasNext"] as? Bool) ?? false
+            )
+            audioEngine.setMetadata(meta: meta)
+        case "setPlaybackState":
+            let state = (body["state"] as? String) ?? "stopped"
+            let pos = Int64(Self.asDouble(body["positionMs"]) ?? 0)
+            let speed = Float(Self.asDouble(body["speed"]) ?? 1.0)
+            audioEngine.setPlaybackState(state: state, positionMs: pos, speed: speed)
+        case "setLiked":
+            if let liked = body["liked"] as? Bool {
+                audioEngine.setLiked(liked)
+            }
+        case "clearSession":
+            audioEngine.clearSession()
+        case "openExternal":
+            if let raw = body["url"] as? String, let url = URL(string: raw) {
+                UIApplication.shared.open(url, options: [:], completionHandler: nil)
+            }
+        case "changeServer":
+            changeServerTapped()
+        case "haptic":
+            let gen = UIImpactFeedbackGenerator(style: .light)
+            gen.impactOccurred()
+        default:
+            break
+        }
+    }
+
+    private func dispatchNativeAction(_ action: String, arg: String?) {
+        let jsAction = Self.jsString(action)
+        let jsArg = arg.map { Self.jsString($0) } ?? "undefined"
+        let js = "window.__hmNativeAction && window.__hmNativeAction(\(jsAction), \(jsArg));"
+        webView?.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    private func dispatchDeckEvent(deckId: Int, event: String, payload: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: payload, options: []),
+              let jsonStr = String(data: data, encoding: .utf8) else { return }
+        let jsEvent = Self.jsString(event)
+        let js = "window.__hmIosDeckEvent && window.__hmIosDeckEvent(\(deckId), \(jsEvent), \(jsonStr));"
+        webView?.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    private static func asDouble(_ val: Any?) -> Double? {
+        if let d = val as? Double { return d }
+        if let i = val as? Int { return Double(i) }
+        if let n = val as? NSNumber { return n.doubleValue }
+        return nil
+    }
+
+    private static func jsString(_ s: String) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: [s], options: []),
+              let arr = String(data: data, encoding: .utf8),
+              arr.count >= 2 else {
+            return "\"\""
+        }
+        return String(arr.dropFirst().dropLast())
+    }
+}
