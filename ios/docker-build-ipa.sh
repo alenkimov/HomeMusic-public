@@ -26,7 +26,7 @@ cat > /tmp/ios-work/build/Info-xtool.plist <<EOF
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>Ð¡Ð¾Ñ…Ñ€Ð°Ð½ÐµÐ½Ð¸Ðµ Ð¾Ð±Ð»Ð¾Ð¶ÐµÐº Ð¸ Ð¸Ð·Ð¾Ð±Ñ€Ð°Ð¶ÐµÐ½Ð¸Ð¹ Ð¸Ð· HomeMusic</string>
+	<string>ÃÂ¡ÃÂ¾Ã‘â€¦Ã‘â‚¬ÃÂ°ÃÂ½ÃÂµÃÂ½ÃÂ¸ÃÂµ ÃÂ¾ÃÂ±ÃÂ»ÃÂ¾ÃÂ¶ÃÂµÃÂº ÃÂ¸ ÃÂ¸ÃÂ·ÃÂ¾ÃÂ±Ã‘â‚¬ÃÂ°ÃÂ¶ÃÂµÃÂ½ÃÂ¸ÃÂ¹ ÃÂ¸ÃÂ· HomeMusic</string>
 	<key>CFBundleIcons</key>
 	<dict>
 		<key>CFBundlePrimaryIcon</key>
@@ -97,6 +97,10 @@ cat > /tmp/ios-work/build/Info-xtool.plist <<EOF
 	</array>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
+	<key>WKAppBoundDomains</key>
+	<array>
+		<string>${HM_SERVER_HOST}</string>
+	</array>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

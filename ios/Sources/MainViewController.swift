@@ -24,6 +24,8 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     private var pageReady = false
     private var pendingRoute: String?
     private var deckLoadSeq: [Int: Int] = [:]
+    private var bgTransitionTask: UIBackgroundTaskIdentifier = .invalid
+    private var bgTransitionTimer: Timer?
 
     override var preferredStatusBarStyle: UIStatusBarStyle {
         .lightContent
@@ -59,10 +61,38 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
 
     private func setupAudioCallbacks() {
         audioEngine.onRemoteAction = { [weak self] action, arg in
+            self?.holdBackgroundTransitionWindow()
             self?.dispatchNativeAction(action, arg: arg)
         }
         audioEngine.onDeckEvent = { [weak self] deckId, event, payload in
+            if event == "ended" {
+                self?.holdBackgroundTransitionWindow()
+            } else if event == "playing" {
+                self?.releaseBackgroundTransitionWindow()
+            }
             self?.dispatchDeckEvent(deckId: deckId, event: event, payload: payload)
+        }
+    }
+
+    private func holdBackgroundTransitionWindow() {
+        bgTransitionTimer?.invalidate()
+        if bgTransitionTask == .invalid {
+            bgTransitionTask = UIApplication.shared.beginBackgroundTask(withName: "HomeMusicTrackSwitch") { [weak self] in
+                self?.releaseBackgroundTransitionWindow()
+            }
+        }
+        bgTransitionTimer = Timer.scheduledTimer(withTimeInterval: 12.0, repeats: false) { [weak self] _ in
+            self?.releaseBackgroundTransitionWindow()
+        }
+    }
+
+    private func releaseBackgroundTransitionWindow() {
+        bgTransitionTimer?.invalidate()
+        bgTransitionTimer = nil
+        if bgTransitionTask != .invalid {
+            let task = bgTransitionTask
+            bgTransitionTask = .invalid
+            UIApplication.shared.endBackgroundTask(task)
         }
     }
 
@@ -76,6 +106,11 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         prefs.allowsContentJavaScript = true
         config.defaultWebpagePreferences = prefs
         config.applicationNameForUserAgent = "Mobile/15E148 HomeMusicIOS/\(AppConfig.versionName)"
+        if let bakedHost = URL(string: AppConfig.bakedServerURL)?.host?.lowercased(),
+           !bakedHost.isEmpty,
+           AppConfig.serverHost == bakedHost {
+            config.limitsNavigationsToAppBoundDomains = true
+        }
 
         let controller = WKUserContentController()
         controller.add(WeakScriptHandler(self), name: "homemusic")

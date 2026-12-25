@@ -22,6 +22,7 @@ final class NativeAudioEngine {
     private var currentMeta: NowPlayingMeta?
     private var playbackState: String = "stopped"
     private var positionMs: Int64 = 0
+    private var positionAnchorDate = Date()
     private var playbackSpeed: Float = 1.0
     private let artworkCache = NSCache<NSString, UIImage>()
     private var currentArtworkUrl: String?
@@ -55,6 +56,7 @@ final class NativeAudioEngine {
         do {
             try session.setCategory(.playback, mode: .default, options: [])
             try session.setActive(true, options: [])
+            UIApplication.shared.beginReceivingRemoteControlEvents()
         } catch {
             // Keep running even if iOS temporarily denies activation during a call.
         }
@@ -65,6 +67,15 @@ final class NativeAudioEngine {
             return existing
         }
         let created = DeckPlayer(deckId: id) { [weak self] deckId, event, payload in
+            if event == "loadedmetadata" || event == "playing",
+               let durSec = payload["duration"] as? Double,
+               durSec.isFinite && durSec > 0,
+               var meta = self?.currentMeta,
+               meta.durationMs <= 0 {
+                meta.durationMs = Int64((durSec * 1000.0).rounded())
+                self?.currentMeta = meta
+                self?.publishNowPlaying()
+            }
             self?.onDeckEvent?(deckId, event, payload)
         }
         decks[id] = created
@@ -147,13 +158,29 @@ final class NativeAudioEngine {
     }
 
     func setPlaybackState(state: String, positionMs: Int64, speed: Float) {
+        let elapsedBefore = currentElapsedMs()
         playbackState = state
-        self.positionMs = max(0, positionMs)
+        if positionMs > 0 || state == "buffering" || state == "stopped" || elapsedBefore == 0 {
+            self.positionMs = max(0, positionMs)
+        } else {
+            self.positionMs = elapsedBefore
+        }
+        positionAnchorDate = Date()
         playbackSpeed = speed > 0 ? speed : 1.0
         if state == "playing" {
             ensureAudioSessionActive()
         }
         publishNowPlaying()
+    }
+
+    private func currentElapsedMs() -> Int64 {
+        guard playbackState == "playing" else { return max(0, positionMs) }
+        let deltaSec = max(0.0, Date().timeIntervalSince(positionAnchorDate)) * Double(playbackSpeed)
+        let raw = positionMs + Int64((deltaSec * 1000.0).rounded())
+        if let dur = currentMeta?.durationMs, dur > 0 {
+            return min(dur, max(0, raw))
+        }
+        return max(0, raw)
     }
 
     func setLiked(_ liked: Bool) {
@@ -181,10 +208,11 @@ final class NativeAudioEngine {
         }
 
         let isPlaying = (playbackState == "playing")
+        let elapsedSec = Double(currentElapsedMs()) / 1000.0
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: meta.title,
             MPMediaItemPropertyArtist: meta.artist,
-            MPNowPlayingInfoPropertyElapsedPlaybackTime: Double(positionMs) / 1000.0,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: elapsedSec,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Double(playbackSpeed) : 0.0,
             MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
@@ -279,11 +307,15 @@ final class NativeAudioEngine {
 
         rc.changePlaybackPositionCommand.isEnabled = true
         rc.changePlaybackPositionCommand.addTarget { [weak self] event in
-            guard let posEvent = event as? MPChangePlaybackPositionCommandEvent else {
+            guard let self = self,
+                  let posEvent = event as? MPChangePlaybackPositionCommandEvent else {
                 return .commandFailed
             }
-            let ms = Int64(max(0, posEvent.positionTime * 1000.0))
-            self?.onRemoteAction?("seekto", String(ms))
+            let ms = Int64(max(0, (posEvent.positionTime * 1000.0).rounded()))
+            self.positionMs = ms
+            self.positionAnchorDate = Date()
+            self.publishNowPlaying()
+            self.onRemoteAction?("seekto", String(ms))
             return .success
         }
     }

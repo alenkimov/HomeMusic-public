@@ -30,6 +30,7 @@ import {
 } from './offlineDb';
 export { translationKey };
 import { imageUrl } from './img';
+import { isNativeMobile } from './nativeAndroid';
 
 /** «Офлайн»: lists kept on the device — a playlist, «Любимое», a list of «Для вас» — so they play without the network.
  *
@@ -65,7 +66,8 @@ import { imageUrl } from './img';
 const PARALLEL = 2;
 const CHECKED_AT_ONCE = 16; // kept tracks looked up in OPFS together (`reconcile`)
 
-export const offlineSupported = (): boolean => typeof indexedDB !== 'undefined' && filesSupported() && 'serviceWorker' in navigator && window.isSecureContext;
+export const offlineSupported = (): boolean =>
+  typeof indexedDB !== 'undefined' && filesSupported() && ('serviceWorker' in navigator || isNativeMobile()) && window.isSecureContext;
 
 // --- state --------------------------------------------------------------------------------------------------
 
@@ -656,7 +658,7 @@ export async function clearOffline(reason: OfflineAuditReason = 'user_drop') {
 export function forgetAccount(reason: OfflineAuditReason = 'account_logout') {
   if (!offlineSupported()) return;
   void clearOffline(reason);
-  navigator.serviceWorker.controller?.postMessage({ type: 'hm-forget' });
+  navigator.serviceWorker?.controller?.postMessage({ type: 'hm-forget' });
 }
 
 /** A track is kept on the device by some list (whether or not it is the track's file now). */

@@ -12,6 +12,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         } catch {
             // Audio session is also activated on first playback command.
         }
+        application.beginReceivingRemoteControlEvents()
         return true
     }
 

@@ -461,7 +461,7 @@ function startNow(queue: readonly ListenTrack[], index: number, { auto = false, 
     resume,
     pause,
     seek,
-    next: hasNext(st) || st.repeat === 'all' ? () => void next('media-next') : null,
+    next: hasNext(st) || st.repeat === 'all' || st.autoplay || st.context.startsWith('wave:') ? () => void next('media-next') : null,
     prev: () => { because('media-prev'); prev(); },
   });
   clearPrefetching();
