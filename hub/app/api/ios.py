@@ -55,41 +55,31 @@ def _read_meta() -> dict[str, object]:
 
 @router.get("/api/ios/latest", response_model=IosLatestOut)
 async def latest() -> IosLatestOut:
-    s = get_settings()
     ipa = _ipa_path()
+    if not ipa.is_file():
+        return IosLatestOut(available=False)
+
     cur_ver = hub_version.version()
     cur_code = _version_code_from_name(cur_ver)
-
-    if ipa.is_file():
-        meta = _read_meta()
-        raw_code = meta.get("version_code")
-        v_code = raw_code if isinstance(raw_code, int) else cur_code
-        raw_name = meta.get("version_name")
-        v_name = str(raw_name) if isinstance(raw_name, str) and raw_name else cur_ver
-        raw_sha = meta.get("sha256")
-        sha256 = str(raw_sha) if isinstance(raw_sha, str) and raw_sha else None
-        try:
-            size_bytes: int | None = ipa.stat().st_size
-        except OSError:
-            size_bytes = None
-        return IosLatestOut(
-            available=True,
-            version_name=v_name,
-            version_code=v_code,
-            size_bytes=size_bytes,
-            sha256=sha256,
-            download_url="/api/ios/ipa",
-        )
-
-    repo = s.release_repo.strip()
-    if repo:
-        return IosLatestOut(
-            available=True,
-            version_name=cur_ver,
-            version_code=cur_code,
-            download_url=f"https://github.com/{repo}/releases/latest/download/HomeMusic.ipa",
-        )
-    return IosLatestOut(available=False)
+    meta = _read_meta()
+    raw_code = meta.get("version_code")
+    v_code = raw_code if isinstance(raw_code, int) else cur_code
+    raw_name = meta.get("version_name")
+    v_name = str(raw_name) if isinstance(raw_name, str) and raw_name else cur_ver
+    raw_sha = meta.get("sha256")
+    sha256 = str(raw_sha) if isinstance(raw_sha, str) and raw_sha else None
+    try:
+        size_bytes: int | None = ipa.stat().st_size
+    except OSError:
+        size_bytes = None
+    return IosLatestOut(
+        available=True,
+        version_name=v_name,
+        version_code=v_code,
+        size_bytes=size_bytes,
+        sha256=sha256,
+        download_url="/api/ios/ipa",
+    )
 
 
 @router.get("/api/ios/ipa", include_in_schema=False)

@@ -27,7 +27,7 @@ import {
 import { useActiveDownloads } from '../lib/activeDownloads';
 import { Link, useRoute } from '../lib/router';
 import { openAndroidUpdate } from '../lib/androidUpdate';
-import { IOS_BROWSER } from '../lib/listenState';
+import { IOS, IOS_BROWSER } from '../lib/listenState';
 import { getNativeAndroid, isAndroidBrowser } from '../lib/nativeAndroid';
 import { getNativeIos, openIosServerPrompt } from '../lib/nativeIos';
 import { WEB_VERSION, useVersion } from '../lib/version';
@@ -199,26 +199,28 @@ export function MorePage() {
             </li>
           </Group>
           <Group title="Воспроизведение">
-            <li>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={playback.normalizeLoudness}
-                onClick={() => updatePlaybackSettings({ normalizeLoudness: !playback.normalizeLoudness })}
-                className="flex w-full items-center gap-3 rounded-lg px-2 py-2.5 text-left text-[15px] transition-colors duration-150 hover:bg-fg/[0.06] active:bg-fg/[0.11]"
-              >
-                <span className="grid size-6 shrink-0 place-items-center text-muted">
-                  <Icon name="volume" size={17} />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate">Выравнивание громкости</span>
-                  <span className="block text-xs text-muted">Единый уровень −14 LUFS без перегруза по пикам</span>
-                </span>
-                <span className={cx('relative h-6 w-10 shrink-0 rounded-full transition-colors', playback.normalizeLoudness ? 'bg-accent' : 'bg-fg/20')}>
-                  <span className={cx('absolute top-0.5 h-5 w-5 rounded-full bg-bg transition-[left]', playback.normalizeLoudness ? 'left-[18px]' : 'left-0.5')} />
-                </span>
-              </button>
-            </li>
+            {!IOS_BROWSER && (
+              <li>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={playback.normalizeLoudness}
+                  onClick={() => updatePlaybackSettings({ normalizeLoudness: !playback.normalizeLoudness })}
+                  className="flex w-full items-center gap-3 rounded-lg px-2 py-2.5 text-left text-[15px] transition-colors duration-150 hover:bg-fg/[0.06] active:bg-fg/[0.11]"
+                >
+                  <span className="grid size-6 shrink-0 place-items-center text-muted">
+                    <Icon name="volume" size={17} />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate">Выравнивание громкости</span>
+                    <span className="block text-xs text-muted">Единый уровень −14 LUFS без перегруза по пикам</span>
+                  </span>
+                  <span className={cx('relative h-6 w-10 shrink-0 rounded-full transition-colors', playback.normalizeLoudness ? 'bg-accent' : 'bg-fg/20')}>
+                    <span className={cx('absolute top-0.5 h-5 w-5 rounded-full bg-bg transition-[left]', playback.normalizeLoudness ? 'left-[18px]' : 'left-0.5')} />
+                  </span>
+                </button>
+              </li>
+            )}
             <li>
               <button
                 type="button"
@@ -239,30 +241,34 @@ export function MorePage() {
                 </span>
               </button>
             </li>
-            <li className="flex flex-wrap items-center gap-3 px-2 py-2.5 text-[15px]">
-              <span className="grid size-6 shrink-0 place-items-center text-muted">
-                <Icon name="shuffle" size={17} />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate">Плавный переход</span>
-                <span className="block text-xs text-muted">Наложение треков между собой (Crossfade)</span>
-              </span>
-              <Segmented
-                label="Длительность плавного перехода"
-                value={String(playback.crossfadeSec)}
-                onChange={(v) => updatePlaybackSettings({ crossfadeSec: Number(v) as CrossfadeSec })}
-                options={CROSSFADE_STEPS.map((sec) => ({
-                  value: String(sec),
-                  label: sec === 0 ? 'Выкл' : `${sec} с`,
-                }))}
+            {!IOS_BROWSER && (
+              <li className="flex flex-wrap items-center gap-3 px-2 py-2.5 text-[15px]">
+                <span className="grid size-6 shrink-0 place-items-center text-muted">
+                  <Icon name="shuffle" size={17} />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate">Плавный переход</span>
+                  <span className="block text-xs text-muted">Наложение треков между собой (Crossfade)</span>
+                </span>
+                <Segmented
+                  label="Длительность плавного перехода"
+                  value={String(playback.crossfadeSec)}
+                  onChange={(v) => updatePlaybackSettings({ crossfadeSec: Number(v) as CrossfadeSec })}
+                  options={CROSSFADE_STEPS.map((sec) => ({
+                    value: String(sec),
+                    label: sec === 0 ? 'Выкл' : `${sec} с`,
+                  }))}
+                />
+              </li>
+            )}
+            {!IOS && (
+              <Item
+                icon="sliders"
+                title="Эквалайзер"
+                value={activeEqLabel(eq)}
+                onClick={openEqualizer}
               />
-            </li>
-            <Item
-              icon="sliders"
-              title="Эквалайзер"
-              value={activeEqLabel(eq)}
-              onClick={openEqualizer}
-            />
+            )}
           </Group>
           {me.is_admin && <BackgroundPolicyCard />}
           <Group title="Подключения">
@@ -323,7 +329,7 @@ export function MorePage() {
               {!nativeIos && IOS_BROWSER && iosLatest?.available && iosLatest.download_url && (
                 <Item
                   icon="download"
-                  title="Приложение iPhone (IPA для GBox)"
+                  title="Приложение iPhone (IPA)"
                   value={ipaSizeLabel ?? (iosLatest.version_name ? `v${iosLatest.version_name}` : 'IPA')}
                   href={iosLatest.download_url}
                 />

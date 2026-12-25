@@ -23,6 +23,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
 
     private var pageReady = false
     private var pendingRoute: String?
+    private var deckLoadSeq: [Int: Int] = [:]
 
     override var preferredStatusBarStyle: UIStatusBarStyle {
         .lightContent
@@ -74,6 +75,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         let prefs = WKWebpagePreferences()
         prefs.allowsContentJavaScript = true
         config.defaultWebpagePreferences = prefs
+        config.applicationNameForUserAgent = "Mobile/15E148 HomeMusicIOS/\(AppConfig.versionName)"
 
         let controller = WKUserContentController()
         controller.add(WeakScriptHandler(self), name: "homemusic")
@@ -93,7 +95,6 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         wv.allowsBackForwardNavigationGestures = false
         wv.navigationDelegate = self
         wv.uiDelegate = self
-        wv.customUserAgent = (wv.value(forKey: "userAgent") as? String ?? "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko)") + " HomeMusicIOS/\(AppConfig.versionName)"
 
         view.addSubview(wv)
         let bottom = wv.bottomAnchor.constraint(equalTo: view.bottomAnchor)
@@ -111,6 +112,8 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         let vName = Self.jsString(AppConfig.versionName)
         let vCode = AppConfig.versionCode
         let srv = Self.jsString(AppConfig.serverURLString)
+        let top = isViewLoaded ? Int(view.safeAreaInsets.top.rounded()) : 0
+        let bot = isViewLoaded ? Int(view.safeAreaInsets.bottom.rounded()) : 0
         let source = """
         window.HomeMusicIOS = {
           versionName: \(vName),
@@ -119,6 +122,8 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
           getVersionName: function() { return \(vName); },
           getVersionCode: function() { return \(vCode); }
         };
+        if (\(top) > 0) document.documentElement.style.setProperty('--hm-safe-top', '\(top)px');
+        if (\(bot) > 0) document.documentElement.style.setProperty('--hm-safe-bottom', '\(bot)px');
         """
         return WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true)
     }
@@ -214,6 +219,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         let options = UIView.AnimationOptions(rawValue: rawCurve << 16)
 
         webBottomConstraint.constant = -overlap
+        injectSafeAreaInsets()
         UIView.animate(withDuration: duration, delay: 0, options: options) {
             self.view.layoutIfNeeded()
         }
@@ -357,6 +363,11 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
             decisionHandler(.cancel)
             return
         }
+        if url.path == "/api/ios/ipa" || url.path == "/api/android/apk" {
+            UIApplication.shared.open(url, options: [:], completionHandler: nil)
+            decisionHandler(.cancel)
+            return
+        }
         decisionHandler(.allow)
     }
 
@@ -407,48 +418,55 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
 
         switch cmd {
         case "deckLoad":
-            if let deckId = body["deckId"] as? Int, let url = body["url"] as? String {
-                syncCookiesToEngine()
-                audioEngine.deckLoad(deckId: deckId, urlString: url)
+            if let deckId = Self.asInt(body["deckId"]), let url = body["url"] as? String {
+                let seq = (deckLoadSeq[deckId] ?? 0) + 1
+                deckLoadSeq[deckId] = seq
+                WKWebsiteDataStore.default().httpCookieStore.getAllCookies { [weak self] cookies in
+                    guard let self = self, self.deckLoadSeq[deckId] == seq else { return }
+                    self.audioEngine.updateCookies(cookies)
+                    self.audioEngine.deckLoad(deckId: deckId, urlString: url)
+                }
             }
         case "deckPlay":
-            if let deckId = body["deckId"] as? Int {
+            if let deckId = Self.asInt(body["deckId"]) {
                 audioEngine.deckPlay(deckId: deckId)
             }
         case "deckPause":
-            if let deckId = body["deckId"] as? Int {
+            if let deckId = Self.asInt(body["deckId"]) {
                 audioEngine.deckPause(deckId: deckId)
             }
         case "deckSeek":
-            if let deckId = body["deckId"] as? Int, let sec = Self.asDouble(body["seconds"]) {
+            if let deckId = Self.asInt(body["deckId"]), let sec = Self.asDouble(body["seconds"]) {
                 audioEngine.deckSeek(deckId: deckId, seconds: sec)
             }
         case "deckVolume":
-            if let deckId = body["deckId"] as? Int {
+            if let deckId = Self.asInt(body["deckId"]) {
                 let vol = Float(Self.asDouble(body["volume"]) ?? 1.0)
                 let muted = (body["muted"] as? Bool) ?? false
                 audioEngine.deckSetVolume(deckId: deckId, volume: vol, muted: muted)
             }
         case "deckRate":
-            if let deckId = body["deckId"] as? Int {
+            if let deckId = Self.asInt(body["deckId"]) {
                 let rate = Float(Self.asDouble(body["rate"]) ?? 1.0)
                 audioEngine.deckSetRate(deckId: deckId, rate: rate)
             }
         case "deckClear":
-            if let deckId = body["deckId"] as? Int {
+            if let deckId = Self.asInt(body["deckId"]) {
+                deckLoadSeq[deckId] = (deckLoadSeq[deckId] ?? 0) + 1
                 audioEngine.deckClear(deckId: deckId)
             }
         case "blobBegin":
-            if let deckId = body["deckId"] as? Int {
+            if let deckId = Self.asInt(body["deckId"]) {
+                deckLoadSeq[deckId] = (deckLoadSeq[deckId] ?? 0) + 1
                 let mime = (body["mime"] as? String) ?? ""
                 audioEngine.blobBegin(deckId: deckId, mime: mime)
             }
         case "blobChunk":
-            if let deckId = body["deckId"] as? Int, let b64 = body["data"] as? String {
+            if let deckId = Self.asInt(body["deckId"]), let b64 = body["data"] as? String {
                 audioEngine.blobChunk(deckId: deckId, base64: b64)
             }
         case "blobCommit":
-            if let deckId = body["deckId"] as? Int {
+            if let deckId = Self.asInt(body["deckId"]) {
                 audioEngine.blobCommit(deckId: deckId)
             }
         case "setMetadata":
@@ -500,6 +518,13 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         let jsEvent = Self.jsString(event)
         let js = "window.__hmIosDeckEvent && window.__hmIosDeckEvent(\(deckId), \(jsEvent), \(jsonStr));"
         webView?.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    private static func asInt(_ val: Any?) -> Int? {
+        if let i = val as? Int { return i }
+        if let n = val as? NSNumber { return n.intValue }
+        if let d = val as? Double, d.isFinite { return Int(d) }
+        return nil
     }
 
     private static func asDouble(_ val: Any?) -> Double? {

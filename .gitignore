@@ -28,11 +28,14 @@ data/
 data/feedback/
 scratch/
 
-# android build artifacts and signing keys
+# android & ios build artifacts and signing keys
 android/.gradle/
 android/build/
 android/app/build/
 android/local.properties
+ios/build/
+ios/*.xcodeproj/
+*.ipa
 *.jks
 *.keystore
 eval/screenshots/
