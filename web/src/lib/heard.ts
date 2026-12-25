@@ -3,6 +3,8 @@ import { api, listenStreamUrl } from '../api/client';
 import type { ListenOut } from '../api/types';
 import { cachedAudioBlob, clearAudioBlobs, openAudioBlob, releaseAudioBlob } from './audioBlobs';
 import { readFile, registerCoverAlias, removeFile, removeFolder, roomRanOut, writeFile } from './deviceFiles';
+import { isNativeIos } from './nativeIos';
+import { iosFileDownload, iosFileStat } from './nativeIosFs';
 import { cantPlayType } from './formats';
 import {
   heardDb,
@@ -140,7 +142,7 @@ async function reconcileHeard() {
       continue;
     }
     try {
-      const file = await readFile('heard', h.ref);
+      const file = isNativeIos() ? await iosFileStat('heard', h.ref) : await readFile('heard', h.ref);
       if (!file || file.size !== h.size || cantPlayType(h.type)) gone.push(h.ref);
     } catch (e) {
       console.debug('heard: reconcile read skipped', h.ref, e);
@@ -488,20 +490,35 @@ async function pump() {
 
 async function fetchOne(q: QueueItem, signal: AbortSignal) {
   const info = await api.listen(q.ref, signal, undefined, true);
-  // `X-HomeMusic-Prefetch`: no listen of its own (the Hub counts a stream as one)
-  const res = await hubFetch(`${listenStreamUrl(q.ref, undefined, info.file_uid)}&q=mobile`, {
-    signal,
-    background: true,
-    credentials: 'include',
-    headers: { 'X-HomeMusic-Prefetch': '1' },
-  });
-  if (!res.ok) throw new Error(`сервер ответил ${res.status}`);
-  const blob = await res.blob();
-  signal.throwIfAborted();
-  if (!blob.size) throw new Error('пустой файл');
-  const type = res.headers.get('content-type') || 'audio/mpeg';
-  const audioRef = res.headers.get('x-homemusic-audio-ref');
-  await writeFile('heard', q.ref, blob);
+  const streamUrl = `${listenStreamUrl(q.ref, undefined, info.file_uid)}&q=mobile`;
+  let savedSize = 0;
+  let type = 'audio/mpeg';
+  let audioRef: string | null = null;
+  if (isNativeIos()) {
+    const out = await iosFileDownload('heard', q.ref, streamUrl, {
+      headers: { 'X-HomeMusic-Prefetch': '1' },
+      signal,
+    });
+    savedSize = out.size;
+    type = out.contentType;
+    audioRef = out.audioRef;
+  } else {
+    // `X-HomeMusic-Prefetch`: no listen of its own (the Hub counts a stream as one)
+    const res = await hubFetch(streamUrl, {
+      signal,
+      background: true,
+      credentials: 'include',
+      headers: { 'X-HomeMusic-Prefetch': '1' },
+    });
+    if (!res.ok) throw new Error(`сервер ответил ${res.status}`);
+    const blob = await res.blob();
+    signal.throwIfAborted();
+    if (!blob.size) throw new Error('пустой файл');
+    type = res.headers.get('content-type') || 'audio/mpeg';
+    audioRef = res.headers.get('x-homemusic-audio-ref');
+    savedSize = blob.size;
+    await writeFile('heard', q.ref, blob);
+  }
   if (signal.aborted || q.cancelled) {
     await removeFile('heard', q.ref).catch((e) => console.debug('heard: abort cleanup failed', e));
     signal.throwIfAborted();
@@ -516,7 +533,7 @@ async function fetchOne(q: QueueItem, signal: AbortSignal) {
     info: { ...info, audio_ref: audioRef ?? info.audio_ref },
     like: q.like,
     songId: q.songId,
-    size: blob.size,
+    size: savedSize,
     type,
     at: Date.now(),
     committed: promotedWhileInFlight,

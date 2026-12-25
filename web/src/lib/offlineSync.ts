@@ -2,6 +2,7 @@ import { api } from '../api/client';
 import type { TrackOut } from '../api/types';
 import { hubEvents } from './events';
 import { needsTrackFile } from './findFile';
+import { estimateDeviceStorage } from './nativeIosFs';
 import type { KeptList } from './offlineDb';
 import { onFavoriteChanged } from './queryClient';
 import { hubReachable, onHubBack } from './reach';
@@ -45,10 +46,7 @@ export function createOfflineSync(deps: OfflineSyncDeps) {
     if (!on) return deps.dropList('liked');
     const now = await listNow('liked');
     if (!now) return;
-    const room = await navigator.storage?.estimate?.().catch((e) => {
-      console.debug('storage estimate failed', e);
-      return undefined;
-    });
+    const room = await estimateDeviceStorage();
     const need = deps.sizeOf(now.items);
     const free = room?.quota != null ? room.quota - (room.usage ?? 0) : null;
     if (fits && free != null && need > free && !(await fits(need, Math.max(0, free)))) return;

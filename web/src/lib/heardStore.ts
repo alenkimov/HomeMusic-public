@@ -2,6 +2,8 @@ import type { DBSchema } from 'idb';
 import { api } from '../api/client';
 import type { ListenOut } from '../api/types';
 import { noteCoverKept, readFile, writeFile } from './deviceFiles';
+import { isNativeIos } from './nativeIos';
+import { iosFileDownload, iosFileStat } from './nativeIosFs';
 import { createCachedDb } from './idb';
 import { imageUrl } from './img';
 import type { ListenTrack } from './listenTrack';
@@ -194,7 +196,9 @@ export async function saveHeardCover(
   const url = h.track?.cover_small_url ?? h.track?.cover_url;
   if (!url || h.covered || !hubReachable()) return;
   try {
-    if (!(await readFile('covers', url))) {
+    if (isNativeIos()) {
+      if (!(await iosFileStat('covers', url))) await iosFileDownload('covers', url, imageUrl(url));
+    } else if (!(await readFile('covers', url))) {
       const res = await hubFetch(imageUrl(url), { background: true, credentials: 'include' });
       if (!res.ok) return;
       await writeFile('covers', url, await res.blob());

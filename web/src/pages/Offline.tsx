@@ -6,6 +6,7 @@ import { api } from '../api/client';
 import { clearHeard, HEARD_LIMITS_GB, setHeardLimit, useHeardUsage } from '../lib/heard';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
+import { estimateDeviceStorage } from '../lib/nativeIosFs';
 import { clearOffline, dropList, keepLiked, offlineSupported, useDeviceRoom, useKeptLists, useLikedKept } from '../lib/offline';
 import {
   auditReasonLabel,
@@ -54,7 +55,9 @@ export function OfflinePage() {
   const customWaveInput = customDraft ?? (isCustomReserve ? String(reserve.size) : '');
   const [room, setRoom] = useState<{ usage?: number; quota?: number } | null>(null);
   useEffect(() => {
-    void navigator.storage?.estimate?.().then(setRoom).catch((e) => console.debug('storage estimate failed', e));
+    void estimateDeviceStorage().then((est) => {
+      if (est) setRoom(est);
+    });
   }, [kept.bytes, reserve.bytes, heard.bytes]);
 
   const parsedCustom = (() => {
@@ -69,10 +72,7 @@ export function OfflinePage() {
     const target = clampWaveReserveSize(nextSize);
     if (target === reserve.size) return;
     if (target > reserve.size) {
-      const est = await navigator.storage?.estimate?.().catch((e) => {
-        console.debug('storage estimate failed', e);
-        return undefined;
-      });
+      const est = await estimateDeviceStorage();
       const free = est?.quota != null ? est.quota - (est.usage ?? 0) : null;
       const additionalNeed = Math.max(0, estimateWaveReserveBytes(target) - reserve.bytes);
       if (
@@ -80,7 +80,7 @@ export function OfflinePage() {
         && additionalNeed > free
         && !(await confirmDialog({
           title: 'Запас волны может не поместиться',
-          body: `Для ${tracksWord(target)} нужно ещё около ${fmtSize(additionalNeed)}, а браузер даёт около ${fmtSize(Math.max(0, free))}. Скачается, сколько поместится.`,
+          body: `Для ${tracksWord(target)} нужно ещё около ${fmtSize(additionalNeed)}, а на устройстве свободно около ${fmtSize(Math.max(0, free))}. Скачается, сколько поместится.`,
           okLabel: 'Применить',
         }))
       ) {
@@ -112,7 +112,7 @@ export function OfflinePage() {
     setLikedBusy(true);
     await attempt(() => keepLiked(!likedKept, (need, free) => confirmDialog({
       title: '«Любимое» может не поместиться',
-      body: `Нужно около ${fmtSize(need)}, а браузер даёт приложению ещё около ${fmtSize(free)}. Скачается, сколько поместится.`,
+      body: `Нужно около ${fmtSize(need)}, а на устройстве свободно ещё около ${fmtSize(free)}. Скачается, сколько поместится.`,
       okLabel: 'Скачать',
     })));
     setLikedBusy(false);
@@ -255,13 +255,13 @@ export function OfflinePage() {
           </section>
         )}
         {!offlineSupported() ? (
-          <Notice kind="warn">Здесь браузер не даёт хранить музыку: нужен защищённый адрес (https). Откройте приложение по его обычному адресу, а не по номеру в домашней сети.</Notice>
+          <Notice kind="info">Скачивание плейлистов и офлайн-режим доступны в мобильном приложении HomeMusic для iPhone и Android.</Notice>
         ) : !kept.lists.length ? (
           <Empty icon="download" title="Нет скачанных плейлистов" text="Откройте плейлист, «Любимое» или список «Для вас» и нажмите значок загрузки справа сверху — список будет играть без сети и сам докачивать новые треки." />
         ) : (
           <>
             {!online && <Notice kind="info">Сети нет: играет то, что скачано. Недостающее докачается, когда сеть вернётся.</Notice>}
-            {device.full && <Notice kind="warn">Место кончилось: браузер не даёт приложению хранить больше{device.quota ? ` (${fmtSize(device.quota)})` : ''}. Остальное не скачивается — уберите с устройства список, который не нужен без сети.</Notice>}
+            {device.full && <Notice kind="warn">На устройстве кончилось свободное место{device.quota ? ` (${fmtSize(device.quota)})` : ''}. Остальное не скачивается — уберите с устройства список, который не нужен без сети.</Notice>}
             {device.limitReached && !device.full && offlineLimitGb > 0 && (
               <Notice kind="info">Достигнут ваш лимит скачанного ({offlineLimitGb} ГБ) — новые треки не загружаются. Увеличьте лимит или уберите лишний список.</Notice>
             )}
@@ -290,7 +290,7 @@ export function OfflinePage() {
             </ul>
             {room?.quota ? (
               <p className="px-1 text-xs text-dim">
-                Приложение занимает {fmtSize(room.usage ?? 0)} из {fmtSize(room.quota)}, которые даёт браузер.
+                Музыка занимает {fmtSize(room.usage ?? 0)} — свободно ещё около {fmtSize(Math.max(0, room.quota - (room.usage ?? 0)))}.
               </p>
             ) : null}
           </>

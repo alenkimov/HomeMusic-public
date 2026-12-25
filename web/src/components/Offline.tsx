@@ -2,6 +2,7 @@ import { useHeard } from '../lib/heard';
 import { useEffect } from 'react';
 import type { TrackOut } from '../api/types';
 import { dropList, keepList, offlineSupported, sizeOf, syncList, useDownloadedPlaylist, useKept, useKeptList } from '../lib/offline';
+import { estimateDeviceStorage } from '../lib/nativeIosFs';
 import { fmtSize } from '../lib/format';
 import { useHubReachable } from '../lib/reach';
 import { confirmDialog, toast } from '../lib/ui';
@@ -16,25 +17,16 @@ export function OfflineButton({ listKey, title, to, tracks }: { listKey: string;
   useEffect(() => {
     if (st.kept && tracks.length > 0) void syncList(listKey, title, tracks);
   }, [st.kept, listKey, title, tracks]);
-  if (!tracks.length && !st.kept) return null;
+  if (!offlineSupported() || (!tracks.length && !st.kept)) return null;
 
   const tap = async () => {
-    if (!offlineSupported()) {
-      // a browser keeps files only for a secure address: the mark is there, and says why it cannot
-      toast('Скачать на устройство можно только по защищённому адресу (https). Откройте приложение по нему, а не по номеру в домашней сети.', 'info');
-      return;
-    }
     if (!st.kept) {
-      // what the browser still gives against what the list takes: said before, not found out by losing files
-      const room = await navigator.storage?.estimate?.().catch((e) => {
-        console.debug('storage estimate failed', e);
-        return undefined;
-      });
+      const room = await estimateDeviceStorage();
       const need = sizeOf(tracks);
       const free = room?.quota != null ? room.quota - (room.usage ?? 0) : null;
       if (free != null && need > free && !(await confirmDialog({
         title: `«${title}» может не поместиться`,
-        body: `Нужно около ${fmtSize(need)}, а браузер даёт приложению ещё около ${fmtSize(Math.max(0, free))}. Скачается, сколько поместится.`,
+        body: `Нужно около ${fmtSize(need)}, а на устройстве свободно ещё около ${fmtSize(Math.max(0, free))}. Скачается, сколько поместится.`,
         okLabel: 'Скачать',
       }))) return;
       await keepList(listKey, title, to, tracks);

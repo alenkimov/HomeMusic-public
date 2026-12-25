@@ -19,6 +19,8 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     private var webBottomConstraint: NSLayoutConstraint!
     private var offlineOverlay: UIView!
     private var serverLabel: UILabel!
+    private let offlineStore = NativeOfflineStore()
+    private lazy var offlineSchemeHandler = OfflineSchemeHandler(store: offlineStore)
     private let audioEngine = NativeAudioEngine()
 
     private var pageReady = false
@@ -60,6 +62,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     // MARK: - Setup
 
     private func setupAudioCallbacks() {
+        audioEngine.offlineStore = offlineStore
         audioEngine.onRemoteAction = { [weak self] action, arg in
             self?.holdBackgroundTransitionWindow()
             self?.dispatchNativeAction(action, arg: arg)
@@ -99,6 +102,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     private func setupWebView() {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
+        config.setURLSchemeHandler(offlineSchemeHandler, forURLScheme: "hmfile")
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
 
@@ -383,7 +387,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
             return
         }
         let scheme = url.scheme?.lowercased() ?? ""
-        if scheme == "blob" || scheme == "data" || scheme == "about" {
+        if scheme == "blob" || scheme == "data" || scheme == "about" || scheme == "hmfile" {
             decisionHandler(.allow)
             return
         }
@@ -535,6 +539,120 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         case "haptic":
             let gen = UIImpactFeedbackGenerator(style: .light)
             gen.impactOccurred()
+        case "fsEstimate":
+            if let reqId = Self.asInt(body["reqId"]) {
+                offlineStore.estimateStorage { [weak self] usage, quota in
+                    self?.dispatchFsReply(reqId: reqId, ok: true, payload: ["usage": usage, "quota": quota])
+                }
+            }
+        case "fsStat":
+            if let reqId = Self.asInt(body["reqId"]),
+               let folder = body["dir"] as? String,
+               let key = body["key"] as? String {
+                offlineStore.stat(folder: folder, key: key) { [weak self] size in
+                    if let size = size {
+                        self?.dispatchFsReply(reqId: reqId, ok: true, payload: ["exists": true, "size": size])
+                    } else {
+                        self?.dispatchFsReply(reqId: reqId, ok: true, payload: ["exists": false])
+                    }
+                }
+            }
+        case "fsWriteBegin":
+            if let reqId = Self.asInt(body["reqId"]),
+               let uploadId = body["uploadId"] as? String,
+               let folder = body["dir"] as? String,
+               let key = body["key"] as? String {
+                let mime = (body["mime"] as? String) ?? ""
+                do {
+                    try offlineStore.writeBegin(uploadId: uploadId, folder: folder, key: key, mime: mime)
+                    dispatchFsReply(reqId: reqId, ok: true, payload: [:])
+                } catch let err as OfflineStoreError {
+                    dispatchFsError(reqId: reqId, err: err)
+                } catch {
+                    dispatchFsError(reqId: reqId, err: .io(error.localizedDescription))
+                }
+            }
+        case "fsWriteChunk":
+            if let reqId = Self.asInt(body["reqId"]),
+               let uploadId = body["uploadId"] as? String,
+               let b64 = body["data"] as? String,
+               let data = Data(base64Encoded: b64) {
+                do {
+                    try offlineStore.writeChunk(uploadId: uploadId, data: data)
+                    dispatchFsReply(reqId: reqId, ok: true, payload: [:])
+                } catch let err as OfflineStoreError {
+                    dispatchFsError(reqId: reqId, err: err)
+                } catch {
+                    dispatchFsError(reqId: reqId, err: .io(error.localizedDescription))
+                }
+            }
+        case "fsWriteCommit":
+            if let reqId = Self.asInt(body["reqId"]),
+               let uploadId = body["uploadId"] as? String {
+                offlineStore.writeCommit(uploadId: uploadId) { [weak self] res in
+                    switch res {
+                    case .success(let size):
+                        self?.dispatchFsReply(reqId: reqId, ok: true, payload: ["size": size])
+                    case .failure(let err):
+                        self?.dispatchFsError(reqId: reqId, err: err)
+                    }
+                }
+            }
+        case "fsDownload":
+            if let reqId = Self.asInt(body["reqId"]),
+               let downloadId = body["downloadId"] as? String,
+               let folder = body["dir"] as? String,
+               let key = body["key"] as? String,
+               let urlString = body["url"] as? String {
+                let headers = (body["headers"] as? [String: String]) ?? [:]
+                let maxBytes = Int64(Self.asDouble(body["maxBytes"]) ?? 0)
+                WKWebsiteDataStore.default().httpCookieStore.getAllCookies { [weak self] cookies in
+                    guard let self = self else { return }
+                    self.audioEngine.updateCookies(cookies)
+                    self.offlineStore.downloadFile(
+                        downloadId: downloadId,
+                        folder: folder,
+                        key: key,
+                        urlString: urlString,
+                        headers: headers,
+                        maxBytes: maxBytes,
+                        cookies: cookies
+                    ) { [weak self] res in
+                        switch res {
+                        case .success(let outcome):
+                            var payload: [String: Any] = [
+                                "size": outcome.size,
+                                "contentType": outcome.contentType,
+                            ]
+                            if let audioRef = outcome.audioRef {
+                                payload["audioRef"] = audioRef
+                            }
+                            self?.dispatchFsReply(reqId: reqId, ok: true, payload: payload)
+                        case .failure(let err):
+                            self?.dispatchFsError(reqId: reqId, err: err)
+                        }
+                    }
+                }
+            }
+        case "fsDownloadCancel":
+            if let downloadId = body["downloadId"] as? String {
+                offlineStore.cancelDownload(downloadId: downloadId)
+            }
+        case "fsRemoveFile":
+            if let reqId = Self.asInt(body["reqId"]),
+               let folder = body["dir"] as? String,
+               let key = body["key"] as? String {
+                offlineStore.removeFile(folder: folder, key: key) { [weak self] in
+                    self?.dispatchFsReply(reqId: reqId, ok: true, payload: [:])
+                }
+            }
+        case "fsRemoveFolder":
+            if let reqId = Self.asInt(body["reqId"]),
+               let folder = body["dir"] as? String {
+                offlineStore.removeFolder(folder: folder) { [weak self] in
+                    self?.dispatchFsReply(reqId: reqId, ok: true, payload: [:])
+                }
+            }
         default:
             break
         }
@@ -553,6 +671,22 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         let jsEvent = Self.jsString(event)
         let js = "window.__hmIosDeckEvent && window.__hmIosDeckEvent(\(deckId), \(jsEvent), \(jsonStr));"
         webView?.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    private func dispatchFsReply(reqId: Int, ok: Bool, payload: [String: Any], errName: String? = nil, errMsg: String? = nil) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self,
+                  let data = try? JSONSerialization.data(withJSONObject: payload, options: []),
+                  let jsonStr = String(data: data, encoding: .utf8) else { return }
+            let jsName = errName.map { Self.jsString($0) } ?? "null"
+            let jsMsg = errMsg.map { Self.jsString($0) } ?? "null"
+            let js = "window.__hmIosFsReply && window.__hmIosFsReply(\(reqId), \(ok ? "true" : "false"), \(jsonStr), \(jsName), \(jsMsg));"
+            self.webView?.evaluateJavaScript(js, completionHandler: nil)
+        }
+    }
+
+    private func dispatchFsError(reqId: Int, err: OfflineStoreError) {
+        dispatchFsReply(reqId: reqId, ok: false, payload: [:], errName: err.jsName, errMsg: err.jsMessage)
     }
 
     private static func asInt(_ val: Any?) -> Int? {

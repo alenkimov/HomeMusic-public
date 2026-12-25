@@ -100,7 +100,7 @@ function bytesToBase64(bytes: Uint8Array): string {
 }
 
 function resolveStreamUrl(raw: string): string {
-  if (!raw || raw.startsWith('blob:') || raw.startsWith('http://') || raw.startsWith('https://')) {
+  if (!raw || raw.startsWith('blob:') || raw.startsWith('hmfile:') || raw.startsWith('http://') || raw.startsWith('https://')) {
     return raw;
   }
   if (typeof window !== 'undefined') {

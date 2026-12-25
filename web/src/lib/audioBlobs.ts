@@ -1,4 +1,6 @@
 import { readFile } from './deviceFiles';
+import { isNativeIos } from './nativeIos';
+import { iosFileStat, iosOfflineFileUrl } from './nativeIosFs';
 
 /** Single owner of live `blob:` URLs for local OPFS audio (`audio`, `heard`, `wave`).
  *
@@ -19,12 +21,16 @@ const pendingRevoke = new Map<string, string[]>(); // pinned blobId -> replaced/
 
 const isPinnedId = (id: string): boolean => id === pinnedId || id === outgoingPinnedId;
 
+const revokeUrl = (url: string) => {
+  if (url.startsWith('blob:')) URL.revokeObjectURL(url);
+};
+
 function flushDeferred(id: string) {
   if (isPinnedId(id)) return;
   const deferred = pendingRevoke.get(id);
   if (deferred) {
     pendingRevoke.delete(id);
-    for (const url of deferred) URL.revokeObjectURL(url);
+    for (const url of deferred) revokeUrl(url);
   }
 }
 
@@ -35,7 +41,7 @@ function revokeLaterOrNow(id: string, url: string) {
     else pendingRevoke.set(id, [url]);
     return;
   }
-  URL.revokeObjectURL(url);
+  revokeUrl(url);
 }
 
 function evictOverflow() {
@@ -44,7 +50,7 @@ function evictOverflow() {
     if (openUrls.size <= MAX_OPEN_BLOBS) break;
     if (isPinnedId(id)) continue;
     openUrls.delete(id);
-    URL.revokeObjectURL(url);
+    revokeUrl(url);
   }
 }
 
@@ -96,6 +102,20 @@ export async function openAudioBlob(
     openUrls.set(id, existing);
     return { status: 'ok', id, url: existing };
   }
+  if (isNativeIos()) {
+    try {
+      const st = await iosFileStat(folder, key);
+      if (!st || (expectedSize != null && st.size !== expectedSize)) {
+        return { status: 'missing' };
+      }
+      const url = iosOfflineFileUrl(folder, key);
+      openUrls.set(id, url);
+      evictOverflow();
+      return { status: 'ok', id, url };
+    } catch (error) {
+      return { status: 'error', error };
+    }
+  }
   let file: File | null;
   try {
     file = await readFile(folder, key);
@@ -108,7 +128,7 @@ export async function openAudioBlob(
   const url = URL.createObjectURL(file.slice(0, file.size, mimeType || 'audio/mpeg'));
   const raced = openUrls.get(id);
   if (raced) {
-    URL.revokeObjectURL(url);
+    revokeUrl(url);
     return { status: 'ok', id, url: raced };
   }
   openUrls.set(id, url);

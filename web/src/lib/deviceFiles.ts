@@ -1,4 +1,12 @@
 import { useEffect, useSyncExternalStore } from 'react';
+import { isNativeIos } from './nativeIos';
+import {
+  iosFileRemove,
+  iosFileStat,
+  iosFileWrite,
+  iosFolderRemove,
+  iosOfflineFileUrl,
+} from './nativeIosFs';
 import { useHubReachable } from './reach';
 
 /** Files kept on the device: the site's own file system (OPFS, `navigator.storage.getDirectory()`), a folder for each
@@ -12,7 +20,7 @@ import { useHubReachable } from './reach';
 export type Folder = 'audio' | 'heard' | 'wave' | 'covers';
 
 export const filesSupported = (): boolean =>
-  typeof navigator !== 'undefined' && !!navigator.storage?.getDirectory && typeof Worker !== 'undefined';
+  isNativeIos() || (typeof navigator !== 'undefined' && !!navigator.storage?.getDirectory && typeof Worker !== 'undefined');
 
 const fileName = (key: string) => encodeURIComponent(key);
 const isNotFound = (e: unknown): boolean => e instanceof DOMException && e.name === 'NotFoundError';
@@ -89,6 +97,10 @@ function writeOnce(dir: Folder, key: string, blob: Blob): Promise<void> {
 
 /** The blob written as the file of this key in this folder (a file there before is written over). */
 export async function writeFile(dir: Folder, key: string, blob: Blob): Promise<void> {
+  if (isNativeIos()) {
+    await iosFileWrite(dir, key, blob);
+    return;
+  }
   try {
     await writeOnce(dir, key, blob);
   } catch (e) {
@@ -101,6 +113,14 @@ export async function writeFile(dir: Folder, key: string, blob: Blob): Promise<v
 
 /** The file of this key, or null when there is none. */
 export async function readFile(dir: Folder, key: string): Promise<File | null> {
+  if (isNativeIos()) {
+    const st = await iosFileStat(dir, key);
+    if (!st) return null;
+    const res = await fetch(iosOfflineFileUrl(dir, key));
+    if (!res.ok) return null;
+    const b = await res.blob();
+    return new File([b], fileName(key), { type: b.type || 'application/octet-stream' });
+  }
   try {
     return await withFolder(dir, async (d) => (await d.getFileHandle(fileName(key))).getFile());
   } catch (e) {
@@ -110,6 +130,10 @@ export async function readFile(dir: Folder, key: string): Promise<File | null> {
 }
 
 export async function removeFile(dir: Folder, key: string): Promise<void> {
+  if (isNativeIos()) {
+    await iosFileRemove(dir, key);
+    return;
+  }
   try {
     await withFolder(dir, (d) => d.removeEntry(fileName(key)));
   } catch (e) {
@@ -119,6 +143,10 @@ export async function removeFile(dir: Folder, key: string): Promise<void> {
 
 /** A whole folder gone (the account leaves the device). */
 export async function removeFolder(dir: Folder): Promise<void> {
+  if (isNativeIos()) {
+    await iosFolderRemove(dir);
+    return;
+  }
   const drop = async () => {
     root ??= navigator.storage.getDirectory();
     folders.delete(dir);
@@ -161,6 +189,10 @@ export function registerCoverAlias(largeUrl: string | null | undefined, smallUrl
   }
 }
 
+const revokeImageUrl = (u: string) => {
+  if (u.startsWith('blob:')) URL.revokeObjectURL(u);
+};
+
 function evictOverflowImages() {
   while (images.size > MAX_KEPT_IMAGES) {
     const oldest = images.entries().next().value as [string, string] | undefined;
@@ -168,19 +200,16 @@ function evictOverflowImages() {
     const [url, local] = oldest;
     images.delete(url);
     for (const [k, v] of standIns) if (v === local) standIns.delete(k);
-    URL.revokeObjectURL(local);
+    revokeImageUrl(local);
   }
 }
 
-/** A cover kept on the device, shown for its address (`stands` — larger ones of the same cover: shown for them too
- * when the Hub cannot be reached, a smaller cover better than none). */
-export function holdImage(url: string, file: Blob, stands: readonly (string | null | undefined)[] = []) {
+function holdLocalImageUrl(url: string, local: string, stands: readonly (string | null | undefined)[] = []) {
   const old = images.get(url);
   if (old) {
     images.delete(url);
-    URL.revokeObjectURL(old);
+    if (old !== local) revokeImageUrl(old);
   }
-  const local = URL.createObjectURL(file);
   images.set(url, local);
   missingCovers.delete(url);
   for (const s of stands) {
@@ -192,6 +221,12 @@ export function holdImage(url: string, file: Blob, stands: readonly (string | nu
   }
   evictOverflowImages();
   notifyImages();
+}
+
+/** A cover kept on the device, shown for its address (`stands` — larger ones of the same cover: shown for them too
+ * when the Hub cannot be reached, a smaller cover better than none). */
+export function holdImage(url: string, file: Blob, stands: readonly (string | null | undefined)[] = []) {
+  holdLocalImageUrl(url, URL.createObjectURL(file), stands);
 }
 
 /** Mark a newly saved OPFS cover as available so any mounted `<Cover>` loads it lazily without allocating
@@ -211,7 +246,7 @@ export function noteCoverKept(url: string, stands: readonly (string | null | und
 
 /** Revoke all kept cover object URLs (called when offline storage is cleared). */
 export function clearKeptImages() {
-  for (const local of images.values()) URL.revokeObjectURL(local);
+  for (const local of images.values()) revokeImageUrl(local);
   images.clear();
   standIns.clear();
   coverAliases.clear();
@@ -235,6 +270,22 @@ export function ensureKeptImage(src: string) {
   const key = missingCovers.has(src) ? alias : src;
   if (!key || missingCovers.has(key) || loadingCovers.has(key)) return;
   loadingCovers.add(key);
+  if (isNativeIos()) {
+    void iosFileStat('covers', key)
+      .then((st) => {
+        if (st) {
+          holdLocalImageUrl(key, iosOfflineFileUrl('covers', key), key !== src ? [src] : []);
+          return;
+        }
+        missingCovers.add(key);
+        if (key === src && alias && !missingCovers.has(alias)) ensureKeptImage(src);
+      })
+      .catch((e) => console.debug('offline ios cover stat failed', key, e))
+      .finally(() => {
+        loadingCovers.delete(key);
+      });
+    return;
+  }
   void readFile('covers', key)
     .then((file) => {
       if (file) {

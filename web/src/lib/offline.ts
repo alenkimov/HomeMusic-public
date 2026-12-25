@@ -31,6 +31,8 @@ import {
 export { translationKey };
 import { imageUrl } from './img';
 import { isNativeMobile } from './nativeAndroid';
+import { isNativeIos } from './nativeIos';
+import { estimateDeviceStorage, iosFileDownload, iosFileStat } from './nativeIosFs';
 
 /** «Офлайн»: lists kept on the device — a playlist, «Любимое», a list of «Для вас» — so they play without the network.
  *
@@ -67,7 +69,7 @@ const PARALLEL = 2;
 const CHECKED_AT_ONCE = 16; // kept tracks looked up in OPFS together (`reconcile`)
 
 export const offlineSupported = (): boolean =>
-  typeof indexedDB !== 'undefined' && filesSupported() && ('serviceWorker' in navigator || isNativeMobile()) && window.isSecureContext;
+  isNativeMobile() && typeof indexedDB !== 'undefined' && filesSupported() && window.isSecureContext;
 
 // --- state --------------------------------------------------------------------------------------------------
 
@@ -260,7 +262,8 @@ async function reconcile() {
     const part = all.slice(i, i + CHECKED_AT_ONCE);
     const results = await Promise.all(part.map(async (k) => {
       try {
-        return { ok: true as const, file: await readFile('audio', k.ref) };
+        const file = isNativeIos() ? await iosFileStat('audio', k.ref) : await readFile('audio', k.ref);
+        return { ok: true as const, file };
       } catch (e) {
         console.debug('offline reconcile read failed', k.ref, e);
         return { ok: false as const, file: null };
@@ -283,10 +286,7 @@ async function reconcile() {
     if (!busy.has(kept.ref) && !waiting.includes(kept.ref)) waiting.push(kept.ref);
   }
   lost += gone.length;
-  const room = await navigator.storage?.estimate?.().catch((e) => {
-    console.debug('storage estimate failed', e);
-    return undefined;
-  });
+  const room = await estimateDeviceStorage();
   startupFacts({
     offline_kept: tracks.size, offline_lost: gone.length, offline_checked_in: Math.round(performance.now() - started),
     ...(readErrors ? { offline_read_errors: readErrors } : {}),
@@ -326,7 +326,9 @@ export async function openKept(key: string): Promise<string | null> {
 async function keepCover(kept: KeptTrack): Promise<void> {
   const url = kept.track.cover_small_url ?? kept.track.cover_url;
   if (!url) return;
-  if (!(await readFile('covers', url))) {
+  if (isNativeIos()) {
+    if (!(await iosFileStat('covers', url))) await iosFileDownload('covers', url, imageUrl(url));
+  } else if (!(await readFile('covers', url))) {
     const res = await hubFetch(imageUrl(url), { credentials: 'include' });
     if (!res.ok) throw new Error(`обложка: ${res.status}`);
     await writeFile('covers', url, await res.blob());
@@ -390,15 +392,13 @@ let roomAsked = 0;
 export function useDeviceRoom(): DeviceRoom {
   const ver = useVersion();
   useEffect(() => {
-    if (Date.now() - roomAsked <= 5000 || !navigator.storage?.estimate) return;
+    if (Date.now() - roomAsked <= 5000) return;
     roomAsked = Date.now();
-    void navigator.storage.estimate().then(
-      (e) => {
-        room = { usage: e.usage ?? null, quota: e.quota ?? null, full, limitReached, lost };
-        emit();
-      },
-      (e) => console.debug('storage estimate failed', e),
-    );
+    void estimateDeviceStorage().then((e) => {
+      if (!e) return;
+      room = { usage: e.usage ?? null, quota: e.quota ?? null, full, limitReached, lost };
+      emit();
+    });
   }, [ver]);
   return { ...room, full, limitReached, lost };
 }
@@ -414,45 +414,57 @@ function needed(): Set<string> {
   return out;
 }
 
+function markCapReached(cap: number) {
+  if (!limitReached) {
+    limitReached = true;
+    recordOfflineEvent('limit_reached', tracks.size, `${Math.round(cap / 2 ** 30)} ГБ`);
+  }
+}
+
 /** A track fetched by its key (`keptKey`): a library track as the Hub plays it, its main file. */
 async function fetchOne(ref: string): Promise<void> {
   const track = wanted.get(ref);
   if (!track) return;
   const info = await api.listen(ref);
-  // `X-HomeMusic-Prefetch`: this is no listen (the Hub counts a stream as one). `q=mobile`: the light copy (`app.light`:
-  // about 160 kbit/s, as good to the ear) — a phone keeps thousands of tracks, and a browser gives a site only so much
-  const res = await fetch(`${listenStreamUrl(ref, undefined, info.file_uid)}&q=mobile`, { credentials: 'include', headers: { 'X-HomeMusic-Prefetch': '1' } });
-  if (!res.ok) throw new Error(`сервер ответил ${res.status}`);
-  const blob = await res.blob();
-  if (!blob.size) throw new Error('пустой файл');
-  if (!needed().has(ref)) return; // its list was let go meanwhile
+  const streamUrl = `${listenStreamUrl(ref, undefined, info.file_uid)}&q=mobile`;
   const cap = offlineLimitBytes();
-  if (cap != null && keptBytes() + blob.size > cap) {
-    if (!limitReached) {
-      limitReached = true;
-      recordOfflineEvent('limit_reached', tracks.size, `${Math.round(cap / 2 ** 30)} ГБ`);
-    }
-    return;
-  }
-  const type = res.headers.get('content-type') || 'audio/mpeg';
-  const audioRef = res.headers.get('x-homemusic-audio-ref');
+  if (cap != null && keptBytes() >= cap) return markCapReached(cap);
   try {
-    await writeFile('audio', ref, blob);
+    let savedSize = 0;
+    let type = 'audio/mpeg';
+    let audioRef: string | null = null;
+    if (isNativeIos()) {
+      const out = await iosFileDownload('audio', ref, streamUrl, { headers: { 'X-HomeMusic-Prefetch': '1' } });
+      if (!needed().has(ref)) return await removeFile('audio', ref);
+      savedSize = out.size;
+      type = out.contentType;
+      audioRef = out.audioRef;
+    } else {
+      const res = await fetch(streamUrl, { credentials: 'include', headers: { 'X-HomeMusic-Prefetch': '1' } });
+      if (!res.ok) throw new Error(`сервер ответил ${res.status}`);
+      const blob = await res.blob();
+      if (!blob.size) throw new Error('пустой файл');
+      if (!needed().has(ref)) return;
+      if (cap != null && keptBytes() + blob.size > cap) return markCapReached(cap);
+      savedSize = blob.size;
+      type = res.headers.get('content-type') || 'audio/mpeg';
+      audioRef = res.headers.get('x-homemusic-audio-ref');
+      await writeFile('audio', ref, blob);
+    }
+    const kept: KeptTrack = { ref, info: { ...info, audio_ref: audioRef }, track, size: savedSize, at: Date.now(), type };
+    await putTrack(kept);
+    releaseAudioBlob('audio', ref);
+    hold(kept);
+    stale.delete(ref);
+    void keepCover(kept).catch((e: unknown) => console.info('offline: a kept track\'s cover was not kept', ref, e));
+    void keepText(kept);
   } catch (e) {
     if (roomRanOut(e)) {
-      full = true; // the browser gives no more room: nothing more is fetched (`pump`), and it is said
+      full = true;
       recordOfflineEvent('quota_full', tracks.size, ref);
     }
     throw e;
   }
-  const kept: KeptTrack = { ref, info: { ...info, audio_ref: audioRef }, track, size: blob.size, at: Date.now(), type };
-  await putTrack(kept);
-  // Drop any stale cached blob URL safely (pinAudioBlob defers revoke if currently playing).
-  releaseAudioBlob('audio', ref);
-  hold(kept);
-  stale.delete(ref);
-  void keepCover(kept).catch((e: unknown) => console.info('offline: a kept track\'s cover was not kept', ref, e));
-  void keepText(kept);
 }
 
 /** Ask for the track's text — by the song the player asks it by (`pages/Player.tsx`: the file's, else the

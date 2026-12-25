@@ -11,7 +11,7 @@ import { useDislikes } from '../lib/dislikes';
 import { tracksWord } from '../lib/format';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
-import { useKeptLists } from '../lib/offline';
+import { offlineSupported, useKeptLists } from '../lib/offline';
 import { BrandIcon } from '../components/BrandIcon';
 import { Icon, type IconName } from '../components/Icon';
 import { IconButton, PageHeader, Badge, Segmented, cx } from '../components/ui';
@@ -381,7 +381,7 @@ export function MorePage() {
             <Item icon="upload" to="/upload" title="Загрузить файлы" />
             <Item icon="user" to="/taste" title="Мои исполнители" />
             {me.artist_map && <Item icon="wave" to="/map" title="Карта похожих" />}
-            <Item icon="download" to="/offline" title="Офлайн" value={kept ? tracksWord(kept) : undefined} />
+            {offlineSupported() && <Item icon="download" to="/offline" title="Офлайн" value={kept ? tracksWord(kept) : undefined} />}
             <Item icon="ban" to="/hidden" title="Скрытое" value={hiddenCount ? String(hiddenCount) : undefined} />
           </Group>
         </div>

@@ -3,7 +3,7 @@ import { api } from '../api/client';
 import type { MixMode, WaveTagFilter } from '../api/types';
 import { useHeardUsage } from '../lib/heard';
 import { toggle, useListen } from '../lib/listen';
-import { useKeptLists } from '../lib/offline';
+import { offlineSupported, useKeptLists } from '../lib/offline';
 import { useHubReachable } from '../lib/reach';
 import { OFFLINE_WAVE, useWaveReserve } from '../lib/offlineWave';
 import { useHubQuery } from '../lib/query';
@@ -131,11 +131,11 @@ export function WaveHero() {
         >
           <Icon name="sliders" size={20} />
         </button>
-      ) : (
+      ) : offlineSupported() ? (
         <Link to="/offline" title="Офлайн-волна" aria-label="Офлайн-волна" className={iconButtonClass('text-muted hover:text-fg')}>
           <Icon name="sliders" size={20} />
         </Link>
-      )}
+      ) : null}
       <Sheet open={open} onClose={() => setOpen(false)} title="Настройки волны">
         <div className="space-y-4">
           <div>

@@ -16,6 +16,7 @@ struct NowPlayingMeta {
 final class NativeAudioEngine {
     var onDeckEvent: ((Int, String, [String: Any]) -> Void)?
     var onRemoteAction: ((String, String?) -> Void)?
+    weak var offlineStore: NativeOfflineStore?
 
     private var decks: [Int: DeckPlayer] = [:]
     private var syncedCookies: [HTTPCookie] = []
@@ -90,6 +91,14 @@ final class NativeAudioEngine {
             return
         }
         ensureAudioSessionActive()
+        if url.scheme?.lowercased() == "hmfile" {
+            guard let localURL = offlineStore?.existingFileURL(forSchemeURL: url) else {
+                onDeckEvent?(deckId, "error", ["code": 4, "message": "Локальный аудиофайл не найден на устройстве"])
+                return
+            }
+            deck(for: deckId).load(url: localURL, cookies: [])
+            return
+        }
         deck(for: deckId).load(url: url, cookies: syncedCookies)
     }
 
@@ -241,6 +250,13 @@ final class NativeAudioEngine {
 
     private func fetchArtwork(urlString: String) {
         artworkTask?.cancel()
+        if let localCover = offlineStore?.existingCoverURL(forUrlString: urlString),
+           let localImg = UIImage(contentsOfFile: localCover.path) {
+            artworkCache.setObject(localImg, forKey: urlString as NSString)
+            currentArtwork = MPMediaItemArtwork(boundsSize: localImg.size) { _ in localImg }
+            publishNowPlaying()
+            return
+        }
         guard let url = URL(string: urlString) else { return }
         var req = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 10)
         if !syncedCookies.isEmpty {

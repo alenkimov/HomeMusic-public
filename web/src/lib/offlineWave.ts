@@ -3,6 +3,8 @@ import { api, apiSessionSignal, errorMessage, listenStreamUrl } from '../api/cli
 import type { ListenOut, WaveTrackOut } from '../api/types';
 import { cachedAudioBlob, clearAudioBlobs, isAudioBlobPinned, openAudioBlob, releaseAudioBlob } from './audioBlobs';
 import { noteCoverKept, readFile, registerCoverAlias, removeFile, writeFile } from './deviceFiles';
+import { isNativeIos } from './nativeIos';
+import { iosFileDownload, iosFileStat } from './nativeIosFs';
 import { cantPlayType } from './formats';
 import { heardExcludedRefs, isCommittedHeard, SKIP_GRACE_MS } from './heard';
 import { imageUrl } from './img';
@@ -375,7 +377,9 @@ async function checkFiles(active: Scope) {
         continue;
       }
       try {
-        const file = await readFile('wave', fileKey(active.account, entry.track.ref));
+        const file = isNativeIos()
+          ? await iosFileStat('wave', fileKey(active.account, entry.track.ref))
+          : await readFile('wave', fileKey(active.account, entry.track.ref));
         if (!file || file.size !== entry.bytes) invalidRefs.add(entry.track.ref);
       } catch (e) {
         console.debug('offline wave: reconcile read skipped', entry.track.ref, e);
@@ -532,7 +536,9 @@ async function cacheWaveCover(track: WaveTrackOut) {
   const url = track.cover_small_url ?? track.cover_url;
   if (!url || !hubReachable()) return;
   try {
-    if (!(await readFile('covers', url))) {
+    if (isNativeIos()) {
+      if (!(await iosFileStat('covers', url))) await iosFileDownload('covers', url, imageUrl(url));
+    } else if (!(await readFile('covers', url))) {
       const res = await hubFetch(imageUrl(url), { background: true, credentials: 'include' });
       if (!res.ok) return;
       await writeFile('covers', url, await res.blob());
@@ -547,8 +553,18 @@ async function cacheWaveCover(track: WaveTrackOut) {
 async function download(active: Scope, track: WaveTrackOut, signal: AbortSignal) {
   const ref = track.library_track_id ? `lib:${track.library_track_id}` : track.ref;
   const info = await api.listen(ref, signal, undefined, true);
+  const streamUrl = `${listenStreamUrl(ref, undefined, info.file_uid)}&q=mobile`;
+  if (isNativeIos()) {
+    const out = await iosFileDownload('wave', fileKey(active.account, track.ref), streamUrl, {
+      headers: { 'X-HomeMusic-Account': String(active.account), 'X-HomeMusic-Prefetch': '1' },
+      maxBytes: MAX_SINGLE_TRACK_BYTES,
+      signal,
+    }).catch((err: unknown) => (err instanceof Error && err.message.includes('превышает') ? null : Promise.reject(err)));
+    if (!out) return null;
+    return { info: { ...info, audio_ref: out.audioRef ?? info.audio_ref }, type: out.contentType, size: out.size, blob: null };
+  }
   // Compact `q=mobile` (~160 kbps Opus/AAC): ~3.3 MB per track instead of 7.5–35 MB raw files.
-  const response = await hubFetch(`${listenStreamUrl(ref, undefined, info.file_uid)}&q=mobile`, {
+  const response = await hubFetch(streamUrl, {
     signal,
     background: true,
     cache: 'no-store',
@@ -582,7 +598,7 @@ async function download(active: Scope, track: WaveTrackOut, signal: AbortSignal)
   }
   const type = response.headers.get('content-type') ?? 'audio/mpeg';
   const audioRef = response.headers.get('x-homemusic-audio-ref');
-  return { info: { ...info, audio_ref: audioRef ?? info.audio_ref }, type, blob: new Blob(chunks, { type }) };
+  return { info: { ...info, audio_ref: audioRef ?? info.audio_ref }, type, size, blob: new Blob(chunks, { type }) };
 }
 
 function isAlreadyOnDevice(track: WaveTrackOut): boolean {
@@ -704,7 +720,7 @@ export async function refreshWaveReserve(force = false) {
           if (!readyCopy || saved.recent.includes(track.ref) || saved.entries.some((e) => e.track.ref === track.ref)) continue;
 
           const key = fileKey(active.account, track.ref);
-          await writeFile('wave', key, readyCopy.blob);
+          if (readyCopy.blob) await writeFile('wave', key, readyCopy.blob);
           releaseAudioBlob('wave', key);
           try {
             signal.throwIfAborted();
@@ -716,7 +732,7 @@ export async function refreshWaveReserve(force = false) {
               ...saved,
               entries: [
                 ...saved.entries,
-                { track: compactTrack(track), info: readyCopy.info, bytes: readyCopy.blob.size, type: readyCopy.type, pendingDeleteAt: null },
+                { track: compactTrack(track), info: readyCopy.info, bytes: readyCopy.size, type: readyCopy.type, pendingDeleteAt: null },
               ],
             });
             if (!stored) {
