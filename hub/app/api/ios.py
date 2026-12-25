@@ -78,11 +78,12 @@ async def latest() -> IosLatestOut:
         version_code=v_code,
         size_bytes=size_bytes,
         sha256=sha256,
-        download_url="/api/ios/ipa",
+        download_url="/api/ios/HomeMusic.ipa",
     )
 
 
-@router.get("/api/ios/ipa", include_in_schema=False)
+@router.api_route("/api/ios/ipa", methods=["GET", "HEAD"], include_in_schema=False)
+@router.api_route("/api/ios/HomeMusic.ipa", methods=["GET", "HEAD"], include_in_schema=False)
 async def download_ipa() -> FileResponse:
     ipa = _ipa_path()
     if not ipa.is_file():

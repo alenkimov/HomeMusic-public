@@ -34,8 +34,11 @@ android/build/
 android/app/build/
 android/local.properties
 ios/build/
+ios/.build/
+ios/xtool/
 ios/*.xcodeproj/
 *.ipa
+*.xip
 *.jks
 *.keystore
 eval/screenshots/

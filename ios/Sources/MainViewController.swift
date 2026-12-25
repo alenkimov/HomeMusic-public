@@ -363,7 +363,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
             decisionHandler(.cancel)
             return
         }
-        if url.path == "/api/ios/ipa" || url.path == "/api/android/apk" {
+        if url.path == "/api/ios/ipa" || url.path == "/api/ios/HomeMusic.ipa" || url.path == "/api/android/apk" {
             UIApplication.shared.open(url, options: [:], completionHandler: nil)
             decisionHandler(.cancel)
             return

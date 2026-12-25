@@ -9,7 +9,24 @@ param(
     [int]$VersionCode = 0
 )
 
-$ErrorActionPreference = "Stop"
+$ErrorActionPreference = "Continue"
+
+function ConvertTo-DockerPath([string]$WinPath) {
+    $full = [System.IO.Path]::GetFullPath($WinPath)
+    $dockerSrc = (Get-Command docker -ErrorAction SilentlyContinue).Source
+    $isWslShim = $false
+    if ($dockerSrc -and $dockerSrc.EndsWith(".cmd")) {
+        $txt = Get-Content $dockerSrc -Raw -ErrorAction SilentlyContinue
+        if ($txt -match "wsl") { $isWslShim = $true }
+    }
+    if ($isWslShim -and $full -match '^([A-Za-z]):\\(.*)$') {
+        $drv = $Matches[1].ToLower()
+        $rest = $Matches[2].Replace('\', '/')
+        return "/mnt/$drv/$rest"
+    }
+    return $full.Replace('\', '/')
+}
+
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $OutDir = Join-Path $RepoRoot "data\ios"
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
@@ -54,6 +71,7 @@ if (-not $IpaPath) {
 }
 
 $IpaSha = (Get-FileHash -Algorithm SHA256 $TargetIpa).Hash.ToLower()
+$MetaPath = Join-Path $OutDir "meta.json"
 $Meta = @{
     version_name = $VersionName
     version_code = $VersionCode
@@ -61,15 +79,18 @@ $Meta = @{
     server_url   = $ServerUrl
     built_at     = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
 } | ConvertTo-Json -Depth 4
-[System.IO.File]::WriteAllText((Join-Path $OutDir "meta.json"), $Meta, (New-Object System.Text.UTF8Encoding($false)))
+[System.IO.File]::WriteAllText($MetaPath, $Meta, (New-Object System.Text.UTF8Encoding($false)))
 
 Write-Host "==> Ready: $TargetIpa ($([math]::Round((Get-Item $TargetIpa).Length / 1MB, 2)) MB, SHA-256: $IpaSha)"
 
-$hubRunning = (docker ps --filter "name=^homemusic_hub$" --format "{{.Names}}")
-if ($hubRunning -eq "homemusic_hub") {
+$hubRunning = (docker ps --filter "name=^homemusic_hub$" --format "{{.Names}}") | Out-String
+if ($hubRunning.Trim() -eq "homemusic_hub") {
     Write-Host "==> Publishing HomeMusic.ipa and meta.json into homemusic_hub:/data/ios/..."
     docker exec homemusic_hub mkdir -p /data/ios
-    docker cp $TargetIpa homemusic_hub:/data/ios/HomeMusic.ipa
-    docker cp (Join-Path $OutDir "meta.json") homemusic_hub:/data/ios/meta.json
-    Write-Host "==> Live at $ServerUrl/api/ios/ipa"
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    docker cp (ConvertTo-DockerPath $TargetIpa) homemusic_hub:/data/ios/HomeMusic.ipa
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    docker cp (ConvertTo-DockerPath $MetaPath) homemusic_hub:/data/ios/meta.json
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    Write-Host "==> Live at $ServerUrl/api/ios/HomeMusic.ipa"
 }

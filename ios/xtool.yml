@@ -1,0 +1,12 @@
+version: 1
+bundleID: ru.homemusic.app
+product: HomeMusic
+skipLSP: true
+infoPath: build/Info-xtool.plist
+entitlementsPath: HomeMusic.entitlements
+iconPath: Resources/Icons/AppIcon.png
+resources:
+  - Resources/Icons/AppIcon60x60@2x.png
+  - Resources/Icons/AppIcon60x60@3x.png
+  - Resources/Icons/AppIcon76x76@2x~ipad.png
+  - Resources/Icons/AppIcon83.5x83.5@2x~ipad.png

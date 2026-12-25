@@ -470,7 +470,7 @@ private final class DeckPlayer {
         if url.isFileURL || cookies.isEmpty {
             asset = AVURLAsset(url: url)
         } else {
-            asset = AVURLAsset(url: url, options: [AVURLAssetHTTPCookieKey: cookies])
+            asset = AVURLAsset(url: url, options: [AVURLAssetHTTPCookiesKey: cookies])
         }
 
         let item = AVPlayerItem(asset: asset)

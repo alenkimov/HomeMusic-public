@@ -1,0 +1,22 @@
+FROM swift:6.4-bookworm
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    curl \
+    file \
+    git \
+    python3 \
+    unzip \
+    xz-utils \
+    zip \
+    && rm -rf /var/lib/apt/lists/*
+
+ARG XTOOL_VERSION=1.26.0
+RUN arch="$(uname -m)" && \
+    curl -fsSL "https://github.com/xtool-org/xtool/releases/download/${XTOOL_VERSION}/xtool-${arch}.AppImage" -o /tmp/xtool.AppImage && \
+    chmod +x /tmp/xtool.AppImage && \
+    cd /opt && /tmp/xtool.AppImage --appimage-extract >/dev/null && \
+    mv /opt/squashfs-root /opt/xtool && \
+    ln -sf /opt/xtool/AppRun /usr/local/bin/xtool && \
+    rm -f /tmp/xtool.AppImage && \
+    xtool --help >/dev/null
