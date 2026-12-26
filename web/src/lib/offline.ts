@@ -4,12 +4,10 @@ import type { ListenOut, TrackOut } from '../api/types';
 import { cantPlayType } from './formats';
 import { createOfflineSync } from './offlineSync';
 import type { ListenTrack } from './listenTrack';
-import { hubFetch, hubReachable, onHubBack } from './reach';
-import { translatePrefs, type LyricsOut, type LyricsTranslation } from './lyrics';
+import { hubReachable, onHubBack } from './reach';
 import { startupFacts } from './startup';
-import { setDeviceLyrics } from './trackLyrics';
 import { cachedAudioBlob, clearAudioBlobs, openAudioBlob, releaseAudioBlob } from './audioBlobs';
-import { clearKeptImages, filesSupported, noteCoverKept, readFile, registerCoverAlias, removeFile, removeFolder, roomRanOut, writeFile } from './deviceFiles';
+import { clearKeptImages, filesSupported, readFile, registerCoverAlias, removeFile, removeFolder, roomRanOut, writeFile } from './deviceFiles';
 import { offlineLimitBytes, onOfflineLimitChanged, recordOfflineEvent, type OfflineAuditReason } from './offlineAudit';
 import { dropOldCache, moveFromCache } from './offlineCache';
 import {
@@ -29,43 +27,36 @@ import {
   type KeptTrack,
 } from './offlineDb';
 export { translationKey };
-import { imageUrl } from './img';
 import { isNativeMobile } from './nativeAndroid';
-import { isNativeIos } from './nativeIos';
+import { isNativeIos, setIosIdleTimerDisabled } from './nativeIos';
 import { estimateDeviceStorage, iosFileDownload, iosFileStat } from './nativeIosFs';
+import {
+  bindOfflineDeviceLyrics,
+  clearOfflineTextIndex,
+  indexOfflineText,
+  keepMissingOfflineCovers,
+  keepMissingOfflineTexts,
+  keepOfflineCover,
+  keepOfflineText,
+  releaseOfflineText,
+} from './offlineMedia';
+import {
+  CATALOG_STREAM_TIMEOUT_MS,
+  humanizeDownloadError,
+  LISTEN_TIMEOUT_MS,
+  LOCAL_STREAM_TIMEOUT_MS,
+  pickNextDownloadIndex,
+  type FailedTrackItem,
+  type ListProgressDetails,
+  type ListState,
+} from './offlineQueue';
+export type { FailedTrackItem, ListProgressDetails, ListState };
 
-/** «Офлайн»: lists kept on the device — a playlist, «Любимое», a list of «Для вас» — so they play without the network.
- *
- * A list kept is written down here (IndexedDB: the list and each of its tracks, with what the Hub said of its file),
- * and the audio of its tracks is fetched one after another into files of the device (`lib/deviceFiles.ts`), a track's
- * cover with it. The player plays a kept track from its file (`keptAudioUrl`) — with the network and without; a page
- * shows a kept cover from its file. The lists a page reads are kept by the service worker, so the pages open offline.
- * What was kept before in the browser's cache (`hm-audio-v1`) is moved into files once (`moveFromCache`).
- *
- * A kept list is kept up to date by itself (`syncKept`), as a subscription: when the app opens, when the library
- * changes (a ♥, a track added to a playlist or taken out of it), when the Hub is back and when the app is looked at
- * again — its new tracks are fetched, the ones taken out of it leave the device.
- *
- * A kept track is the Hub's track, not the name a list gives it: it is kept under `lib:<its id>` (`keptKey`), while a
- * list's `ref` of it changes — from its Navidrome song to the catalog's record once the Hub knows it, to another song
- * once its file is renamed (a title put right) and Navidrome reads it anew. A changed `ref` is the same track: its
- * copy stays. Only another file of it (`outdated`) is fetched anew. A track the library does not have (a catalog's
- * record, an upload) is kept under its `ref`. What was kept under a list's `ref` before is moved under its key as the
- * app opens (`rekey`), its audio with it — not fetched again.
- *
- * A track is kept while some kept list has it; a list opened again is brought up to date (`syncList`) — and so is a
- * kept track whose file was put another in its place (another file picked, an upgrade: `FileOut.uid` is not the one
- * kept): it is fetched anew, and until then plays from the Hub where the Hub is reached (`keptPlays`). Needs a
- * service worker, so a secure address (https or localhost).
- *
- * A copy in a format this browser does not play (`cantPlayType`: Ogg Opus kept on an iPhone before the Hub served it
- * Opus in MP4 or AAC) is fetched anew as well, in the format the Hub serves it now; until then it is not played.
- *
- * A kept track's text is asked for as it is kept (`keepText`) — and its translation, when the translation is on —
- * under the very address the player asks it by: the service worker keeps the answer (`/api/lyrics`), so the text
- * shows offline. The tracks kept before that are given theirs by the next `syncKept`. */
+/** «Офлайн»: pinned playlists, «Любимое», and «Для вас» lists stored on mobile devices (`deviceFiles.ts`,
+ * `offlineDb.ts`, `offlineMedia.ts`, `offlineQueue.ts`). Owned library tracks are keyed by `lib:<id>` (`keptKey`),
+ * kept up to date via `syncKept` / `syncList`, and re-fetched automatically whenever `FileOut.uid` changes or a
+ * stored codec is unplayable (`cantPlayType`). */
 
-const PARALLEL = 2;
 const CHECKED_AT_ONCE = 16; // kept tracks looked up in OPFS together (`reconcile`)
 
 export const offlineSupported = (): boolean =>
@@ -82,7 +73,7 @@ function hold(kept: KeptTrack) {
   tracks.set(kept.ref, kept);
   byRef.set(kept.track.ref, kept.ref);
   registerCoverAlias(kept.track.cover_url, kept.track.cover_small_url);
-  indexText(kept);
+  indexOfflineText(kept);
 }
 
 function release(key: string) {
@@ -90,11 +81,7 @@ function release(key: string) {
   const had = tracks.get(key);
   if (had && byRef.get(had.track.ref) === key) byRef.delete(had.track.ref);
   tracks.delete(key);
-  if (had) {
-    for (const song of [had.info.nd_song_id, had.track.nd_song_id]) if (song && textBySong.get(song) === had) textBySong.delete(song);
-    const id = had.text?.track_id;
-    if (id != null && textByTrack.get(id) === had) textByTrack.delete(id);
-  }
+  if (had) releaseOfflineText(had);
 }
 
 /** The kept track a row's ref (or a key) is of. */
@@ -219,28 +206,7 @@ async function refetchUnplayable() {
   pump();
 }
 
-// --- texts kept with the tracks ------------------------------------------------------------------------------
-
-const textBySong = new Map<string, KeptTrack>(); // a kept track by its Navidrome song (the player asks by it)
-const textByTrack = new Map<number, KeptTrack>(); // … by the Hub's track the text is of
-
-function indexText(kept: KeptTrack) {
-  for (const song of [kept.info.nd_song_id, kept.track.nd_song_id]) if (song) textBySong.set(song, kept);
-  if (kept.text?.track_id != null) textByTrack.set(kept.text.track_id, kept);
-}
-
-/** The text of a track kept on the device, if it has one (null: it has none, said; undefined: not kept). */
-function keptLyrics(ref: string, songId?: string | null): LyricsOut | null | undefined {
-  const kept = (songId ? textBySong.get(songId) : undefined) ?? keptOf(ref);
-  return kept?.texted ? kept.text : undefined;
-}
-
-function keptTranslation(trackId: number, key: string): LyricsTranslation | undefined {
-  const kept = textByTrack.get(trackId);
-  return kept?.translation?.key === key ? kept.translation.value : undefined;
-}
-
-setDeviceLyrics(keptLyrics, keptTranslation);
+bindOfflineDeviceLyrics(keptOf);
 
 // --- what is on the device, and the room for it --------------------------------------------------------------
 
@@ -321,35 +287,9 @@ export async function openKept(key: string): Promise<string | null> {
   return null;
 }
 
-/** A kept track's cover kept with it, as small as the lists show it (the player shows it too when the Hub cannot be
- * reached); a cover several tracks share, once. */
-async function keepCover(kept: KeptTrack): Promise<void> {
-  const url = kept.track.cover_small_url ?? kept.track.cover_url;
-  if (!url) return;
-  if (isNativeIos()) {
-    if (!(await iosFileStat('covers', url))) await iosFileDownload('covers', url, imageUrl(url));
-  } else if (!(await readFile('covers', url))) {
-    const res = await hubFetch(imageUrl(url), { credentials: 'include' });
-    if (!res.ok) throw new Error(`обложка: ${res.status}`);
-    await writeFile('covers', url, await res.blob());
-  }
-  if (tracks.get(kept.ref) !== kept) return;
-  kept.covered = true;
-  await putTrack(kept);
-  noteCoverKept(url, [kept.track.cover_url]);
-}
-
-/** Covers of the tracks kept before covers were kept with them, a few at a time. */
-async function keepCovers(): Promise<void> {
-  for (const kept of tracks.values()) {
-    if (kept.covered || !hubReachable()) continue;
-    try {
-      await keepCover(kept);
-    } catch (e) {
-      console.info('offline: a kept track\'s cover was not kept', kept.ref, e);
-    }
-  }
-}
+const isCurrentKept = (k: KeptTrack): boolean => tracks.get(k.ref) === k;
+const keepCovers = (): Promise<void> => keepMissingOfflineCovers(tracks.values(), isCurrentKept);
+const keepTexts = (): Promise<void> => keepMissingOfflineTexts(Array.from(tracks.values()), isCurrentKept);
 
 /** A kept track whose file was not found, or did not play: the device has it no more — kept no more, fetched again.
  * What `reconcile` finds as the app opens, found as it is played. */
@@ -369,7 +309,9 @@ async function lose(key: string) {
 
 let reconciledAt = Date.now();
 if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState !== 'visible' || !ready || Date.now() - reconciledAt < 10 * 60_000) return;
+  if (document.visibilityState !== 'visible' || !ready) return;
+  pump();
+  if (Date.now() - reconciledAt < 10 * 60_000) return;
   reconciledAt = Date.now();
   void reconcile().catch((e) => console.debug('offline reconcile failed', e));
 });
@@ -425,8 +367,9 @@ function markCapReached(cap: number) {
 async function fetchOne(ref: string): Promise<void> {
   const track = wanted.get(ref);
   if (!track) return;
-  const info = await api.listen(ref);
+  const info = await api.listen(ref, AbortSignal.timeout(LISTEN_TIMEOUT_MS), undefined, true);
   const streamUrl = `${listenStreamUrl(ref, undefined, info.file_uid)}&q=mobile`;
+  const streamSignal = AbortSignal.timeout(info.file_uid ? LOCAL_STREAM_TIMEOUT_MS : CATALOG_STREAM_TIMEOUT_MS);
   const cap = offlineLimitBytes();
   if (cap != null && keptBytes() >= cap) return markCapReached(cap);
   try {
@@ -434,13 +377,20 @@ async function fetchOne(ref: string): Promise<void> {
     let type = 'audio/mpeg';
     let audioRef: string | null = null;
     if (isNativeIos()) {
-      const out = await iosFileDownload('audio', ref, streamUrl, { headers: { 'X-HomeMusic-Prefetch': '1' } });
+      const out = await iosFileDownload('audio', ref, streamUrl, {
+        headers: { 'X-HomeMusic-Prefetch': '1' },
+        signal: streamSignal,
+      });
       if (!needed().has(ref)) return await removeFile('audio', ref);
       savedSize = out.size;
       type = out.contentType;
       audioRef = out.audioRef;
     } else {
-      const res = await fetch(streamUrl, { credentials: 'include', headers: { 'X-HomeMusic-Prefetch': '1' } });
+      const res = await fetch(streamUrl, {
+        credentials: 'include',
+        headers: { 'X-HomeMusic-Prefetch': '1' },
+        signal: streamSignal,
+      });
       if (!res.ok) throw new Error(`сервер ответил ${res.status}`);
       const blob = await res.blob();
       if (!blob.size) throw new Error('пустой файл');
@@ -456,8 +406,8 @@ async function fetchOne(ref: string): Promise<void> {
     releaseAudioBlob('audio', ref);
     hold(kept);
     stale.delete(ref);
-    void keepCover(kept).catch((e: unknown) => console.info('offline: a kept track\'s cover was not kept', ref, e));
-    void keepText(kept);
+    void keepOfflineCover(kept, isCurrentKept).catch((e: unknown) => console.info("offline: a kept track's cover was not kept", ref, e));
+    void keepOfflineText(kept, isCurrentKept);
   } catch (e) {
     if (roomRanOut(e)) {
       full = true;
@@ -467,45 +417,13 @@ async function fetchOne(ref: string): Promise<void> {
   }
 }
 
-/** Ask for the track's text — by the song the player asks it by (`pages/Player.tsx`: the file's, else the
- * track's) — and, with the translation on, for its translation as the player asks for it; the service worker keeps
- * both. A text not found is an answer as well: the track is not asked again. A failure: asked by the next sync. */
-async function keepText(kept: KeptTrack): Promise<void> {
-  try {
-    const text = await api.lyrics({ nd_song_id: kept.info.nd_song_id ?? kept.track.nd_song_id ?? null, ref: kept.ref });
-    const tr = translatePrefs();
-    let translation: KeptTrack['translation'] = null;
-    if (tr.on && text.track_id != null && text.kind !== 'none') {
-      const value = await api.lyricsTranslation(text.track_id, tr.lang, tr.skip, false, text.variant_id).catch((e) => {
-        console.debug('offline lyrics translation fetch failed', e);
-        return null;
-      });
-      if (value) translation = { key: translationKey(text.track_id, tr.lang, tr.skip, text.variant_id), value };
-    }
-    if (tracks.get(kept.ref) !== kept) return; // let go or fetched anew meanwhile
-    kept.texted = true;
-    kept.text = text.kind === 'none' ? null : text;
-    kept.translation = translation;
-    await putTrack(kept);
-    indexText(kept);
-  } catch (e) {
-    console.info('offline: a kept track\'s text was not asked for', kept.ref, e);
-  }
-}
-
-/** The kept tracks whose text is not on the device yet (kept before it was asked for, or asked without the Hub),
- * one after another while the Hub is reached. */
-async function keepTexts(): Promise<void> {
-  for (const kept of Array.from(tracks.values())) {
-    if (!hubReachable()) return;
-    // kept before the text was kept with the track (only asked for): asked again, for the text itself
-    if ((!kept.texted || kept.text === undefined) && tracks.get(kept.ref) === kept) await keepText(kept);
-  }
-}
+const knownTrack = (ref: string): TrackOut | undefined => wanted.get(ref) ?? tracks.get(ref)?.track;
+const syncIdleLock = () => setIosIdleTimerDisabled(busy.size > 0);
 
 function pump() {
   if (full || limitReached) {
     waiting.length = 0; // no room or user cap reached: what waits would only fail in turn
+    syncIdleLock();
     return;
   }
   const cap = offlineLimitBytes();
@@ -513,25 +431,32 @@ function pump() {
     limitReached = true;
     waiting.length = 0;
     recordOfflineEvent('limit_reached', tracks.size, `${Math.round(cap / 2 ** 30)} ГБ`);
+    syncIdleLock();
     emit();
     return;
   }
-  while (busy.size < PARALLEL && waiting.length && hubReachable()) {
-    const ref = waiting.shift() as string;
-    if ((tracks.has(ref) && !stale.has(ref)) || busy.has(ref) || !needed().has(ref)) continue;
+  const keep = needed();
+  while (waiting.length && hubReachable()) {
+    const idx = pickNextDownloadIndex(waiting, knownTrack, busy);
+    if (idx === -1) break;
+    const [ref] = waiting.splice(idx, 1);
+    if ((tracks.has(ref) && !stale.has(ref)) || busy.has(ref) || !keep.has(ref)) continue;
     busy.add(ref);
     failed.delete(ref);
+    syncIdleLock();
     emit();
     fetchOne(ref)
       .catch((e: unknown) => {
-        failed.set(ref, e instanceof Error ? e.message : 'не удалось скачать');
+        failed.set(ref, humanizeDownloadError(e));
       })
       .finally(() => {
         busy.delete(ref);
+        syncIdleLock();
         emit();
         pump();
       });
   }
+  syncIdleLock();
 }
 
 function enqueue(items: readonly TrackOut[]) {
@@ -648,11 +573,13 @@ export async function clearOffline(reason: OfflineAuditReason = 'user_drop') {
   clearKeptImages();
   tracks.clear();
   byRef.clear();
+  clearOfflineTextIndex();
   failed.clear();
   waiting.length = 0;
   wanted = new Map();
   full = false;
   limitReached = false;
+  syncIdleLock();
   if (prevCount > 0) recordOfflineEvent(reason, prevCount);
   try {
     await clearLists();
@@ -695,14 +622,6 @@ export function keptExcludedRefs(): string[] {
 export const keptInfo = (ref: string): ListenOut | null => keptOf(ref)?.info ?? null;
 // --- for the screen -----------------------------------------------------------------------------------------
 
-interface ListState {
-  kept: boolean;
-  total: number;
-  done: number;
-  failed: number;
-  busy: boolean;
-}
-
 // Scan the local lists once per offline update, not once for every visible row.
 let downloadedVersion = -1;
 const downloaded = new Map<string, number>();
@@ -730,9 +649,59 @@ export function useKeptList(key: string | null | undefined): ListState {
   useVersion();
   const l = key ? lists.get(key) : undefined;
   if (!l) return { kept: false, total: 0, done: 0, failed: 0, busy: false };
-  const done = l.refs.filter((r) => tracks.has(r)).length;
-  const bad = l.refs.filter((r) => failed.has(r)).length;
-  return { kept: true, total: l.refs.length, done, failed: bad, busy: l.refs.some((r) => busy.has(r) || waiting.includes(r)) };
+  const waitingSet = waiting.length > 32 ? new Set(waiting) : null;
+  let done = 0;
+  let bad = 0;
+  let isBusy = false;
+  for (const r of l.refs) {
+    if (tracks.has(r)) done += 1;
+    if (failed.has(r)) bad += 1;
+    if (!isBusy && (busy.has(r) || (waitingSet ? waitingSet.has(r) : waiting.includes(r)))) isBusy = true;
+  }
+  return { kept: true, total: l.refs.length, done, failed: bad, busy: isBusy };
+}
+
+export function useKeptListDetails(key: string | null | undefined, open: boolean): ListProgressDetails {
+  const base = useKeptList(key);
+  const l = open && key ? lists.get(key) : undefined;
+  if (!l) return { ...base, bytes: 0, queued: 0, activeTracks: [], failedTracks: [] };
+  const waitingSet = new Set(waiting);
+  let bytes = 0;
+  let queued = 0;
+  const activeTracks: TrackOut[] = [];
+  const failedTracks: FailedTrackItem[] = [];
+  for (const r of l.refs) {
+    const kept = tracks.get(r);
+    if (kept) bytes += kept.size;
+    if (busy.has(r)) {
+      const t = knownTrack(r);
+      if (t) activeTracks.push(t);
+    } else if (waitingSet.has(r)) {
+      queued += 1;
+    }
+    const reason = failed.get(r);
+    if (reason !== undefined) {
+      failedTracks.push({ ref: r, track: knownTrack(r) ?? null, reason });
+    }
+  }
+  return { ...base, bytes, queued, activeTracks, failedTracks };
+}
+
+export function retryFailedInList(key: string): void {
+  const l = lists.get(key);
+  if (!l) return;
+  full = false;
+  limitReached = false;
+  const waitingSet = new Set(waiting);
+  for (const r of l.refs) {
+    failed.delete(r);
+    if ((!tracks.has(r) || stale.has(r)) && !busy.has(r) && !waitingSet.has(r) && wanted.has(r)) {
+      waiting.push(r);
+      waitingSet.add(r);
+    }
+  }
+  emit();
+  pump();
 }
 
 export function useKept(ref: string | null | undefined, libraryId?: number | null): boolean {

@@ -212,4 +212,4 @@ class ArtistMapOut(Schema):
 
 
 class TasteArtistsIn(Schema):
-    artist_refs: list[str] = Field(min_length=1, max_length=50)
+    artist_refs: list[str] = Field(min_length=1, max_length=300)

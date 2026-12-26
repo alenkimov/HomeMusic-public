@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, useState, type MouseEvent } from 'react';
+import { useCallback, useRef, useState, type MouseEvent } from 'react';
 import type { AlbumOut, CatalogSource } from '../api/types';
+import { FloatingPanel, placeFloatingPanel, type FloatingPos } from './FloatingPanel';
 import { Icon } from './Icon';
 import { ServiceBadge, ServiceIcon, serviceName } from './ServiceBadge';
 import { cx } from './ui';
@@ -29,44 +30,36 @@ export function CatalogSourceMarks({ services, ranked = false, label = ranked ? 
   label?: string;
   className?: string;
 }) {
-  const id = useId();
-  const panel = useRef<HTMLSpanElement>(null);
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    if (!open) return;
-    const close = () => panel.current?.hidePopover();
-    window.addEventListener('scroll', close, { passive: true, capture: true });
-    window.addEventListener('resize', close);
-    return () => {
-      window.removeEventListener('scroll', close, true);
-      window.removeEventListener('resize', close);
-    };
-  }, [open]);
+  const anchorRef = useRef<HTMLButtonElement>(null);
+  const [at, setAt] = useState<FloatingPos | null>(null);
+  const close = useCallback(() => setAt(null), []);
+
   const ordered = [...new Set(services)];
   if (!ordered.length) return null;
   const names = ordered.map(nameOf).join(', ');
-  const movePanel = (event: MouseEvent<HTMLButtonElement>) => {
+  const open = at !== null;
+
+  const togglePanel = (event: MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
+    if (open) {
+      setAt(null);
+      return;
+    }
     const box = event.currentTarget.getBoundingClientRect();
-    const menu = panel.current;
-    if (!menu) return;
-    const width = Math.min(224, window.innerWidth - 16);
-    const height = ordered.length * 32 + 18;
-    menu.style.left = `${Math.max(8, Math.min(box.left, window.innerWidth - width - 8))}px`;
-    menu.style.top = `${box.bottom + 6 + height <= window.innerHeight - 8
-      ? box.bottom + 6 : Math.max(8, box.top - height - 6)}px`;
+    setAt(placeFloatingPanel(box, 224, ordered.length * 32 + 18));
   };
+
   return (
     <>
       <button
+        ref={anchorRef}
         type="button"
         data-source-details
         data-row-actions
-        popoverTarget={id}
         aria-expanded={open}
         aria-label={`${label} · ${names}`}
         title={names}
-        onClick={movePanel}
+        onClick={togglePanel}
         onPointerDown={(event) => event.stopPropagation()}
         className={cx('inline-flex min-h-5 shrink-0 items-center gap-1 rounded-sm px-0.5 align-middle hover:bg-fg/10', ranked && 'min-h-8 gap-1.5 px-1', className)}
       >
@@ -74,16 +67,15 @@ export function CatalogSourceMarks({ services, ranked = false, label = ranked ? 
           ? <Icon key={service} name="library" size={14} className="text-muted" />
           : <ServiceIcon key={service} service={service} size={ranked ? 17 : 14} />)}
       </button>
-      <span
-        ref={panel}
-        id={id}
-        popover="auto"
-        onToggle={(event) => setOpen(event.newState === 'open')}
+      <FloatingPanel
+        open={open}
+        at={at}
+        onClose={close}
+        anchorRef={anchorRef}
         role="list"
-        aria-label={label}
-        data-source-details
-        onClick={(event) => event.stopPropagation()}
-        className="fixed inset-auto m-0 w-56 max-w-[calc(100vw-16px)] rounded-xl border border-line bg-raised p-2 text-left text-sm font-normal text-fg shadow-xl"
+        label={label}
+        dataSourceDetails
+        className="w-56 p-2"
       >
         {ordered.map((service) => (
           <span key={service} role="listitem" className="flex h-8 items-center justify-between gap-2 px-2">
@@ -95,7 +87,7 @@ export function CatalogSourceMarks({ services, ranked = false, label = ranked ? 
             )}</span>}
           </span>
         ))}
-      </span>
+      </FloatingPanel>
     </>
   );
 }

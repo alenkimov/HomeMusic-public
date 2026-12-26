@@ -439,7 +439,7 @@ async def apply_vocal_result(
                         kind="wrong_lyrics",
                         subject_type="track",
                         subject_id=track.id,
-                        was={"hash": lhash, "variant_id": lyr.variant_id},
+                        was={"hash": lhash, "variant_id": lyr.variant_id, "file_uid": file.uid},
                         to={"variant_id": w_variant.id},
                         show={
                             **track_show(track, albums),

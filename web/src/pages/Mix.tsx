@@ -26,6 +26,7 @@ import { startWave } from '../lib/wave';
  * (`pages/ForYou.tsx`). */
 
 const PICK_MIN = 3;
+const PICK_MAX = 300;
 /** How many rows «Похожие на …» stand at once: those of the latest picks. */
 const ROWS = 3;
 
@@ -87,13 +88,21 @@ export function TastePage() {
   const toggle = (a: { ref: string; name: string }) => {
     const existingRef = findPickedArtistRef(picked, a);
     if (existingRef !== undefined) {
-      const targetKey = artistIdentityKey(a.name);
+      if (picked.size >= PICK_MAX) {
+      toast(`Можно отметить не более ${PICK_MAX} исполнителей`, 'info');
+      return;
+    }
+    const targetKey = artistIdentityKey(a.name);
       setPicked((prev) => {
         const next = new Map(prev);
         next.delete(existingRef);
         return next;
       });
       setAlike((rows) => rows.filter((r) => r.ref !== existingRef && r.ref !== a.ref && artistIdentityKey(r.name) !== targetKey));
+      return;
+    }
+    if (picked.size >= PICK_MAX) {
+      toast(`Можно отметить не более ${PICK_MAX} исполнителей`, 'info');
       return;
     }
     const targetKey = artistIdentityKey(a.name);

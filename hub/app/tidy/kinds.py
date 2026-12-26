@@ -29,7 +29,7 @@ from app.models.artists import Artist, ArtistApart, ArtistLink, ArtistRef
 from app.models.base import utcnow
 from app.models.catalog import CatalogRelease
 from app.models.imports import Import, ImportItem
-from app.models.library import Album, SongTrack, Track, TrackApart, TrackFile
+from app.models.library import Album, SongTrack, Track, TrackApart, TrackAudioAnalysis, TrackFile
 from app.models.lyrics import Lyrics
 from app.models.tidy import TidyProposal
 from app.tidy import edition_ties, rules
@@ -45,6 +45,7 @@ from app.tidy.kind_artists import (
 )
 from app.tidy.kind_common import text_hash
 from app.tidy.kind_files import (
+    acquired_after_proposal,
     censored_audio_apply,
     censored_audio_now,
     censored_audio_revert,
@@ -173,17 +174,42 @@ async def holds_batch(s: AsyncSession, proposals: list[TidyProposal]) -> dict[in
             want_uid = str((p.was_json or {}).get("file_uid") or "")
             out[p.id] = bool(want_uid) and main_uids.get(p.subject_id) == want_uid and p.was_json == {"file_uid": want_uid}
 
-    # 2. `wrong_lyrics` -> 1 bulk query on `Lyrics`.
+    # 2. `wrong_lyrics` -> bulk query on `Lyrics` + main `TrackFile` (+ `TrackAudioAnalysis` for legacy rows).
     wl_props = [p for p in proposals if p.kind == "wrong_lyrics"]
     if wl_props:
         tids = list({p.subject_id for p in wl_props})
         lyr_map: dict[int, Lyrics] = {}
+        wl_mains: dict[int, TrackFile] = {}
         for start in range(0, len(tids), 500):
-            for row in await s.scalars(select(Lyrics).where(Lyrics.track_id.in_(tids[start : start + 500]))):
+            chunk = tids[start : start + 500]
+            for row in await s.scalars(select(Lyrics).where(Lyrics.track_id.in_(chunk))):
                 lyr_map[row.track_id] = row
+            for mf in await s.scalars(select(TrackFile).where(TrackFile.main.is_(True), TrackFile.track_id.in_(chunk))):
+                wl_mains[mf.track_id] = mf
+        legacy_uids = [
+            wl_mains[p.subject_id].uid
+            for p in wl_props
+            if "file_uid" not in (p.was_json or {}) and p.subject_id in wl_mains
+        ]
+        ana_ratios: dict[str, float | None] = {}
+        for start in range(0, len(legacy_uids), 500):
+            ana_ratios.update((await s.execute(
+                select(TrackAudioAnalysis.file_uid, TrackAudioAnalysis.lyrics_match_ratio)
+                .where(TrackAudioAnalysis.file_uid.in_(legacy_uids[start : start + 500]))
+            )).all())
         for p in wl_props:
             row = lyr_map.get(p.subject_id)
-            now_val = None if (row is None or row.kind == "none") else {"hash": text_hash(row), "variant_id": row.variant_id}
+            mf = wl_mains.get(p.subject_id)
+            if row is None or row.kind == "none" or mf is None:
+                now_val = None
+            elif "file_uid" in (p.was_json or {}):
+                now_val = {"hash": text_hash(row), "variant_id": row.variant_id, "file_uid": mf.uid}
+            elif acquired_after_proposal(mf.acquired_at, p.created_at) or (
+                (ratio := ana_ratios.get(mf.uid)) is not None and ratio >= 0.40
+            ):
+                now_val = None
+            else:
+                now_val = {"hash": text_hash(row), "variant_id": row.variant_id}
             out[p.id] = now_val == p.was_json
 
     # 3. Name proposals (`title`, `cyrillic`) -> bulk load by subject_type.
@@ -590,6 +616,15 @@ def visible_open():
     counterpart = case(
         (p.kind.in_(("double", "listen")), and_(main_matches(p.subject_id, "file_uid"),
             main_matches(p.to_json["keep"].as_integer(), "keep_file_uid"))),
+        (p.kind.in_(("wrong_file", "censored_audio", "truncated_audio")), main_matches(p.subject_id, "file_uid")),
+        (p.kind == "wrong_lyrics", case(
+            (p.was_json.has_key("file_uid"), main_matches(p.subject_id, "file_uid")),
+            else_=select(TrackFile.id).where(
+                TrackFile.track_id == p.subject_id,
+                TrackFile.main,
+                TrackFile.acquired_at <= p.created_at,
+            ).exists(),
+        )),
         (p.kind == "version", select(Track.id).where(Track.id == p.to_json["of"].as_integer()).exists()),
         (p.kind.in_(("lyrics", "uncensor")), and_(p.was_json.has_key("recording"), p.was_json.has_key("variant_id"),
             select(Lyrics.track_id).where(Lyrics.track_id == p.subject_id, Lyrics.kind != "none",
@@ -620,9 +655,14 @@ async def drop_stale(s: AsyncSession, *, section: str | None = None, track_ids: 
     if section is not None:
         query = query.where(TidyProposal.section == section)
     if track_ids is not None:
-        query = query.where(TidyProposal.subject_type == "track",
-                            TidyProposal.kind.in_(("title", "cyrillic", *RECORDING_KINDS, "lyrics", "uncensor")),
-                            or_(TidyProposal.subject_id.in_(track_ids), recording_peer().in_(track_ids)))
+        query = query.where(
+            TidyProposal.subject_type == "track",
+            TidyProposal.kind.in_((
+                "title", "cyrillic", *RECORDING_KINDS, "lyrics", "uncensor",
+                "wrong_file", "censored_audio", "truncated_audio", "wrong_lyrics",
+            )),
+            or_(TidyProposal.subject_id.in_(track_ids), recording_peer().in_(track_ids)),
+        )
     rows = list(await s.scalars(query.order_by(TidyProposal.id).with_for_update(skip_locked=True)))
     if not rows:
         return 0

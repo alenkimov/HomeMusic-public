@@ -251,26 +251,45 @@ async def pick_artists(body: TasteArtistsIn, user: User = Depends(current_user),
                        s: AsyncSession = Depends(get_session, scope="function")):
     """The artists a user says they listen to (Deezer refs): «Микс дня» and «Моя волна» start from them, each is
     followed; the first mix is built now."""
-    picked = []
+    st = await core.settings_of(s, user.id)
+    prev_names: dict[str, str] = {
+        str(entry["ref"]): str(entry["name"])
+        for entry in (st.artists_json or [])
+        if isinstance(entry, dict) and entry.get("ref") and entry.get("name")
+    }
+    picked: list[CatalogArtist] = []
     for ref in dict.fromkeys(body.artist_refs):
         if not ref.startswith(("artist:", "sp:", "dz:", "ym:")):
             raise HTTPException(400, f"Неверный исполнитель: {ref}")
+        if db_artist := await artists.by_ref(s, ref):
+            picked.append(CatalogArtist(
+                ref=f"artist:{db_artist.id}",
+                source="nd",
+                id=str(db_artist.id),
+                name=db_artist.name,
+                hub_artist_id=db_artist.id,
+            ))
+            continue
+        if prev_name := prev_names.get(ref):
+            src, ident = split_ref(ref)
+            if src in ("sp", "dz", "ym"):
+                picked.append(CatalogArtist(ref=ref, source=src, id=ident, name=prev_name))
+                continue
         a = await _artist(s, ref)
         if a is None:
             raise HTTPException(404, f"Исполнитель не найден: {ref}")
         picked.append(a)
     # the artists as they are here: each once, at their one address, under their name
-    picked = [{"ref": a.ref, "name": a.name} for a in await artist_cards.shown(s, picked)]
-    st = await core.settings_of(s, user.id)
+    saved_picks = [{"ref": a.ref, "name": a.name} for a in await artist_cards.shown(s, picked)]
     first = not st.artists_json and await core.current_mix(s, user.id) is None
-    st.artists_json = picked
+    st.artists_json = saved_picks
     # a pick is a follow: who one says one listens to is whose releases one is told of. Those followed already stay
     # as they are; taking an artist off the picks later does not unfollow them
     states = await favorites.snapshot(s, user.id)
     followed = {a[4:] for x in states.values() if x.target_type == "artist" and x.liked
                 for a in x.aliases if a.startswith("ref:")}  # by any record of theirs
     new = [FavoriteTarget(target_type="artist", ref=a["ref"], target_data={"name": a["name"]})
-           for a in picked if a["ref"] not in followed]
+           for a in saved_picks if a["ref"] not in followed]
     if new:
         await favorites.command(s, user, new, liked=True, context="taste")
     if first:

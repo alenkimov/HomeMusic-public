@@ -49,6 +49,9 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     }
 
     deinit {
+        DispatchQueue.main.async {
+            UIApplication.shared.isIdleTimerDisabled = false
+        }
         NotificationCenter.default.removeObserver(self)
         WKWebsiteDataStore.default().httpCookieStore.remove(self)
         webView?.configuration.userContentController.removeScriptMessageHandler(forName: "homemusic")
@@ -539,6 +542,11 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         case "haptic":
             let gen = UIImpactFeedbackGenerator(style: .light)
             gen.impactOccurred()
+        case "setIdleTimerDisabled":
+            let disabled = (body["disabled"] as? Bool) ?? false
+            DispatchQueue.main.async {
+                UIApplication.shared.isIdleTimerDisabled = disabled
+            }
         case "fsEstimate":
             if let reqId = Self.asInt(body["reqId"]) {
                 offlineStore.estimateStorage { [weak self] usage, quota in

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { disconnectCast, ensureCastSdk, openCastPicker, useChromecast } from '../lib/chromecast';
+import { toast } from '../lib/ui';
 import {
   copyJamLink,
   createJam,
@@ -107,13 +108,31 @@ export function PlaybackDevicesButton({ size = 19, className = '!h-9 !w-9' }: { 
               ) : (
                 <button
                   type="button"
-                  disabled={!available || cast.connecting}
-                  className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors duration-150 hover:bg-fg/[0.06] active:bg-fg/[0.11] disabled:opacity-50"
-                  onClick={() => { setOpen(false); void openCastPicker(); }}
+                  disabled={cast.connecting}
+                  className={cx(
+                    'flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors duration-150 hover:bg-fg/[0.06] active:bg-fg/[0.11] disabled:opacity-50',
+                    (!available || (cast.ready && !cast.available)) && 'opacity-70',
+                  )}
+                  onClick={() => {
+                    if (!available) {
+                      toast('Сначала включите трек, чтобы передать звук на Chromecast', 'info');
+                      return;
+                    }
+                    void openCastPicker().then((ok) => {
+                      if (ok) setOpen(false);
+                    });
+                  }}
                 >
                   <Icon name="wave" size={20} className="shrink-0 text-muted" />
-                  <span className="min-w-0 flex-1 truncate">Chromecast / Google-колонка</span>
-                  <span className="text-xs text-muted">{cast.connecting ? 'Подключение…' : 'Выбрать'}</span>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate">Chromecast / Google-колонка</div>
+                    {!available ? (
+                      <div className="truncate text-xs text-muted">Включите трек для передачи звука</div>
+                    ) : cast.ready && !cast.available ? (
+                      <div className="truncate text-xs text-muted">Устройства в Wi-Fi не найдены</div>
+                    ) : null}
+                  </div>
+                  <span className="shrink-0 text-xs text-muted">{cast.connecting ? 'Подключение…' : 'Выбрать'}</span>
                 </button>
               )
             )}

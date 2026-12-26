@@ -4,11 +4,12 @@ import { hardPause, setMediaPlaybackState, updateMediaPosition } from './listenM
 import { getListenState, playbackRef, rt, setState } from './listenState';
 import { reportStart } from './listenTelemetry';
 import type { ListenTrack } from './listenTrack';
-import { isNativeAndroid } from './nativeAndroid';
+import { isNativeMobile } from './nativeAndroid';
 import { setNowPlayingSource } from './nowPlayingReporter';
 import { toast } from './ui';
 
 const CAST_SDK_URL = 'https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1';
+const CAST_SDK_TIMEOUT_MS = 4500;
 const DEFAULT_RECEIVER_APP_ID = 'CC1AD845';
 
 interface CastImage {
@@ -112,7 +113,10 @@ export interface ChromecastState {
 }
 
 export function isCastEnvironmentSupported(): boolean {
-  if (typeof window === 'undefined' || isNativeAndroid()) return false;
+  if (typeof window === 'undefined' || isNativeMobile() || !window.isSecureContext) return false;
+  if (typeof navigator !== 'undefined' && /\b(iPad|iPhone|iPod|CriOS|FxiOS)\b/i.test(navigator.userAgent)) {
+    return false;
+  }
   const w = window as CastWindow;
   return Boolean(w.chrome);
 }
@@ -268,52 +272,80 @@ function initFramework(): boolean {
   return true;
 }
 
+let sdkUnsupported = false;
+
 export function ensureCastSdk(): Promise<boolean> {
-  if (!isCastEnvironmentSupported()) return Promise.resolve(false);
+  if (sdkUnsupported || !isCastEnvironmentSupported()) {
+    if (state.supported) emit({ supported: false, ready: false, available: false });
+    return Promise.resolve(false);
+  }
   if (state.ready) return Promise.resolve(true);
   if (sdkPromise) return sdkPromise;
 
   sdkPromise = new Promise<boolean>((resolve) => {
     const w = window as CastWindow;
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      if (!ok) {
+        sdkUnsupported = true;
+        sdkPromise = null;
+        emit({ supported: false, ready: false, available: false });
+      }
+      resolve(ok);
+    };
+    const timer = window.setTimeout(() => {
+      finish(getCastApis() ? initFramework() : false);
+    }, CAST_SDK_TIMEOUT_MS);
+
     if (getCastApis()) {
-      resolve(initFramework());
+      finish(initFramework());
       return;
     }
     const prev = w.__onGCastApiAvailable;
     w.__onGCastApiAvailable = (isAvailable: boolean) => {
       prev?.(isAvailable);
-      if (isAvailable) resolve(initFramework());
-      else resolve(false);
+      if (isAvailable) finish(initFramework());
+      else finish(false);
     };
     const existing = document.querySelector<HTMLScriptElement>(`script[src="${CAST_SDK_URL}"]`);
     if (existing) return;
     const script = document.createElement('script');
     script.src = CAST_SDK_URL;
     script.async = true;
-    script.onerror = () => {
-      sdkPromise = null;
-      resolve(false);
-    };
+    script.onerror = () => finish(false);
     document.head.appendChild(script);
   });
   return sdkPromise;
 }
 
-export async function openCastPicker(): Promise<void> {
-  const ok = await ensureCastSdk();
-  const apis = ok ? getCastApis() : null;
+export async function openCastPicker(): Promise<boolean> {
+  let apis = getCastApis();
+  if (apis && !state.ready) {
+    initFramework();
+  } else if (!apis) {
+    const ok = await ensureCastSdk();
+    apis = ok ? getCastApis() : null;
+  }
   if (!apis) {
-    toast('Chromecast доступен в браузерах на базе Chrome / Edge');
-    return;
+    toast('Chromecast недоступен в этом браузере — откройте Хаб в Chrome на компьютере или Android', 'info');
+    return false;
   }
   try {
     await apis.framework.CastContext.getInstance().requestSession();
+    return true;
   } catch (e: unknown) {
     const code = typeof e === 'string' ? e : (e as { code?: string })?.code;
-    if (code !== 'cancel') {
-      console.debug('cast requestSession failed', e);
-      toast('Не удалось подключиться к Chromecast');
+    if (code === 'cancel') return false;
+    console.debug('cast requestSession failed', e);
+    if (code === 'receiver_unavailable') {
+      toast('В текущей Wi-Fi сети не найдено устройств Chromecast или Google-колонок', 'info');
+    } else {
+      toast('Не удалось подключиться к Chromecast', 'error');
     }
+    return false;
   }
 }
 

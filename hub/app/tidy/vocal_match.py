@@ -36,10 +36,10 @@ from app.lyrics.vocal_math import (
     strip_whisper_hallucinations,
     vocal_lyrics_similarity,
 )
-from app.models.library import Track, TrackAudioAnalysis
+from app.models.library import Track, TrackAudioAnalysis, TrackFile
 from app.models.lyrics import Lyrics
 from app.models.tidy import TidyProposal
-from app.tidy import ai, kind_common, kinds
+from app.tidy import ai, kind_common, kind_files, kinds
 from app.tidy.scan_subjects import albums_of, track_show, with_open_proposal
 
 __all__ = [
@@ -100,18 +100,27 @@ async def reconcile_wrong_lyrics(s: AsyncSession, budget: ai.Budget | None) -> t
     created = 0
 
     open_rows = (await s.execute(
-        select(TidyProposal, Track, Lyrics, TrackAudioAnalysis)
+        select(TidyProposal, Track, Lyrics, TrackFile, TrackAudioAnalysis)
         .join(Track, Track.id == TidyProposal.subject_id)
         .outerjoin(Lyrics, Lyrics.track_id == Track.id)
-        .outerjoin(TrackAudioAnalysis, TrackAudioAnalysis.track_id == Track.id)
+        .outerjoin(TrackFile, (TrackFile.track_id == Track.id) & TrackFile.main.is_(True))
+        .outerjoin(TrackAudioAnalysis, TrackAudioAnalysis.file_uid == TrackFile.uid)
         .where(TidyProposal.kind == "wrong_lyrics", TidyProposal.state == "open")
     )).all()
 
     grey_open: dict[int, tuple[TidyProposal, Track, Lyrics, TrackAudioAnalysis, float, list[str], list[str]]] = {}
     open_ids: set[int] = set()
-    for prop, track, lyr, analysis in open_rows:
+    for prop, track, lyr, main_file, analysis in open_rows:
         open_ids.add(track.id)
-        if lyr is None or lyr.kind == "none" or analysis is None:
+        prop_uid = (prop.was_json or {}).get("file_uid")
+        if (
+            lyr is None
+            or lyr.kind == "none"
+            or main_file is None
+            or analysis is None
+            or (prop_uid is not None and prop_uid != main_file.uid)
+            or (prop_uid is None and kind_files.acquired_after_proposal(main_file.acquired_at, prop.created_at))
+        ):
             await s.delete(prop)
             dropped += 1
             continue
@@ -135,7 +144,8 @@ async def reconcile_wrong_lyrics(s: AsyncSession, budget: ai.Budget | None) -> t
         busy = await with_open_proposal(s, kind="wrong_lyrics")
         analysis_rows = (await s.execute(
             select(TrackAudioAnalysis, Track, Lyrics)
-            .join(Track, Track.id == TrackAudioAnalysis.track_id)
+            .join(TrackFile, (TrackFile.uid == TrackAudioAnalysis.file_uid) & TrackFile.main.is_(True))
+            .join(Track, Track.id == TrackFile.track_id)
             .join(Lyrics, Lyrics.track_id == Track.id)
             .where(
                 Lyrics.kind != "none",
@@ -215,7 +225,7 @@ async def reconcile_wrong_lyrics(s: AsyncSession, budget: ai.Budget | None) -> t
                 kind="wrong_lyrics",
                 subject_type="track",
                 subject_id=track.id,
-                was={"hash": kind_common.text_hash(lyr), "variant_id": lyr.variant_id},
+                was={"hash": kind_common.text_hash(lyr), "variant_id": lyr.variant_id, "file_uid": analysis.file_uid},
                 to={"variant_id": w_variant.id},
                 show={
                     **track_show(track, albums),

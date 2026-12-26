@@ -27,10 +27,10 @@ from datetime import date, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import audit, auth, playlists
+from app import audit, auth, playlists, relay
 from app.config import get_settings
 from app.errors import EXTERNAL_ERRORS
 from app.events import bus
@@ -39,8 +39,9 @@ from app.library.layout import library_abs, lock_library, move_file, remove_empt
 from app.models.accounts import User
 from app.models.base import utcnow
 from app.models.downloads import DownloadItem
-from app.models.library import LibraryEvent, Track, TrackFile
+from app.models.library import LibraryEvent, Track, TrackAudioAnalysis, TrackFile
 from app.models.playlists import Playlist, PlaylistItem
+from app.models.tidy import TidyProposal
 from app.tidy.recheck import request
 
 log = logging.getLogger(__name__)
@@ -161,7 +162,37 @@ async def make_main(s: AsyncSession, file: TrackFile, *, why: str = "listener", 
     await _check_recording(s, file.track_id)
 
 
+AUDIO_PROPOSAL_KINDS = ("wrong_file", "censored_audio", "truncated_audio", "wrong_lyrics")
+
+
 async def _check_recording(s: AsyncSession, track_id: int) -> None:
+    main = await main_of(s, track_id)
+    main_uid = main.uid if main is not None else None
+    open_audio = list(await s.scalars(
+        select(TidyProposal).where(
+            TidyProposal.subject_type == "track",
+            TidyProposal.subject_id == track_id,
+            TidyProposal.state == "open",
+            TidyProposal.kind.in_(AUDIO_PROPOSAL_KINDS),
+        )
+    ))
+    dropped = False
+    for prop in open_audio:
+        prop_uid = (prop.was_json or {}).get("file_uid")
+        if main_uid is None or prop_uid != main_uid:
+            await s.delete(prop)
+            dropped = True
+    await s.execute(
+        delete(TrackAudioAnalysis).where(
+            TrackAudioAnalysis.track_id == track_id,
+            ~select(TrackFile.id).where(TrackFile.uid == TrackAudioAnalysis.file_uid).exists(),
+        )
+    )
+    if dropped:
+        await s.flush()
+        bus.broadcast("tidy", {"kind": "checked"})
+    if main is not None:
+        relay.send("vocal_wake")
     await request(s, {track_id})
 
 

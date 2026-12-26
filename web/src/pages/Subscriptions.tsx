@@ -1,6 +1,7 @@
-import { memo, useEffect, useId, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import type { AlbumOut, FollowOut, ReleaseOut } from '../api/types';
 import { TrackRow, playAll } from '../components/catalog';
+import { FloatingPanel, placeFloatingPanel, type FloatingPos } from '../components/FloatingPanel';
 import { albumListId } from '../lib/playbackModes';
 import { Icon } from '../components/Icon';
 import { Cover, Empty, ErrorState, IconButton, PageHeader, Segmented, SkeletonRows, cx } from '../components/ui';
@@ -214,30 +215,20 @@ function ArtistLine({ f, on, onPick }: { f: FollowOut; on: boolean; onPick: () =
   const followed = useLiked(target);
   const known = useLikesKnown();
   const [busy, setBusy] = useState(false);
-  const [open, setOpen] = useState(false);
-  const id = useId();
-  const menu = useRef<HTMLDivElement>(null);
+  const [at, setAt] = useState<FloatingPos | null>(null);
+  const anchorRef = useRef<HTMLDivElement>(null);
   const unfollow = followed || !known;
+  const open = at !== null;
 
-  useEffect(() => {
-    if (!open) return;
-    const close = () => menu.current?.hidePopover();
-    window.addEventListener('scroll', close, { passive: true, capture: true });
-    window.addEventListener('resize', close);
-    return () => {
-      window.removeEventListener('scroll', close, true);
-      window.removeEventListener('resize', close);
-    };
-  }, [open]);
-
-  const positionMenu = (event: MouseEvent<HTMLButtonElement>) => {
-    if (!menu.current) return;
-    const button = event.currentTarget.getBoundingClientRect();
-    menu.current.style.left = `${Math.max(8, button.right - 184)}px`;
-    menu.current.style.top = `${button.bottom + 60 <= window.innerHeight ? button.bottom : Math.max(8, button.top - 56)}px`;
+  const toggleMenu = (event: MouseEvent<HTMLButtonElement>) => {
+    if (open) {
+      setAt(null);
+      return;
+    }
+    setAt(placeFloatingPanel(event.currentTarget.getBoundingClientRect(), 184, 56, 'right'));
   };
   const flip = async () => {
-    menu.current?.hidePopover();
+    setAt(null);
     setBusy(true);
     try {
       await toggleLike(target);
@@ -262,17 +253,17 @@ function ArtistLine({ f, on, onPick }: { f: FollowOut; on: boolean; onPick: () =
           </span>
         }
       />
-      <IconButton icon="more" size={18} label={`Действия · ${f.name}`} popoverTarget={id} onClick={positionMenu}
-        aria-expanded={open} busy={busy} className="text-muted hover:bg-fg/5 hover:text-fg" />
-      <div id={id} ref={menu} popover="auto" onToggle={(event) => setOpen(event.newState === 'open')}
-        className="fixed inset-auto m-0 w-[184px] rounded-xl border border-line bg-raised p-1 shadow-xl"
-      >
+      <div ref={anchorRef} className="shrink-0">
+        <IconButton icon="more" size={18} label={`Действия · ${f.name}`} onClick={toggleMenu}
+          aria-expanded={open} busy={busy} className="text-muted hover:bg-fg/5 hover:text-fg" />
+      </div>
+      <FloatingPanel open={open} at={at} onClose={() => setAt(null)} anchorRef={anchorRef} className="w-[184px] p-1">
         <button type="button" onClick={() => void flip()} disabled={busy || !known}
           className={cx('flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-left text-sm hover:bg-fg/5 disabled:opacity-50', unfollow ? 'text-danger' : 'text-fg')}>
           <Icon name={unfollow ? 'x' : 'bell'} size={17} />
           {unfollow ? 'Отписаться' : 'Подписаться'}
         </button>
-      </div>
+      </FloatingPanel>
     </div>
   );
 }

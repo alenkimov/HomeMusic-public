@@ -79,6 +79,15 @@ export function openIosServerPrompt(): void {
   postIosCommand('changeServer');
 }
 
+let lastIdleTimerDisabled = false;
+
+export function setIosIdleTimerDisabled(disabled: boolean): void {
+  if (disabled === lastIdleTimerDisabled) return;
+  if (!isNativeIos()) return;
+  lastIdleTimerDisabled = disabled;
+  postIosCommand('setIdleTimerDisabled', { disabled });
+}
+
 function ensureDeckDispatcher(): void {
   if (listenerInstalled) return;
   const w = iosWin();

@@ -49901,7 +49901,7 @@
        "type": "string"
       },
       "type": "array",
-      "maxItems": 50,
+      "maxItems": 300,
       "minItems": 1,
       "title": "Artist Refs"
      }

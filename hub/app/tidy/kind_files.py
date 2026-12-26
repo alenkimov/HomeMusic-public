@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -124,10 +126,30 @@ async def truncated_audio_revert(s: AsyncSession, user: User, p: TidyProposal, a
     return None
 
 
+def acquired_after_proposal(acquired_at: datetime | None, created_at: datetime | None) -> bool:
+    if acquired_at is None or created_at is None:
+        return False
+    if (acquired_at.tzinfo is None) != (created_at.tzinfo is None):
+        return acquired_at.replace(tzinfo=None) > created_at.replace(tzinfo=None)
+    return acquired_at > created_at
+
+
 async def wrong_lyrics_now(s: AsyncSession, p: TidyProposal) -> dict[str, object] | None:
-    """Open while the track still holds the same lyrics that disagreed with the vocal track."""
+    """Open while the track still holds the same lyrics AND the same main recording that disagreed with them."""
     row = await s.get(Lyrics, p.subject_id)
     if row is None or row.kind == "none":
+        return None
+    main_file = (await s.execute(
+        select(TrackFile).where(TrackFile.track_id == p.subject_id, TrackFile.main.is_(True))
+    )).scalar_one_or_none()
+    if main_file is None:
+        return None
+    if "file_uid" in (p.was_json or {}):
+        return {"hash": kind_common.text_hash(row), "variant_id": row.variant_id, "file_uid": main_file.uid}
+    if acquired_after_proposal(main_file.acquired_at, p.created_at):
+        return None
+    ana = await s.get(TrackAudioAnalysis, main_file.uid)
+    if ana is not None and ana.lyrics_match_ratio is not None and ana.lyrics_match_ratio >= 0.40:
         return None
     return {"hash": kind_common.text_hash(row), "variant_id": row.variant_id}
 
