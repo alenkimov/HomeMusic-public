@@ -20013,6 +20013,10 @@ export interface components {
             download_url: string | null;
             /** Portable Url */
             portable_url: string | null;
+            /** Portable Size Bytes */
+            portable_size_bytes: number | null;
+            /** Portable Sha256 */
+            portable_sha256: string | null;
         };
     };
     responses: never;

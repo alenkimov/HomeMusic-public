@@ -4,6 +4,12 @@ import { useNetBannerState } from '../lib/netNotice';
 import { navigate } from '../lib/router';
 import { dismissToast, holdToast, useToasts, type Toast, type ToastBrand } from '../lib/ui';
 import { applyUpdateNow, dismissUpdate, useUpdateState } from '../lib/update';
+import {
+  applyWindowsUpdateNow,
+  cancelWindowsTrackWait,
+  openWindowsUpdate,
+  useWindowsUpdateState,
+} from '../lib/windowsUpdate';
 import { Icon, type IconName } from './Icon';
 import { ServiceIcon, ServiceText } from './ServiceBadge';
 import { Spinner, cx } from './ui';
@@ -82,6 +88,76 @@ function NetStatusChip() {
         {playingLocal ? 'Без сети · играет с устройства' : 'Без сети · доступно скачанное'}
       </span>
     </button>
+  );
+}
+
+function WindowsUpdateCapsule() {
+  const { phase, downloadedBytes, totalBytes, manualOpen } = useWindowsUpdateState();
+  const playing = useListen(() => listenBusy());
+
+  if (phase === 'downloading' && !manualOpen) {
+    const pct = totalBytes > 0
+      ? Math.min(100, Math.max(0, Math.round((downloadedBytes / totalBytes) * 100)))
+      : null;
+    return (
+      <button
+        type="button"
+        role="status"
+        aria-live="polite"
+        onClick={openWindowsUpdate}
+        className="hm-pill-enter pointer-events-auto inline-flex max-w-[23rem] items-center gap-2.5 rounded-full border border-line/70 bg-raised py-1.5 pl-2.5 pr-3.5 text-xs text-fg shadow-2xl"
+      >
+        <Spinner size={14} className="shrink-0 text-accent" />
+        <span className="truncate font-semibold tabular-nums">
+          {pct !== null ? `Скачиваем обновление… ${pct}%` : 'Скачиваем обновление…'}
+        </span>
+      </button>
+    );
+  }
+
+  if (phase === 'applying') {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        className="hm-pill-enter pointer-events-auto inline-flex max-w-[23rem] items-center gap-2.5 rounded-full border border-accent/35 bg-raised py-1.5 pl-2.5 pr-3.5 text-xs text-fg shadow-2xl"
+      >
+        <Spinner size={14} className="shrink-0 text-accent" />
+        <span className="truncate font-semibold">Обновляем и перезапускаем…</span>
+      </div>
+    );
+  }
+
+  if (phase !== 'waiting_track') return null;
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="hm-pill-enter pointer-events-auto flex w-full max-w-[28rem] items-center gap-2.5 rounded-full border border-accent/35 bg-raised py-1.5 pl-2 pr-1.5 text-xs text-fg shadow-2xl"
+    >
+      <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-accent/15 text-accent">
+        <Icon name="refresh" size={15} />
+      </span>
+      <span className="min-w-0 flex-1 truncate font-semibold">
+        {playing ? 'Обновление скачано — жду, пока доиграет трек' : 'Обновление готово к установке'}
+      </span>
+      <button
+        type="button"
+        onClick={() => void applyWindowsUpdateNow()}
+        className="inline-flex min-h-8 shrink-0 items-center rounded-full bg-accent px-3 text-xs font-semibold text-on-accent transition-transform duration-150 active:scale-95"
+      >
+        Перезапустить
+      </button>
+      <button
+        type="button"
+        aria-label="Отменить ожидание обновления"
+        onClick={cancelWindowsTrackWait}
+        className="grid size-8 shrink-0 place-items-center rounded-full text-muted hover:bg-fg/10 hover:text-fg"
+      >
+        <Icon name="x" size={14} />
+      </button>
+    </div>
   );
 }
 
@@ -237,6 +313,7 @@ export function Notices() {
   return (
     <div role="region" aria-label="Уведомления" className="hm-top-stack">
       <NetStatusChip />
+      <WindowsUpdateCapsule />
       <UpdateCapsule />
       {toast && <ToastCapsule key={toast.id} toast={toast} />}
     </div>

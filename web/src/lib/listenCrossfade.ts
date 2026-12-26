@@ -117,7 +117,7 @@ export interface CrossfadeHooks {
 
 /** Called from `timeupdate` on the active deck to trigger trailing silence trim or equal-power / playlist-mix crossfade. */
 export function tickSmartTransition(audio: HTMLAudioElement, hooks: CrossfadeHooks) {
-  if (active || audio !== rt.audio || audio.paused || audio.ended || isCasting()) return;
+  if (rt.trackEndBarrier || active || audio !== rt.audio || audio.paused || audio.ended || isCasting()) return;
   const s = getListenState();
   if (s.phase !== 'playing' || !s.track || s.repeat === 'one' || rt.pendingPlayback || rt.manualOpening) return;
   if (s.manualQueue.length > 0) return;

@@ -12,7 +12,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/alenkimov/HomeMusic-public/releases/latest"><img src="https://img.shields.io/badge/release-v2026.12.72-039541?style=flat-square" alt="v2026.12.72" /></a>
+  <a href="https://github.com/alenkimov/HomeMusic-public/releases/latest"><img src="https://img.shields.io/badge/release-v2026.12.73-039541?style=flat-square" alt="v2026.12.73" /></a>
   <a href="#скачать-приложения"><img src="https://img.shields.io/badge/apps-Android%20%C2%B7%20iPhone%20%C2%B7%20Windows-1ED760?style=flat-square&logoColor=white" alt="Android · iPhone · Windows" /></a>
   <a href="docker-compose.yml"><img src="https://img.shields.io/badge/deploy-Docker%20Compose-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker Compose" /></a>
   <a href="docs/ai-and-gpu.md"><img src="https://img.shields.io/badge/NVIDIA%20GPU-optional-76B900?style=flat-square&logo=nvidia&logoColor=white" alt="GPU Optional" /></a>

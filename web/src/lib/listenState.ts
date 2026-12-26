@@ -221,6 +221,7 @@ export const rt = {
   savedQueueOf: null as { queue: readonly ListenTrack[]; unshuffled: readonly ListenTrack[] | null; skip: number | null } | null,
   savedQueueId: '',
   lastSaved: 0,
+  trackEndBarrier: null as (() => boolean) | null,
   // Coordinator hooks populated by listen.ts and listenPersistence.ts
   persistListening: (_force = false) => {},
   prefetchNext: () => {},
@@ -279,6 +280,10 @@ export const listenBusy = () => !!state.pending || (!!state.track && (state.phas
 export const getListenState = (): ListenState => state;
 
 export const getLastTransitionMetrics = () => rt.lastTransitionMetrics;
+
+export function setTrackEndBarrier(fn: (() => boolean) | null): void {
+  rt.trackEndBarrier = fn;
+}
 
 /** A slice of the listening state; `select` must return a primitive or a stored object (not a new one). */
 export function useListen<T>(select: (s: ListenState) => T): T {

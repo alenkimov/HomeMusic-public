@@ -17,6 +17,8 @@ import { newEventId, newLaunch, routeListId, type Launch } from './plays';
 const SESSION_KEY = 'hm-listen-session:';
 const RELOAD_AUTOPLAY_KEY = 'hm-reload-autoplay';
 const RELOAD_AUTOPLAY_TTL_MS = 25_000;
+const RESTART_AUTOPLAY_KEY = 'hm-restart-autoplay';
+const RESTART_AUTOPLAY_TTL_MS = 60_000;
 
 export function markReloadAutoplay(): void {
   if (!listenBusy()) return;
@@ -29,18 +31,52 @@ export function markReloadAutoplay(): void {
   }
 }
 
-function consumeReloadAutoplay(): boolean {
+export function markRestartAutoplay(force = false): void {
+  if (!force && !listenBusy()) return;
+  const stamp = String(Date.now());
   try {
-    if (typeof sessionStorage === 'undefined') return false;
-    const raw = sessionStorage.getItem(RELOAD_AUTOPLAY_KEY);
-    if (!raw) return false;
-    sessionStorage.removeItem(RELOAD_AUTOPLAY_KEY);
-    const ts = Number(raw);
-    return Number.isFinite(ts) && Date.now() - ts < RELOAD_AUTOPLAY_TTL_MS;
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(RELOAD_AUTOPLAY_KEY, stamp);
+    }
+  } catch (e) {
+    console.debug('restart sessionStorage write failed', e);
+  }
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(RESTART_AUTOPLAY_KEY, stamp);
+    }
+  } catch (e) {
+    console.debug('restart localStorage write failed', e);
+  }
+}
+
+function consumeReloadAutoplay(): boolean {
+  let ok = false;
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      const raw = sessionStorage.getItem(RELOAD_AUTOPLAY_KEY);
+      if (raw) {
+        sessionStorage.removeItem(RELOAD_AUTOPLAY_KEY);
+        const ts = Number(raw);
+        if (Number.isFinite(ts) && Date.now() - ts < RELOAD_AUTOPLAY_TTL_MS) ok = true;
+      }
+    }
   } catch (e) {
     console.debug('reload autoplay read failed', e);
-    return false;
   }
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(RESTART_AUTOPLAY_KEY);
+      if (raw) {
+        localStorage.removeItem(RESTART_AUTOPLAY_KEY);
+        const ts = Number(raw);
+        if (Number.isFinite(ts) && Date.now() - ts < RESTART_AUTOPLAY_TTL_MS) ok = true;
+      }
+    }
+  } catch (e) {
+    console.debug('restart autoplay read failed', e);
+  }
+  return ok;
 }
 
 /** What a reload goes on from, small enough to write every second; the queue it plays is kept apart
@@ -132,6 +168,36 @@ export function persistListening(force = false) {
     };
     localStorage.setItem(key, JSON.stringify(saved));
   } catch { /* Playback remains available when storage is full or disabled. */ }
+}
+
+/** Position the persisted session at `nextIndex` (`0:00`, `autoplay: true`) right before an app self-update restart
+ * triggered at natural track end, so the relaunched app seamlessly continues the playlist on the next track. */
+export function persistNextTrackForRestart(nextIndex: number): void {
+  persistListening(true);
+  if (rt.sessionAccount === null) return;
+  const s = getListenState();
+  if (nextIndex < 0 || nextIndex >= s.queue.length || !rt.savedQueueId) return;
+  try {
+    const key = SESSION_KEY + rt.sessionAccount;
+    const saved: SavedSession = {
+      version: 3,
+      queueId: rt.savedQueueId,
+      index: nextIndex,
+      context: s.context,
+      listId: s.listId,
+      page: s.page,
+      launch: rt.listLaunch,
+      position: 0,
+      autoplay: true,
+      shuffle: s.shuffle,
+      smart: s.smart,
+      repeat: s.repeat,
+    };
+    localStorage.setItem(key, JSON.stringify(saved));
+    markRestartAutoplay(true);
+  } catch (e) {
+    console.debug('persistNextTrackForRestart failed', e);
+  }
 }
 
 /** Restore only after /me confirms the account. */

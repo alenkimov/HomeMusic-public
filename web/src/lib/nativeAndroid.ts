@@ -43,6 +43,7 @@ interface NativeAppCallbacks {
   onToggleLike: () => void;
   onBack: () => boolean;
   onOpenRoute: (route: string) => void;
+  onCheckUpdate?: () => void;
 }
 
 interface AndroidWindow extends Window {
@@ -265,6 +266,9 @@ export function initNativeAndroidBridge(callbacks: NativeAppCallbacks) {
       }
       case 'openRoute':
         if (arg) appCallbacks?.onOpenRoute(arg);
+        break;
+      case 'checkUpdate':
+        appCallbacks?.onCheckUpdate?.();
         break;
     }
   };

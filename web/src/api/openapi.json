@@ -57672,6 +57672,28 @@
        }
       ],
       "title": "Portable Url"
+     },
+     "portable_size_bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Portable Size Bytes"
+     },
+     "portable_sha256": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Portable Sha256"
      }
     },
     "type": "object",
@@ -57682,7 +57704,9 @@
      "size_bytes",
      "sha256",
      "download_url",
-     "portable_url"
+     "portable_url",
+     "portable_size_bytes",
+     "portable_sha256"
     ],
     "title": "WindowsLatestOut"
    }

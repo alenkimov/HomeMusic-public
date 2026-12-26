@@ -6,20 +6,33 @@
  * System Tray playback controls, and zero-dependency Discord Rich Presence.
  */
 
+export type WindowsInstallMode = 'setup' | 'portable';
+
+export interface WindowsDownloadStatus {
+  state: 'idle' | 'downloading' | 'ready' | 'error';
+  version: string;
+  downloaded_bytes: number;
+  total_bytes: number;
+  error?: string | null;
+}
+
 export interface WindowsRpcReply {
   ok?: boolean;
   error?: string;
   server_url?: string;
+  status?: WindowsDownloadStatus;
 }
 
 export interface HomeMusicWindowsBridge {
   readonly versionName: string;
   readonly versionCode: number;
+  readonly installMode?: WindowsInstallMode;
   readonly serverUrl: string;
   readonly bakedServerUrl?: string;
   readonly customServerUrl?: string;
   getVersionName?: () => string;
   getVersionCode?: () => number;
+  getInstallMode?: () => WindowsInstallMode;
   send: (cmd: string, payload?: Record<string, unknown>) => Promise<WindowsRpcReply>;
 }
 
@@ -42,6 +55,19 @@ export function windowsNativeVersionCode(): number {
   if (!bridge) return 0;
   const code = bridge.getVersionCode?.() ?? bridge.versionCode;
   return typeof code === 'number' && Number.isFinite(code) ? code : 0;
+}
+
+export function windowsNativeVersionName(): string {
+  const bridge = getNativeWindows();
+  if (!bridge) return '';
+  const name = bridge.getVersionName?.() ?? bridge.versionName;
+  return typeof name === 'string' ? name : '';
+}
+
+export function windowsInstallMode(): WindowsInstallMode {
+  const bridge = getNativeWindows();
+  const mode = bridge?.getInstallMode?.() ?? bridge?.installMode;
+  return mode === 'portable' ? 'portable' : 'setup';
 }
 
 export function isWindowsBrowser(): boolean {

@@ -253,6 +253,11 @@ function makeAudio(): HTMLAudioElement {
     if (endedEarly(a)) return;
     finalizeTrackCache(true);
     reportEnd(true);
+    if (rt.trackEndBarrier?.()) {
+      setState({ phase: 'paused' });
+      setMediaPlaybackState('paused');
+      return;
+    }
     const s = getListenState();
     if (rt.pendingPlayback || rt.manualOpening) { setState({ phase: 'ended' }); setMediaPlaybackState('paused'); }
     else if (s.repeat === 'one') { because('repeat-one'); start(s.queue, s.index, { auto: true }); }

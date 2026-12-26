@@ -1,10 +1,12 @@
 mod config;
 mod discord_rpc;
 mod taskbar;
+mod updater;
 
 use config::{baked_server_url, extract_host, normalize_server_url, version_code, version_name, DesktopConfig};
 use discord_rpc::{DiscordRpc, NowPlayingTrack};
 use taskbar::ThumbState;
+use updater::{detect_install_mode, UpdaterState};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -46,6 +48,7 @@ struct PlayerState {
     playback: Mutex<PlaybackSnapshot>,
     discord: Mutex<DiscordRpc>,
     tray_items: Mutex<Option<TrayHandles>>,
+    updater: Arc<UpdaterState>,
     quitting: AtomicBool,
     pending_route: Mutex<Option<String>>,
     bridge_token: String,
@@ -66,6 +69,7 @@ fn generate_bridge_token() -> String {
 fn make_boot_script(cfg: &DesktopConfig, token: &str) -> String {
     let v_name = json!(version_name());
     let v_code = version_code();
+    let mode = json!(detect_install_mode().as_str());
     let srv = json!(cfg.effective_server_url());
     let baked = json!(baked_server_url());
     let custom = json!(cfg.custom_server_url);
@@ -79,6 +83,7 @@ fn make_boot_script(cfg: &DesktopConfig, token: &str) -> String {
   const bakedUrl = {baked};
   const vName = {v_name};
   const vCode = {v_code};
+  const installMode = {mode};
 
   async function send(cmd, payload) {{
     try {{
@@ -100,11 +105,13 @@ fn make_boot_script(cfg: &DesktopConfig, token: &str) -> String {
   const bridge = {{
     get versionName() {{ return vName; }},
     get versionCode() {{ return vCode; }},
+    get installMode() {{ return installMode; }},
     get serverUrl() {{ return serverUrl; }},
     get bakedServerUrl() {{ return bakedUrl; }},
     get customServerUrl() {{ return customUrl; }},
     getVersionName: function() {{ return vName; }},
     getVersionCode: function() {{ return vCode; }},
+    getInstallMode: function() {{ return installMode; }},
     send: send
   }};
 
@@ -340,6 +347,8 @@ fn persist_window_geometry(win: &WebviewWindow, state: &PlayerState) {
 struct RpcRequest {
     cmd: String,
     url: Option<String>,
+    version: Option<String>,
+    sha256: Option<String>,
     title: Option<String>,
     artist: Option<String>,
     album: Option<String>,
@@ -354,6 +363,8 @@ impl Default for RpcRequest {
         Self {
             cmd: String::new(),
             url: None,
+            version: None,
+            sha256: None,
             title: None,
             artist: None,
             album: None,
@@ -503,6 +514,43 @@ fn handle_rpc(app: &AppHandle, state: &Arc<PlayerState>, req: RpcRequest) -> Val
             }
             json!({ "ok": true })
         }
+        "startUpdateDownload" => {
+            let server_url = state
+                .config
+                .lock()
+                .map(|c| c.effective_server_url())
+                .unwrap_or_default();
+            let raw_url = req.url.unwrap_or_default();
+            let ver = req.version.unwrap_or_default();
+            match state
+                .updater
+                .start_download(&server_url, &raw_url, &ver, req.sha256)
+            {
+                Ok(status) => json!({ "ok": true, "status": status }),
+                Err(err) => json!({ "ok": false, "error": err }),
+            }
+        }
+        "getUpdateStatus" => {
+            json!({ "ok": true, "status": state.updater.snapshot() })
+        }
+        "applyDownloadedUpdate" => {
+            if let Err(err) = state.updater.spawn_apply_and_relaunch() {
+                return json!({ "ok": false, "error": err });
+            }
+            state.quitting.store(true, Ordering::SeqCst);
+            if let Ok(mut rpc) = state.discord.lock() {
+                rpc.clear();
+            }
+            if let Some(win) = app.get_webview_window("main") {
+                persist_window_geometry(&win, state);
+            }
+            let app_exit = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(90));
+                app_exit.exit(0);
+            });
+            json!({ "ok": true })
+        }
         _ => json!({ "ok": false, "error": "Неизвестная команда" }),
     }
 }
@@ -552,6 +600,7 @@ fn build_tray(app: &AppHandle, state: &Arc<PlayerState>) -> tauri::Result<()> {
         None::<&str>,
     )?;
     let change_srv = MenuItem::with_id(app, "server", "Адрес сервера…", true, None::<&str>)?;
+    let check_upd = MenuItem::with_id(app, "check_update", "Проверить обновления…", true, None::<&str>)?;
     let reload_item = MenuItem::with_id(app, "reload", "Перезагрузить страницу", true, None::<&str>)?;
     let sep3 = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, "quit", "Выход", true, None::<&str>)?;
@@ -570,6 +619,7 @@ fn build_tray(app: &AppHandle, state: &Arc<PlayerState>) -> tauri::Result<()> {
             &close_to_tray,
             &discord_rpc,
             &change_srv,
+            &check_upd,
             &reload_item,
             &sep3,
             &quit_item,
@@ -656,6 +706,12 @@ fn build_tray(app: &AppHandle, state: &Arc<PlayerState>) -> tauri::Result<()> {
                     }
                 }
             }
+            "check_update" => {
+                show_and_focus_main(app, &state_for_menu);
+                if let Some(win) = app.get_webview_window("main") {
+                    dispatch_js_action(&win, "checkUpdate", None);
+                }
+            }
             "reload" => {
                 show_and_focus_main(app, &state_for_menu);
                 if let Some(win) = app.get_webview_window("main") {
@@ -708,6 +764,7 @@ pub fn run() {
         playback: Mutex::new(PlaybackSnapshot::default()),
         discord: Mutex::new(DiscordRpc::default()),
         tray_items: Mutex::new(None),
+        updater: Arc::new(UpdaterState::default()),
         quitting: AtomicBool::new(false),
         pending_route: Mutex::new(launch_route),
         bridge_token: generate_bridge_token(),

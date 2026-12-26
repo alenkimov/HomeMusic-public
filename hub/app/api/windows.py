@@ -25,6 +25,8 @@ class WindowsLatestOut(Schema):
     sha256: str | None = None
     download_url: str | None = None
     portable_url: str | None = None
+    portable_size_bytes: int | None = None
+    portable_sha256: str | None = None
 
 
 def _version_code_from_name(vname: str) -> int:
@@ -74,10 +76,16 @@ async def latest() -> WindowsLatestOut:
     v_name = str(raw_name) if isinstance(raw_name, str) and raw_name else cur_ver
     raw_sha = meta.get("sha256")
     sha256 = str(raw_sha) if isinstance(raw_sha, str) and raw_sha else None
+    raw_port_sha = meta.get("portable_sha256")
+    portable_sha256 = str(raw_port_sha) if isinstance(raw_port_sha, str) and raw_port_sha else None
     try:
         size_bytes: int | None = primary.stat().st_size
     except OSError:
         size_bytes = None
+    try:
+        portable_size_bytes: int | None = portable.stat().st_size if portable.is_file() else None
+    except OSError:
+        portable_size_bytes = None
 
     dl_url = "/api/windows/HomeMusic-Setup.exe" if setup.is_file() else "/api/windows/HomeMusic-Portable.exe"
     port_url = "/api/windows/HomeMusic-Portable.exe" if portable.is_file() else None
@@ -89,6 +97,8 @@ async def latest() -> WindowsLatestOut:
         sha256=sha256,
         download_url=dl_url,
         portable_url=port_url,
+        portable_size_bytes=portable_size_bytes,
+        portable_sha256=portable_sha256,
     )
 
 

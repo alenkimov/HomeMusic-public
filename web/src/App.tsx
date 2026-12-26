@@ -6,11 +6,12 @@ import { startupStep } from './lib/startup';
 import { useVersionLabelsSync } from './lib/versionLabels';
 import { useTidyMarksSync } from './lib/tidyMarks';
 import { setListeningAccount } from './lib/plays';
-import { hydrateCoreSnapshots, resetQueryCache, setQueryAccount } from './lib/queryClient';
+import { hydrateCoreSnapshots, queryClient, resetQueryCache, setQueryAccount } from './lib/queryClient';
+import { qk } from './lib/queryKeys';
 import { startQuerySync } from './lib/querySync';
 import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ApiError, UNAUTHORIZED_EVENT, api, errorMessage, isAbort, setApiAccount } from './api/client';
-import { clearAccountMessages, toastError } from './lib/ui';
+import { clearAccountMessages, toast, toastError } from './lib/ui';
 import type { MeOut } from './api/types';
 import { lazyNamed } from './components/ErrorBoundary';
 import { DesktopPlayer } from './components/DesktopPlayer';
@@ -32,7 +33,9 @@ import { getListenState } from './lib/listenState';
 import { isUpload } from './lib/listenTrack';
 import { initNativeAndroidBridge, isAndroidBrowser, isNativeAndroid, isNativeApp, pushNativeLiked } from './lib/nativeAndroid';
 import { clearIosAuthSession } from './lib/nativeIos';
+import { isNativeWindows, windowsNativeVersionCode } from './lib/nativeWindows';
 import { useAndroidUpdateState } from './lib/androidUpdate';
+import { openWindowsUpdate, useWindowsUpdateState } from './lib/windowsUpdate';
 import { restoreListening, stopListening, watchManualQueue } from './lib/listen';
 import { startNowPlayingReporter } from './lib/nowPlayingReporter';
 import { joinJam, watchJam } from './lib/jam';
@@ -64,6 +67,7 @@ const searchTab = (v: string | null): 'catalog' | 'files' | 'reuploads' =>
 
 // Route screens and platform-only overlays are code-split so cold start only parses the shell + active route.
 const AndroidUpdateSheet = lazyNamed(() => import('./components/AndroidUpdateSheet'), 'AndroidUpdateSheet');
+const WindowsUpdateSheet = lazyNamed(() => import('./components/WindowsUpdateSheet'), 'WindowsUpdateSheet');
 const IosPasskeySetupScreen = lazyNamed(() => import('./components/PasskeysCard'), 'IosPasskeySetupScreen');
 const HomePage = lazyNamed(() => import('./pages/Home'), 'HomePage');
 const AlbumPage = lazyNamed(() => import('./pages/Album'), 'AlbumPage');
@@ -304,6 +308,21 @@ export function App() {
         return false;
       },
       onOpenRoute: (path) => navigate(path),
+      onCheckUpdate: () => {
+        if (!isNativeWindows()) return;
+        void (async () => {
+          const fresh = await queryClient.fetchQuery({
+            queryKey: qk.system.windowsLatest(),
+            queryFn: ({ signal }) => api.windowsLatest(signal),
+            staleTime: 0,
+          });
+          if (fresh.available && fresh.version_code > windowsNativeVersionCode()) {
+            openWindowsUpdate();
+          } else {
+            toast('Установлена актуальная версия HomeMusic', 'success');
+          }
+        })().catch((e) => toastError(errorMessage(e)));
+      },
     });
     return subscribeStars(() => pushNativeLiked(currentLiked()));
   }, []);
@@ -654,6 +673,7 @@ export function App() {
       <ScrobblerBridge />
       <UpdateBanner />
       <AndroidUpdateHost />
+      <WindowsUpdateHost />
       <Overlays />
     </SessionContext.Provider>
   );
@@ -665,6 +685,16 @@ function AndroidUpdateHost() {
   return (
     <Suspense fallback={null}>
       <AndroidUpdateSheet />
+    </Suspense>
+  );
+}
+
+function WindowsUpdateHost() {
+  const { manualOpen } = useWindowsUpdateState();
+  if (!manualOpen && !isNativeWindows()) return null;
+  return (
+    <Suspense fallback={null}>
+      <WindowsUpdateSheet />
     </Suspense>
   );
 }

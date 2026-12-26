@@ -36,6 +36,7 @@ async def test_windows_latest_and_downloads(tmp_path: Path, monkeypatch: pytest.
                     "version_name": "2026.12.71",
                     "version_code": 20261271,
                     "sha256": "abc123setup",
+                    "portable_sha256": "def456portable",
                 }
             ),
             encoding="utf-8",
@@ -51,6 +52,8 @@ async def test_windows_latest_and_downloads(tmp_path: Path, monkeypatch: pytest.
         assert body["sha256"] == "abc123setup"
         assert body["download_url"] == "/api/windows/HomeMusic-Setup.exe"
         assert body["portable_url"] == "/api/windows/HomeMusic-Portable.exe"
+        assert body["portable_size_bytes"] == len(portable_bytes)
+        assert body["portable_sha256"] == "def456portable"
 
         dl_setup = await client.get("/api/windows/HomeMusic-Setup.exe")
         assert dl_setup.status_code == 200

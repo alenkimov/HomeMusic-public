@@ -28,6 +28,7 @@ import {
 import { useActiveDownloads } from '../lib/activeDownloads';
 import { Link, useRoute } from '../lib/router';
 import { openAndroidUpdate } from '../lib/androidUpdate';
+import { openWindowsUpdate } from '../lib/windowsUpdate';
 import { IOS, IOS_BROWSER } from '../lib/listenState';
 import { getNativeAndroid, isAndroidBrowser } from '../lib/nativeAndroid';
 import { getNativeIos, openIosServerPrompt } from '../lib/nativeIos';
@@ -343,8 +344,8 @@ export function MorePage() {
                     icon="install"
                     title="Приложение Windows"
                     value={winHasUpdate ? undefined : `v${winVersionName}`}
-                    badge={winHasUpdate ? 'Скачать EXE' : undefined}
-                    href={winHasUpdate ? (windowsLatest?.download_url ?? '/api/windows/HomeMusic-Setup.exe') : undefined}
+                    badge={winHasUpdate ? 'Обновить' : undefined}
+                    onClick={winHasUpdate ? openWindowsUpdate : undefined}
                   />
                   <Item
                     icon="link"
