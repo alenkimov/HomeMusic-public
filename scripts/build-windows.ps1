@@ -93,9 +93,28 @@ $Meta = @{
 Write-Host "==> Ready: $TargetSetup ($([math]::Round((Get-Item $TargetSetup).Length / 1MB, 2)) MB, SHA-256: $SetupSha)"
 Write-Host "==> Ready: $TargetPortable ($([math]::Round((Get-Item $TargetPortable).Length / 1MB, 2)) MB, SHA-256: $PortableSha)"
 
+function ConvertTo-DockerPath([string]$WinPath) {
+    $full = [System.IO.Path]::GetFullPath($WinPath)
+    $dockerSrc = (Get-Command docker -ErrorAction SilentlyContinue).Source
+    $isWslShim = $false
+    if ($dockerSrc -and $dockerSrc.EndsWith(".cmd")) {
+        $txt = Get-Content $dockerSrc -Raw -ErrorAction SilentlyContinue
+        if ($txt -match "wsl") { $isWslShim = $true }
+    }
+    if ($isWslShim -and $full -match '^([A-Za-z]):\\(.*)$') {
+        $drv = $Matches[1].ToLower()
+        $rest = $Matches[2].Replace('\', '/')
+        return "/mnt/$drv/$rest"
+    }
+    return $full.Replace('\', '/')
+}
+
 $hubRunning = (docker ps --filter "name=^homemusic_hub$" --format "{{.Names}}")
 if ($hubRunning -eq "homemusic_hub") {
-    Write-Host "==> Verifying /data/windows/ inside homemusic_hub..."
+    Write-Host "==> Publishing HomeMusic-Setup.exe, HomeMusic-Portable.exe, meta.json into homemusic_hub:/data/windows/..."
     docker exec homemusic_hub mkdir -p /data/windows
+    docker cp (ConvertTo-DockerPath $TargetSetup) homemusic_hub:/data/windows/HomeMusic-Setup.exe
+    docker cp (ConvertTo-DockerPath $TargetPortable) homemusic_hub:/data/windows/HomeMusic-Portable.exe
+    docker cp (ConvertTo-DockerPath (Join-Path $OutDir "meta.json")) homemusic_hub:/data/windows/meta.json
     Write-Host "==> Live at $ServerUrl/api/windows/HomeMusic-Setup.exe"
 }

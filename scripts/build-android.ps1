@@ -142,13 +142,10 @@ Write-Host "==> Built $TargetApk ($([math]::Round((Get-Item $TargetApk).Length /
 
 $hubRunning = (docker ps --filter "name=^homemusic_hub$" --format "{{.Names}}")
 if ($hubRunning -eq "homemusic_hub") {
-    $inContainer = (docker exec homemusic_hub sh -c "test -f /data/android/HomeMusic.apk && echo yes || echo no").Trim()
-    if ($inContainer -ne "yes") {
-        Write-Host "==> Publishing HomeMusic.apk, meta.json, sha256.txt into homemusic_hub:/data/android/..."
-        docker exec homemusic_hub mkdir -p /data/android
-        docker cp (ConvertTo-DockerPath $TargetApk) homemusic_hub:/data/android/HomeMusic.apk
-        docker cp (ConvertTo-DockerPath (Join-Path $OutDir "meta.json")) homemusic_hub:/data/android/meta.json
-        docker cp (ConvertTo-DockerPath $ShaHost) homemusic_hub:/data/android/sha256.txt
-    }
+    Write-Host "==> Publishing HomeMusic.apk, meta.json, sha256.txt into homemusic_hub:/data/android/..."
+    docker exec homemusic_hub mkdir -p /data/android
+    docker cp (ConvertTo-DockerPath $TargetApk) homemusic_hub:/data/android/HomeMusic.apk
+    docker cp (ConvertTo-DockerPath (Join-Path $OutDir "meta.json")) homemusic_hub:/data/android/meta.json
+    docker cp (ConvertTo-DockerPath $ShaHost) homemusic_hub:/data/android/sha256.txt
     Write-Host "==> Live at $ServerUrl/api/android/apk"
 }
