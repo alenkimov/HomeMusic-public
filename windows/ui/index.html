@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HomeMusic — Подключение к серверу</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b0b0c;
+      --surface: #141416;
+      --raised: #202023;
+      --line: #2a2a2d;
+      --fg: #f5f5f7;
+      --muted: #acacb2;
+      --accent: #42d675;
+      --danger: #f26b63;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      background: radial-gradient(ellipse 65% 45% at 50% 0%, rgba(66, 214, 117, 0.11), transparent 70%), var(--bg);
+      color: var(--fg);
+      font-family: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    .card {
+      width: 100%;
+      max-width: 440px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 20px;
+      padding: 28px;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+    }
+    .logo {
+      width: 52px;
+      height: 52px;
+      border-radius: 14px;
+      background: var(--accent);
+      color: #000;
+      display: grid;
+      place-items: center;
+      margin-bottom: 18px;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    p {
+      margin: 0 0 20px;
+      font-size: 14px;
+      line-height: 1.5;
+      color: var(--muted);
+    }
+    label {
+      display: block;
+      margin-bottom: 7px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+    input {
+      width: 100%;
+      height: 44px;
+      padding: 0 14px;
+      border-radius: 12px;
+      border: 1px solid var(--line);
+      background: var(--raised);
+      color: var(--fg);
+      font-size: 15px;
+      outline: none;
+      transition: border-color 150ms ease;
+    }
+    input:focus {
+      border-color: var(--accent);
+    }
+    .err {
+      margin-top: 10px;
+      font-size: 13px;
+      color: var(--danger);
+      min-height: 18px;
+    }
+    .actions {
+      margin-top: 14px;
+      display: flex;
+      gap: 10px;
+    }
+    button {
+      height: 44px;
+      border-radius: 999px;
+      border: 0;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: filter 150ms ease, transform 120ms ease;
+    }
+    button:active { transform: scale(0.98); }
+    .primary {
+      flex: 1;
+      background: var(--accent);
+      color: #000;
+    }
+    .primary:hover { filter: brightness(1.07); }
+    .ghost {
+      padding: 0 18px;
+      background: var(--raised);
+      color: var(--fg);
+    }
+    .ghost:hover { filter: brightness(1.15); }
+    .meta {
+      margin-top: 18px;
+      padding-top: 14px;
+      border-top: 1px solid var(--line);
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="logo" aria-hidden="true">
+      <svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor">
+        <path d="M9 18V5l12-2v13a3.5 3.5 0 1 1-2-3.16V5.4l-8 1.33v11.27a3.5 3.5 0 1 1-2-3.16V18z"/>
+      </svg>
+    </div>
+    <h1>Сервер HomeMusic</h1>
+    <p>Укажите адрес вашего сервера HomeMusic (например, <code>https://music.example.com</code> или <code>http://localhost:8080</code>).</p>
+    <form id="srv-form">
+      <label for="srv-input">Адрес сервера</label>
+      <input id="srv-input" type="text" placeholder="https://music.example.com" autocomplete="url" spellcheck="false" autofocus />
+      <div id="err-box" class="err" role="alert"></div>
+      <div class="actions">
+        <button id="back-btn" type="button" class="ghost" hidden>Назад</button>
+        <button id="reset-btn" type="button" class="ghost" hidden>По умолчанию</button>
+        <button id="save-btn" type="submit" class="primary">Подключиться</button>
+      </div>
+    </form>
+    <div class="meta">
+      <span>HomeMusic для Windows</span>
+      <span id="ver-label"></span>
+    </div>
+  </main>
+  <script>
+    (function () {
+      const bridge = window.HomeMusicWindows;
+      const input = document.getElementById('srv-input');
+      const errBox = document.getElementById('err-box');
+      const backBtn = document.getElementById('back-btn');
+      const resetBtn = document.getElementById('reset-btn');
+      const verLabel = document.getElementById('ver-label');
+      const form = document.getElementById('srv-form');
+
+      if (bridge) {
+        verLabel.textContent = 'v' + bridge.versionName;
+        if (bridge.serverUrl) {
+          input.value = bridge.serverUrl;
+          backBtn.hidden = false;
+        }
+        if (bridge.bakedServerUrl && bridge.customServerUrl) {
+          resetBtn.hidden = false;
+        }
+      }
+
+      backBtn.addEventListener('click', function () {
+        if (bridge && bridge.serverUrl) {
+          bridge.send('openCurrentServer');
+        }
+      });
+
+      resetBtn.addEventListener('click', function () {
+        if (bridge) {
+          bridge.send('setServerUrl', { url: '' });
+        }
+      });
+
+      form.addEventListener('submit', async function (e) {
+        e.preventDefault();
+        errBox.textContent = '';
+        const raw = input.value.trim();
+        if (!raw) {
+          if (bridge && bridge.bakedServerUrl) {
+            await bridge.send('setServerUrl', { url: '' });
+            return;
+          }
+          errBox.textContent = 'Введите адрес сервера HomeMusic';
+          return;
+        }
+        if (!bridge) {
+          errBox.textContent = 'Нативный мост Windows недоступен';
+          return;
+        }
+        const res = await bridge.send('setServerUrl', { url: raw });
+        if (res && res.error) {
+          errBox.textContent = res.error;
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

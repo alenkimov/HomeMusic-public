@@ -25,6 +25,7 @@ import type {
   ImportStartIn,
   IosHandoffOut,
   IosLatestOut,
+  WindowsLatestOut,
   MeOut,
   OkOut,
   PasskeyCreationOptionsOut,
@@ -325,6 +326,8 @@ export const clientExtras = {
     request<BackupRestoreOut>('POST', '/api/backup/restore', { json: body }),
   iosLatest: (signal?: AbortSignal) =>
     request<IosLatestOut>('GET', '/api/ios/latest', { signal }),
+  windowsLatest: (signal?: AbortSignal) =>
+    request<WindowsLatestOut>('GET', '/api/windows/latest', { signal }),
   // WebAuthn Passkeys & iOS ASWebAuthenticationSession handoff
   passkeys: (signal?: AbortSignal) => request<PasskeyListOut>('GET', '/api/auth/passkeys', { signal }),
   passkeyRegisterOptions: () => request<PasskeyCreationOptionsOut>('POST', '/api/auth/passkeys/register/options'),

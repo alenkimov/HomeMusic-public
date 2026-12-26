@@ -4,6 +4,7 @@ import { getListenState, rt, setState } from './listenState';
 import type { ListenTrack } from './listenTrack';
 import {
   clearNativeSession,
+  isNativeApp,
   isNativeMobile,
   pushNativeMetadata,
   pushNativePlaybackState,
@@ -149,7 +150,7 @@ let lastNativeDurationMs = 0;
 let lastNativeHasNext = false;
 
 function pushCurrentNativeMetadata(track: ListenTrack, durationMs: number, hasNext: boolean) {
-  if (!isNativeMobile()) return;
+  if (!isNativeApp()) return;
   lastNativeDurationMs = durationMs;
   lastNativeHasNext = hasNext;
   const cover = track.cover_url ? absUrl(imageUrl(track.cover_url)) : '';
@@ -196,6 +197,9 @@ export function setMediaPlaybackState(state: MediaSessionPlaybackState) {
     pushNativePlaybackState(state === 'none' ? 'stopped' : state);
     return;
   }
+  if (isNativeApp()) {
+    pushNativePlaybackState(state === 'none' ? 'stopped' : state);
+  }
   if (!('mediaSession' in navigator)) return;
   try {
     navigator.mediaSession.playbackState = state;
@@ -219,6 +223,11 @@ export function updateMediaPosition(duration: number, position: number, playback
     pushNativePosition(pos * 1000, rate);
     return;
   }
+  if (isNativeApp() && validDur && Math.abs(Math.round(duration * 1000) - lastNativeDurationMs) > 1000) {
+    const track = getListenState().track;
+    if (track) pushCurrentNativeMetadata(track, Math.round(duration * 1000), lastNativeHasNext);
+    pushNativePosition(pos * 1000, rate);
+  }
   if (!('mediaSession' in navigator) || typeof navigator.mediaSession.setPositionState !== 'function') return;
   if (!validDur) return;
   try {
@@ -233,6 +242,9 @@ export function clearMediaSession() {
   if (isNativeMobile()) {
     clearNativeSession();
     return;
+  }
+  if (isNativeApp()) {
+    clearNativeSession();
   }
   if (!('mediaSession' in navigator)) return;
   const ms = navigator.mediaSession;

@@ -1,57 +1,97 @@
-# Клиенты: PWA, Android APK, Windows Tray Monitor и Subsonic
+# Клиенты: Android, iPhone, Windows Desktop, Web, Tray Monitor и Subsonic
 
 [← Назад в README](../README.md) · [Установка](deployment.md) · [Доступ снаружи](remote-access.md) · [ИИ и GPU](ai-and-gpu.md) · [Интеграции и бэкапы](integrations.md) · [Разработка](development.md)
 
 ---
 
-## 1. Веб-приложение и PWA (десктоп, iOS, Android)
+## Быстрая загрузка готовых приложений
 
-HomeMusic работает прямо в браузере и устанавливается как полноценное приложение:
-- **Android (Chrome):** откройте адрес Хаба → меню → **«Установить приложение»**. Появится иконка на рабочем столе и пункт HomeMusic в системном меню «Поделиться» (аудиофайл → загрузка в библиотеку, ссылка/текст → поиск).
-- **iOS / iPadOS (Safari):** кнопка **«Поделиться» → «На экран «Домой»»**. Офлайн-треки хранятся в OPFS (`Origin Private File System`) через Web Worker, с настраиваемым лимитом ГБ.
-- **Десктоп (Chrome / Edge):** установка как отдельное окно с бесшовным чисто-чёрным Spotify-интерфейсом, горячими клавишами, 10-полосным эквалайзером и Chromecast.
+Все три официальных приложения публикуются в [**GitHub Releases**](https://github.com/alenkimov/HomeMusic-public/releases/latest) и также могут раздаваться напрямую вашим сервером HomeMusic:
+
+- **Android:** [`HomeMusic.apk`](https://github.com/alenkimov/HomeMusic-public/releases/latest/download/HomeMusic.apk) (или `https://<ваш-домен>/api/android/apk`)
+- **iPhone / iPad:** [`HomeMusic.ipa`](https://github.com/alenkimov/HomeMusic-public/releases/latest/download/HomeMusic.ipa) (или `https://<ваш-домен>/api/ios/HomeMusic.ipa`)
+- **Windows 10 / 11 (установщик):** [`HomeMusic-Setup.exe`](https://github.com/alenkimov/HomeMusic-public/releases/latest/download/HomeMusic-Setup.exe) (или `https://<ваш-домен>/api/windows/HomeMusic-Setup.exe`)
+- **Windows 10 / 11 (портативный):** [`HomeMusic-Portable.exe`](https://github.com/alenkimov/HomeMusic-public/releases/latest/download/HomeMusic-Portable.exe) (или `https://<ваш-домен>/api/windows/HomeMusic-Portable.exe`)
+
+> **Разделение браузера и приложений:** как в Spotify, веб-версия в браузере работает как лёгкий потоковый плеер без хранения гигабайтов аудиокэша в профиле браузера, а скачивание плейлистов, «Любимого», кэш прослушанного (до 100 ГБ) и «Офлайн-волна» доступны во всех трёх нативных приложениях (**Android, iPhone и Windows**).
 
 ---
 
-## 2. Нативное Android-приложение (`HomeMusic.apk`)
+## 1. Нативное приложение для Windows (`windows/`, `HomeMusic-Setup.exe`)
 
-В папке `android/` лежит лёгкое **нативное Kotlin-приложение** (`ru.homemusic.app`), которое оборачивает веб-интерфейс Хаба нативным системным слоем воспроизведения — **без Capacitor и без тяжёлого фреймворка**:
+В папке `windows/` находится лёгкий десктопный плеер на **Rust + Tauri v2 + WebView2** (`ru.homemusic.desktop`, ~5 МБ — без 180-мегабайтного Electron):
+
+- **Полный офлайн и кэш до 100 ГБ на диске ПК:** выделенный профиль WebView2 запускается с `--unlimited-storage` и отключённым фоновым троттлингом таймеров, поэтому скачивание тысячных плейлистов, «Любимого», «Офлайн-волны» и плавные переходы работают на полной скорости даже в свёрнутом состоянии.
+- **Системный трей и работа в фоне:** закрытие окна на `×` аккуратно прячет плеер в системный трей Windows без прерывания музыки (переключается галочкой «Сворачивать в трей при закрытии»); правый клик по иконке в трее позволяет ставить на паузу, листать треки и добавлять текущий трек в «Любимое».
+- **Мультимедийные клавиши и звук:** интеграция с системной панелью мультимедиа Windows 10/11 (SMTC с обложкой альбома и аппаратными кнопками клавиатуры/гарнитуры), 10-полосный эквалайзер, выравнивание громкости `-14 LUFS`, DJ-микс плейлистов и вход без пароля через **Windows Hello (`Passkey`)**.
+- **Встроенный Discord Rich Presence:** нативный zero-dependency Rust IPC-клиент (`\\?\pipe\discord-ipc-0..9`) транслирует текущий трек, исполнителя, альбом и таймкод в профиль Discord (управляется прямо из меню трея).
+- **Любой сервер HomeMusic:** адрес сервера переключается в **Меню → Настройки → Это устройство → Адрес сервера**, из меню иконки в трее или сочетанием `Ctrl+Shift+S`.
+
+### Сборка Windows-приложения из исходников
+
+```powershell
+.\scripts\build-windows.ps1 -ServerUrl "https://music.example.com"
+```
+
+Скрипт собирает `data/windows/HomeMusic-Setup.exe` (установщик NSIS на русском и английском с ярлыками в меню «Пуск») и `data/windows/HomeMusic-Portable.exe` (один исполняемый файл без установки), после чего Хаб автоматически отдаёт их через `/api/windows/HomeMusic-Setup.exe` и в разделе **Меню → Настройки → Это устройство**.
+
+---
+
+## 2. Нативное приложение для iPhone и iPad (`ios/`, `HomeMusic.ipa`)
+
+В папке `ios/` находится нативное **Swift-приложение** (`ru.homemusic.app`):
+
+- **Двухдековый нативный движок `AVPlayer` (`NativeAudioEngine.swift`):** обходит аппаратный запрет Safari на управление громкостью, открывая на iPhone настоящий кроссфейд, режим DJ-микса плейлистов по BPM и кругу Камелота, выравнивание громкости `-14 LUFS` и бесшовное переключение треков при заблокированном экране.
+- **Экран блокировки, Dynamic Island и наушники:** системный `MPNowPlayingInfoCenter` и `MPRemoteCommandCenter` с перемоткой ползунком и двойным/тройным нажатием на AirPods / Bluetooth-гарнитуре.
+- **Полное офлайн-хранилище в файловой системе APFS (`NativeOfflineStore.swift`):** аудиофайлы и обложки качаются напрямую через `URLSession` на диск iPhone (`Application Support/HomeMusicOffline/`, `hmfile://`) без 15%-ного браузерного потолка WebKit.
+- **Вход с Face ID / Связкой ключей iCloud (`ASWebAuthenticationSession`):** вход по Passkey и автосохранение сессии в системном `Keychain` iOS.
+- **Установка на iPhone:** подпишите и установите `HomeMusic.ipa` через **GBox**, **iosBoom**, **Feather**, **SideStore** или **AltStore** со своим сертификатом; адрес сервера при необходимости меняется в **Меню → Настройки → Это устройство → Адрес сервера**.
+
+### Сборка `HomeMusic.ipa` на Windows в Docker (Mac НЕ нужен)
+
+Сборка полностью автоматизирована через Swift Cross-Compilation + `xtool` внутри Docker (`ios/Dockerfile.build` + `scripts/build-ios.ps1`):
+
+```powershell
+# Первый запуск один раз извлекает и кэширует iOS SDK из архива Xcode*.xip в Docker-том;
+# все последующие сборки занимают ~12 секунд:
+.\scripts\build-ios.ps1 -ServerUrl "https://music.example.com"
+```
+
+Готовый файл `data/ios/HomeMusic.ipa` сразу становится доступен по адресу `https://music.example.com/api/ios/HomeMusic.ipa`.
+
+---
+
+## 3. Нативное приложение для Android (`android/`, `HomeMusic.apk`)
+
+В папке `android/` лежит лёгкое **нативное Kotlin-приложение** (`ru.homemusic.app`) — без Capacitor и тяжёлых фреймворков:
 
 - **`MediaSessionCompat` + `ForegroundService` + `WakeLock`:** надёжная работа в фоне, управление с экрана блокировки и Bluetooth-гарнитуры, **кнопка «Лайк / ❤️» прямо в шторке уведомлений**, автопауза при отключении наушников (`ACTION_AUDIO_BECOMING_NOISY`).
 - **Выживает при смахивании (`PlaybackHost.kt`):** музыка продолжает играть, даже если смахнуть приложение из списка недавних задач.
-- **Android App Links (`/.well-known/assetlinks.json`):** ссылки на треки, альбомы и плейлисты вашего сервера открываются сразу в приложении.
-- **Системный Share Target:** поделитесь ссылкой из Spotify, Яндекс Музыки или YouTube → HomeMusic сразу откроет и найдёт трек.
-- **Автообновление APK прямо в приложении:** при выходе новой версии появляется экран со списком изменений (`AndroidUpdateSheet`) и установкой подписанного APK в один тап.
+- **Android App Links (`/.well-known/assetlinks.json`) и Share Target:** ссылки на треки, альбомы и плейлисты открываются сразу в приложении, а отправка ссылки из Spotify, Яндекс Музыки или YouTube через системное меню «Поделиться» мгновенно находит трек в HomeMusic.
+- **Автообновление APK прямо в приложении:** при выходе новой версии открывается экран со списком изменений (`AndroidUpdateSheet`) и установкой подписанного APK в один тап.
 
-### Сборка и публикация APK (Android Studio и JDK НЕ нужны)
-
-Сборка полностью контейнеризована в Docker (`android/Dockerfile.build` + `scripts/build-android.ps1`):
+### Сборка `HomeMusic.apk` в Docker (Android Studio и JDK НЕ нужны)
 
 ```powershell
 .\scripts\build-android.ps1 -ServerUrl "https://music.example.com"
 ```
 
-Скрипт сам:
-1. Соберёт Docker-образ `homemusic-android-builder:local` (кэшируется после первого раза).
-2. При первом запуске сгенерирует постоянный ключ подписи в `data/android/release.jks` (в git не попадает) и извлечёт SHA-256 отпечаток сертификата для Android App Links.
-3. Скомпилирует подписанный `data/android/HomeMusic.apk` с версией из `VERSION`.
-4. Скопирует `HomeMusic.apk`, `meta.json` и `sha256.txt` внутрь запущенного контейнера `homemusic_hub:/data/android/`.
-
-После этого APK сразу доступен пользователям по адресу `https://music.example.com/api/android/apk` и в разделе **Меню → Приложение Android**.
+Скрипт генерирует постоянный ключ подписи `data/android/release.jks` (не попадает в git), извлекает SHA-256 отпечаток для App Links, компилирует `data/android/HomeMusic.apk` и публикует его на `/api/android/apk`.
 
 ---
 
-## 3. Монитор в трее Windows и Discord RPC (`monitor/`)
+## 4. Веб-плеер в браузере
 
-Лёгкое нативное Windows-приложение на **Tauri v2** (Rust + WebView2, один `.exe` ~8 МБ) для контроля сервера в WSL2 Docker Engine без Docker Desktop и без открытых консолей.
+HomeMusic открывается в любом современном браузере по адресу вашего Хаба: полноэкранный интерфейс на ПК и мобильных, горячие клавиши, пословное караоке 60 fps, 10-полосный эквалайзер, Chromecast, совместные комнаты Group Jam и передача воспроизведения между устройствами (`Device Connect`).
 
-- **Статус в трее:** иконка винила меняет цвет (зелёный / жёлтый / красный / серый) и показывает сводку при наведении.
-- **Zero-wake WSL2:** проверяет `wsl --list --running`, не будя спящий WSL2; в фоне опрашивает раз в 12 с, при открытом окне — live раз в 2 с через один фоновый helper.
-- **Телеметрия:** статус, CPU% и RAM каждого сервиса, память WSL2 (`vmmem` + кнопка `drop_caches`), загрузка/VRAM/температура NVIDIA GPU, свободное место `MUSIC_ROOT`, скорость сети стека, статус Хаба/Navidrome, очередь загрузок и политика фона (`/api/system/tray-summary`).
-- **Встроенный Discord Rich Presence (`monitor/src-tauri/src/discord_rpc.rs`):** нативный zero-dependency Rust-клиент локального именованного канала Discord (`\\?\pipe\discord-ipc-0..9`). Включается тумблером в настройках монитора и отображает в вашем профиле Discord статус **«Слушает: Трек · Артист · Альбом»** с живым прогрессом времени.
-- **Управление и алерты:** старт/стоп всего стека (с предупреждением об активных загрузках), рестарт отдельного контейнера, логи в Windows Terminal, запуск `scripts/update-server.ps1`, автозапуск с Windows и Windows Toast-уведомления при сбоях или нехватке места на диске.
+---
 
-### Сборка из исходников (нужны Rust `cargo` и Node.js)
+## 5. Монитор сервера в трее Windows (`monitor/`)
+
+Отдельное административное приложение на **Tauri v2** (`monitor/`, ~8 МБ) для владельца домашнего сервера на Windows с WSL2 Docker Engine:
+
+- **Zero-wake WSL2 и статус в трее:** проверяет `wsl --list --running`, не будя спящую виртуалку; цвет винила показывает здоровье стека.
+- **Телеметрия и управление:** CPU/RAM контейнеров, память `vmmem` + сброс `drop_caches`, загрузка/VRAM/температура NVIDIA GPU, свободное место `MUSIC_ROOT`, логи и обновление сервера в 1 клик.
 
 ```powershell
 cd monitor
@@ -59,21 +99,9 @@ npm install
 npx tauri build --no-bundle
 ```
 
-Готовый файл: `monitor\src-tauri\target\release\homemusic-monitor.exe`.
-
 ---
 
-## 4. Публичный виджет «Сейчас играет» (JSON + SVG)
+## 6. Публичный виджет «Сейчас играет» и OpenSubsonic-клиенты
 
-В **Меню → Настройки** пользователь может включить опциональный публичный токен статуса:
-- JSON-эндпоинт (CORS `*`): `GET /api/status/<token>`
-- Готовый SVG-баннер с встроенной обложкой для GitHub README, сайта или OBS: `GET /api/status/<token>/banner.svg` (поддерживает светлую/тёмную тему и компактный режим; на паузе показывает последний прослушанный трек).
-
----
-
-## 5. Сторонние OpenSubsonic / Subsonic-плееры
-
-HomeMusic совместим с любыми Subsonic-клиентами — например, [Tempus](https://github.com/eddyizm/tempus/releases) (Android), [Feishin](https://github.com/jeffvli/feishin) (десктоп), Symfonium, Amperfy:
-- В режиме `direct` указывайте адрес **самого Хаба** (`https://music.example.com`) — Хаб обрабатывает `/rest/*`, защищает вход от перебора паролей и расширяет поиск, позволяя стримить и автоматически докачивать треки из внешних каталогов, которых ещё нет на диске.
-- В локальной сети или в режиме `tunnel` можно подключаться как к Хабу (`:8080` / `:8445`), так и напрямую к Navidrome (`:4533` / `:8444`).
-- Все лайки (`♥`) и плейлисты двусторонне синхронизируются с Navidrome с приоритетом Хаба, но без потери изменений из сторонних приложений.
+- **Виджет «Сейчас играет» (Меню → Настройки):** JSON (`GET /api/status/<token>`) и живой SVG-баннер с обложкой для GitHub README / OBS (`GET /api/status/<token>/banner.svg`).
+- **OpenSubsonic `/rest`:** совместимость со сторонними плеерами ([Tempus](https://github.com/eddyizm/tempus/releases), [Feishin](https://github.com/jeffvli/feishin), Symfonium, Amperfy) с двусторонней синхронизацией лайков и плейлистов и автодокачкой треков из внешних каталогов.

@@ -31,6 +31,7 @@ import { openAndroidUpdate } from '../lib/androidUpdate';
 import { IOS, IOS_BROWSER } from '../lib/listenState';
 import { getNativeAndroid, isAndroidBrowser } from '../lib/nativeAndroid';
 import { getNativeIos, openIosServerPrompt } from '../lib/nativeIos';
+import { getNativeWindows, isWindowsBrowser, openWindowsServerPrompt } from '../lib/nativeWindows';
 import { WEB_VERSION, useVersion } from '../lib/version';
 import { confirmDialog } from '../lib/ui';
 
@@ -88,7 +89,9 @@ export function MorePage() {
   const standalone = window.matchMedia('(display-mode: standalone)').matches;
   const nativeApp = getNativeAndroid();
   const nativeIos = getNativeIos();
+  const nativeWin = getNativeWindows();
   const androidBrowser = isAndroidBrowser();
+  const windowsBrowser = isWindowsBrowser();
   const androidLatest = useHubQuery({
     queryKey: qk.system.androidLatest(),
     queryFn: (s) => api.androidLatest(s),
@@ -101,21 +104,35 @@ export function MorePage() {
     enabled: nativeIos !== null || IOS_BROWSER,
     keep: 'menu:ios',
   }).data;
+  const windowsLatest = useHubQuery({
+    queryKey: qk.system.windowsLatest(),
+    queryFn: (s) => api.windowsLatest(s),
+    enabled: nativeWin !== null || windowsBrowser,
+    keep: 'menu:windows',
+  }).data;
   const nativeVersionCode = nativeApp?.getVersionCode() ?? 0;
   const nativeVersionName = nativeApp?.getVersionName() ?? '';
   const iosVersionCode = nativeIos?.getVersionCode?.() ?? nativeIos?.versionCode ?? 0;
   const iosVersionName = nativeIos?.getVersionName?.() ?? nativeIos?.versionName ?? '';
+  const winVersionCode = nativeWin?.getVersionCode?.() ?? nativeWin?.versionCode ?? 0;
+  const winVersionName = nativeWin?.getVersionName?.() ?? nativeWin?.versionName ?? '';
   const androidHasUpdate = Boolean(
     nativeApp && androidLatest?.available && androidLatest.version_code > nativeVersionCode,
   );
   const iosHasUpdate = Boolean(
     nativeIos && iosLatest?.available && (iosLatest.version_code ?? 0) > iosVersionCode,
   );
+  const winHasUpdate = Boolean(
+    nativeWin && windowsLatest?.available && (windowsLatest.version_code ?? 0) > winVersionCode,
+  );
   const apkSizeLabel = androidLatest?.size_bytes
     ? `${(androidLatest.size_bytes / (1024 * 1024)).toFixed(1).replace('.', ',')} МБ`
     : undefined;
   const ipaSizeLabel = iosLatest?.size_bytes
     ? `${(iosLatest.size_bytes / (1024 * 1024)).toFixed(1).replace('.', ',')} МБ`
+    : undefined;
+  const winSizeLabel = windowsLatest?.size_bytes
+    ? `${(windowsLatest.size_bytes / (1024 * 1024)).toFixed(1).replace('.', ',')} МБ`
     : undefined;
 
   useEffect(() => {
@@ -284,7 +301,7 @@ export function MorePage() {
               <Item icon="external" brand="navidrome" href={me.public_music_url} title="Navidrome" />
             </Group>
           )}
-          {(nativeApp || nativeIos || (androidBrowser && androidLatest?.available) || (IOS_BROWSER && iosLatest?.available) || (canInstall && !standalone)) && (
+          {(nativeApp || nativeIos || nativeWin || (androidBrowser && androidLatest?.available) || (IOS_BROWSER && iosLatest?.available) || (windowsBrowser && windowsLatest?.available) || (canInstall && !standalone)) && (
             <Group title="Это устройство">
               {nativeApp && (
                 <>
@@ -320,6 +337,23 @@ export function MorePage() {
                   />
                 </>
               )}
+              {nativeWin && (
+                <>
+                  <Item
+                    icon="install"
+                    title="Приложение Windows"
+                    value={winHasUpdate ? undefined : `v${winVersionName}`}
+                    badge={winHasUpdate ? 'Скачать EXE' : undefined}
+                    href={winHasUpdate ? (windowsLatest?.download_url ?? '/api/windows/HomeMusic-Setup.exe') : undefined}
+                  />
+                  <Item
+                    icon="link"
+                    title="Адрес сервера"
+                    value={nativeWin.serverUrl.replace(/^https?:\/\//, '')}
+                    onClick={openWindowsServerPrompt}
+                  />
+                </>
+              )}
               {!nativeApp && androidBrowser && androidLatest?.available && (
                 <Item
                   icon="download"
@@ -336,7 +370,15 @@ export function MorePage() {
                   href={iosLatest.download_url}
                 />
               )}
-              {!nativeApp && !nativeIos && canInstall && !standalone && (
+              {!nativeWin && windowsBrowser && windowsLatest?.available && (
+                <Item
+                  icon="download"
+                  title="Приложение Windows"
+                  value={winSizeLabel ?? (windowsLatest.version_name ? `v${windowsLatest.version_name}` : 'EXE')}
+                  href={windowsLatest.download_url ?? '/api/windows/HomeMusic-Setup.exe'}
+                />
+              )}
+              {!nativeApp && !nativeIos && !nativeWin && canInstall && !standalone && (
                 <Item icon="install" title="Установить веб-приложение" onClick={install} />
               )}
             </Group>
@@ -405,7 +447,7 @@ export function MorePage() {
             </Group>
           )}
           <Group title="Управление">
-            <Item icon="sliders" to="/more?section=settings" title="Настройки" value={androidHasUpdate || iosHasUpdate ? 'Есть обновление' : undefined} />
+            <Item icon="sliders" to="/more?section=settings" title="Настройки" value={androidHasUpdate || iosHasUpdate || winHasUpdate ? 'Есть обновление' : undefined} />
             <Item icon="transfer" to="/more?section=import" title="Перенести музыку" />
             {me.is_admin && <Item icon="menu" to="/more?section=admin" title="Администрирование" />}
           </Group>

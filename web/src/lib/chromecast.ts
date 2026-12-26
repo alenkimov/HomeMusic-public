@@ -4,7 +4,7 @@ import { hardPause, setMediaPlaybackState, updateMediaPosition } from './listenM
 import { getListenState, playbackRef, rt, setState } from './listenState';
 import { reportStart } from './listenTelemetry';
 import type { ListenTrack } from './listenTrack';
-import { isNativeMobile } from './nativeAndroid';
+import { isNativeApp } from './nativeAndroid';
 import { setNowPlayingSource } from './nowPlayingReporter';
 import { toast } from './ui';
 
@@ -113,7 +113,7 @@ export interface ChromecastState {
 }
 
 export function isCastEnvironmentSupported(): boolean {
-  if (typeof window === 'undefined' || isNativeMobile() || !window.isSecureContext) return false;
+  if (typeof window === 'undefined' || isNativeApp() || !window.isSecureContext) return false;
   if (typeof navigator !== 'undefined' && /\b(iPad|iPhone|iPod|CriOS|FxiOS)\b/i.test(navigator.userAgent)) {
     return false;
   }

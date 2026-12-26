@@ -7,6 +7,7 @@
  */
 
 import { isNativeIos, postIosCommand } from './nativeIos';
+import { isNativeWindows, postWindowsCommand } from './nativeWindows';
 
 export interface HomeMusicAndroidBridge {
   getVersionCode(): number;
@@ -75,6 +76,10 @@ export function isNativeMobile(): boolean {
   return isNativeAndroid() || isNativeIos();
 }
 
+export function isNativeApp(): boolean {
+  return isNativeAndroid() || isNativeIos() || isNativeWindows();
+}
+
 export function isAndroidBrowser(): boolean {
   if (typeof navigator === 'undefined' || isNativeAndroid()) return false;
   return /Android/i.test(navigator.userAgent);
@@ -102,6 +107,16 @@ export function pushNativeMetadata(meta: {
       durationMs: Math.max(0, Math.round(meta.durationMs)),
       liked,
       hasNext: meta.hasNext,
+    });
+    return;
+  }
+  if (isNativeWindows()) {
+    postWindowsCommand('setMetadata', {
+      title: meta.title,
+      artist: meta.artist,
+      album: meta.album,
+      duration_ms: Math.max(0, Math.round(meta.durationMs)),
+      liked,
     });
     return;
   }
@@ -134,6 +149,13 @@ export function pushNativePlaybackState(
     postIosCommand('setPlaybackState', { state: lastState, positionMs: lastPositionMs, speed: lastSpeed });
     return;
   }
+  if (isNativeWindows()) {
+    postWindowsCommand('setPlaybackState', {
+      playing: lastState === 'playing' || lastState === 'buffering',
+      position_ms: lastPositionMs,
+    });
+    return;
+  }
   const bridge = getNativeAndroid();
   if (!bridge) return;
   try {
@@ -151,6 +173,13 @@ export function pushNativePosition(positionMs: number, speed = 1) {
     postIosCommand('setPlaybackState', { state: lastState, positionMs: lastPositionMs, speed: lastSpeed });
     return;
   }
+  if (isNativeWindows()) {
+    postWindowsCommand('setPlaybackState', {
+      playing: lastState === 'playing' || lastState === 'buffering',
+      position_ms: lastPositionMs,
+    });
+    return;
+  }
   const bridge = getNativeAndroid();
   if (!bridge) return;
   try {
@@ -163,6 +192,10 @@ export function pushNativePosition(positionMs: number, speed = 1) {
 export function pushNativeLiked(liked: boolean) {
   if (isNativeIos()) {
     postIosCommand('setLiked', { liked });
+    return;
+  }
+  if (isNativeWindows()) {
+    postWindowsCommand('setLiked', { liked });
     return;
   }
   const bridge = getNativeAndroid();
@@ -180,6 +213,10 @@ export function clearNativeSession() {
   mediaHandlers = null;
   if (isNativeIos()) {
     postIosCommand('clearSession');
+    return;
+  }
+  if (isNativeWindows()) {
+    postWindowsCommand('clearSession');
     return;
   }
   const bridge = getNativeAndroid();

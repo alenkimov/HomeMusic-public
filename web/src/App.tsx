@@ -30,7 +30,7 @@ import { hubEvents } from './lib/events';
 import { isDismissEntry } from './lib/backDismiss';
 import { getListenState } from './lib/listenState';
 import { isUpload } from './lib/listenTrack';
-import { initNativeAndroidBridge, isAndroidBrowser, isNativeAndroid, isNativeMobile, pushNativeLiked } from './lib/nativeAndroid';
+import { initNativeAndroidBridge, isAndroidBrowser, isNativeAndroid, isNativeApp, pushNativeLiked } from './lib/nativeAndroid';
 import { clearIosAuthSession } from './lib/nativeIos';
 import { useAndroidUpdateState } from './lib/androidUpdate';
 import { restoreListening, stopListening, watchManualQueue } from './lib/listen';
@@ -275,7 +275,7 @@ export function App() {
   const accountChannel = useRef<BroadcastChannel | null>(null);
 
   useEffect(() => {
-    if (!isNativeMobile()) return;
+    if (!isNativeApp()) return;
     const currentLikeTarget = () => {
       const { track, info } = getListenState();
       if (!track || isUpload(track)) return null;

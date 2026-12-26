@@ -57,6 +57,7 @@ from app.api import (
     uploads,
     version,
     wave,
+    windows,
 )
 
 # Position of `telegram.router` inside `app.api.routers.ROUTERS` (keeps OpenAPI path order identical).
@@ -71,5 +72,5 @@ CORE_ROUTERS: tuple[APIRouter, ...] = (
     stats.router, releases.router, quality.router, discoveries.router, listenbrainz.router, for_you.router,
     subsonic.router, integrations.router, tidy.router, backup.router, outbound.router, version.router, checks.router,
     diag.router, android.router, android.well_known_router, integrations.callback_router, now_playing.router, cast.router,
-    reports.router, social.router, lyrics_lab.router, ios.router,
+    reports.router, social.router, lyrics_lab.router, ios.router, windows.router,
 )

@@ -8,17 +8,18 @@
 
 <p>
   <strong>Личный музыкальный стриминг на своём сервере: 15+ каталогов, пословное караоке 60 fps,
-  локальный GPU-ИИ, офлайн OPFS и совместные комнаты — поверх Navidrome.</strong>
+  локальный GPU-ИИ, нативные приложения для Android, iPhone и Windows с полным офлайном и совместные комнаты — поверх Navidrome.</strong>
 </p>
 
 <p>
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/release-v2026.12.44-039541?style=flat-square" alt="v2026.12.44" /></a>
+  <a href="https://github.com/alenkimov/HomeMusic-public/releases/latest"><img src="https://img.shields.io/badge/release-v2026.12.71-039541?style=flat-square" alt="v2026.12.71" /></a>
+  <a href="#скачать-приложения"><img src="https://img.shields.io/badge/apps-Android%20%C2%B7%20iPhone%20%C2%B7%20Windows-1ED760?style=flat-square&logoColor=white" alt="Android · iPhone · Windows" /></a>
   <a href="docker-compose.yml"><img src="https://img.shields.io/badge/deploy-Docker%20Compose-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker Compose" /></a>
-  <a href="docs/clients.md"><img src="https://img.shields.io/badge/clients-PWA%20%C2%B7%20Android%20%C2%B7%20Windows%20Tray-1F2328?style=flat-square" alt="Clients" /></a>
   <a href="docs/ai-and-gpu.md"><img src="https://img.shields.io/badge/NVIDIA%20GPU-optional-76B900?style=flat-square&logo=nvidia&logoColor=white" alt="GPU Optional" /></a>
 </p>
 
 <p>
+  <a href="#скачать-приложения"><strong>Скачать приложения</strong></a> ·
   <a href="#быстрый-старт-за-1-копипаст">Быстрый старт</a> ·
   <a href="#в-работе">Галерея</a> ·
   <a href="#возможности">Возможности</a> ·
@@ -44,6 +45,20 @@
 </table>
 
 </div>
+
+---
+
+## Скачать приложения
+
+Нативные приложения для **Android**, **iPhone** и **Windows** дают полноценное скачивание плейлистов и «Любимого» без лимитов браузера, кэш прослушанного (до 100 ГБ), «Офлайн-волну», системные кнопки наушников/клавиатуры и вход по биометрии (Face ID / Touch ID / Windows Hello). В обычном браузере работает лёгкий стриминг без засорения диска кэшем.
+
+| Платформа | Загрузка из GitHub Releases | Что даёт нативное приложение |
+|---|---|---|
+| **Android** | [**Скачать `HomeMusic.apk`**](https://github.com/alenkimov/HomeMusic-public/releases/latest/download/HomeMusic.apk) | Системный плеер `MediaSession` с лайком на экране блокировки, выживание в фоне при смахивании, офлайн-плейлисты, системное меню «Поделиться» и обновление APK в 1 тап. |
+| **iPhone / iPad** | [**Скачать `HomeMusic.ipa`**](https://github.com/alenkimov/HomeMusic-public/releases/latest/download/HomeMusic.ipa) | Двухдековый Swift-движок `AVPlayer` (кроссфейд и DJ-микс по BPM/тональности в обход ограничений Safari), Dynamic Island и гарнитура, вход с Face ID и полное офлайн-хранилище в памяти iPhone (`GBox` / `iosBoom` / `Feather` / `AltStore`). |
+| **Windows 10 / 11** | [**Скачать `HomeMusic-Setup.exe`**](https://github.com/alenkimov/HomeMusic-public/releases/latest/download/HomeMusic-Setup.exe)<br/><sub>или [портативный `HomeMusic-Portable.exe`](https://github.com/alenkimov/HomeMusic-public/releases/latest/download/HomeMusic-Portable.exe)</sub> | Лёгкое приложение на **Rust + Tauri v2 + WebView2** (~5 МБ, без Electron): офлайн-плейлисты и кэш до 100 ГБ на диске ПК, сворачивание в системный трей с управлением треками, мультимедийные клавиши Windows, 10-полосный EQ, Windows Hello и статус в **Discord (`Rich Presence`)**. |
+
+> **Подключение к своему серверу:** в любом приложении адрес вашего HomeMusic-сервера можно задать или сменить в **«Меню → Настройки → Это устройство → Адрес сервера»** (на Windows также из меню иконки в трее или по `Ctrl+Shift+S`). Все три сборки также раздаются напрямую самим Хабом (`/api/android/apk`, `/api/ios/HomeMusic.ipa`, `/api/windows/HomeMusic-Setup.exe`). Подробнее о сборке в 1 команду без Mac и Android Studio — в [docs/clients.md](docs/clients.md).
 
 ---
 
@@ -185,7 +200,7 @@ curl -fsS http://localhost:8080/healthz
   </tr>
 </table>
 
-### Телефон (PWA и нативный Android APK)
+### Телефон (нативные приложения Android APK и iPhone IPA)
 
 <table>
   <tr>
@@ -198,8 +213,8 @@ curl -fsS http://localhost:8080/healthz
       <br /><sub>Караоке + перевод на обложке</sub>
     </td>
     <td width="25%" align="center">
-      <img src="docs/assets/mobile-offline.webp" alt="Офлайн-хранилище OPFS и офлайн-волна" width="100%" />
-      <br /><sub>Офлайн OPFS и «Офлайн-волна»</sub>
+      <img src="docs/assets/mobile-offline.webp" alt="Офлайн-хранилище на устройстве и офлайн-волна" width="100%" />
+      <br /><sub>Офлайн-плейлисты и «Офлайн-волна»</sub>
     </td>
     <td width="25%" align="center">
       <img src="docs/assets/mobile-library.webp" alt="Мобильная библиотека и плейлисты" width="100%" />
@@ -208,7 +223,7 @@ curl -fsS http://localhost:8080/healthz
   </tr>
 </table>
 
-### Монитор в трее Windows (Tauri v2 + Discord RPC)
+### Приложения для Windows, iPhone и Android + монитор сервера в трее
 
 <table>
   <tr>
@@ -216,13 +231,9 @@ curl -fsS http://localhost:8080/healthz
       <img src="docs/assets/monitor-tray.webp" alt="HomeMusic Monitor — нативная панель в трее Windows" width="280" />
     </td>
     <td valign="top">
-      <p><strong>Нативный монитор <code>monitor/</code></strong> — один <code>.exe</code> (~8 МБ) на Rust + Tauri v2 + WebView2 для управления сервером в WSL2 без Docker Desktop и консолей:</p>
-      <ul>
-        <li><strong>Discord Rich Presence:</strong> встроенный zero-dependency Rust IPC-клиент (<code>discord-ipc-0..9</code>) показывает текущий трек, артиста, альбом и таймкод в профиле Discord.</li>
-        <li><strong>Zero-wake WSL2:</strong> не будит спящую виртуалку; в фоне опрос раз в 12 с, при открытом окне — live раз в 2 с.</li>
-        <li><strong>Телеметрия и контроль:</strong> CPU/RAM каждого контейнера, <code>vmmem</code> + сброс <code>drop_caches</code>, NVIDIA GPU/VRAM/температура, место на диске, Windows Toast-алерты и обновление сервера в 1 клик.</li>
-      </ul>
-      <p><strong>Нативный Android (<code>android/</code>):</strong> лёгкая Kotlin-обёртка с <code>MediaSessionCompat</code>, кнопкой лайка в уведомлении, выживанием при смахивании, App Links, Share Target и автообновлением APK. Собирается в Docker без Android Studio — см. <a href="docs/clients.md">docs/clients.md</a>.</p>
+      <p><strong>Нативный плеер для Windows (<code>windows/</code>):</strong> десктопное приложение (~5 МБ) на Rust + Tauri v2 + WebView2 с безлимитным офлайн-хранилищем на диске ПК, управлением из трея, мультимедийными клавишами Windows 11, 10-полосным эквалайзером и встроенным статусом в Discord (<code>Rich Presence</code>).</p>
+      <p><strong>Нативные приложения для iPhone (<code>ios/</code>) и Android (<code>android/</code>):</strong> Swift-клиент с двухдековым <code>AVPlayer</code>, Face ID и файловым хранилищем APFS + Kotlin-клиент с <code>MediaSessionCompat</code> и автообновлением APK — оба собираются локально в Docker на Windows без Mac и без Android Studio (<a href="docs/clients.md">docs/clients.md</a>).</p>
+      <p><strong>Монитор сервера <code>monitor/</code></strong> — отдельный <code>.exe</code> в трее Windows для администратора домашнего сервера в WSL2 (CPU/RAM контейнеров, <code>vmmem</code>, температура и VRAM NVIDIA GPU, место на диске и обновление сервера в 1 клик).</p>
     </td>
   </tr>
 </table>
@@ -255,9 +266,9 @@ curl -fsS http://localhost:8080/healthz
   <tr>
     <td width="50%" valign="top">
 
-#### Офлайн OPFS и сторонние клиенты
-- Подписки на «Любимое», плейлисты и «Офлайн-волну» пишутся в **OPFS** через Web Worker (`file-writer.js`) — стабильно на тысячах треков и на iOS.
-- LRU-кэш прослушанного (1–50 ГБ), офлайн-очередь лайков и тегов (`outbox`), мгновенный старт из IndexedDB.
+#### Офлайн в приложениях и сторонние клиенты
+- Подписки на «Любимое», плейлисты и «Офлайн-волну» сохраняются прямо на диск в нативных приложениях **Android, iPhone и Windows** (на iPhone — напрямую в файловую систему APFS, на Windows и Android — без браузерных лимитов и вытеснения кэша).
+- Умный кэш прослушанного (1–100 ГБ), офлайн-очередь лайков и тегов (`outbox`), поиск по скачанной медиатеке и мгновенный старт без сети.
 - Встроенный **OpenSubsonic `/rest`** прокси: сторонние плееры (Tempus, Feishin, Symfonium) могут искать и стримить даже треки из внешних каталогов с автодокачкой.
 
 </td>
@@ -318,7 +329,7 @@ curl -fsS http://localhost:8080/healthz
 
 ```mermaid
 flowchart LR
-    C["Клиенты<br/>PWA · Android APK<br/>Windows Tray · Subsonic"] --> GW["Шлюз (опц.)<br/>Caddy direct / VPS tunnel"]
+    C["Клиенты<br/>Android · iPhone · Windows<br/>Web · Tray Monitor · Subsonic"] --> GW["Шлюз (опц.)<br/>Caddy direct / VPS tunnel"]
     GW --> API["hub (API + PWA)<br/>FastAPI · SSE · /rest"]
     API <-->|"LISTEN / NOTIFY"| WRK["hub-worker<br/>загрузки · yt-dlp · tidy · миксы"]
     API & WRK --> PG[("PostgreSQL 17")]
@@ -340,6 +351,6 @@ flowchart LR
 | [Доступ снаружи и прокси](docs/remote-access.md) | Режим `direct` (Caddy HTTPS + `X-Accel-Redirect`), обратный SSH-туннель на VPS (`setup-vps.sh` и откат), `proxy-manager` и `proxy-bridge` |
 | [ИИ-модели и GPU](docs/ai-and-gpu.md) | Настройка `embedder`, GPU Game Guard, политика фона, бенчмарк, OpenRouter / Cloudflare AI и локальная Ollama (`gemma4:12b`) |
 | [Интеграции, Telegram и бэкапы](docs/integrations.md) | Telegram-бот (треки, плейлисты, группы), SMTP-регистрация, Last.fm/ListenBrainz, YouTube cookies, бэкапы в Google Drive и `restore-server.ps1` |
-| [Клиенты и виджеты](docs/clients.md) | PWA, сборка `HomeMusic.apk` в Docker, Windows Tray Monitor + Discord Rich Presence, SVG-баннер «Сейчас играет», Subsonic-клиенты |
+| [Клиенты и виджеты](docs/clients.md) | Приложения для Android (`.apk`), iPhone (`.ipa`) и Windows (`.exe`), сборка без Mac и Android Studio, Windows Tray Monitor + Discord RPC, SVG-баннер «Сейчас играет», Subsonic-клиенты |
 | [Разработка и тесты](docs/development.md) | `scripts/dev.sh`, `docker-compose.dev.yml`, фронтенд с мок-API, pytest Хаба/embedder, `scripts/strict.py` и правила релизов |
 | [История изменений](CHANGELOG.md) | Все релизы в формате CalVer (текущая версия в [VERSION](VERSION)) |

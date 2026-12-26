@@ -35,7 +35,7 @@ export type { HeardTrackMeta };
 
 const LEGACY_CACHE = 'hm-heard-v1';
 const LIMIT_KEY = 'hm-heard-limit-gb';
-export const HEARD_LIMITS_GB = [0, 1, 2, 5, 10, 20, 50] as const;
+export const HEARD_LIMITS_GB = [0, 1, 2, 5, 10, 20, 50, 100] as const;
 const DEFAULT_GB = 5;
 const WAIT_MS = 4000;
 export const HEARD_COMMIT_SHARE = 0.7;

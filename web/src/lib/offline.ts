@@ -27,7 +27,7 @@ import {
   type KeptTrack,
 } from './offlineDb';
 export { translationKey };
-import { isNativeMobile } from './nativeAndroid';
+import { isNativeApp } from './nativeAndroid';
 import { isNativeIos, setIosIdleTimerDisabled } from './nativeIos';
 import { estimateDeviceStorage, iosFileDownload, iosFileStat } from './nativeIosFs';
 import {
@@ -60,7 +60,7 @@ export type { FailedTrackItem, ListProgressDetails, ListState };
 const CHECKED_AT_ONCE = 16; // kept tracks looked up in OPFS together (`reconcile`)
 
 export const offlineSupported = (): boolean =>
-  isNativeMobile() && typeof indexedDB !== 'undefined' && filesSupported() && window.isSecureContext;
+  isNativeApp() && typeof indexedDB !== 'undefined' && filesSupported() && window.isSecureContext;
 
 // --- state --------------------------------------------------------------------------------------------------
 

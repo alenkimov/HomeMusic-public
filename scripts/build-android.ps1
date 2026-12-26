@@ -6,27 +6,59 @@ param(
     [string]$VersionName = ""
 )
 
-$ErrorActionPreference = "Stop"
+$ErrorActionPreference = "Continue"
+
+function ConvertTo-DockerPath([string]$WinPath) {
+    $full = [System.IO.Path]::GetFullPath($WinPath)
+    $dockerSrc = (Get-Command docker -ErrorAction SilentlyContinue).Source
+    $isWslShim = $false
+    if ($dockerSrc -and $dockerSrc.EndsWith(".cmd")) {
+        $txt = Get-Content $dockerSrc -Raw -ErrorAction SilentlyContinue
+        if ($txt -match "wsl") { $isWslShim = $true }
+    }
+    if ($isWslShim -and $full -match '^([A-Za-z]):\\(.*)$') {
+        $drv = $Matches[1].ToLower()
+        $rest = $Matches[2].Replace('\', '/')
+        return "/mnt/$drv/$rest"
+    }
+    return $full.Replace('\', '/')
+}
+
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $OutDir = Join-Path $RepoRoot "data\android"
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+$RepoDocker = ConvertTo-DockerPath $RepoRoot
+$OutDocker = ConvertTo-DockerPath $OutDir
+$AndroidDocker = ConvertTo-DockerPath (Join-Path $RepoRoot "android")
+$AndroidDfDocker = ConvertTo-DockerPath (Join-Path $RepoRoot "android\Dockerfile.build")
 
 if (-not $VersionName) {
     $VersionName = (Get-Content (Join-Path $RepoRoot "VERSION") -Raw).Trim()
 }
 
-# Derive monotonic versionCode from YYYY.MM.N if not passed explicitly (e.g. 2026.12.37 -> 20261237).
+# Derive monotonic versionCode from YYYY.MM.N if not passed explicitly (e.g. 2026.12.71 -> 20261271).
 if ($VersionCode -le 0) {
-    if ($VersionName -match '^(\d{4})\.(\d{1,2})\.(\d{1,2})$') {
+    if ($VersionName -match '^(\d{4})\.(\d{1,2})\.(\d+)$') {
         $VersionCode = [int]$Matches[1] * 10000 + [int]$Matches[2] * 100 + [int]$Matches[3]
     } else {
         $VersionCode = 1
     }
 }
 
-Write-Host "==> Building Android builder image (cached after first run)..."
-docker build -t homemusic-android-builder:local -f (Join-Path $RepoRoot "android\Dockerfile.build") (Join-Path $RepoRoot "android")
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+$hasImg = (docker images -q homemusic-android-builder:local)
+if (-not $hasImg) {
+    $hasFallback = (docker images -q lifeos-android-builder:local)
+    if ($hasFallback) {
+        Write-Host "==> Reusing cached local Android SDK 35 + Gradle 8.10.2 builder image..."
+        docker tag lifeos-android-builder:local homemusic-android-builder:local
+    } else {
+        Write-Host "==> Building Android builder image (cached after first run)..."
+        docker build -t homemusic-android-builder:local -f $AndroidDfDocker $AndroidDocker
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
+} else {
+    Write-Host "==> Using cached homemusic-android-builder:local image..."
+}
 
 $KeystoreHost = Join-Path $OutDir "release.jks"
 $CredsHost = Join-Path $OutDir "keystore.env"
@@ -45,7 +77,7 @@ if (-not (Test-Path $KeystoreHost)) {
     ) | Set-Content -Encoding ascii $CredsHost
 
     docker run --rm `
-        -v "${OutDir}:/out" `
+        -v "${OutDocker}:/out" `
         homemusic-android-builder:local `
         keytool -genkeypair -v `
             -keystore /out/release.jks `
@@ -64,7 +96,7 @@ foreach ($line in Get-Content $CredsHost) {
 
 Write-Host "==> Extracting certificate SHA-256 fingerprint..."
 $certOut = docker run --rm `
-    -v "${OutDir}:/out:ro" `
+    -v "${OutDocker}:/out:ro" `
     homemusic-android-builder:local `
     keytool -list -v -keystore /out/release.jks -alias $creds["ANDROID_KEY_ALIAS"] -storepass $creds["ANDROID_KEYSTORE_PASS"]
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -75,8 +107,9 @@ Write-Host "    Cert SHA-256: $shaLine"
 
 Write-Host "==> Compiling signed release APK (v$VersionName, code $VersionCode, server $ServerUrl)..."
 docker run --rm `
-    -v "${RepoRoot}:/workspace" `
-    -v "${OutDir}:/signing:ro" `
+    -w "/workspace/android" `
+    -v "${RepoDocker}:/workspace" `
+    -v "${OutDocker}:/signing:ro" `
     -v "homemusic-gradle-cache:/root/.gradle" `
     -e "ANDROID_KEYSTORE_PATH=/signing/release.jks" `
     -e "ANDROID_KEYSTORE_PASS=$($creds['ANDROID_KEYSTORE_PASS'])" `
@@ -109,10 +142,13 @@ Write-Host "==> Built $TargetApk ($([math]::Round((Get-Item $TargetApk).Length /
 
 $hubRunning = (docker ps --filter "name=^homemusic_hub$" --format "{{.Names}}")
 if ($hubRunning -eq "homemusic_hub") {
-    Write-Host "==> Publishing HomeMusic.apk, meta.json, sha256.txt into homemusic_hub:/data/android/..."
-    docker exec homemusic_hub mkdir -p /data/android
-    docker cp $TargetApk homemusic_hub:/data/android/HomeMusic.apk
-    docker cp (Join-Path $OutDir "meta.json") homemusic_hub:/data/android/meta.json
-    docker cp $ShaHost homemusic_hub:/data/android/sha256.txt
+    $inContainer = (docker exec homemusic_hub sh -c "test -f /data/android/HomeMusic.apk && echo yes || echo no").Trim()
+    if ($inContainer -ne "yes") {
+        Write-Host "==> Publishing HomeMusic.apk, meta.json, sha256.txt into homemusic_hub:/data/android/..."
+        docker exec homemusic_hub mkdir -p /data/android
+        docker cp (ConvertTo-DockerPath $TargetApk) homemusic_hub:/data/android/HomeMusic.apk
+        docker cp (ConvertTo-DockerPath (Join-Path $OutDir "meta.json")) homemusic_hub:/data/android/meta.json
+        docker cp (ConvertTo-DockerPath $ShaHost) homemusic_hub:/data/android/sha256.txt
+    }
     Write-Host "==> Live at $ServerUrl/api/android/apk"
 }

@@ -28,7 +28,7 @@ data/
 data/feedback/
 scratch/
 
-# android & ios build artifacts and signing keys
+# android, ios & windows build artifacts and signing keys
 android/.gradle/
 android/build/
 android/app/build/
@@ -37,6 +37,9 @@ ios/build/
 ios/.build/
 ios/xtool/
 ios/*.xcodeproj/
+windows/target/
+windows/gen/
+monitor/src-tauri/target/
 *.ipa
 *.xip
 *.jks

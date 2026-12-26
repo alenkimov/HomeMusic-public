@@ -20871,6 +20871,27 @@
      }
     }
    }
+  },
+  "/api/windows/latest": {
+   "get": {
+    "tags": [
+     "windows"
+    ],
+    "summary": "Latest",
+    "operationId": "latest_api_windows_latest_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WindowsLatestOut"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -57585,6 +57606,85 @@
      "count"
     ],
     "title": "WeeklyIssueOut"
+   },
+   "WindowsLatestOut": {
+    "properties": {
+     "available": {
+      "type": "boolean",
+      "title": "Available"
+     },
+     "version_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Version Name"
+     },
+     "version_code": {
+      "type": "integer",
+      "title": "Version Code",
+      "default": 0
+     },
+     "size_bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Size Bytes"
+     },
+     "sha256": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Sha256"
+     },
+     "download_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Download Url"
+     },
+     "portable_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Portable Url"
+     }
+    },
+    "type": "object",
+    "required": [
+     "available",
+     "version_name",
+     "version_code",
+     "size_bytes",
+     "sha256",
+     "download_url",
+     "portable_url"
+    ],
+    "title": "WindowsLatestOut"
    }
   }
  }

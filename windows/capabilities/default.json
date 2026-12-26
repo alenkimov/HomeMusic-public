@@ -1,0 +1,9 @@
+{
+  "identifier": "default",
+  "description": "HomeMusic Windows Desktop Player capabilities",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "opener:default"
+  ]
+}

@@ -46,6 +46,7 @@ export interface OutboundFilter {
 export type HubReleaseOut = Schemas['HubReleaseOut'];
 export type AndroidLatestOut = Schemas['AndroidLatestOut'];
 export type IosLatestOut = Schemas['IosLatestOut'];
+export type WindowsLatestOut = Schemas['WindowsLatestOut'];
 export type HubVersionOut = Schemas['HubVersionOut'];
 export type AboutOut = Schemas['AboutOut'];
 export type UpdatesOut = Schemas['UpdatesOut'];

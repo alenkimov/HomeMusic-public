@@ -6,7 +6,7 @@ import { startupFacts } from './startup';
  * Every deletion or storage-cap event is recorded with its exact cause so iOS WebKit evictions (`ios_evicted`) are
  * clearly distinguished from app-initiated cleanups (`sweep`, `user_drop`, `account_logout`, `account_switch`). */
 
-export const OFFLINE_LIMITS_GB = [0, 2, 5, 10, 20] as const;
+export const OFFLINE_LIMITS_GB = [0, 2, 5, 10, 20, 50] as const;
 
 const LIMIT_KEY = 'hm-offline-limit-gb';
 const OWNER_KEY = 'hm-offline-owner-v1';
