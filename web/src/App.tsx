@@ -638,7 +638,7 @@ export function App() {
         <div inert={mobilePlayer}>
           <div className={cx(panel && 'pl-[calc(var(--side-w)+8px)] pr-2 pt-(--page-top)')}>
             <div className={cx(playerPage ? 'h-dvh overflow-hidden' : 'min-h-dvh overflow-x-clip', panel && 'hm-page')}>
-              <main ref={page} className={cx('mx-auto', width, playerPage ? 'h-full pb-(--tabbar-h)' : 'pb-[calc(var(--tabbar-h)+16px+env(safe-area-inset-bottom))]')}>
+              <main ref={page} className={cx('mx-auto', width, playerPage ? 'h-full pb-(--tabbar-h)' : 'pb-[calc(var(--tabbar-h)+var(--hm-kb-pad,0px)+16px+env(safe-area-inset-bottom))]')}>
                 <Suspense fallback={<PageSkeleton />}>
                   <div key={viewKey} className={playerPage ? 'h-full' : 'hm-view-enter'}>
                     {resolved?.node}

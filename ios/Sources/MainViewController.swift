@@ -42,12 +42,15 @@ private final class WeakScriptHandler: NSObject, WKScriptMessageHandler {
     }
 }
 
-final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKHTTPCookieStoreObserver {
+final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKHTTPCookieStoreObserver, UIScrollViewDelegate {
     private let bgColor = UIColor(red: 11.0 / 255.0, green: 11.0 / 255.0, blue: 11.0 / 255.0, alpha: 1.0)
     private let accentColor = UIColor(red: 30.0 / 255.0, green: 215.0 / 255.0, blue: 96.0 / 255.0, alpha: 1.0)
 
     private var webView: WKWebView!
     private var webBottomConstraint: NSLayoutConstraint!
+    private var searchBar: LiquidGlassSearchBar!
+    private var searchDockBottomConstraint: NSLayoutConstraint!
+    private var currentKeyboardOverlap: CGFloat = 0
     private var offlineOverlay: UIView!
     private var serverLabel: UILabel!
     private let offlineStore = NativeOfflineStore()
@@ -74,6 +77,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
 
         setupAudioCallbacks()
         setupWebView()
+        setupSearchBar()
         setupOfflineOverlay()
         setupKeyboardObservers()
         setupLifecycleObservers()
@@ -176,6 +180,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         wv.scrollView.showsVerticalScrollIndicator = false
         wv.scrollView.showsHorizontalScrollIndicator = false
         wv.scrollView.keyboardDismissMode = .interactive
+        wv.scrollView.delegate = self
         wv.allowsBackForwardNavigationGestures = false
         wv.navigationDelegate = self
         wv.uiDelegate = self
@@ -193,6 +198,41 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         WebKeyboardAccessory.suppress(in: wv)
     }
 
+    private func setupSearchBar() {
+        let bar = LiquidGlassSearchBar()
+        bar.onTextChange = { [weak self] text in
+            self?.dispatchIosSearchEvent(kind: "input", value: text)
+        }
+        bar.onSubmit = { [weak self] text in
+            self?.dispatchIosSearchEvent(kind: "submit", value: text)
+        }
+        bar.onClose = { [weak self] in
+            self?.dispatchIosSearchEvent(kind: "close", value: "")
+        }
+        bar.onFocusChange = { [weak self] focused in
+            self?.dispatchIosSearchEvent(kind: "focus", value: focused ? "1" : "0")
+        }
+
+        view.addSubview(bar)
+        let kbTop = bar.bottomAnchor.constraint(lessThanOrEqualTo: view.keyboardLayoutGuide.topAnchor, constant: -4.0)
+        kbTop.priority = .required
+        let dockBottom = bar.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -6.0)
+        dockBottom.priority = .defaultHigh
+
+        NSLayoutConstraint.activate([
+            bar.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            bar.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
+            kbTop,
+            dockBottom,
+        ])
+        searchBar = bar
+        searchDockBottomConstraint = dockBottom
+    }
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        searchBar?.dismissKeyboardIfNeeded()
+    }
+
     private func makeBootUserScript() -> WKUserScript {
         let vName = Self.jsString(AppConfig.versionName)
         let vCode = AppConfig.versionCode
@@ -204,6 +244,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
           versionName: \(vName),
           versionCode: \(vCode),
           serverUrl: \(srv),
+          nativeSearchBar: true,
           getVersionName: function() { return \(vName); },
           getVersionCode: function() { return \(vCode); }
         };
@@ -399,7 +440,9 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         let rawCurve = (info[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt) ?? 7
         let options = UIView.AnimationOptions(rawValue: rawCurve << 16)
 
-        webBottomConstraint.constant = -overlap
+        currentKeyboardOverlap = overlap
+        let keepFullBleedUnderGlass = searchBar?.isRequestedVisible == true
+        webBottomConstraint.constant = keepFullBleedUnderGlass ? 0 : -overlap
         injectSafeAreaInsets()
         UIView.animate(withDuration: duration, delay: 0, options: options) {
             self.view.layoutIfNeeded()
@@ -409,13 +452,14 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     private func injectSafeAreaInsets() {
         guard pageReady else { return }
         let top = Int(view.safeAreaInsets.top.rounded())
-        let kbHeight = max(0, Int((-webBottomConstraint.constant).rounded()))
+        let kbHeight = max(0, Int(currentKeyboardOverlap.rounded()))
         let kbOpen = kbHeight > 40
         let bot = kbOpen ? 0 : Int(view.safeAreaInsets.bottom.rounded())
         let js = """
         document.documentElement.style.setProperty('--hm-safe-top', '\(top)px');
         document.documentElement.style.setProperty('--hm-safe-bottom', '\(bot)px');
         document.documentElement.style.setProperty('--hm-kb-open', '\(kbOpen ? 1 : 0)');
+        document.documentElement.style.setProperty('--hm-kb-height', '\(kbHeight)px');
         window.dispatchEvent(new CustomEvent('hm:ios-keyboard', { detail: { open: \(kbOpen ? "true" : "false"), height: \(kbHeight) } }));
         """
         webView.evaluateJavaScript(js, completionHandler: nil)
@@ -723,6 +767,45 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
             DispatchQueue.main.async {
                 UIApplication.shared.isIdleTimerDisabled = disabled
             }
+        case "searchBarSync":
+            let visible = (body["visible"] as? Bool) ?? false
+            let text = (body["text"] as? String) ?? ""
+            let placeholder = (body["placeholder"] as? String) ?? "Поиск"
+            let count = Self.asInt(body["count"])
+            let closable = (body["closable"] as? Bool) ?? false
+            let dockOffset = CGFloat(max(0.0, Self.asDouble(body["dockOffset"]) ?? 0.0))
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self else { return }
+                let nextConst = -(dockOffset + 6.0)
+                if abs(self.searchDockBottomConstraint.constant - nextConst) > 0.5 {
+                    self.searchDockBottomConstraint.constant = nextConst
+                    UIView.animate(withDuration: 0.18, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
+                        self.view.layoutIfNeeded()
+                    }
+                }
+                let targetWebBottom: CGFloat = visible ? 0 : -self.currentKeyboardOverlap
+                if abs(self.webBottomConstraint.constant - targetWebBottom) > 0.5 {
+                    self.webBottomConstraint.constant = targetWebBottom
+                    self.view.layoutIfNeeded()
+                }
+                self.searchBar.applySync(SearchBarSyncPayload(
+                    visible: visible,
+                    text: text,
+                    placeholder: placeholder,
+                    count: count,
+                    closable: closable,
+                    dockOffset: dockOffset
+                ))
+            }
+        case "searchBarFocus":
+            let selectAll = (body["selectAll"] as? Bool) ?? true
+            DispatchQueue.main.async { [weak self] in
+                self?.searchBar.focusField(selectAll: selectAll)
+            }
+        case "searchBarBlur":
+            DispatchQueue.main.async { [weak self] in
+                self?.searchBar.dismissKeyboardIfNeeded()
+            }
         case "fsEstimate":
             if let reqId = Self.asInt(body["reqId"]) {
                 offlineStore.estimateStorage { [weak self] usage, quota in
@@ -861,6 +944,13 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         let jsKind = Self.jsString(kind)
         let jsVal = Self.jsString(value)
         let js = "window.__hmIosAuthEvent && window.__hmIosAuthEvent(\(jsKind), \(jsVal));"
+        webView?.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    private func dispatchIosSearchEvent(kind: String, value: String) {
+        let jsKind = Self.jsString(kind)
+        let jsVal = Self.jsString(value)
+        let js = "window.__hmIosSearchEvent && window.__hmIosSearchEvent(\(jsKind), \(jsVal));"
         webView?.evaluateJavaScript(js, completionHandler: nil)
     }
 

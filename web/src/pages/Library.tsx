@@ -2,22 +2,24 @@ import { CreatePlaylist, LibraryList } from '../components/LibraryList';
 import { useAlbumLinks } from '../lib/favoriteAlbums';
 import { MusicShelf, ShelfAlbum } from '../components/MusicShelf';
 import { Chip } from '../components/Chip';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { api } from '../api/client';
 
 import { Icon } from '../components/Icon';
+import { MobileSearchDock } from '../components/MobileSearchDock';
 import { ArtistBubble, TrackRow, TrackTableHeader } from '../components/catalog';
 import { TrackTable } from '../components/TrackTable';
 import { Empty, ErrorState, IconButton, PageBar, PageHeader, SectionTitle, SkeletonRows } from '../components/ui';
 
+import { useDesktop } from '../lib/desktop';
 import { plural } from '../lib/format';
 import { useDebounced } from '../lib/hooks';
 import { useSavedListSearch } from '../lib/listSearchStore';
 import { filteredListId } from '../lib/playbackModes';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
-import { Link, navigate } from '../lib/router';
+import { Link, goBack, navigate } from '../lib/router';
 
 
 export function FavoriteAlbumsPage() {
@@ -81,13 +83,14 @@ export function LibraryPage() {
  * they follow and the tracks of their playlists and «Любимое» (`/api/search/mine`). No releases: a release is not
  * kept as such. The field has the cursor at once: the page is opened to type. */
 export function LibrarySearchPage() {
+  const desktop = useDesktop();
   const [q, setQ] = useSavedListSearch('/library/search');
   const dq = useDebounced(q.trim(), 100);
   const input = useRef<HTMLInputElement>(null);
-  const initialEmpty = useRef(!q);
+  const [initialEmpty] = useState(() => !q);
   useEffect(() => {
-    if (initialEmpty.current) input.current?.focus();
-  }, []);
+    if (desktop && initialEmpty) input.current?.focus();
+  }, [desktop, initialEmpty]);
   const res = useHubQuery({
     queryKey: qk.search.mine(dq),
     queryFn: (s) => api.searchMine(dq, s),
@@ -95,13 +98,42 @@ export function LibrarySearchPage() {
   });
   const d = dq ? res.data : null;
   const tracks = d?.tracks ?? [];
+  const totalFound = d ? d.artists.length + tracks.length : null;
   return (
     <div className="pb-4">
-      <PageHeader title="Поиск по библиотеке" back="/library" toolbar={
-        <div className="px-4 pb-2 lg:px-6">
-          <input ref={input} className="input" type="search" placeholder="Трек из плейлистов или исполнитель" aria-label="Поиск по библиотеке" value={q} onChange={(e) => setQ(e.target.value)} />
-        </div>
-      } />
+      <PageHeader
+        title="Поиск по библиотеке"
+        back="/library"
+        toolbar={
+          desktop ? (
+            <div className="px-4 pb-2 lg:px-6">
+              <input
+                ref={input}
+                className="input"
+                type="search"
+                placeholder="Трек из плейлистов или исполнитель"
+                aria-label="Поиск по библиотеке"
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+              />
+            </div>
+          ) : undefined
+        }
+      />
+      {!desktop && (
+        <MobileSearchDock
+          open
+          autoFocus={initialEmpty}
+          value={q}
+          onChange={setQ}
+          placeholder="Трек из плейлистов или исполнитель"
+          count={totalFound}
+          onClose={() => {
+            setQ('');
+            goBack('/library');
+          }}
+        />
+      )}
       {!dq ? (
         <p className="px-4 py-8 text-center text-sm text-muted lg:px-6">Ищет среди треков ваших плейлистов и «Любимого» и среди исполнителей, на которых вы подписаны.</p>
       ) : res.loading && !d ? (

@@ -3,7 +3,9 @@ import type { AlbumOut, FollowOut, ReleaseOut } from '../api/types';
 import { TrackRow, playAll } from '../components/catalog';
 import { FloatingPanel, placeFloatingPanel, type FloatingPos } from '../components/FloatingPanel';
 import { albumListId } from '../lib/playbackModes';
+import { useDesktop } from '../lib/desktop';
 import { Icon } from '../components/Icon';
+import { MobileSearchDock } from '../components/MobileSearchDock';
 import { Cover, Empty, ErrorState, IconButton, PageHeader, Segmented, SkeletonRows, cx } from '../components/ui';
 import { plural, tracksWord, yearOf } from '../lib/format';
 import { flushSeen, queueSeen, useReleases } from '../lib/releases';
@@ -28,10 +30,14 @@ const feedPath = '/subscriptions';
 const directoryPath = feedPath + '?view=artists';
 
 export function SubscriptionsPage() {
+  const desktop = useDesktop();
   const { data: feed, error, reload } = useReleases();
   const directory = useRoute().query.get('view') === 'artists';
   const [kind, setKind] = useState<Kind>('all');
   const [only, setOnly] = useState<string | null>(null);
+  const [dirSearchOpen, setDirSearchOpen] = useState(false);
+  const [dirSearchSeq, setDirSearchSeq] = useState(0);
+  const [dirQ, setDirQ] = useState('');
   const who = feed?.following.find((f) => f.ref === only);
   const ref = who?.ref;
   const items = useMemo(() => (feed?.items ?? []).filter((r) =>
@@ -43,20 +49,44 @@ export function SubscriptionsPage() {
   };
   const header = <PageHeader title={directory ? 'Подписки' : 'Релизы'} back={directory ? feedPath : '/home'}
     sub={directory && feed ? artistsWord(feed.artists) : undefined}
-    right={!directory && !!feed?.artists && <Link to={directoryPath}
+    right={directory && !desktop ? (
+      <IconButton
+        icon="search"
+        label="Поиск по подпискам"
+        onClick={() => {
+          setDirSearchOpen(true);
+          setDirSearchSeq((n) => n + 1);
+        }}
+        className={dirSearchOpen || dirQ.trim() ? '!text-accent' : 'text-muted hover:text-fg'}
+      />
+    ) : !directory && !!feed?.artists ? <Link to={directoryPath}
       className="flex min-h-11 items-center gap-1 px-2 text-sm text-muted hover:text-fg @min-[52rem]/releases:hidden">
       Подписки <Icon name="chevron" size={16} />
-    </Link>} />;
+    </Link> : undefined} />;
 
   if (!feed) return <>{header}{error ? <ErrorState text={error} onRetry={() => reload()} /> : <SkeletonRows n={6} />}</>;
   if (!feed.artists) return <>{header}
     <Empty icon="user" title="Пока нет подписок" text="Подпишитесь на исполнителя, чтобы видеть здесь его новые альбомы и синглы." />
     <Link to="/search" className="mx-auto flex min-h-11 w-fit items-center font-medium text-accent">Найти исполнителя</Link>
   </>;
-  const artists = <FollowList artists={feed.following} selected={ref} pick={pick} directory={directory} />;
+  const artists = <FollowList artists={feed.following} selected={ref} pick={pick} directory={directory} mobileBottomSearch={directory && !desktop} externalQuery={directory && !desktop ? dirQ : undefined} onExternalQuery={directory && !desktop ? setDirQ : undefined} />;
   return (
     <div className="@container/releases">
       {header}
+      {directory && !desktop && (
+        <MobileSearchDock
+          open={dirSearchOpen || Boolean(dirQ.trim())}
+          value={dirQ}
+          onChange={setDirQ}
+          focusSeq={dirSearchSeq}
+          autoFocus
+          placeholder="Поиск по подпискам"
+          onClose={() => {
+            setDirSearchOpen(false);
+            setDirQ('');
+          }}
+        />
+      )}
       {directory ? <div className="mx-auto max-w-xl px-4">{artists}</div> :
         <div className="grid items-start gap-x-8 px-2 pb-6 @min-[52rem]/releases:grid-cols-[minmax(0,1fr)_clamp(17rem,27%,24rem)] @min-[52rem]/releases:px-5">
           <section aria-label="Лента релизов" className="min-w-0">
@@ -91,22 +121,27 @@ export function SubscriptionsPage() {
   );
 }
 
-function FollowList({ artists, selected, pick, directory }: {
+function FollowList({ artists, selected, pick, directory, mobileBottomSearch = false, externalQuery, onExternalQuery }: {
   artists: FollowOut[]; selected?: string; pick: (ref: string) => void; directory: boolean;
+  mobileBottomSearch?: boolean; externalQuery?: string; onExternalQuery?: (v: string) => void;
 }) {
-  const [q, setQ] = useState('');
+  const [localQ, setLocalQ] = useState('');
+  const q = externalQuery !== undefined ? externalQuery : localQ;
+  const setQ = onExternalQuery ?? setLocalQ;
   const needle = q.trim().toLocaleLowerCase('ru');
   const rows = useMemo(() => needle ? artists.filter((f) => f.name.toLocaleLowerCase('ru').includes(needle)) : artists, [artists, needle]);
   const row = (f: FollowOut) => <ArtistLine f={f} on={selected === f.ref} onPick={() => pick(f.ref)} />;
   return <>
     {!directory && <h2 className="flex min-h-11 items-center gap-2 px-1 text-base font-semibold">Подписки
       <span className="text-sm font-normal text-muted">{artists.length}</span></h2>}
-    <label className="mb-2 flex min-h-11 items-center gap-2 rounded-lg bg-surface pl-3 text-muted focus-within:ring-1 focus-within:ring-accent">
-      <Icon name="search" size={17} />
-      <input type="search" aria-label="Поиск по подпискам" placeholder="Поиск по подпискам" value={q}
-        onChange={(e) => setQ(e.target.value)} className="min-w-0 flex-1 bg-transparent py-2 text-base text-fg outline-none placeholder:text-muted" />
-      {q && <IconButton icon="x" label="Очистить поиск" size={16} onClick={() => setQ('')} />}
-    </label>
+    {!mobileBottomSearch && (
+      <label className="mb-2 flex min-h-11 items-center gap-2 rounded-lg bg-surface pl-3 text-muted focus-within:ring-1 focus-within:ring-accent">
+        <Icon name="search" size={17} />
+        <input type="search" aria-label="Поиск по подпискам" placeholder="Поиск по подпискам" value={q}
+          onChange={(e) => setQ(e.target.value)} className="min-w-0 flex-1 bg-transparent py-2 text-base text-fg outline-none placeholder:text-muted" />
+        {q && <IconButton icon="x" label="Очистить поиск" size={16} onClick={() => setQ('')} />}
+      </label>
+    )}
     <div className={directory ? 'pb-4' : 'min-h-0 overflow-y-auto overscroll-contain'}>
       {!rows.length ? <p className="px-2 py-4 text-sm text-muted">Исполнитель не найден</p>
         : rows.length > 30 ? <VirtualRows items={rows} rowKey={(f) => f.ref} estimate={64} nested={!directory} render={row} />

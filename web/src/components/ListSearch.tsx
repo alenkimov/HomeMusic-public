@@ -7,8 +7,10 @@ import { getSavedListSearch, setSavedListSearch } from '../lib/listSearchStore';
 import { useRoute } from '../lib/router';
 import { getTrackIndex, normalizeSearchText, searchTrackIndex } from '../lib/trackSearch';
 import { Icon } from './Icon';
+import { MobileSearchDock } from './MobileSearchDock';
 
-/** Provided by `ListBar`'s mobile bottom `SearchDock` so the input renders as a pill beside the separate close button. */
+/** Provided by `ListBar` on phones so `SearchFieldView` mounts through the unified bottom `MobileSearchDock`
+ * (native Swift UIKit Liquid Glass on iPhone, matching bottom dock on Android). */
 export const SearchDockContext = createContext(false);
 
 /** A row the search of a list found: its place in the whole list, whether it came from a ranked search query,
@@ -55,20 +57,31 @@ function SearchFieldView({
   const inDock = useContext(SearchDockContext);
 
   useLayoutEffect(() => {
-    if (!open || focusSeq === 0) return;
+    if (inDock || !open || focusSeq === 0) return;
     const el = inputRef.current;
     if (!el) return;
     el.focus({ preventScroll: true });
     if (el.value) el.select();
-  }, [open, focusSeq, inputRef]);
+  }, [inDock, open, focusSeq, inputRef]);
+
+  if (inDock) {
+    return (
+      <MobileSearchDock
+        open={open}
+        value={q}
+        onChange={setQ}
+        placeholder={placeholder}
+        count={count}
+        focusSeq={focusSeq}
+        autoFocus
+        onClose={onClose}
+      />
+    );
+  }
 
   return (
     <div
-      className={
-        inDock
-          ? 'flex h-11 min-w-0 flex-1 items-center gap-2 rounded-full border border-fg/12 bg-raised/92 pl-3.5 pr-1.5 shadow-[0_8px_28px_rgba(0,0,0,0.45)] backdrop-blur-2xl focus-within:border-fg/25'
-          : 'flex h-10 min-w-0 flex-1 items-center gap-2 rounded-xl bg-fg/10 pl-3 pr-1'
-      }
+      className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-xl bg-fg/10 pl-3 pr-1"
       role="search"
     >
       <Icon name="search" size={18} className="shrink-0 text-muted" />
@@ -84,36 +97,24 @@ function SearchFieldView({
         onKeyDown={(e) => isCommittedEnter(e) && e.currentTarget.blur()}
         placeholder={placeholder}
         aria-label={placeholder}
-        className={
-          inDock
-            ? 'min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-dim [&::-webkit-search-cancel-button]:hidden'
-            : 'min-w-0 flex-1 bg-transparent text-[15px] outline-none placeholder:text-dim [&::-webkit-search-cancel-button]:hidden'
-        }
+        className="min-w-0 flex-1 bg-transparent text-[15px] outline-none placeholder:text-dim [&::-webkit-search-cancel-button]:hidden"
       />
       {q.trim() && count !== null && count !== undefined && (
         <span className="shrink-0 text-xs tabular-nums text-muted">{count}</span>
       )}
-      {(!inDock || q) && (
-        <button
-          type="button"
-          aria-label={q ? 'Стереть' : 'Закрыть поиск'}
-          title={q ? 'Стереть' : 'Закрыть поиск'}
-          onClick={() => {
-            if (!q) return onClose();
-            setQ('');
-            inputRef.current?.focus({ preventScroll: true });
-          }}
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted hover:text-fg"
-        >
-          {inDock ? (
-            <span className="flex size-4.5 items-center justify-center rounded-full bg-fg/22 text-bg">
-              <Icon name="x" size={11} stroke={2.8} />
-            </span>
-          ) : (
-            <Icon name="x" size={16} />
-          )}
-        </button>
-      )}
+      <button
+        type="button"
+        aria-label={q ? 'Стереть' : 'Закрыть поиск'}
+        title={q ? 'Стереть' : 'Закрыть поиск'}
+        onClick={() => {
+          if (!q) return onClose();
+          setQ('');
+          inputRef.current?.focus({ preventScroll: true });
+        }}
+        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted hover:text-fg"
+      >
+        <Icon name="x" size={16} />
+      </button>
     </div>
   );
 }

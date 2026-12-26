@@ -3,10 +3,12 @@ import { api } from '../api/client';
 import type { AdminUserOut, InviteOut, UserCardOut } from '../api/types';
 import { ContextMenu, menuPressProps, useContextMenu, type MenuEntry } from '../components/ContextMenu';
 import { Icon } from '../components/Icon';
+import { MobileSearchDock } from '../components/MobileSearchDock';
 import { CreateInviteSheet, InviteShareSheet, inviteShareUrl } from '../components/InviteModals';
 import { UnderlineTabs, type UnderlineTabOption } from '../components/ProfileTabs';
 import { Badge, Button, Empty, ErrorState, IconButton, PageHeader, SkeletonRows, cx } from '../components/ui';
 import { UserAccessSheet } from '../components/UserAccessPanel';
+import { useDesktop } from '../lib/desktop';
 import { fmtDate, fmtUsd, fmtWhen, plural } from '../lib/format';
 import { imageUrl } from '../lib/img';
 import { setQuery as setUrlQuery } from '../lib/insights';
@@ -29,12 +31,15 @@ function parseTab(raw: string | null, canInvite: boolean, fallback: UsersTab): U
 }
 
 export function UsersPage({ defaultTab = 'all' }: { defaultTab?: UsersTab }) {
+  const desktop = useDesktop();
   const { me } = useSession();
   const route = useRoute();
   const canInvite = hasPerm(me, 'invite_users');
   const tab = parseTab(route.query.get('tab'), canInvite, defaultTab);
 
   const [query, setQuery] = useState('');
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const [mobileSearchSeq, setMobileSearchSeq] = useState(0);
   const [roleFilter, setRoleFilter] = useState<RoleFilter>('all');
   const [creatingInvite, setCreatingInvite] = useState(false);
   const [shownInvite, setShownInvite] = useState<InviteOut>();
@@ -191,6 +196,18 @@ export function UsersPage({ defaultTab = 'all' }: { defaultTab?: UsersTab }) {
         back="/more"
         right={
           <div className="mr-2 flex items-center gap-1.5">
+            {!desktop && (
+              <IconButton
+                icon="search"
+                size={19}
+                label={tab === 'invites' ? 'Поиск приглашений' : 'Поиск людей'}
+                onClick={() => {
+                  setMobileSearchOpen(true);
+                  setMobileSearchSeq((n) => n + 1);
+                }}
+                className={mobileSearchOpen || query.trim() ? '!text-accent' : 'text-muted hover:text-fg'}
+              />
+            )}
             <Button small variant="outline" icon="nodes" onClick={() => navigate('/community/map')}>
               <span className="hidden sm:inline">Карта вкусов</span>
               <span className="sm:hidden">Карта</span>
@@ -229,64 +246,82 @@ export function UsersPage({ defaultTab = 'all' }: { defaultTab?: UsersTab }) {
           onChange={setTab}
         />
 
-        {/* Search & optional admin role filter bar */}
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="relative min-w-[200px] flex-1">
-            <Icon
-              name="search"
-              size={16}
-              className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-dim"
-            />
-            <input
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={tab === 'invites' ? 'Поиск по коду или имени…' : 'Поиск по имени, жанру…'}
-              aria-label={tab === 'invites' ? 'Поиск приглашений' : 'Поиск людей'}
-              className="h-10 w-full rounded-xl border border-line/70 bg-surface pl-10 pr-9 text-sm text-fg placeholder:text-dim outline-none transition focus:border-accent"
-            />
-            {query && (
-              <button
-                type="button"
-                aria-label="Очистить поиск"
-                onClick={() => setQuery('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-1 text-dim transition hover:text-fg"
+        {/* Search (desktop inline; mobile uses bottom MobileSearchDock) & optional admin role filter bar */}
+        {(desktop || (me.is_admin && tab !== 'invites')) && (
+          <div className="flex flex-wrap items-center gap-2.5">
+            {desktop && (
+              <div className="relative min-w-[200px] flex-1">
+                <Icon
+                  name="search"
+                  size={16}
+                  className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-dim"
+                />
+                <input
+                  type="search"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder={tab === 'invites' ? 'Поиск по коду или имени…' : 'Поиск по имени, жанру…'}
+                  aria-label={tab === 'invites' ? 'Поиск приглашений' : 'Поиск людей'}
+                  className="h-10 w-full rounded-xl border border-line/70 bg-surface pl-10 pr-9 text-sm text-fg placeholder:text-dim outline-none transition focus:border-accent"
+                />
+                {query && (
+                  <button
+                    type="button"
+                    aria-label="Очистить поиск"
+                    onClick={() => setQuery('')}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-1 text-dim transition hover:text-fg"
+                  >
+                    <Icon name="x" size={14} />
+                  </button>
+                )}
+              </div>
+            )}
+
+            {me.is_admin && tab !== 'invites' && (
+              <div
+                className="no-scrollbar flex max-w-full items-center gap-1 overflow-x-auto rounded-xl bg-surface p-1 text-xs"
+                role="group"
+                aria-label="Фильтр по роли"
               >
-                <Icon name="x" size={14} />
-              </button>
+                {(
+                  [
+                    ['all', 'Все роли'],
+                    ['admin', 'Админы'],
+                    ['moderator', 'Модеры'],
+                    ['user', 'Участники'],
+                  ] as const
+                ).map(([val, lbl]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    aria-pressed={roleFilter === val}
+                    onClick={() => setRoleFilter(val)}
+                    className={cx(
+                      'shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1.5 font-medium transition',
+                      roleFilter === val ? 'bg-raised text-fg' : 'text-muted hover:text-fg',
+                    )}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
             )}
           </div>
-
-          {me.is_admin && tab !== 'invites' && (
-            <div
-              className="no-scrollbar flex max-w-full items-center gap-1 overflow-x-auto rounded-xl bg-surface p-1 text-xs"
-              role="group"
-              aria-label="Фильтр по роли"
-            >
-              {(
-                [
-                  ['all', 'Все роли'],
-                  ['admin', 'Админы'],
-                  ['moderator', 'Модеры'],
-                  ['user', 'Участники'],
-                ] as const
-              ).map(([val, lbl]) => (
-                <button
-                  key={val}
-                  type="button"
-                  aria-pressed={roleFilter === val}
-                  onClick={() => setRoleFilter(val)}
-                  className={cx(
-                    'shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1.5 font-medium transition',
-                    roleFilter === val ? 'bg-raised text-fg' : 'text-muted hover:text-fg',
-                  )}
-                >
-                  {lbl}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+        )}
+        {!desktop && (
+          <MobileSearchDock
+            open={mobileSearchOpen || Boolean(query.trim())}
+            value={query}
+            onChange={setQuery}
+            focusSeq={mobileSearchSeq}
+            autoFocus
+            placeholder={tab === 'invites' ? 'Поиск по коду или имени…' : 'Поиск по имени, жанру…'}
+            onClose={() => {
+              setMobileSearchOpen(false);
+              setQuery('');
+            }}
+          />
+        )}
 
         {/* Admin compact summary & quick analytics links (kept lightweight, never obscures the people list) */}
         {me.is_admin && adminSummary && tab !== 'invites' && (

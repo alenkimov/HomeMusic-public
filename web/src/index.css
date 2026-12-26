@@ -30,10 +30,15 @@
 
 :root {
   --tabbar-h: 60px; /* TabBar height; fixed bottom bars sit above it */
+  --hm-kb-pad: 0px;
   /* --player-h: MiniPlayer height while it shows (set by it); fixed bottom bars sit above it too */
 }
 html[data-mobile-search='1'] {
-  --tabbar-h: 72px; /* bottom SearchDock height while TabBar/MiniPlayer are hidden */
+  --tabbar-h: 72px; /* bottom MobileSearchDock height while TabBar/MiniPlayer are hidden */
+}
+html[data-ios-glass-search='1'] {
+  --tabbar-h: 72px;
+  --hm-kb-pad: var(--hm-kb-height, 0px);
 }
 
 @layer base {

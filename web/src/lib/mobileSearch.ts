@@ -50,9 +50,20 @@ export function isTextEntryElement(el: EventTarget | null): boolean {
 let kbOpen = false;
 let kbViewportShrunk = false;
 let iosNativeKbOpen = false;
+let iosNativeSearchFocused = false;
 let kbBlurTimer: number | undefined;
 let kbBound = false;
 const kbListeners = new Set<() => void>();
+
+export function setIosNativeSearchFocused(focused: boolean): void {
+  if (iosNativeSearchFocused === focused) return;
+  iosNativeSearchFocused = focused;
+  if (typeof document !== 'undefined') {
+    if (focused) document.documentElement.dataset.iosGlassSearch = '1';
+    else delete document.documentElement.dataset.iosGlassSearch;
+  }
+  updateKeyboard();
+}
 
 export function nextKeyboardState(focused: boolean, shrunk: boolean, wasShrunk: boolean): { open: boolean; shrunk: boolean } {
   if (!focused) return { open: false, shrunk: false };
@@ -79,7 +90,7 @@ function isViewportShrunk(): boolean {
 
 function updateKeyboard() {
   const active = typeof document !== 'undefined' ? document.activeElement : null;
-  const focused = Boolean(active?.isConnected) && isTextEntryElement(active);
+  const focused = iosNativeSearchFocused || (Boolean(active?.isConnected) && isTextEntryElement(active));
   const next = nextKeyboardState(focused, isViewportShrunk(), kbViewportShrunk);
   kbViewportShrunk = next.shrunk;
   // On iOS Safari `position: fixed; bottom: 0` floats over scrolled results whenever a text input holds focus.

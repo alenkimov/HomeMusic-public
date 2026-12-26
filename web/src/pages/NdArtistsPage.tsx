@@ -9,6 +9,7 @@ import { ContextMenu, menuAtButton, menuPressProps, useContextMenu, type MenuAt 
 import { NdArtistMenu } from '../components/EntityMenus';
 import { Icon } from '../components/Icon';
 import { ListBar } from '../components/ListBar';
+import { useSearchField } from '../components/ListSearch';
 import { TrackTable } from '../components/TrackTable';
 import {
   Empty,
@@ -23,7 +24,6 @@ import {
 import { useDesktop } from '../lib/desktop';
 import { tracksWord } from '../lib/format';
 import { useRememberScrollX } from '../lib/hooks';
-import { useSavedListSearch } from '../lib/listSearchStore';
 import { ndArtistListId } from '../lib/playbackModes';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
@@ -45,24 +45,33 @@ export function ArtistsPage() {
     queryFn: (s) => api.ndArtists(s),
     keep: 'nd-artists',
   });
-  const [q, setQ] = useSavedListSearch('/artists');
+  const sf = useSearchField('Найти исполнителя', '/artists');
   const shown = useMemo(() => {
-    const needle = q.trim().toLocaleLowerCase('ru');
+    const needle = sf.q.trim().toLocaleLowerCase('ru');
     return (res.data ?? []).filter((a) => !needle || a.name.toLocaleLowerCase('ru').includes(needle));
-  }, [res.data, q]);
+  }, [res.data, sf.q]);
   return (
     <div>
-      <PageHeader title="Исполнители" back="/more" sub={res.data ? `${res.data.length}` : undefined} toolbar={
-        <div className="px-4 pb-2">
-          <input className="input" type="search" placeholder="Найти исполнителя" aria-label="Найти исполнителя" value={q} onChange={(e) => setQ(e.target.value)} />
-        </div>
-      } />
-      {res.loading ? (
+      <ListBar
+        plain
+        title="Исполнители"
+        back="/more"
+        end={res.data && !sf.alone ? <span className="px-2 text-xs tabular-nums text-muted">{res.data.length}</span> : undefined}
+        search={{
+          found: null,
+          open: sf.open,
+          alone: sf.alone,
+          show: sf.show,
+          close: sf.close,
+          field: sf.field(sf.q.trim() ? shown.length : null),
+        }}
+      />
+      {res.loading && !res.data ? (
         <SkeletonRows />
-      ) : res.error ? (
+      ) : res.error && !res.data ? (
         <ErrorState text={res.error} onRetry={() => res.reload()} />
       ) : !shown.length ? (
-        <Empty icon="user" title={q ? 'Никого не нашлось' : 'В библиотеке пока нет исполнителей'} />
+        <Empty icon="user" title={sf.q.trim() ? 'Никого не нашлось' : 'В библиотеке пока нет исполнителей'} />
       ) : (
         <ul>
           {shown.map((a) => (

@@ -10,6 +10,7 @@ export interface HomeMusicIosBridge {
   versionName: string;
   versionCode: number;
   serverUrl: string;
+  nativeSearchBar?: boolean;
   getVersionName?: () => string;
   getVersionCode?: () => number;
 }
@@ -34,6 +35,7 @@ interface IosWindow extends Window {
   };
   __hmIosDeckEvent?: (deckId: number, event: string, payload?: DeckEventPayload) => void;
   __hmIosAuthEvent?: (kind: string, value?: string) => void;
+  __hmIosSearchEvent?: (kind: string, value?: string) => void;
 }
 
 const BLOB_CHUNK_BYTES = 512 * 1024;
@@ -170,6 +172,97 @@ export function setIosIdleTimerDisabled(disabled: boolean): void {
   if (!isNativeIos()) return;
   lastIdleTimerDisabled = disabled;
   postIosCommand('setIdleTimerDisabled', { disabled });
+}
+
+export function supportsIosNativeSearchBar(): boolean {
+  const bridge = getNativeIos();
+  return Boolean(bridge?.nativeSearchBar);
+}
+
+export interface IosSearchCallbacks {
+  onInput: (text: string) => void;
+  onSubmit: (text: string) => void;
+  onClose: () => void;
+  onFocus: (focused: boolean) => void;
+}
+
+const searchOwners: Array<{ id: symbol; cb: IosSearchCallbacks }> = [];
+let searchDispatcherInstalled = false;
+
+function ensureSearchDispatcher(): void {
+  if (searchDispatcherInstalled) return;
+  const w = iosWin();
+  if (!w) return;
+  searchDispatcherInstalled = true;
+  w.__hmIosSearchEvent = (kind: string, value?: string) => {
+    const active = searchOwners[searchOwners.length - 1]?.cb;
+    if (!active) return;
+    const text = value ?? '';
+    switch (kind) {
+      case 'input':
+        active.onInput(text);
+        break;
+      case 'submit':
+        active.onSubmit(text);
+        break;
+      case 'close':
+        active.onClose();
+        break;
+      case 'focus':
+        active.onFocus(text === '1');
+        break;
+    }
+  };
+}
+
+export function registerIosSearchOwner(id: symbol, cb: IosSearchCallbacks): () => void {
+  ensureSearchDispatcher();
+  const existing = searchOwners.findIndex((o) => o.id === id);
+  if (existing >= 0) searchOwners[existing] = { id, cb };
+  else searchOwners.push({ id, cb });
+  return () => {
+    const idx = searchOwners.findIndex((o) => o.id === id);
+    if (idx >= 0) searchOwners.splice(idx, 1);
+    if (searchOwners.length === 0) {
+      postIosCommand('searchBarSync', {
+        visible: false,
+        text: '',
+        placeholder: 'Поиск',
+        closable: false,
+        dockOffset: 0,
+      });
+    }
+  };
+}
+
+export function isTopIosSearchOwner(id: symbol): boolean {
+  return searchOwners.length > 0 && searchOwners[searchOwners.length - 1]?.id === id;
+}
+
+export function syncIosSearchBar(params: {
+  visible: boolean;
+  text: string;
+  placeholder: string;
+  count?: number | null;
+  closable: boolean;
+  dockOffset: number;
+}): void {
+  postIosCommand('searchBarSync', {
+    visible: params.visible,
+    text: params.text,
+    placeholder: params.placeholder,
+    count: typeof params.count === 'number' ? params.count : null,
+    closable: params.closable,
+    dockOffset: params.dockOffset,
+  });
+}
+
+export function focusIosSearchBar(selectAll = true): void {
+  postIosCommand('searchBarFocus', { selectAll });
+}
+
+export function blurIosSearchBar(): void {
+  postIosCommand('searchBarBlur');
 }
 
 function ensureDeckDispatcher(): void {

@@ -1,33 +1,31 @@
 import { queryClient } from '../lib/queryClient';
 import { MusicShelf } from '../components/MusicShelf';
 import { VirtualRows } from '../components/VirtualRows';
-import { TrackTitle } from '../components/TrackTitle';
 import { useCallback, useContext, memo, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { api, errorMessage, isAbort, peekCache, searchTracksCacheKey, withQuery } from '../api/client';
-import type { CatalogPlaylist, NdLikedOut, Candidate, SearchArtistOut, SearchOut, SearchRecent, SearchRecentIn, SearchTrackOut, SearchTracksOut } from '../api/types';
+import { api, isAbort, peekCache, searchTracksCacheKey, withQuery } from '../api/client';
+import type { CatalogPlaylist, NdLikedOut, Candidate, SearchArtistOut, SearchOut, SearchRecentIn, SearchTrackOut, SearchTracksOut } from '../api/types';
 import { ArtistBubble, ReleaseCard, TrackRow, TrackTableHeader, listenTrack } from '../components/catalog';
 import { ContextMenu, useContextMenu } from '../components/ContextMenu';
-import { LikeButton } from '../components/LikeButton';
 import { useMarkActions } from '../components/LibraryMarks';
-import { SaveButton } from '../components/PlaylistsButton';
+import { RecentSearches } from '../components/RecentSearches';
 import { TrackTable } from '../components/TrackTable';
 import { SourceStatuses } from '../components/SourceStatuses';
 import { CatalogSourceMarks } from '../components/CatalogSourceMarks';
 import { CandidateRow, fileRef } from '../components/candidate';
 import { ServiceText } from '../components/ServiceBadge';
 import { Icon } from '../components/Icon';
+import { MobileSearchDock } from '../components/MobileSearchDock';
 import { Button, Cover, Empty, ErrorState, IconButton, Notice, PageBar, SectionTitle, Segmented, SkeletonRows, Spinner, cx } from '../components/ui';
 import { startDownload } from '../lib/actions';
-import { useHubEvent } from '../lib/events';
+import { useDesktop } from '../lib/desktop';
 import { keptPlayableTracks } from '../lib/offline';
-import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
-import { onHubBack, useHubReachable } from '../lib/reach';
+import { useHubReachable } from '../lib/reach';
 import { isCommittedEnter } from '../lib/keys';
-import { extendQueue, listen, markQueued, useListen } from '../lib/listen';
-import { playCatalogAlbum, playSpotifyPlaylist } from '../lib/quickPlay';
+import { extendQueue, markQueued, useListen } from '../lib/listen';
+import { playSpotifyPlaylist } from '../lib/quickPlay';
 import { PlaylistRow } from '../components/Playlist';
-import { RouteBackground, albumPath, artistPath, enc, matchPath, navigate } from '../lib/router';
+import { RouteBackground, albumPath, artistPath, enc, navigate } from '../lib/router';
 import { attempt } from '../lib/ui';
 import { useLiveSearch } from '../lib/search';
 import { getTrackIndex, searchTrackIndex } from '../lib/trackSearch';
@@ -57,10 +55,12 @@ function useSettledQuery(query: string, immediateSeq: number, ms = 160): string 
 }
 
 export function SearchPage({ initialQuery, initialTab }: { initialQuery: string; initialTab: SearchTab }) {
+  const desktop = useDesktop();
   const background = useContext(RouteBackground);
   const [q, setQ] = useState(initialQuery);
   const [tab, setTab] = useState<SearchTab>(initialTab);
   const [immediateSeq, setImmediateSeq] = useState(0);
+  const [mobileFocusSeq, setMobileFocusSeq] = useState(0);
   // Only delay the network while typing. A cached hit, clear, Enter, recent pick or pasted link acts immediately.
   const query = q.trim();
   const dq = useSettledQuery(query, immediateSeq, 160);
@@ -102,65 +102,72 @@ export function SearchPage({ initialQuery, initialTab }: { initialQuery: string;
     setTab(initialTab);
   }
 
+  const commitSearch = useCallback(() => {
+    const link = spotifyURL(q);
+    if (link) { navigate(`/open?url=${enc(link)}`); return; }
+    setImmediateSeq((n) => n + 1);
+    if (q.trim().length >= 2) remember({ kind: 'query', title: q.trim() });
+  }, [q]);
+
   useEffect(() => {
     const focus = () => {
-      inputRef.current?.focus();
-      inputRef.current?.select();
+      if (desktop) {
+        inputRef.current?.focus();
+        inputRef.current?.select();
+      } else {
+        setMobileFocusSeq((n) => n + 1);
+      }
     };
     window.addEventListener(FOCUS_SEARCH, focus);
     return () => window.removeEventListener(FOCUS_SEARCH, focus);
-  }, []);
+  }, [desktop]);
 
-  // a computer has its keyboard at hand: the cursor is in the field at once. A phone's keyboard would cover half of
-  // the page the moment it opens, so there it comes up when asked for — a tap on the field, or on «Поиск» again
   useEffect(() => {
-    if (!initialQuery && window.matchMedia('(hover: hover) and (pointer: fine)').matches) inputRef.current?.focus();
+    if (!initialQuery && desktop) inputRef.current?.focus();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   return (
     <div>
       <PageBar className="pt-safe sticky top-(--page-top) z-20 bg-bg px-4 pb-1 lg:px-6">
-        <h1 className="sr-only">Поиск</h1>
-        <div className="relative pt-3 max-[359px]:-mx-1.5">
-          <div className="flex min-h-12 items-center gap-1 rounded-2xl bg-surface pl-3 pr-0.5 ring-1 ring-inset ring-transparent focus-within:ring-fg/20">
-            <Icon name="search" size={20} className="pointer-events-none shrink-0 text-dim" />
-            <input
-              ref={inputRef}
-              type="search"
-              maxLength={512}
-              enterKeyHint="search"
-              className="h-12 w-0 min-w-0 flex-1 appearance-none bg-transparent pl-1.5 text-base outline-none [&::-webkit-search-cancel-button]:appearance-none"
-              placeholder="Трек, артист или альбом"
-              aria-label="Поиск"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              onKeyDown={(e) => {
-                if (!isCommittedEnter(e)) return;
-                (e.target as HTMLInputElement).blur();
-                const link = spotifyURL(q);
-                if (link) { navigate(`/open?url=${enc(link)}`); return; }
-                // Enter is asking for it: flush debounce immediately and remember the query.
-                setImmediateSeq((n) => n + 1);
-                if (q.trim().length >= 2) remember({ kind: 'query', title: q.trim() });
-              }}
-            />
-
-            <div className="flex shrink-0 items-center">
-              {q && (
-                <IconButton
-                  icon="x"
-                  label="Очистить"
-                  className="!w-11 text-muted"
-                  onClick={() => {
-                    setQ('');
-                    inputRef.current?.focus();
+        {desktop ? (
+          <>
+            <h1 className="sr-only">Поиск</h1>
+            <div className="relative pt-3 max-[359px]:-mx-1.5">
+              <div className="flex min-h-12 items-center gap-1 rounded-2xl bg-surface pl-3 pr-0.5 ring-1 ring-inset ring-transparent focus-within:ring-fg/20">
+                <Icon name="search" size={20} className="pointer-events-none shrink-0 text-dim" />
+                <input
+                  ref={inputRef}
+                  type="search"
+                  maxLength={512}
+                  enterKeyHint="search"
+                  className="h-12 w-0 min-w-0 flex-1 appearance-none bg-transparent pl-1.5 text-base outline-none [&::-webkit-search-cancel-button]:appearance-none"
+                  placeholder="Трек, артист или альбом"
+                  aria-label="Поиск"
+                  value={q}
+                  onChange={(e) => setQ(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (!isCommittedEnter(e)) return;
+                    e.currentTarget.blur();
+                    commitSearch();
                   }}
                 />
-              )}
+                <div className="flex shrink-0 items-center">
+                  {q && (
+                    <IconButton
+                      icon="x"
+                      label="Очистить"
+                      className="!w-11 text-muted"
+                      onClick={() => { setQ(''); inputRef.current?.focus(); }}
+                    />
+                  )}
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
+          </>
+        ) : (
+          <h1 className={q.trim() ? 'pt-2 text-lg font-bold' : 'hm-page-title flex min-h-14 items-center pt-1'}>Поиск</h1>
+        )}
         {q.trim() && !publicLink && (
           <div className="relative mt-1 flex min-h-11 flex-wrap items-center justify-between gap-x-2 hm-filter-bar">
             <Segmented<'catalog' | 'files'>
@@ -203,6 +210,12 @@ export function SearchPage({ initialQuery, initialTab }: { initialQuery: string;
       ) : (
         <FileResults search={results} reuploads={tab === 'reuploads'} onToggleReuploads={toggleReuploads} />
       )}
+      {!desktop && (
+        <>
+          <div aria-hidden="true" className="h-14" />
+          <MobileSearchDock open value={q} onChange={setQ} onSubmit={commitSearch} focusSeq={mobileFocusSeq} placeholder="Трек, артист или альбом" />
+        </>
+      )}
     </div>
   );
 }
@@ -213,92 +226,6 @@ type SearchRun = Pick<ReturnType<typeof useLiveSearch>, 'data' | 'loading' | 'er
  * be written is not worth a word to the listener. */
 function remember(item: SearchRecentIn) {
   void api.rememberSearch(item).catch((e) => console.debug('remember search failed', e));
-}
-
-const RECENT_KIND: Record<SearchRecent['kind'], string> = { query: 'Запрос', track: 'Трек', album: 'Альбом', artist: 'Исполнитель' };
-
-/** «Недавнее»: what was opened from the results (with its picture; a tap opens it again) and the queries asked for
- * (a tap searches again). × takes a line out. */
-function RecentSearches({ onPick }: { onPick: (q: string) => void }) {
-  const res = useHubQuery({ queryKey: qk.search.history(), queryFn: (s) => api.searchHistory(s), keep: 'search-history' });
-  const { reload } = res;
-  const [expanded, setExpanded] = useState(false);
-  const [clearing, setClearing] = useState(false);
-  const [clearError, setClearError] = useState<string>();
-  useHubEvent('search_history', () => reload(true));
-  useHubEvent('reconnect', () => reload(true));
-  useEffect(() => {
-    const wake = () => { if (document.visibilityState === 'visible') reload(true); };
-    document.addEventListener('visibilitychange', wake);
-    window.addEventListener('hm:resume', wake);
-    const offBack = onHubBack(wake);
-    return () => {
-      document.removeEventListener('visibilitychange', wake);
-      window.removeEventListener('hm:resume', wake);
-      offBack();
-    };
-  }, [reload]);
-
-  const clear = async () => {
-    setClearing(true);
-    setClearError(undefined);
-    const previous = res.data;
-    res.setData({ items: [] });
-    try {
-      await api.clearSearchHistory();
-    } catch (e) {
-      if (previous) res.setData(previous);
-      setClearError(`Не удалось очистить историю. ${errorMessage(e)}`);
-    } finally {
-      setClearing(false);
-    }
-  };
-
-  const forget = (key: string) => {
-    res.setData((prev) => (prev ? { items: prev.items.filter((x) => x.key !== key) } : prev));
-    api.forgetSearch(key).catch((e) => {
-      setClearError(`Не удалось убрать из недавнего. ${errorMessage(e)}`);
-      res.reload(true);
-    });
-  };
-
-  const recent = res.data?.items ?? [];
-  if (!res.data && res.loading) return <SkeletonRows n={3} />;
-  if (res.error && !recent.length) return <ErrorState text={res.error} onRetry={() => res.reload()} />;
-  if (!recent.length) {
-    return <Empty icon="search" title="Что будем слушать?" text="Введите название, имя исполнителя или вставьте ссылку Spotify." />;
-  }
-  return (
-    <div>
-      <SectionTitle
-        right={
-          <Button
-            small
-            variant="ghost"
-            disabled={clearing}
-            onClick={() => void clear()}
-          >
-            Очистить
-          </Button>
-        }
-      >
-        Недавнее
-      </SectionTitle>
-      {(clearError || res.error) && <div className="px-4 pb-3"><Notice>{clearError || res.error}</Notice></div>}
-      <ul id="recent-searches-list">
-        {(expanded ? recent : recent.slice(0, 8)).map((r) => (
-          <RecentSearchItem key={r.key} item={r} onPick={onPick} onForget={() => forget(r.key)} />
-        ))}
-      </ul>
-      {recent.length > 8 && (
-        <div className="px-4 py-2">
-          <Button variant="ghost" aria-expanded={expanded} aria-controls="recent-searches-list" onClick={() => setExpanded((v) => !v)}>
-            {expanded ? 'Свернуть' : 'Показать ещё'}
-          </Button>
-        </div>
-      )}
-    </div>
-  );
 }
 
 /** Tracks of the list from its end at which the next page starts loading. */
@@ -520,83 +447,6 @@ const CatalogResults = memo(function CatalogResults({ q, search, onSearchFiles }
     </div>
   );
 });
-
-/** A recent search item with instant play-over-cover and save/like controls for albums and tracks. */
-function RecentSearchItem({ item: r, onPick, onForget }: { item: SearchRecent; onPick: (q: string) => void; onForget: () => void }) {
-  const [playBusy, setPlayBusy] = useState(false);
-  const albumRef = r.kind === 'album' ? (r.ref || (r.link ? matchPath('/album/:ref', r.link)?.ref : null) || null) : null;
-  const trackRef = r.kind === 'track' ? r.ref : null;
-  const canPlay = !!(albumRef || trackRef);
-
-  const handlePlay = async () => {
-    if (playBusy) return;
-    if (trackRef) {
-      listen({ ref: trackRef, title: r.title, artist: r.subtitle ?? '', cover_url: r.cover_url ?? undefined });
-      return;
-    }
-    if (albumRef) {
-      setPlayBusy(true);
-      try {
-        await playCatalogAlbum(albumRef, r.link ?? undefined);
-      } finally {
-        setPlayBusy(false);
-      }
-    }
-  };
-
-  return (
-    <li className="group relative flex items-center rounded-lg pr-3 transition-colors duration-150 hover:bg-fg/[0.06] active:bg-fg/[0.11]">
-      <button type="button" className="flex min-h-16 min-w-0 flex-1 items-center gap-3 py-2 pl-4 text-left" onClick={() => (r.link ? navigate(r.link) : onPick(r.title))}>
-        {r.kind === 'query' ? (
-          <span className="flex h-12 w-12 shrink-0 items-center justify-center text-dim">
-            <Icon name="search" size={18} />
-          </span>
-        ) : (
-          <Cover src={r.cover_url} size={48} round={r.kind === 'artist'} icon={r.kind === 'artist' ? 'user' : r.kind === 'album' ? 'disc' : 'note'} alt="" />
-        )}
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-[15px]"><TrackTitle title={r.title} track={r.kind === 'track' ? r : undefined} /></span>
-          <span className="block truncate text-[13px] text-muted">{[RECENT_KIND[r.kind], r.subtitle].filter(Boolean).join(' · ')}</span>
-        </span>
-      </button>
-      {canPlay && (
-        <button
-          type="button"
-          aria-label={`Слушать: ${r.title}`}
-          title={`Слушать: ${r.title}`}
-          disabled={playBusy}
-          onClick={(e) => { e.stopPropagation(); void handlePlay(); }}
-          className={cx(
-            'group/play absolute left-4 top-1/2 flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-md bg-black/60 text-white transition-[opacity,background-color] duration-150 hover:bg-black/75 focus-visible:opacity-100',
-            playBusy ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
-          )}
-        >
-          {playBusy ? <Spinner size={18} /> : <Icon name="play" size={20} filled className="transition-transform duration-150 group-active/play:scale-90" />}
-        </button>
-      )}
-      {albumRef && (
-        <LikeButton
-          targetType="album"
-          refId={albumRef}
-          title={r.title}
-          size={19}
-          data={{ title: r.title, artist: r.subtitle ?? '', cover_url: r.cover_url }}
-          className="!h-10 !w-10"
-        />
-      )}
-      {trackRef && (
-        <SaveButton
-          refId={trackRef}
-          title={r.title}
-          size={19}
-          data={{ ref: trackRef, title: r.title, artist: r.subtitle ?? '', cover_url: r.cover_url }}
-          className="!h-10 !w-10"
-        />
-      )}
-      <IconButton icon="x" size={16} label={`Убрать из недавнего: ${r.title}`} onClick={onForget} className="!h-10 !w-10 text-dim hover:text-fg" />
-    </li>
-  );
-}
 
 /** A Spotify playlist search result with hover play-over-cover, quick save-to-library heart, and context menu. */
 function SearchPlaylistRow({ playlist: p, query }: { playlist: CatalogPlaylist; query: string }) {
