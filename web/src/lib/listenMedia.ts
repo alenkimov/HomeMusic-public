@@ -274,6 +274,10 @@ export function updateMediaSession(
     if (getListenState().phase !== 'paused') pushNativePlaybackState('buffering', 0, 1);
     return;
   }
+  if (isNativeApp()) {
+    const cur = getListenState();
+    pushNativePlaybackState(cur.phase === 'paused' ? 'paused' : 'playing', (cur.position || 0) * 1000, 1);
+  }
 
   if (!('mediaSession' in navigator) || typeof MediaMetadata === 'undefined') return;
   const ms = navigator.mediaSession;

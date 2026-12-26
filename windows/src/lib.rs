@@ -1,8 +1,10 @@
 mod config;
 mod discord_rpc;
+mod taskbar;
 
 use config::{baked_server_url, extract_host, normalize_server_url, version_code, version_name, DesktopConfig};
 use discord_rpc::{DiscordRpc, NowPlayingTrack};
+use taskbar::ThumbState;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -184,12 +186,26 @@ fn dispatch_js_action(win: &WebviewWindow, action: &str, arg: Option<&str>) {
     let _ = win.eval(&script);
 }
 
-fn show_and_focus_main(app: &AppHandle) {
+fn show_and_focus_main(app: &AppHandle, state: &PlayerState) {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.unminimize();
         let _ = win.show();
         let _ = win.set_focus();
     }
+    let thumb = current_thumb_state(state);
+    taskbar::notify_window_shown(app, thumb);
+}
+
+fn current_thumb_state(state: &PlayerState) -> ThumbState {
+    state
+        .playback
+        .lock()
+        .map(|s| ThumbState {
+            has_track: s.has_track,
+            playing: s.playing,
+            liked: s.liked,
+        })
+        .unwrap_or_default()
 }
 
 fn refresh_tray_and_title(app: &AppHandle, state: &PlayerState) {
@@ -246,6 +262,14 @@ fn refresh_tray_and_title(app: &AppHandle, state: &PlayerState) {
     }
 
     sync_discord_state(state, &snap);
+    taskbar::update(
+        app,
+        ThumbState {
+            has_track: snap.has_track,
+            playing: snap.playing,
+            liked: snap.liked,
+        },
+    );
 }
 
 fn sync_discord_state(state: &PlayerState, snap: &PlaybackSnapshot) {
@@ -565,12 +589,13 @@ fn build_tray(app: &AppHandle, state: &Arc<PlayerState>) -> tauri::Result<()> {
     }
 
     let state_for_menu = Arc::clone(state);
+    let state_for_click = Arc::clone(state);
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip("HomeMusic")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| match event.id.as_ref() {
-            "open" => show_and_focus_main(app),
+            "open" => show_and_focus_main(app, &state_for_menu),
             "play_pause" => {
                 if let Some(win) = app.get_webview_window("main") {
                     let playing = state_for_menu
@@ -624,7 +649,7 @@ fn build_tray(app: &AppHandle, state: &Arc<PlayerState>) -> tauri::Result<()> {
                 }
             }
             "server" => {
-                show_and_focus_main(app);
+                show_and_focus_main(app, &state_for_menu);
                 if let Some(win) = app.get_webview_window("main") {
                     if let Ok(url) = tauri::Url::parse("https://tauri.localhost/index.html") {
                         let _ = win.navigate(url);
@@ -632,7 +657,7 @@ fn build_tray(app: &AppHandle, state: &Arc<PlayerState>) -> tauri::Result<()> {
                 }
             }
             "reload" => {
-                show_and_focus_main(app);
+                show_and_focus_main(app, &state_for_menu);
                 if let Some(win) = app.get_webview_window("main") {
                     let _ = win.eval("window.location.reload();");
                 }
@@ -649,14 +674,14 @@ fn build_tray(app: &AppHandle, state: &Arc<PlayerState>) -> tauri::Result<()> {
             }
             _ => {}
         })
-        .on_tray_icon_event(|tray, event| {
+        .on_tray_icon_event(move |tray, event| {
             if let TrayIconEvent::Click {
                 button: MouseButton::Left,
                 button_state: MouseButtonState::Up,
                 ..
             } = event
             {
-                show_and_focus_main(tray.app_handle());
+                show_and_focus_main(tray.app_handle(), &state_for_click);
             }
         });
 
@@ -696,7 +721,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_single_instance::init(move |app, argv, _cwd| {
-            show_and_focus_main(app);
+            show_and_focus_main(app, &state_for_single);
             let cur_host = state_for_single
                 .config
                 .lock()
@@ -843,6 +868,39 @@ pub fn run() {
                     (cfg.window_height.max(540.0) * scale).round() as u32,
                 ));
             }
+
+            let app_tb = app.handle().clone();
+            let state_tb = Arc::clone(&state_for_setup);
+            taskbar::install(
+                &win,
+                Arc::new(move |btn_id| {
+                    let Some(wv) = app_tb.get_webview_window("main") else {
+                        return;
+                    };
+                    match btn_id {
+                        taskbar::ID_LIKE => dispatch_js_action(&wv, "toggleLike", None),
+                        taskbar::ID_PREV => dispatch_js_action(&wv, "prev", None),
+                        taskbar::ID_PLAY_PAUSE => {
+                            let playing = state_tb
+                                .playback
+                                .lock()
+                                .map(|p| p.playing)
+                                .unwrap_or(false);
+                            dispatch_js_action(&wv, if playing { "pause" } else { "play" }, None);
+                        }
+                        taskbar::ID_NEXT => dispatch_js_action(&wv, "next", None),
+                        _ => {}
+                    }
+                }),
+            );
+
+            let app_delayed = app.handle().clone();
+            let state_delayed = Arc::clone(&state_for_setup);
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(350));
+                let thumb = current_thumb_state(&state_delayed);
+                taskbar::notify_window_shown(&app_delayed, thumb);
+            });
 
             Ok(())
         })

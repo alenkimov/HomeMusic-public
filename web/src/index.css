@@ -88,6 +88,10 @@ html[data-mobile-search='1'] {
   input[type='search']::-webkit-search-cancel-button {
     appearance: none; /* our own clear button is drawn instead */
   }
+  input::-ms-reveal,
+  input::-ms-clear {
+    display: none; /* Edge / WebView2 built-in eye duplicates our own password toggle */
+  }
   :focus {
     outline: none;
   }
