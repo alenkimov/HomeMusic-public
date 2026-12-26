@@ -207,6 +207,30 @@ export function HeroSkeleton({ round, rows = 8 }: { round?: boolean; rows?: numb
   );
 }
 
+export function PageSkeleton() {
+  return (
+    <div role="status" aria-label="Загрузка страницы" aria-busy="true" className="hm-delayed-skeleton">
+      <div className="pt-bar-safe">
+        <div className="flex min-h-(--hm-bar-row-h) items-center gap-3 px-4 lg:px-6">
+          <div className="skeleton h-6 w-36 rounded-lg" />
+          <div className="ml-auto flex items-center gap-2">
+            <div className="skeleton h-8 w-8 rounded-full" />
+            <div className="skeleton h-8 w-8 rounded-full" />
+          </div>
+        </div>
+      </div>
+      <div className="space-y-4 px-4 pt-3 lg:px-6" aria-hidden="true">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+          {Array.from({ length: 4 }, (_, i) => (
+            <div key={i} className="skeleton h-14 rounded-xl" />
+          ))}
+        </div>
+        <SkeletonRows n={7} />
+      </div>
+    </div>
+  );
+}
+
 // --- layout -----------------------------------------------------------------------------------
 
 /** The page's top controls sit before the space stretched by a mobile pull. */
@@ -224,10 +248,21 @@ export function PageBar({ ref, className, children, toolbar }: { ref?: Ref<HTMLE
  * only «back» and its buttons over that light — the name is not said twice, and the bar leaves with the page. */
 export function PageHeader({ title, back, right, sub, hero, toolbar }: { title: ReactNode; back?: string; right?: ReactNode; sub?: ReactNode; hero?: boolean; toolbar?: ReactNode }) {
   return (
-    <PageBar className={cx('pt-safe z-20', hero ? 'relative' : 'sticky top-(--page-top) bg-bg')} toolbar={toolbar}>
-      <div className="flex min-h-14 items-center gap-1 px-2">
+    <PageBar className={cx('pt-bar-safe z-20', hero ? 'relative' : 'sticky top-(--page-top) bg-bg')} toolbar={toolbar}>
+      {hero && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-16 bg-gradient-to-b from-black/55 via-black/20 to-transparent"
+        />
+      )}
+      <div className="flex min-h-(--hm-bar-row-h) items-center gap-1 px-2">
         {back !== undefined ? (
-          <IconButton icon="back" label="Назад" onClick={() => goBack(back)} className={hero ? 'ml-1 bg-bg/40' : undefined} />
+          <IconButton
+            icon="back"
+            label="Назад"
+            onClick={() => goBack(back)}
+            className={hero ? 'ml-0.5 !h-9 !w-9 bg-black/52 text-white ring-1 ring-white/14 backdrop-blur-md hover:bg-black/68 sm:!h-10 sm:!w-10' : undefined}
+          />
         ) : (
           <span className="w-2" />
         )}

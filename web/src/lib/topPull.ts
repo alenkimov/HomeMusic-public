@@ -193,11 +193,13 @@ export function usePagePull(ref: RefObject<HTMLElement | null>, enabled: boolean
     let frame = 0;
     const place = (distance: number) => {
       offset = distance;
-      page.style.setProperty('--hm-page-pull', `${distance}px`);
+      page.style.setProperty('--hm-page-pull', `${distance.toFixed(2)}px`);
+      page.style.setProperty('--hm-page-pull-scale', `${(1 + distance / 220).toFixed(4)}`);
     };
     const reset = () => {
       page.removeAttribute('data-page-pulling');
       page.style.removeProperty('--hm-page-pull');
+      page.style.removeProperty('--hm-page-pull-scale');
       offset = 0;
     };
     const stop = listenTopPull(page, {

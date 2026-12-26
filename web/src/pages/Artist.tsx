@@ -202,6 +202,7 @@ export function ArtistPage({ refId, initialPath }: { refId: string; initialPath?
         title={shownName}
         kind="Артист"
         back="/search"
+        overBanner={Boolean(d.banner_url)}
         tracks={hidden ? undefined : top}
         context="artist"
         listId={artistId}
@@ -379,9 +380,18 @@ export function ArtistBanner({ name, photo, banner, sub }: {
   const wide = banner && banner !== failed;
   return (
     <div className="@container">
-      <div className={cx('hm-artist relative isolate flex items-center gap-5 px-4 pb-4 lg:px-6', wide && 'hm-artist-wide')}>
+      <div
+        data-hero-bleed={wide ? '' : undefined}
+        className={cx('hm-artist relative isolate flex items-center gap-5 px-4 pb-4 lg:px-6', wide && 'hm-artist-wide')}
+      >
         {wide ? (
-          <img src={imageUrl(banner)} alt="" className="absolute inset-0 -z-20 size-full object-cover object-[center_30%]" onError={() => setFailed(banner)} />
+          <img
+            data-hero-art=""
+            src={imageUrl(banner)}
+            alt=""
+            className="absolute inset-0 -z-20 size-full object-cover object-[center_24%]"
+            onError={() => setFailed(banner)}
+          />
         ) : <Cover src={photo} alt="" icon="user" round className="hm-portrait" />}
         <div className="min-w-0 flex-1">
           <h2 data-list-title title={name} className="hm-artist-name line-clamp-2 wrap-anywhere">{name}</h2>

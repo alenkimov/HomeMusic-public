@@ -60,6 +60,8 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     private var deckLoadSeq: [Int: Int] = [:]
     private var bgTransitionTask: UIBackgroundTaskIdentifier = .invalid
     private var bgTransitionTimer: Timer?
+    private var recoveryProbeWorkItem: DispatchWorkItem?
+    private var lastProcessReloadAt: TimeInterval = 0
 
     override var preferredStatusBarStyle: UIStatusBarStyle {
         .lightContent
@@ -74,6 +76,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         setupWebView()
         setupOfflineOverlay()
         setupKeyboardObservers()
+        setupLifecycleObservers()
 
         WKWebsiteDataStore.default().httpCookieStore.add(self)
         SessionKeychain.restoreIfMissing(in: WKWebsiteDataStore.default().httpCookieStore) { [weak self] in
@@ -83,6 +86,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     }
 
     deinit {
+        recoveryProbeWorkItem?.cancel()
         DispatchQueue.main.async {
             UIApplication.shared.isIdleTimerDisabled = false
         }
@@ -160,8 +164,12 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
 
         let wv = WKWebView(frame: .zero, configuration: config)
         wv.translatesAutoresizingMaskIntoConstraints = false
-        wv.isOpaque = false
+        wv.isOpaque = true
         wv.backgroundColor = bgColor
+        if #available(iOS 15.0, *) {
+            wv.underPageBackgroundColor = bgColor
+        }
+        wv.scrollView.isOpaque = true
         wv.scrollView.backgroundColor = bgColor
         wv.scrollView.contentInsetAdjustmentBehavior = .never
         wv.scrollView.bounces = false
@@ -284,6 +292,102 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
             name: UIResponder.keyboardWillChangeFrameNotification,
             object: nil
         )
+    }
+
+    private func setupLifecycleObservers() {
+        let nc = NotificationCenter.default
+        nc.addObserver(
+            self,
+            selector: #selector(handleScreenshotOrForeground(_:)),
+            name: UIApplication.userDidTakeScreenshotNotification,
+            object: nil
+        )
+        nc.addObserver(
+            self,
+            selector: #selector(handleScreenshotOrForeground(_:)),
+            name: UIApplication.didBecomeActiveNotification,
+            object: nil
+        )
+        nc.addObserver(
+            self,
+            selector: #selector(handleScreenshotOrForeground(_:)),
+            name: UIApplication.willEnterForegroundNotification,
+            object: nil
+        )
+    }
+
+    @objc private func handleScreenshotOrForeground(_ note: Notification) {
+        recoverWebViewSurface(isScreenshot: note.name == UIApplication.userDidTakeScreenshotNotification)
+    }
+
+    private func recoverWebViewSurface(isScreenshot: Bool) {
+        guard let wv = webView else { return }
+        if pageReady {
+            offlineOverlay?.isHidden = true
+        }
+        wv.isHidden = false
+        wv.alpha = 1.0
+        wv.scrollView.isHidden = false
+        wv.scrollView.alpha = 1.0
+        for sub in wv.scrollView.subviews {
+            if sub.isHidden { sub.isHidden = false }
+            if sub.alpha < 1.0 { sub.alpha = 1.0 }
+        }
+        wv.setNeedsLayout()
+        wv.scrollView.setNeedsLayout()
+        wv.layer.setNeedsDisplay()
+        view.setNeedsLayout()
+
+        if isScreenshot {
+            let pulse = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+            pulse.backgroundColor = bgColor.withAlphaComponent(0.01)
+            pulse.isUserInteractionEnabled = false
+            view.addSubview(pulse)
+            DispatchQueue.main.async {
+                pulse.removeFromSuperview()
+            }
+        }
+
+        recoveryProbeWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            self?.probeWebContentHealth()
+        }
+        recoveryProbeWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + (isScreenshot ? 0.12 : 0.2), execute: item)
+    }
+
+    private func probeWebContentHealth() {
+        guard let wv = webView, pageReady, !wv.isLoading else { return }
+        let probeJs = """
+        (function() {
+          if (!document.documentElement || !document.body || document.body.childElementCount === 0) return 0;
+          void document.body.offsetHeight;
+          return 1;
+        })();
+        """
+        wv.evaluateJavaScript(probeJs) { [weak self] result, error in
+            guard let self = self, self.pageReady else { return }
+            let alive = (result as? Int) == 1 || (result as? NSNumber)?.intValue == 1
+            if error != nil || !alive {
+                self.reloadAfterProcessLoss()
+            }
+        }
+    }
+
+    private func reloadAfterProcessLoss() {
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - lastProcessReloadAt < 1.5 { return }
+        lastProcessReloadAt = now
+        offlineOverlay?.isHidden = true
+        refreshBootScript()
+        if let currentURL = webView?.url,
+           let host = currentURL.host?.lowercased(),
+           host == AppConfig.serverHost {
+            webView.reload()
+        } else {
+            pageReady = false
+            loadInitialServer()
+        }
     }
 
     @objc private func keyboardWillChange(_ note: Notification) {
@@ -493,6 +597,10 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         if !pageReady {
             offlineOverlay.isHidden = false
         }
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        reloadAfterProcessLoss()
     }
 
     // MARK: - JS <-> Swift Bridge

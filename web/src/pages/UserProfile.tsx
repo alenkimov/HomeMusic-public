@@ -192,23 +192,17 @@ export function UserProfilePage({ id }: { id: number | 'me' }) {
       ) : (
         <>
           {/* Full-bleed Bluesky + Spotify Artist Hero */}
-          <section className="relative -mt-(--hm-page-bar-height) isolate">
-            <div
-              className="relative h-48 w-full bg-cover bg-center sm:h-60"
-              style={
-                u.banner_url
-                  ? { backgroundImage: `url(${imageUrl(u.banner_url)})` }
-                  : { background: ambientBannerStyle(u.username) }
-              }
-            >
-              {/* Smooth gradient dissolve into app background (`ArtistBanner` style) */}
+          <section data-hero-bleed="" className="relative -mt-(--hm-page-bar-height) isolate overflow-hidden">
+            <div className="relative min-h-[calc(12rem+var(--hm-bar-top)+var(--hm-page-pull,0px))] w-full overflow-hidden sm:min-h-[calc(15rem+var(--hm-bar-top)+var(--hm-page-pull,0px))]">
+              <div
+                data-hero-art=""
+                className="absolute inset-0 bg-cover bg-center"
+                style={u.banner_url ? { backgroundImage: `url(${imageUrl(u.banner_url)})` } : { background: ambientBannerStyle(u.username) }}
+              />
               <div
                 aria-hidden="true"
                 className="absolute inset-0"
-                style={{
-                  background:
-                    'linear-gradient(0deg, var(--color-bg) 0%, rgb(11 11 12 / 0.52) 45%, rgb(11 11 12 / 0.18) 100%)',
-                }}
+                style={{ background: 'linear-gradient(0deg, var(--color-bg) 0%, rgb(11 11 12 / 0.52) 45%, rgb(11 11 12 / 0.18) 100%)' }}
               />
             </div>
 

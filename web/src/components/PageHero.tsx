@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { TrackOut } from '../api/types';
 import { useKeptImage } from '../lib/deviceFiles';
 import { imageUrl } from '../lib/img';
@@ -82,7 +82,9 @@ export function Hero({ cover, banner, round, title, mark, sub, right, kicker, ar
   tagsPanel?: ReactNode;
 }) {
   const keptBanner = useKeptImage(banner ?? null);
-  const bannerSrc = keptBanner || (banner ? imageUrl(banner) : null);
+  const rawBannerSrc = keptBanner || (banner ? imageUrl(banner) : null);
+  const [failedBanner, setFailedBanner] = useState<string | null>(null);
+  const bannerSrc = rawBannerSrc && rawBannerSrc !== failedBanner ? rawBannerSrc : null;
   const picture = art ?? <Cover src={cover} round={round} icon={round ? 'user' : 'disc'} alt="" className="aspect-square size-full" />;
   const coverNode = onCover ? (
     <button type="button" onClick={onCover} aria-label="Открыть обложку" title="Открыть обложку" className="hm-record-art active:scale-[.98]">
@@ -130,15 +132,22 @@ export function Hero({ cover, banner, round, title, mark, sub, right, kicker, ar
     return (
       <div className="@container">
         <div
-          className="relative isolate -mt-(--hm-page-bar-height) flex min-h-56 items-end bg-cover bg-center pt-(--hm-page-bar-height) sm:min-h-64 lg:min-h-72"
-          style={{ backgroundImage: `url(${bannerSrc})` }}
+          data-hero-bleed=""
+          className="relative isolate -mt-(--hm-page-bar-height) flex min-h-[calc(14.5rem+var(--hm-bar-top)+var(--hm-page-pull,0px))] items-end overflow-hidden pt-[calc(var(--hm-page-bar-height)+var(--hm-page-pull,0px))] sm:min-h-[calc(16.5rem+var(--hm-bar-top)+var(--hm-page-pull,0px))] lg:min-h-[calc(18.5rem+var(--hm-bar-top)+var(--hm-page-pull,0px))]"
         >
+          <img
+            data-hero-art=""
+            src={bannerSrc}
+            alt=""
+            onError={() => setFailedBanner(bannerSrc)}
+            className="absolute inset-0 -z-20 size-full object-cover object-[center_28%]"
+          />
           <div
             aria-hidden="true"
             className="absolute inset-0 -z-10"
             style={{
               background:
-                'linear-gradient(0deg, var(--color-bg) 0%, rgb(11 11 12 / 0.72) 45%, rgb(11 11 12 / 0.24) 100%)',
+                'linear-gradient(0deg, var(--color-bg) 0%, rgb(11 11 12 / 0.72) 42%, rgb(11 11 12 / 0.18) 78%, transparent 100%)',
             }}
           />
           <div className="flex w-full flex-wrap items-end gap-4 px-4 pb-4 lg:gap-6 lg:px-6 lg:pb-5">

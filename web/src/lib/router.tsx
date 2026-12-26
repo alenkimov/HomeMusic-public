@@ -134,11 +134,14 @@ export function Link({ to, replace, overlay, onClick, ...rest }: LinkProps) {
   const eligible = /^\/(?:(?:playlist|(?:lib\/)?(?:artist|album))\/[^/?#]+|liked|playlists)$/.test(to);
   const warm = () => {
     cancel();
-    if (eligible) void import('./prefetch').then((m) => m.warmRoute(to), (e) => console.debug('route prefetch skipped', e));
+    void import('./prefetch').then(
+      (m) => (eligible ? m.warmRoute(to) : m.warmChunk(to)),
+      (e) => console.debug('route prefetch skipped', e),
+    );
   };
   const schedule = () => {
     cancel();
-    if (eligible) timer.current = window.setTimeout(warm, 120);
+    timer.current = window.setTimeout(warm, 110);
   };
   const handle = (e: MouseEvent<HTMLAnchorElement>) => {
     onClick?.(e);

@@ -71,24 +71,31 @@ html[data-kbd='1'] .hm-shelf :focus-visible { outline-offset: -2px; }
   .hm-record-actions > div { flex-direction: row-reverse; }
 }
 
-.hm-artist, .hm-artist-placeholder { --banner: clamp(12rem, min(43cqi, 34svh), 21rem); }
+.hm-artist, .hm-artist-placeholder { --banner: clamp(14.5rem, min(58cqi, 38svh), 22rem); }
+@container (width >= 33rem) {
+  .hm-artist, .hm-artist-placeholder { --banner: clamp(13.5rem, min(43cqi, 36svh), 22rem); }
+}
 .hm-artist-placeholder { height: calc(var(--banner) - 3.5rem + 4rem); }
 .hm-portrait { width: clamp(6rem, 24cqi, 12rem); aspect-ratio: 1; }
 .hm-artist-name { font-size: clamp(1.75rem, 6cqi, 4.5rem); font-weight: 750; line-height: 1.08; letter-spacing: -.04em; }
 .hm-artist-wide {
   margin-top: calc(-1 * var(--hm-page-bar-height));
-  min-height: calc(var(--banner) + var(--hm-safe-top));
+  min-height: calc(var(--banner) + var(--hm-bar-top) + var(--hm-page-pull, 0px));
   align-items: flex-end;
-  padding-top: var(--hm-page-bar-height);
+  overflow: hidden;
+  padding-top: calc(var(--hm-page-bar-height) + var(--hm-page-pull, 0px));
 }
 .hm-artist-wide::before {
   content: '';
   position: absolute;
   inset: 0;
   z-index: -1;
-  background: linear-gradient(0deg, var(--color-bg), rgb(0 0 0 / 48%) 30%, transparent 76%);
+  background: linear-gradient(0deg, var(--color-bg) 0%, rgb(11 11 12 / 58%) 32%, rgb(11 11 12 / 14%) 66%, transparent 100%);
 }
-.hm-artist-wide .hm-artist-name { font-size: clamp(2.25rem, 7cqi, min(5.5rem, 9svh)); }
+.hm-artist-wide .hm-artist-name {
+  font-size: clamp(2.25rem, 7cqi, min(5.5rem, 9svh));
+  text-shadow: 0 2px 14px rgb(0 0 0 / 55%);
+}
 
 /* Compact result shelves leave room for playable tracks above the fold. */
 .hm-shelf[data-layout=artists] { grid-auto-columns: 5.5rem; }

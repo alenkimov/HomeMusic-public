@@ -22,7 +22,7 @@ import { Sidebar } from './components/Sidebar';
 import { closeAccountOverlays, Overlays } from './components/Overlays';
 import { SelectionBar } from './components/SelectionBar';
 import { TabBar, type Tab } from './components/TabBar';
-import { ErrorState, Spinner, cx } from './components/ui';
+import { ErrorState, PageSkeleton, Spinner, cx } from './components/ui';
 import { useDesktop } from './lib/desktop';
 import { installHorizontalWheel } from './lib/horizontalWheel';
 import { useMobileKeyboardOpen, useMobileSearchActive } from './lib/mobileSearch';
@@ -401,7 +401,11 @@ export function App() {
     }
   }, [initialKnown]);
   // the app on screen: its tabs, for somebody
-  useEffect(() => { if (me) startupStep('app_on_screen'); }, [me]);
+  useEffect(() => {
+    if (!me) return;
+    startupStep('app_on_screen');
+    void import('./lib/prefetch').then((m) => m.warmCoreChunks(), (e) => console.debug('core chunk warmup skipped', e));
+  }, [me]);
   useEffect(() => installHorizontalWheel(), []);
   useEffect(() => { runBoot(); }, [runBoot]);
 
@@ -604,6 +608,7 @@ export function App() {
 
   const playerPage = fullPlayer && !mobilePlayer;
   const panel = desktop && !playerPage;
+  const viewKey = (background ?? route).path;
   // a computer's page fills the panel unless its route says otherwise (`Width`); a phone's is a phone's column
   const width = playerPage ? '' : !panel ? 'max-w-(--app-w)' : resolved?.width === 'text' ? 'max-w-(--app-w)' : resolved?.width === 'wide' ? 'max-w-6xl' : '';
   return (
@@ -615,8 +620,10 @@ export function App() {
           <div className={cx(panel && 'pl-[calc(var(--side-w)+8px)] pr-2 pt-(--page-top)')}>
             <div className={cx(playerPage ? 'h-dvh overflow-hidden' : 'min-h-dvh overflow-x-clip', panel && 'hm-page')}>
               <main ref={page} className={cx('mx-auto', width, playerPage ? 'h-full pb-(--tabbar-h)' : 'pb-[calc(var(--tabbar-h)+16px+env(safe-area-inset-bottom))]')}>
-                <Suspense fallback={<div role="status" aria-label="Загрузка страницы" className="mx-5 mt-5 h-8 w-40 rounded-md bg-surface" />}>
-                  {resolved?.node}
+                <Suspense fallback={<PageSkeleton />}>
+                  <div key={viewKey} className={playerPage ? 'h-full' : 'hm-view-enter'}>
+                    {resolved?.node}
+                  </div>
                 </Suspense>
                 {!playerPage && <PlayerSpacer />}
               </main>

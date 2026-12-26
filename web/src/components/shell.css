@@ -2,11 +2,13 @@
 @media (hover: hover) and (pointer: fine) {
   .hm-page { border-radius: var(--radius-lg); }
   .hm-page header.sticky,
-  .hm-page .hm-artist-wide {
+  .hm-page .hm-artist-wide,
+  .hm-page [data-hero-bleed] {
     border-top-left-radius: var(--radius-lg);
     border-top-right-radius: var(--radius-lg);
   }
-  .hm-page .hm-artist-wide { overflow: hidden; }
+  .hm-page .hm-artist-wide,
+  .hm-page [data-hero-bleed] { overflow: hidden; }
   .hm-page::after {
     content: "";
     position: fixed;

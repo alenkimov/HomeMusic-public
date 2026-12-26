@@ -255,6 +255,9 @@ html[data-mobile-search='1'] {
   .pt-safe {
     padding-top: var(--hm-safe-top);
   }
+  .pt-bar-safe {
+    padding-top: var(--hm-bar-top);
+  }
 }
 
 @keyframes hm-fade-up {
@@ -342,9 +345,41 @@ html[data-mobile-search='1'] {
   }
 }
 .skeleton {
-  background: linear-gradient(90deg, var(--skeleton-a, #1b1b1b) 0, var(--skeleton-b, #262626) 40%, var(--skeleton-a, #1b1b1b) 80%);
-  background-size: 400px 100%;
-  animation: hm-shimmer 1.2s infinite linear;
+  --skeleton-tone: color-mix(in oklab, var(--color-surface) 90%, var(--color-fg));
+  --skeleton-hi: color-mix(in oklab, var(--color-surface) 80%, var(--color-fg));
+  background-color: var(--skeleton-tone);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .skeleton {
+    background-image: linear-gradient(
+      90deg,
+      var(--skeleton-tone) 0,
+      var(--skeleton-hi) 40%,
+      var(--skeleton-tone) 80%
+    );
+    background-size: 400px 100%;
+    animation: hm-shimmer 1.35s infinite linear;
+  }
+  .hm-delayed-skeleton {
+    animation: hm-fade-in 160ms ease-out 80ms backwards;
+  }
+  .hm-view-enter > * {
+    animation: hm-fade-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .hm-view-enter > div > :is(section, table, ul) {
+    opacity: 1;
+    transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
+    @starting-style {
+      opacity: 0;
+    }
+  }
+}
+@media (forced-colors: active) {
+  .skeleton {
+    --skeleton-tone: GrayText;
+    --skeleton-hi: GrayText;
+    forced-color-adjust: none;
+  }
 }
 
 /* a player looking for a track's file (`PlayLine`): a ring that turns */
@@ -428,7 +463,9 @@ html[data-mobile-search='1'] {
   --side-w: 0px; /* the left panel of a computer (`Sidebar`); a phone has none */
   --page-top: 0px; /* where the page starts, and its bars stick: a computer's page is a panel with room around it */
   --hm-safe-top: env(safe-area-inset-top, 0px);
-  --hm-page-bar-height: calc(3.5rem + var(--hm-safe-top));
+  --hm-bar-top: min(var(--hm-safe-top), max(24px, calc(var(--hm-safe-top) - 6px)));
+  --hm-bar-row-h: 2.75rem;
+  --hm-page-bar-height: calc(var(--hm-bar-row-h) + var(--hm-bar-top));
 }
 @media (pointer: coarse) {
   html,
@@ -444,6 +481,16 @@ html[data-mobile-search='1'] {
   flex: none;
   height: var(--hm-page-pull, 0px);
 }
+[data-page-pulling]:has([data-hero-bleed]) .hm-page-pull-space {
+  display: none;
+}
+[data-hero-bleed] [data-hero-art] {
+  transform: scale(var(--hm-page-pull-scale, 1));
+  transform-origin: center top;
+}
+[data-page-pulling] [data-hero-bleed] [data-hero-art] {
+  will-change: transform;
+}
 
 @media (hover: hover) and (pointer: fine) {
   /* :root, as the phone's values above: the later rule of the same weight is the one that holds */
@@ -453,6 +500,7 @@ html[data-mobile-search='1'] {
     --side-w: clamp(14rem, 18vw, 18rem);
     --tabbar-h: 72px; /* Spotify-proportioned desktop player dock */
     --page-top: 8px;
+    --hm-bar-row-h: 3.5rem;
   }
   .hm-sidebar > div {
     background: #121212;

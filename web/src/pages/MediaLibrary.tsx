@@ -514,7 +514,7 @@ export function PlaylistPage({ id }: { id: string }) {
   return (
     <div>
       <ListBar
-        title={p.name}
+        title={p.name} overBanner={Boolean(p.banner_url) && !showInlineTags}
         kind={isForeignPublic && p.owner_name ? `Плейлист · ${p.owner_name}` : 'Плейлист'}
         back={parent}
         tracks={playing}

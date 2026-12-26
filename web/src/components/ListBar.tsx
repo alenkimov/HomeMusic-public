@@ -228,6 +228,7 @@ export function ListBar({
   like,
   end,
   plain,
+  overBanner,
   toolbar,
 }: {
   title: string;
@@ -261,6 +262,8 @@ export function ListBar({
   end?: ReactNode;
   /** A page with no head of its own («История», «Загрузки», «Файлы»): shows `title` immediately. */
   plain?: boolean;
+  /** Full-bleed banner underneath: keep the bar transparent with dark protective control capsules until scrolled. */
+  overBanner?: boolean;
   toolbar?: ReactNode;
 }) {
   const desktop = useDesktop();
@@ -285,6 +288,7 @@ export function ListBar({
   const activeTagCount = tags ? Object.keys(tags.filter).length : 0;
   const narrowed = !!tags && filterActive(tags.filter);
   const solid = gone || !!search?.alone;
+  const floating = Boolean(overBanner && !solid);
   useClaimMobileSearch(!!search?.alone);
 
   const compactActions = !desktop;
@@ -295,14 +299,25 @@ export function ListBar({
       <PageBar
         ref={bar}
         className={cx(
-          'pt-safe sticky top-(--page-top) z-20 backdrop-blur-xl transition-colors',
+          'pt-bar-safe sticky top-(--page-top) z-20 transition-[background-color,box-shadow] duration-200',
           solid
-            ? 'bg-bg/95 shadow-[inset_0_-1px_0_rgb(245_245_247/0.08)]'
-            : 'bg-bg/72 shadow-[inset_0_-1px_0_rgb(245_245_247/0.06)]',
+            ? 'bg-bg/95 backdrop-blur-xl shadow-[inset_0_-1px_0_rgb(245_245_247/0.08)]'
+            : floating
+              ? 'bg-transparent'
+              : 'bg-bg/72 backdrop-blur-xl shadow-[inset_0_-1px_0_rgb(245_245_247/0.06)]',
         )}
         toolbar={toolbar}
       >
-        <div className={cx('relative flex min-h-14 items-center gap-0.5 sm:gap-1', compactActions ? 'px-1.5' : 'px-2 lg:px-5')}>
+        {overBanner && (
+          <div
+            aria-hidden="true"
+            className={cx(
+              'pointer-events-none absolute inset-x-0 top-0 -z-10 h-16 bg-gradient-to-b from-black/55 via-black/20 to-transparent transition-opacity duration-200',
+              floating ? 'opacity-100' : 'opacity-0',
+            )}
+          />
+        )}
+        <div className={cx('relative flex min-h-(--hm-bar-row-h) items-center gap-0.5 sm:gap-1', compactActions ? (floating ? 'px-2.5' : 'px-1.5') : 'px-2 lg:px-5')}>
           {search?.alone ? (
             <>
               <IconButton icon="back" label="Закрыть поиск" onClick={search.close} />
@@ -315,7 +330,10 @@ export function ListBar({
                 icon="back"
                 label="Назад"
                 onClick={() => goBack(back)}
-                className={compactActions ? '!h-9 !w-9 shrink-0' : '!h-10 !w-10 shrink-0'}
+                className={cx(
+                  compactActions ? '!h-9 !w-9 shrink-0' : '!h-10 !w-10 shrink-0',
+                  floating && 'bg-black/52 text-white ring-1 ring-white/14 backdrop-blur-md hover:bg-black/68',
+                )}
               />
               {plain ? (
                 <h1 className="min-w-0 flex-1 truncate px-1 text-lg font-bold">{title}</h1>
@@ -325,6 +343,8 @@ export function ListBar({
                     <div className="truncate text-[11px] font-medium leading-none text-muted">{kind}</div>
                     <h1 className="mt-0.5 truncate text-sm font-bold leading-tight">{title}</h1>
                   </div>
+                ) : floating ? (
+                  <span className="min-w-0 flex-1" aria-hidden="true" />
                 ) : (
                   <span className="min-w-0 flex-1 truncate px-1 text-sm font-semibold text-fg/90">{kind}</span>
                 )
@@ -334,8 +354,9 @@ export function ListBar({
                 </h1>
               )}
               <div className={cx(
-                'flex shrink-0 items-center',
-                compactActions ? 'gap-0.5 [&>button]:!h-9 [&>button]:!w-9' : 'gap-0.5 sm:gap-1',
+                'flex shrink-0 items-center transition-[background-color,box-shadow,padding] duration-200',
+                compactActions ? 'gap-0.5 [&>button]:!h-9 [&>button]:!w-9 [&>div>.inline-flex]:!h-9 [&>div>.inline-flex]:!w-9' : 'gap-0.5 sm:gap-1',
+                floating && 'rounded-full bg-black/52 py-0.5 pl-1.5 pr-1 text-white ring-1 ring-white/14 backdrop-blur-md [&_.text-muted]:text-white/90',
               )}>
                 {before}
                 {menu}
