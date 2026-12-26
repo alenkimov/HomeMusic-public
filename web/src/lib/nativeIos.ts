@@ -80,10 +80,36 @@ export function openIosServerPrompt(): void {
   postIosCommand('changeServer');
 }
 
-export type IosAuthEventKind = 'code' | 'passkeyAdded' | 'cancelled';
+export function iosNativeVersionCode(): number {
+  const bridge = getNativeIos();
+  if (!bridge) return 0;
+  const code = bridge.getVersionCode?.() ?? bridge.versionCode;
+  return typeof code === 'number' && Number.isFinite(code) ? code : 0;
+}
+
+export function supportsIosWebAuth(): boolean {
+  return isNativeIos() && iosNativeVersionCode() >= 20261267;
+}
+
+export type IosAuthEventKind = 'code' | 'passkeyAdded' | 'cancelled' | 'failed';
 
 let pendingAuthResolve: ((res: { kind: IosAuthEventKind; value: string }) => void) | null = null;
+let pendingAuthStartTimer: number | null = null;
 let authListenerInstalled = false;
+
+function clearPendingAuthStartTimer(): void {
+  if (pendingAuthStartTimer !== null && typeof window !== 'undefined') {
+    window.clearTimeout(pendingAuthStartTimer);
+    pendingAuthStartTimer = null;
+  }
+}
+
+function settlePendingAuth(res: { kind: IosAuthEventKind; value: string }): void {
+  clearPendingAuthStartTimer();
+  const resolve = pendingAuthResolve;
+  pendingAuthResolve = null;
+  resolve?.(res);
+}
 
 function ensureAuthDispatcher(): void {
   if (authListenerInstalled) return;
@@ -91,26 +117,45 @@ function ensureAuthDispatcher(): void {
   if (!w) return;
   authListenerInstalled = true;
   w.__hmIosAuthEvent = (rawKind: string, rawVal?: string) => {
-    const resolve = pendingAuthResolve;
-    pendingAuthResolve = null;
-    if (!resolve) return;
+    if (rawKind === 'started') {
+      clearPendingAuthStartTimer();
+      return;
+    }
     const kind: IosAuthEventKind =
-      rawKind === 'code' || rawKind === 'passkeyAdded' ? rawKind : 'cancelled';
-    resolve({ kind, value: rawVal ?? '' });
+      rawKind === 'code' || rawKind === 'passkeyAdded' || rawKind === 'failed' ? rawKind : 'cancelled';
+    settlePendingAuth({ kind, value: rawVal ?? '' });
   };
 }
 
-export function startIosWebAuth(path = '/?ios_auth=1#/login'): Promise<{ kind: IosAuthEventKind; value: string }> {
+export function cancelIosWebAuth(): void {
+  postIosCommand('cancelWebAuth');
+  settlePendingAuth({ kind: 'cancelled', value: '' });
+}
+
+export function startIosWebAuth(path = '/?ios_auth=1'): Promise<{ kind: IosAuthEventKind; value: string }> {
   ensureAuthDispatcher();
   if (pendingAuthResolve) {
-    pendingAuthResolve({ kind: 'cancelled', value: '' });
-    pendingAuthResolve = null;
+    settlePendingAuth({ kind: 'cancelled', value: '' });
+  }
+  if (!supportsIosWebAuth()) {
+    return Promise.resolve({
+      kind: 'failed',
+      value: 'Обновите приложение HomeMusic (.ipa до свежей версии), чтобы входить с Face ID',
+    });
   }
   if (!postIosCommand('startWebAuth', { path })) {
-    return Promise.resolve({ kind: 'cancelled', value: '' });
+    return Promise.resolve({ kind: 'failed', value: 'Не удалось открыть системное окно входа iOS' });
   }
   return new Promise((resolve) => {
     pendingAuthResolve = resolve;
+    if (typeof window !== 'undefined' && iosNativeVersionCode() >= 20261269) {
+      pendingAuthStartTimer = window.setTimeout(() => {
+        settlePendingAuth({
+          kind: 'failed',
+          value: 'Системное окно входа iOS не ответило. Войдите по логину и паролю.',
+        });
+      }, 2000);
+    }
   });
 }
 

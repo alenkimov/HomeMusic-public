@@ -3014,6 +3014,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/playlists/{playlist_id}/banner": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Banner */
+        get: operations["get_banner_api_playlists__playlist_id__banner_get"];
+        /**
+         * Put Banner
+         * @description Upload or replace a custom wide header banner for a user playlist.
+         */
+        put: operations["put_banner_api_playlists__playlist_id__banner_put"];
+        post?: never;
+        /**
+         * Drop Banner
+         * @description Remove the custom wide header banner from a user playlist.
+         */
+        delete: operations["drop_banner_api_playlists__playlist_id__banner_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/playlists/{playlist_id}/collage": {
         parameters: {
             query?: never;
@@ -5346,6 +5371,26 @@ export interface paths {
          * @description Run GPU vocal analysis (Demucs + Whisper + alignment + audio censor detection) on one track right now.
          */
         post: operations["analyze_vocal_now_api_lyrics_analyze_vocal_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/links/share-friends": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Share Friends
+         * @description Friends on this Hub (`show_stats == True`) who already saved/heard the track or match its artist/vibe.
+         */
+        get: operations["share_friends_api_links_share_friends_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -8989,6 +9034,11 @@ export interface components {
         Body_import_history_api_stats_import_post: {
             /** Files */
             files: string[];
+        };
+        /** Body_put_banner_api_playlists__playlist_id__banner_put */
+        Body_put_banner_api_playlists__playlist_id__banner_put: {
+            /** File */
+            file: string;
         };
         /** Body_put_catalog_cover_api_catalog_album__ref__cover_put */
         Body_put_catalog_cover_api_catalog_album__ref__cover_put: {
@@ -15410,6 +15460,8 @@ export interface components {
             cover_art: string | null;
             /** Cover Url */
             cover_url: string | null;
+            /** Banner Url */
+            banner_url: string | null;
             /**
              * Kind
              * @default user
@@ -15475,6 +15527,8 @@ export interface components {
             cover_art: string | null;
             /** Cover Url */
             cover_url: string | null;
+            /** Banner Url */
+            banner_url: string | null;
             /**
              * Kind
              * @default user
@@ -15547,6 +15601,8 @@ export interface components {
             cover_art: string | null;
             /** Cover Url */
             cover_url: string | null;
+            /** Banner Url */
+            banner_url: string | null;
             /**
              * Kind
              * @default user
@@ -15614,6 +15670,8 @@ export interface components {
             cover_art: string | null;
             /** Cover Url */
             cover_url: string | null;
+            /** Banner Url */
+            banner_url: string | null;
             /**
              * Kind
              * @default user
@@ -16989,6 +17047,35 @@ export interface components {
             stats: {
                 [key: string]: number;
             };
+        };
+        /** ShareFriendOut */
+        ShareFriendOut: {
+            /** Id */
+            id: number;
+            /** Username */
+            username: string;
+            /** Avatar Url */
+            avatar_url: string | null;
+            /**
+             * Liked
+             * @default false
+             */
+            liked: boolean;
+            /** Match Pct */
+            match_pct: number | null;
+        };
+        /** ShareFriendsOut */
+        ShareFriendsOut: {
+            /**
+             * Has Track
+             * @default []
+             */
+            has_track: components["schemas"]["ShareFriendOut"][];
+            /**
+             * May Like
+             * @default []
+             */
+            may_like: components["schemas"]["ShareFriendOut"][];
         };
         /** ShuffleModeIn */
         ShuffleModeIn: {
@@ -25568,6 +25655,101 @@ export interface operations {
             };
         };
     };
+    get_banner_api_playlists__playlist_id__banner_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                playlist_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_banner_api_playlists__playlist_id__banner_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                playlist_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_put_banner_api_playlists__playlist_id__banner_put"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaylistOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    drop_banner_api_playlists__playlist_id__banner_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                playlist_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaylistOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_collage_api_playlists__playlist_id__collage_get: {
         parameters: {
             query?: {
@@ -29896,6 +30078,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VocalAnalysisOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    share_friends_api_links_share_friends_get: {
+        parameters: {
+            query?: {
+                track_id?: number | null;
+                nd_song_id?: string | null;
+                ref?: string | null;
+                artist?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShareFriendsOut"];
                 };
             };
             /** @description Validation Error */

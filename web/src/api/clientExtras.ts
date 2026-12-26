@@ -152,6 +152,20 @@ export const clientExtras = {
       withQuery('/api/links/spotify-track', { nd_song_id: q.nd_song_id ?? undefined, ref: q.ref ?? undefined }), signal),
   trackAudience: (tracks: TrackAudienceRequest[], signal: AbortSignal) =>
     request<TrackAudience[]>('POST', '/api/links/track-audience', { json: { tracks }, signal }),
+  shareFriends: (
+    q: { track_id?: number | null; nd_song_id?: string | null; ref?: string | null; artist?: string | null },
+    signal?: AbortSignal,
+  ) =>
+    request<Answer<'/api/links/share-friends', 'get'>>(
+      'GET',
+      withQuery('/api/links/share-friends', {
+        track_id: q.track_id ?? undefined,
+        nd_song_id: q.nd_song_id ?? undefined,
+        ref: q.ref ?? undefined,
+        artist: q.artist ?? undefined,
+      }),
+      { signal },
+    ),
   // lyrics of a library track (lib/lyrics.ts)
   lyrics: (q: { nd_song_id?: string | null; ref?: string | null }, signal?: AbortSignal) =>
     request<LyricsOut>('GET', withQuery('/api/lyrics', { nd_song_id: q.nd_song_id ?? undefined, ref: q.ref ?? undefined }), { signal }),
@@ -272,6 +286,13 @@ export const clientExtras = {
     request<OkOut>('POST', `/api/playlists/${enc(id)}/save`),
   playlistUnsave: (id: string) =>
     request<OkOut>('DELETE', `/api/playlists/${enc(id)}/save`),
+  setPlaylistBanner: (id: string, file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return request<PlaylistOut>('PUT', `/api/playlists/${enc(id)}/banner`, { form });
+  },
+  dropPlaylistBanner: (id: string) =>
+    request<PlaylistOut>('DELETE', `/api/playlists/${enc(id)}/banner`),
   // Social profiles, compatibility & community map
   users: (signal?: AbortSignal) =>
     request<UserCardOut[]>('GET', '/api/users', { signal }),

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, errorMessage } from '../api/client';
 import type { PasskeyOut } from '../api/types';
-import { isNativeIos, startIosWebAuth } from '../lib/nativeIos';
+import { isNativeIos, startIosWebAuth, supportsIosWebAuth } from '../lib/nativeIos';
 import { isPasskeySupported, registerPasskey, syncAcceptedPasskeys } from '../lib/passkeys';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
@@ -52,11 +52,17 @@ export function PasskeysCard() {
     setError(undefined);
     try {
       if (nativeIos) {
+        if (!supportsIosWebAuth()) {
+          setError('Обновите приложение HomeMusic (.ipa) до свежей сборки, чтобы подключить Face ID');
+          return;
+        }
         const handoff = await api.iosAuthHandoff();
         const res = await startIosWebAuth(`/?ios_passkey_setup=1&code=${encodeURIComponent(handoff.code)}`);
         if (res.kind === 'passkeyAdded') {
           query.reload();
           setJustAdded(true);
+        } else if (res.kind === 'failed' && res.value) {
+          setError(res.value);
         }
       } else {
         const created = await registerPasskey();

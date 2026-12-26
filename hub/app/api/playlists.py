@@ -15,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import accounts, playlists, quotas, telegram_share
+from app import accounts, playlists, quotas, social, telegram_share
 from app.api.schemas.common import OkOut
 from app.api.schemas.medialib import PlaylistAddIn, PlaylistPageOut
 from app.api.schemas.playlists import (
@@ -128,6 +128,7 @@ async def _outs(
             duration_s=seconds,
             cover_art=p.nd_cover,
             cover_url=cover,
+            banner_url=playlists.banner_url(p),
             kind=p.kind,
             owners=[PlaylistOwnerOut(id=p.user_id, name=owner_name)] if owner_name else [],
             is_public=bool(p.is_public),
@@ -581,6 +582,55 @@ async def get_cover(playlist_id: str, user: User = Depends(current_user),
     if row is None:
         raise HTTPException(404, "У плейлиста нет своей обложки")
     return Response(row.image, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=31536000, immutable"})
+
+
+@router.put("/{playlist_id}/banner", response_model=PlaylistOut)
+async def put_banner(
+    playlist_id: str,
+    file: UploadFile = File(...),
+    user: User = Depends(current_user),
+    s: AsyncSession = Depends(get_session, scope="function"),
+) -> PlaylistOut:
+    """Upload or replace a custom wide header banner for a user playlist."""
+    p = await _own(s, user, playlist_id, change=True)
+    data = await file.read()
+    if len(data) > COVER_MAX_BYTES:
+        raise HTTPException(413, "Картинка слишком большая")
+    try:
+        image = await asyncio.to_thread(social.prepare_banner, data)
+    except (OSError, ValueError, Image.DecompressionBombError) as e:
+        raise HTTPException(400, "Не удалось прочитать картинку — нужен JPEG, PNG или WebP") from e
+    await playlists.set_banner(s, p, image, uuid.uuid4().hex[:12])
+    await s.commit()
+    _say(user.id, p.id)
+    return await _out(s, p, viewer_id=user.id)
+
+
+@router.delete("/{playlist_id}/banner", response_model=PlaylistOut)
+async def drop_banner(
+    playlist_id: str,
+    user: User = Depends(current_user),
+    s: AsyncSession = Depends(get_session, scope="function"),
+) -> PlaylistOut:
+    """Remove the custom wide header banner from a user playlist."""
+    p = await _own(s, user, playlist_id, change=True)
+    if await playlists.clear_banner(s, p):
+        await s.commit()
+        _say(user.id, p.id)
+    return await _out(s, p, viewer_id=user.id)
+
+
+@router.get("/{playlist_id}/banner", response_class=Response)
+async def get_banner(
+    playlist_id: str,
+    user: User = Depends(current_user),
+    s: AsyncSession = Depends(get_session, scope="function"),
+) -> Response:
+    p = await _viewable(s, user, playlist_id)
+    img = await playlists.get_banner_bytes(s, p.id)
+    if not img:
+        raise HTTPException(404, "У плейлиста нет баннера шапки")
+    return Response(img, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=31536000, immutable"})
 
 
 @router.get("/{playlist_id}/collage", response_class=Response)

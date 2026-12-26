@@ -1,10 +1,13 @@
 import { edgeSpeed, moveRows, recordOrder, selectRange, stepRows } from '../lib/playlistOrder';
+import { useDesktop } from '../lib/desktop';
+import { useHubReachable } from '../lib/reach';
+import { FloatingPanel, placeFloatingPanel, type FloatingPos } from './FloatingPanel';
 import { scrollContainer, VirtualRows } from './VirtualRows';
 import { Icon } from './Icon';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import type { NdSongOut } from '../api/types';
 import type { ListSort } from './catalog';
-import { Cover, cx } from './ui';
+import { Cover, Sheet, cx } from './ui';
 import { toastError } from '../lib/ui';
 
 const ROW = 56;
@@ -15,12 +18,99 @@ function hapticTap(ms: number): void {
     /* Vibration API blocked or unsupported. */
   }
 }
-const choices: [ListSort, string][] = [
-  [null, 'Мой порядок'], ['new', 'Сначала новые'], ['old', 'Сначала старые'],
-  ['title', 'Название ↑'], ['-title', 'Название ↓'], ['artist', 'Исполнитель ↑'], ['-artist', 'Исполнитель ↓'],
-  ['album', 'Альбом ↑'], ['-album', 'Альбом ↓'], ['duration', 'Сначала короткие'], ['-duration', 'Сначала длинные'],
-  ['most', 'Чаще слушаю'], ['least', 'Реже слушаю'],
+
+interface SortCriterion {
+  id: 'custom' | 'added' | 'title' | 'artist' | 'album' | 'duration' | 'plays';
+  label: string;
+  primary: ListSort;
+  reverse?: ListSort;
+  primaryDir?: 'asc' | 'desc';
+  reverseDir?: 'asc' | 'desc';
+  primaryHint?: string;
+  reverseHint?: string;
+}
+
+const SORT_CRITERIA: readonly SortCriterion[] = [
+  { id: 'custom', label: 'Мой порядок', primary: null },
+  {
+    id: 'added',
+    label: 'По дате добавления',
+    primary: 'new',
+    reverse: 'old',
+    primaryDir: 'desc',
+    reverseDir: 'asc',
+    primaryHint: 'Сначала новые',
+    reverseHint: 'Сначала старые',
+  },
+  {
+    id: 'title',
+    label: 'По названию',
+    primary: 'title',
+    reverse: '-title',
+    primaryDir: 'asc',
+    reverseDir: 'desc',
+    primaryHint: 'А–Я',
+    reverseHint: 'Я–А',
+  },
+  {
+    id: 'artist',
+    label: 'По исполнителю',
+    primary: 'artist',
+    reverse: '-artist',
+    primaryDir: 'asc',
+    reverseDir: 'desc',
+    primaryHint: 'А–Я',
+    reverseHint: 'Я–А',
+  },
+  {
+    id: 'album',
+    label: 'По альбому',
+    primary: 'album',
+    reverse: '-album',
+    primaryDir: 'asc',
+    reverseDir: 'desc',
+    primaryHint: 'А–Я',
+    reverseHint: 'Я–А',
+  },
+  {
+    id: 'duration',
+    label: 'По длительности',
+    primary: 'duration',
+    reverse: '-duration',
+    primaryDir: 'asc',
+    reverseDir: 'desc',
+    primaryHint: 'Сначала короткие',
+    reverseHint: 'Сначала длинные',
+  },
+  {
+    id: 'plays',
+    label: 'По прослушиваниям',
+    primary: 'most',
+    reverse: 'least',
+    primaryDir: 'desc',
+    reverseDir: 'asc',
+    primaryHint: 'Чаще слушаю',
+    reverseHint: 'Реже слушаю',
+  },
 ];
+
+function resolveActiveSort(sort: ListSort, allowCustomOrder: boolean): {
+  criterion: SortCriterion;
+  dir?: 'asc' | 'desc';
+  hint?: string;
+} {
+  if (sort === null) {
+    if (allowCustomOrder) return { criterion: SORT_CRITERIA[0] };
+    return { criterion: SORT_CRITERIA[1], dir: 'desc', hint: SORT_CRITERIA[1].primaryHint };
+  }
+  for (const c of SORT_CRITERIA) {
+    if (c.primary === sort) return { criterion: c, dir: c.primaryDir, hint: c.primaryHint };
+    if (c.reverse !== undefined && c.reverse === sort) return { criterion: c, dir: c.reverseDir, hint: c.reverseHint };
+  }
+  return allowCustomOrder
+    ? { criterion: SORT_CRITERIA[0] }
+    : { criterion: SORT_CRITERIA[1], dir: 'desc', hint: SORT_CRITERIA[1].primaryHint };
+}
 
 /** Restore the reading position after the inline rows have reverted to their ordinary heights. */
 export function useOrderMode() {
@@ -39,19 +129,151 @@ export function useOrderMode() {
   };
 }
 
-export function PlaylistOrder({ tracks, editable, pending, sort, setSort, edit }: {
-  tracks: NdSongOut[]; editable: boolean; pending?: boolean; sort: ListSort; setSort: (s: ListSort) => void; edit: () => void;
+export function PlaylistOrder({
+  tracks,
+  editable,
+  allowCustomOrder = true,
+  pending,
+  sort,
+  setSort,
+  edit,
+}: {
+  tracks: NdSongOut[];
+  editable: boolean;
+  allowCustomOrder?: boolean;
+  pending?: boolean;
+  sort: ListSort;
+  setSort: (s: ListSort) => void;
+  edit?: () => void;
 }) {
-  return <div className="flex items-center justify-between gap-x-2 px-4 pb-1 text-sm lg:px-6">
-    <label className="relative flex min-w-0 max-w-[55%] items-center text-muted hover:text-fg">
-    <select aria-label="Сортировка" className="min-h-11 min-w-0 cursor-pointer appearance-none bg-bg pr-6" value={sort ?? ''} onChange={(e) => setSort((e.target.value || null) as ListSort)}>
-      {choices.map(([value, name]) => <option key={value ?? ''} value={value ?? ''}>{name}</option>)}
-    </select>
-    <Icon name="down" size={15} className="pointer-events-none absolute right-0" />
-    </label>
-    {editable && <button className="flex min-h-11 shrink-0 items-center gap-2 font-medium text-muted hover:text-fg disabled:opacity-50"
-      disabled={pending || tracks.some((t) => !t.library_track_id)} onClick={edit}><Icon name="grip" size={18} />Изменить порядок</button>}
-  </div>;
+  const desktop = useDesktop();
+  const online = useHubReachable();
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [panelPos, setPanelPos] = useState<FloatingPos | null>(null);
+  const anchorRef = useRef<HTMLDivElement>(null);
+
+  const visibleCriteria = useMemo(
+    () => (allowCustomOrder ? SORT_CRITERIA : SORT_CRITERIA.filter((c) => c.id !== 'custom')),
+    [allowCustomOrder],
+  );
+  const active = resolveActiveSort(sort, allowCustomOrder);
+  const open = desktop ? panelPos !== null : sheetOpen;
+
+  const closePicker = () => {
+    setSheetOpen(false);
+    setPanelPos(null);
+  };
+
+  const togglePicker = (e: MouseEvent<HTMLButtonElement>) => {
+    if (open) {
+      closePicker();
+      return;
+    }
+    if (desktop) {
+      setPanelPos(placeFloatingPanel(e.currentTarget.getBoundingClientRect(), 268, visibleCriteria.length * 46 + 16, 'left'));
+    } else {
+      setSheetOpen(true);
+    }
+  };
+
+  const pickCriterion = (c: SortCriterion) => {
+    if (c.id === 'custom') {
+      setSort(null);
+      closePicker();
+      return;
+    }
+    if (!allowCustomOrder && c.id === 'added') {
+      const currentlyNewest = sort === null || sort === 'new';
+      setSort(currentlyNewest ? 'old' : null);
+      closePicker();
+      return;
+    }
+    if (active.criterion.id === c.id && c.reverse !== undefined) {
+      setSort(sort === c.primary ? c.reverse : c.primary);
+    } else {
+      setSort(c.primary);
+    }
+    closePicker();
+  };
+
+  const optionsList = (
+    <div className="space-y-0.5" role="listbox" aria-label="Сортировка треков">
+      {visibleCriteria.map((c) => {
+        const isCurrent = active.criterion.id === c.id;
+        const dir = isCurrent ? active.dir : undefined;
+        const hint = isCurrent ? active.hint : c.primaryHint;
+        return (
+          <button
+            key={c.id}
+            type="button"
+            role="option"
+            aria-selected={isCurrent}
+            onClick={() => pickCriterion(c)}
+            className={cx(
+              'flex min-h-11 w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-sm transition-colors',
+              isCurrent ? 'bg-accent/12 font-semibold text-accent' : 'text-fg hover:bg-fg/[0.06] active:bg-fg/[0.10]',
+            )}
+          >
+            <span className="min-w-0 flex-1">
+              <span className="block truncate">{c.label}</span>
+              {hint && <span className={cx('block truncate text-xs font-normal', isCurrent ? 'text-accent/80' : 'text-muted')}>{hint}</span>}
+            </span>
+            {isCurrent && (
+              <span className="flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full bg-accent/18 px-1.5 text-xs font-bold text-accent">
+                {dir === 'asc' ? '↑' : dir === 'desc' ? '↓' : <Icon name="check" size={15} stroke={2.6} />}
+              </span>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  const arrow = active.dir === 'asc' ? ' ↑' : active.dir === 'desc' ? ' ↓' : '';
+  const canReorder = Boolean(editable && edit);
+
+  return (
+    <div className="flex items-center justify-between gap-x-2 px-4 pb-1.5 text-sm lg:px-6">
+      <div ref={anchorRef} className="min-w-0">
+        <button
+          type="button"
+          aria-label={`Сортировка: ${active.criterion.label}${arrow}`}
+          aria-expanded={open}
+          onClick={togglePicker}
+          className={cx(
+            'inline-flex min-h-10 max-w-full items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium transition-colors',
+            (allowCustomOrder ? sort !== null : sort !== null && sort !== 'new')
+              ? 'bg-accent/14 text-accent hover:bg-accent/20'
+              : 'bg-surface text-muted hover:bg-raised hover:text-fg',
+          )}
+        >
+          <span className="truncate">{active.criterion.label}{arrow}</span>
+          <Icon name="down" size={15} className={cx('shrink-0 transition-transform duration-150', open && 'rotate-180')} />
+        </button>
+      </div>
+      {canReorder && (
+        <button
+          type="button"
+          className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 font-medium text-muted transition-colors hover:bg-surface hover:text-fg disabled:opacity-45"
+          title={!online ? 'Нужна сеть для изменения порядка' : undefined}
+          disabled={!online || pending || tracks.some((t) => !t.library_track_id)}
+          onClick={edit}
+        >
+          <Icon name="grip" size={17} />
+          <span>Порядок</span>
+        </button>
+      )}
+      {desktop ? (
+        <FloatingPanel open={open} at={panelPos} onClose={closePicker} anchorRef={anchorRef} className="w-[268px] p-1.5">
+          {optionsList}
+        </FloatingPanel>
+      ) : (
+        <Sheet open={sheetOpen} onClose={closePicker} title="Сортировка">
+          <div className="-mx-2 -my-1">{optionsList}</div>
+        </Sheet>
+      )}
+    </div>
+  );
 }
 
 export function OrderEditor<T>({ rows, close, identify, describe, save }: {
@@ -240,7 +462,7 @@ export function OrderEditor<T>({ rows, close, identify, describe, save }: {
         </div>;
       }} />
       </div>
-    <footer ref={footerRef} className="hm-order-actions sticky z-30 bg-surface px-2 py-1 text-sm">
+    <footer ref={footerRef} className="hm-order-actions sticky z-30 mt-2 rounded-2xl border border-line/70 bg-surface/95 px-3 py-1.5 text-sm shadow-xl backdrop-blur-md">
       {changed && !busy && <p role="alert" className="py-2 text-warn">Список изменился. Включите редактирование заново.</p>}
       <div className="hm-order-tools">
         <button className="min-h-11 px-2 text-muted hover:text-fg" disabled={busy} onClick={close}>Отмена</button>

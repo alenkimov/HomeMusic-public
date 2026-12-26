@@ -10,6 +10,7 @@ export interface MenuPlaylist {
   editable?: boolean;
   is_public?: boolean;
   cover_url?: string | null;
+  banner_url?: string | null;
 }
 
 interface PlaylistMenuState {

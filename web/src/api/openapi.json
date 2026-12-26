@@ -8553,6 +8553,133 @@
     }
    }
   },
+  "/api/playlists/{playlist_id}/banner": {
+   "put": {
+    "tags": [
+     "playlists"
+    ],
+    "summary": "Put Banner",
+    "description": "Upload or replace a custom wide header banner for a user playlist.",
+    "operationId": "put_banner_api_playlists__playlist_id__banner_put",
+    "parameters": [
+     {
+      "name": "playlist_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Playlist Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "multipart/form-data": {
+       "schema": {
+        "$ref": "#/components/schemas/Body_put_banner_api_playlists__playlist_id__banner_put"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PlaylistOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "playlists"
+    ],
+    "summary": "Drop Banner",
+    "description": "Remove the custom wide header banner from a user playlist.",
+    "operationId": "drop_banner_api_playlists__playlist_id__banner_delete",
+    "parameters": [
+     {
+      "name": "playlist_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Playlist Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PlaylistOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "get": {
+    "tags": [
+     "playlists"
+    ],
+    "summary": "Get Banner",
+    "operationId": "get_banner_api_playlists__playlist_id__banner_get",
+    "parameters": [
+     {
+      "name": "playlist_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Playlist Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/playlists/{playlist_id}/collage": {
    "get": {
     "tags": [
@@ -15147,6 +15274,108 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/VocalAnalysisOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/links/share-friends": {
+   "get": {
+    "tags": [
+     "links"
+    ],
+    "summary": "Share Friends",
+    "description": "Friends on this Hub (`show_stats == True`) who already saved/heard the track or match its artist/vibe.",
+    "operationId": "share_friends_api_links_share_friends_get",
+    "parameters": [
+     {
+      "name": "track_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer",
+         "exclusiveMinimum": 0
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Track Id"
+      }
+     },
+     {
+      "name": "nd_song_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 128
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Nd Song Id"
+      }
+     },
+     {
+      "name": "ref",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 280
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Ref"
+      }
+     },
+     {
+      "name": "artist",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 300
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Artist"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ShareFriendsOut"
         }
        }
       }
@@ -24648,6 +24877,20 @@
      "files"
     ],
     "title": "Body_import_history_api_stats_import_post"
+   },
+   "Body_put_banner_api_playlists__playlist_id__banner_put": {
+    "properties": {
+     "file": {
+      "type": "string",
+      "contentMediaType": "application/octet-stream",
+      "title": "File"
+     }
+    },
+    "type": "object",
+    "required": [
+     "file"
+    ],
+    "title": "Body_put_banner_api_playlists__playlist_id__banner_put"
    },
    "Body_put_catalog_cover_api_catalog_album__ref__cover_put": {
     "properties": {
@@ -43726,6 +43969,17 @@
       ],
       "title": "Cover Url"
      },
+     "banner_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Banner Url"
+     },
      "kind": {
       "type": "string",
       "title": "Kind",
@@ -43792,6 +44046,7 @@
      "duration_s",
      "cover_art",
      "cover_url",
+     "banner_url",
      "kind",
      "owners",
      "is_public",
@@ -43854,6 +44109,17 @@
        }
       ],
       "title": "Cover Url"
+     },
+     "banner_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Banner Url"
      },
      "kind": {
       "type": "string",
@@ -43921,6 +44187,7 @@
      "duration_s",
      "cover_art",
      "cover_url",
+     "banner_url",
      "kind",
      "owners",
      "is_public",
@@ -44008,6 +44275,17 @@
       ],
       "title": "Cover Url"
      },
+     "banner_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Banner Url"
+     },
      "kind": {
       "type": "string",
       "title": "Kind",
@@ -44069,6 +44347,7 @@
      "duration_s",
      "cover_art",
      "cover_url",
+     "banner_url",
      "kind",
      "owners",
      "is_public",
@@ -44149,6 +44428,17 @@
       ],
       "title": "Cover Url"
      },
+     "banner_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Banner Url"
+     },
      "kind": {
       "type": "string",
       "title": "Kind",
@@ -44226,6 +44516,7 @@
      "duration_s",
      "cover_art",
      "cover_url",
+     "banner_url",
      "kind",
      "owners",
      "is_public",
@@ -48494,6 +48785,80 @@
      "stats"
     ],
     "title": "SettingsOut"
+   },
+   "ShareFriendOut": {
+    "properties": {
+     "id": {
+      "type": "integer",
+      "title": "Id"
+     },
+     "username": {
+      "type": "string",
+      "title": "Username"
+     },
+     "avatar_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Avatar Url"
+     },
+     "liked": {
+      "type": "boolean",
+      "title": "Liked",
+      "default": false
+     },
+     "match_pct": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Match Pct"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "username",
+     "avatar_url",
+     "liked",
+     "match_pct"
+    ],
+    "title": "ShareFriendOut"
+   },
+   "ShareFriendsOut": {
+    "properties": {
+     "has_track": {
+      "items": {
+       "$ref": "#/components/schemas/ShareFriendOut"
+      },
+      "type": "array",
+      "title": "Has Track",
+      "default": []
+     },
+     "may_like": {
+      "items": {
+       "$ref": "#/components/schemas/ShareFriendOut"
+      },
+      "type": "array",
+      "title": "May Like",
+      "default": []
+     }
+    },
+    "type": "object",
+    "required": [
+     "has_track",
+     "may_like"
+    ],
+    "title": "ShareFriendsOut"
    },
    "ShuffleModeIn": {
     "properties": {

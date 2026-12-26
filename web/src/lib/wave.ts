@@ -452,9 +452,13 @@ function playFromReserve(s: Session, preserveBuffered = true): boolean {
 
 export async function startWave(seed: WaveSeedIn | null | undefined, origin: WaveOrigin): Promise<boolean> {
   if (starting !== null) return false;
-  if (!seed && !hubReachable()) {
-    if (startOfflineWave()) return true;
-    toast('На устройстве пока нет сохранённых треков для офлайн-волны', 'info');
+  if (!hubReachable()) {
+    if (!seed) {
+      if (startOfflineWave()) return true;
+      toast('На устройстве пока нет сохранённых треков для офлайн-волны', 'info');
+      return false;
+    }
+    toast('Волна по треку или исполнителю требует сеть', 'info');
     return false;
   }
   starting = seedKey(seed);

@@ -660,3 +660,122 @@ def genre_anchors_for_map(
         placed = [(placed[i][0], angles[i]) for i in range(len(placed))]
 
     return [(name, round(0.92 * math.cos(ang), 4), round(0.92 * math.sin(ang), 4)) for name, ang in placed]
+
+
+@dataclass(frozen=True)
+class ShareFriendMatch:
+    user_id: int
+    username: str
+    avatar_url: str | None
+    liked: bool
+    match_pct: int | None
+
+
+async def share_friends_for_track(
+    s: AsyncSession,
+    viewer: User,
+    *,
+    track: Track | None,
+    artist_hint: str | None = None,
+) -> tuple[list[ShareFriendMatch], list[ShareFriendMatch]]:
+    """Suggest friends on the server (`show_stats == True`) who already have/heard `track` vs who would enjoy it."""
+    others = list((await s.scalars(
+        select(User).where(User.id != viewer.id, User.show_stats.is_(True)).order_by(User.id)
+    )).all())
+    if not others:
+        return [], []
+
+    snap = await load_all_tastes(s)
+    my_taste = snap.users.get(viewer.id)
+    tid = track.id if track is not None else None
+    track_aids: set[int] = set()
+    track_vibes: set[str] = set()
+
+    if tid is not None:
+        aids_rows = (await s.scalars(
+            select(Artist.id)
+            .join(TrackArtist, TrackArtist.artist_id == Artist.id)
+            .where(TrackArtist.track_id == tid, Artist.merged_into_id.is_(None))
+        )).all()
+        track_aids.update(aids_rows)
+
+        tag_rows = (await s.execute(
+            select(Tag.group, Tag.name)
+            .join(TrackTag, TrackTag.tag_id == Tag.id)
+            .where(TrackTag.track_id == tid, Tag.group.in_(("genre", "mood", "context")))
+        )).all()
+        for grp, tname in tag_rows:
+            track_vibes.add(f"{grp}:{tname.casefold()}")
+        if not any(vk.startswith("genre:") for vk in track_vibes) and track is not None and track.genre:
+            clean_genre = track.genre.strip().casefold()
+            if clean_genre:
+                track_vibes.add(f"genre:{clean_genre}")
+
+    if not track_aids:
+        raw_artist = ((track.artist if track is not None else None) or artist_hint or "").strip()
+        if raw_artist:
+            parts = {part.strip().casefold() for part in raw_artist.replace("&", ",").split(",") if part.strip()}
+            parts.add(raw_artist.casefold())
+            for aid, aname in snap.artist_names.items():
+                if aname.casefold() in parts:
+                    track_aids.add(aid)
+
+    has_ranked: list[tuple[tuple[int, float, int], ShareFriendMatch]] = []
+    like_ranked: list[tuple[int, ShareFriendMatch]] = []
+
+    for u in others:
+        ut = snap.users.get(u.id)
+        if ut is None or not ut.track_weights:
+            continue
+        raw_sim, _, _, _ = raw_similarity(my_taste, ut)
+        compat_pct = score_pct_from_raw(raw_sim)
+
+        if tid is not None and tid in ut.track_weights:
+            is_liked = tid in ut.liked_tracks
+            has_ranked.append((
+                (1 if is_liked else 0, ut.track_weights[tid], compat_pct or 0),
+                ShareFriendMatch(
+                    user_id=u.id,
+                    username=u.nd_username,
+                    avatar_url=avatar_url(u),
+                    liked=is_liked,
+                    match_pct=compat_pct,
+                ),
+            ))
+            continue
+
+        max_aw = max(ut.artist_weights.values(), default=0.0)
+        artist_aff = (
+            max((ut.artist_weights.get(aid, 0.0) for aid in track_aids), default=0.0) / max_aw
+            if (track_aids and max_aw > 0.0)
+            else 0.0
+        )
+        max_vw = max(ut.vibe_weights.values(), default=0.0)
+        vibe_aff = (
+            min(1.0, sum(ut.vibe_weights.get(vk, 0.0) for vk in track_vibes) / (max_vw * max(1, len(track_vibes))))
+            if (track_vibes and max_vw > 0.0)
+            else 0.0
+        )
+        if artist_aff > 0.0:
+            fit = 0.62 * (artist_aff ** 0.55) + 0.20 * vibe_aff + 0.18 * ((compat_pct or 50) / 100.0)
+        elif vibe_aff >= 0.25 and (compat_pct or 0) >= 55:
+            fit = 0.55 * vibe_aff + 0.45 * ((compat_pct or 0) / 100.0)
+        else:
+            fit = 0.0
+
+        fit_pct = min(99, round(fit * 100))
+        if fit_pct >= 52:
+            like_ranked.append((
+                fit_pct,
+                ShareFriendMatch(
+                    user_id=u.id,
+                    username=u.nd_username,
+                    avatar_url=avatar_url(u),
+                    liked=False,
+                    match_pct=compat_pct if compat_pct is not None else fit_pct,
+                ),
+            ))
+
+    has_ranked.sort(key=lambda item: (-item[0][0], -item[0][1], -item[0][2], item[1].username.casefold()))
+    like_ranked.sort(key=lambda item: (-item[0], -(item[1].match_pct or 0), item[1].username.casefold()))
+    return [m for _, m in has_ranked[:5]], [m for _, m in like_ranked[:4]]

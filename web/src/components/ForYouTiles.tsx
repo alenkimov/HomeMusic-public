@@ -1,13 +1,16 @@
 import { mediaMenuProps } from '../lib/mediaMenu';
 import { useState, useSyncExternalStore } from 'react';
 import { api } from '../api/client';
+import type { TrackOut } from '../api/types';
 import { useForYouSummary } from '../lib/forYou';
 import { tracksWord } from '../lib/format';
 import { Link } from '../lib/router';
 import { tastePath, useNewcomer } from '../lib/taste';
 import { AUTO_PLAYLISTS } from '../lib/stats';
 import { forYouListId } from '../lib/playbackModes';
-import { attempt } from '../lib/ui';
+import { readLast } from '../lib/lastStore';
+import { hubReachable } from '../lib/reach';
+import { attempt, toast } from '../lib/ui';
 import { playAll } from './catalog';
 import { Icon, type IconName } from './Icon';
 import { Badge, cx, playButtonClass } from './ui';
@@ -126,6 +129,15 @@ function usePlayForYou(kind: string | undefined, to: string) {
   const [busy, setBusy] = useState(false);
   const play = async () => {
     if (!kind || busy) return;
+    if (!hubReachable()) {
+      const snap = (await readLast(`for-you:${kind}`)) as { tracks?: TrackOut[]; context?: string } | undefined;
+      if (snap?.tracks?.length) {
+        playAll(snap.tracks, { context: snap.context, listId: forYouListId(kind), page: to });
+      } else {
+        toast('Для запуска этой подборки нужна сеть', 'info');
+      }
+      return;
+    }
     setBusy(true);
     const res = await attempt(() => api.forYouList(kind, {}));
     setBusy(false);

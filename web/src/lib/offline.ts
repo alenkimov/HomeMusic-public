@@ -609,6 +609,18 @@ export const isKeptRef = (ref: string): boolean => !!keptOf(ref);
 export const keptPlayableTracks = (): TrackOut[] =>
   [...tracks.values()].filter((k) => !cantPlayType(k.type)).map((k) => k.track);
 
+/** Playable downloaded tracks belonging to a specific kept list (`liked`, `playlist:<id>`, `album:<ref>`). */
+export function keptListTracks(key: string): TrackOut[] {
+  const list = lists.get(key);
+  if (!list) return [];
+  const out: TrackOut[] = [];
+  for (const r of list.refs) {
+    const k = tracks.get(r);
+    if (k && !cantPlayType(k.type)) out.push(k.track);
+  }
+  return out;
+}
+
 /** All canonical keys and catalog refs currently pinned in `audio/`, so offline wave reserve avoids duplicating them. */
 export function keptExcludedRefs(): string[] {
   const out = new Set<string>();

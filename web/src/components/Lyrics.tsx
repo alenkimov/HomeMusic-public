@@ -7,6 +7,7 @@ import { queryClient } from '../lib/queryClient';
 import { getListenState, seek, useListen } from '../lib/listen';
 import { useDesktop } from '../lib/desktop';
 import { useDocumentVisible } from '../lib/visibility';
+import { useHubReachable } from '../lib/reach';
 import { translationKey } from '../lib/offline';
 import { activeLine, breakAt, isAfterLastLine, meaningfulTranslation, useLyricsLook, useTranslatePrefs, type LyricsLine, type LyricsOut, type LyricsTranslation } from '../lib/lyrics';
 import { livePlaybackMs } from '../lib/karaokeClock';
@@ -55,6 +56,7 @@ function ActiveWords({ line, ms, playing, visible, clock, offset }: {
 
 export function Lyrics({ refId, songId, showControls = true }: { refId: string; songId?: string | null; showControls?: boolean }) {
   const { me } = useSession();
+  const online = useHubReachable();
   const canEditLyrics = hasPerm(me, 'edit_lyrics');
   const playingTrack = useListen((s) => s.track);
   const [shown, setShown] = useState<LyricsOut | null>(() => knownLyrics(refId, songId) ?? null);
@@ -347,14 +349,18 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
     ];
   };
 
-  if (loading)
+  if (loading && (online || remembered === undefined))
     return (
       <div role="status" className="flex h-full items-center justify-center text-sm text-muted">
         Ищу текст…
       </div>
     );
   if (!data || data.track_id === null)
-    return <div className="grid h-full place-items-center text-center text-sm text-muted">Текст пока недоступен</div>;
+    return (
+      <div className="grid h-full place-items-center px-6 text-center text-sm text-muted">
+        {online ? 'Текст пока недоступен' : 'Нет сети — текст не сохранён на устройстве'}
+      </div>
+    );
 
   const footer = (
     <div className="flex shrink-0 items-center justify-between gap-2 pt-2 text-xs text-muted lg:px-2">
@@ -383,7 +389,7 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
           title={trError ? `Перевод не удался: ${trError}` : trBusy ? 'Перевожу текст…' : 'Текст и перевод'}
           className={cx(
             'inline-flex min-h-9 min-w-9 items-center justify-center gap-1.5 rounded-full px-2.5 py-1.5 transition-colors hover:bg-fg/10 hover:text-fg',
-            trError ? 'text-warn' : 'text-muted',
+            trError && online ? 'text-warn' : 'text-muted',
           )}
         >
           {trBusy && <Spinner size={13} />}

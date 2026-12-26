@@ -311,3 +311,28 @@ async def set_item_transition(
 async def track_duration(s: AsyncSession, track_id: int) -> float | None:
     t = await s.get(Track, track_id)
     return float(t.duration_s) if t is not None and t.duration_s else None
+
+
+def banner_url(p: Playlist) -> str | None:
+    return f"/api/playlists/{p.id}/banner?v={p.banner_key}" if p.banner_key else None
+
+
+async def set_banner(s: AsyncSession, p: Playlist, image: bytes, key: str) -> None:
+    p.banner_image = image
+    p.banner_key = key
+    p.updated_at = utcnow()
+    await s.flush()
+
+
+async def clear_banner(s: AsyncSession, p: Playlist) -> bool:
+    if p.banner_key is None and p.banner_image is None:
+        return False
+    p.banner_image = None
+    p.banner_key = None
+    p.updated_at = utcnow()
+    await s.flush()
+    return True
+
+
+async def get_banner_bytes(s: AsyncSession, playlist_id: int) -> bytes | None:
+    return await s.scalar(select(Playlist.banner_image).where(Playlist.id == playlist_id))

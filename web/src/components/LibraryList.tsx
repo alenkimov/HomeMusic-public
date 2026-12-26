@@ -6,7 +6,10 @@ import type { TrackOut } from '../api/types';
 import { playAll } from './catalog';
 import { type FormEvent, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { api } from '../api/client';
-import type { PlaylistOut } from '../api/types';
+import type { AlbumOut, NdAlbumOut, NdLikedOut, PlaylistOut, PlaylistPageOut } from '../api/types';
+import { readLast } from '../lib/lastStore';
+import { keptListTracks } from '../lib/offline';
+import { hubReachable } from '../lib/reach';
 import { useAlbumLinks } from '../lib/favoriteAlbums';
 import { tracksWord } from '../lib/format';
 import type { MarkTarget } from '../lib/libraryMarks';
@@ -71,7 +74,11 @@ function albumPlayLoader(path: string, visitKey: string) {
   if (ref) {
     return async () => {
       visit(visitKey, path);
-      const album = await queryClient.ensureQueryData({
+      let cached = queryClient.getQueryData<AlbumOut>(qk.source('album:' + ref, 0));
+      if (!cached && !hubReachable()) {
+        cached = (await readLast('album:' + ref)) as AlbumOut | undefined;
+      }
+      const album: AlbumOut = cached ?? await queryClient.ensureQueryData<AlbumOut>({
         queryKey: qk.source('album:' + ref, 0),
         queryFn: ({ signal }) => api.album(ref, signal),
         revalidateIfStale: true,
@@ -87,7 +94,11 @@ function albumPlayLoader(path: string, visitKey: string) {
   if (ndId) {
     return async () => {
       visit(visitKey, path);
-      const album = await queryClient.ensureQueryData({
+      let cached = queryClient.getQueryData<NdAlbumOut>(qk.library.ndAlbum(ndId));
+      if (!cached && !hubReachable()) {
+        cached = (await readLast('nd-album:' + ndId)) as NdAlbumOut | undefined;
+      }
+      const album: NdAlbumOut = cached ?? await queryClient.ensureQueryData<NdAlbumOut>({
         queryKey: qk.library.ndAlbum(ndId),
         queryFn: ({ signal }) => api.ndAlbum(ndId, signal),
         revalidateIfStale: true,
@@ -164,7 +175,16 @@ function LikedPlaylist({ compact, active }: { compact?: boolean; active: boolean
       </span>
     </Link>
     {compact && <PlayOver name="Любимое" context="liked" listId={likedListId()} page="/liked"
-      load={async () => (await queryClient.ensureQueryData({ queryKey: qk.library.liked(), queryFn: ({ signal }) => api.ndLiked(signal), revalidateIfStale: true })).songs} />}
+      load={async () => {
+        if (!hubReachable()) {
+          const cached = queryClient.getQueryData<NdLikedOut>(qk.library.liked())?.songs
+            ?? ((await readLast('liked')) as NdLikedOut | undefined)?.songs;
+          const local = keptListTracks('liked');
+          if (local.length) return local;
+          if (cached?.length) return cached;
+        }
+        return (await queryClient.ensureQueryData({ queryKey: qk.library.liked(), queryFn: ({ signal }) => api.ndLiked(signal), revalidateIfStale: true })).songs;
+      }} />}
   </div>;
 }
 
@@ -274,6 +294,13 @@ export function LibraryList({ kind, lists, compact, pinnedOnly }: {
           {compact && p && p.song_count > 0 && <PlayOver name={p.name} context="playlist" listId={listId} page={row.path}
             load={async () => {
               visit(key, row.path);
+              if (!hubReachable()) {
+                const local = keptListTracks(`playlist:${p.id}`);
+                if (local.length) return local;
+                const cached = queryClient.getQueryData<PlaylistPageOut>(qk.library.playlist(p.id))?.tracks
+                  ?? ((await readLast(`playlist:${p.id}`)) as PlaylistPageOut | undefined)?.tracks;
+                if (cached?.length) return cached;
+              }
               return (await queryClient.ensureQueryData({ queryKey: qk.library.playlist(p.id), queryFn: ({ signal }) => api.playlist(p.id, signal), revalidateIfStale: true })).tracks;
             }} />}
           {compact && kind === 'album' && (() => {

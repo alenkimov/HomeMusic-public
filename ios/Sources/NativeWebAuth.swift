@@ -86,18 +86,36 @@ final class NativeWebAuthCoordinator: NSObject, ASWebAuthenticationPresentationC
     private weak var anchorWindow: UIWindow?
     private var activeSession: ASWebAuthenticationSession?
 
+    func cancel() {
+        activeSession?.cancel()
+        activeSession = nil
+    }
+
     func start(
         url: URL,
         in window: UIWindow?,
+        onStarted: @escaping () -> Void,
         completion: @escaping (_ kind: String, _ value: String) -> Void
     ) {
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { [weak self] in
+                self?.start(url: url, in: window, onStarted: onStarted, completion: completion)
+            }
+            return
+        }
         activeSession?.cancel()
         anchorWindow = window
-        let session = ASWebAuthenticationSession(url: url, callbackURLScheme: "homemusic") { [weak self] callbackURL, _ in
+        let session = ASWebAuthenticationSession(url: url, callbackURLScheme: "homemusic") { [weak self] callbackURL, err in
             DispatchQueue.main.async {
                 self?.activeSession = nil
                 guard let callbackURL = callbackURL else {
-                    completion("cancelled", "")
+                    if let authErr = err as? ASWebAuthenticationSessionError, authErr.code == .canceledLogin {
+                        completion("cancelled", "")
+                    } else if let err = err {
+                        completion("failed", err.localizedDescription)
+                    } else {
+                        completion("cancelled", "")
+                    }
                     return
                 }
                 let host = callbackURL.host?.lowercased() ?? ""
@@ -118,9 +136,11 @@ final class NativeWebAuthCoordinator: NSObject, ASWebAuthenticationPresentationC
         session.presentationContextProvider = self
         session.prefersEphemeralWebBrowserSession = false
         activeSession = session
-        if !session.start() {
+        if session.start() {
+            onStarted()
+        } else {
             activeSession = nil
-            completion("cancelled", "")
+            completion("failed", "Не удалось открыть системное окно входа iOS")
         }
     }
 

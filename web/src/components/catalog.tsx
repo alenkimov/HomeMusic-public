@@ -97,7 +97,6 @@ const asSel = (t: TrackOut): SelTrack => ({ ref: t.ref, title: t.title, nd_song_
 export function TrackRow({
   track,
   number,
-  showCover = true,
   showAlbum = false,
   showAdded = false,
   showPlays = false,
@@ -116,7 +115,6 @@ export function TrackRow({
 }: {
   track: TrackOut & { nd_album_id?: string | null; nd_artist_id?: string | null; nd_artist_ids?: (string | null)[]; page_url?: string | null };
   number?: number;
-  showCover?: boolean;
   showAlbum?: boolean;
   /** the «Дата добавления» column of a playlist (`added_at`) */
   showAdded?: boolean;
@@ -141,8 +139,7 @@ export function TrackRow({
   foundIn?: readonly string[];
   /** Compact rows with wrapped titles and duration inside the release feed. */
   releaseFeed?: boolean;
-  /** The row's place in its list, for the «#» column of the table on a computer (next to the cover; `number` is
-   * drawn instead of the cover everywhere). */
+  /** The row's place in its list, for the «#» column of the table on a computer (next to the track's cover). */
   index?: number;
 }) {
   const [busy, setBusy] = useState(false);
@@ -290,27 +287,19 @@ export function TrackRow({
   // over the cover (or in place of the number): the wheel while the file is being got — the one mark of that in
   // the row — else ▶ / ‖ under the mouse; a track that plays is told by its bars and its name, not by a ‖ left on it
   const playMark = <Icon name={playing ? 'pause' : 'play'} size={18} filled />;
-  const lead = (hover: boolean): ReactNode =>
-    showCover || searchOnCover ? (
-      <>
-        {number !== undefined && <span className="w-5 shrink-0 text-center text-sm tabular-nums text-dim">{number}</span>}
-        {searchOnCover ? missingCover(40) : (
-          <span className={cx('relative flex shrink-0 items-center justify-center', desktop ? 'size-10' : 'size-12')}>
-            <Cover src={track.cover_small_url || track.cover_url} size={desktop ? 40 : 48} alt="" />
-            <span aria-hidden="true" className={cx('absolute inset-0 flex items-center justify-center rounded-md bg-black/60 text-white', !shownWaiting && !(releaseFeed && current) && 'opacity-0', hover && action && 'group-hover/track:opacity-100', releaseFeed && action && 'group-focus-within/track:opacity-100')}>
-              {playMark}
-            </span>
+  const lead = (hover: boolean): ReactNode => (
+    <>
+      {number !== undefined && <span className="w-5 shrink-0 text-center text-sm tabular-nums text-dim">{number}</span>}
+      {searchOnCover ? missingCover(40) : (
+        <span className={cx('relative flex shrink-0 items-center justify-center', desktop ? 'size-10' : 'size-12')}>
+          <Cover src={track.cover_small_url || track.cover_url} size={desktop ? 40 : 48} alt="" />
+          <span aria-hidden="true" className={cx('absolute inset-0 flex items-center justify-center rounded-md bg-black/60 text-white', !shownWaiting && !(releaseFeed && current) && 'opacity-0', hover && action && 'group-hover/track:opacity-100', hover && releaseFeed && action && 'group-focus-within/track:opacity-100')}>
+            {playMark}
           </span>
-        )}
-      </>
-    ) : number !== undefined ? (
-      <span className="relative flex h-10 w-8 shrink-0 items-center justify-center text-sm tabular-nums text-dim">
-        <span className={cx(hover && action && 'group-hover/track:opacity-0', shownWaiting && 'opacity-0')}>{number}</span>
-        <span aria-hidden="true" className={cx('absolute inset-0 flex items-center justify-center', shownWaiting ? 'text-accent' : 'text-fg opacity-0', hover && action && 'group-hover/track:opacity-100')}>
-          {playMark}
         </span>
-      </span>
-    ) : null;
+      )}
+    </>
+  );
   const nameClass = cx('min-w-0 font-medium', desktop ? 'text-[15px]' : 'text-base', !releaseFeed && 'truncate', titleColor);
   const correctionMark = track.corrections?.length ? <CatalogCorrectionMark corrections={track.corrections} /> : null;
   const names = (sub: ReactNode, separateAction = false) => (
@@ -415,25 +404,24 @@ export function TrackRow({
           onPointerDown={!action || track.owned ? undefined : () => touchTrack(track.ref)}
           className={cx('flex min-w-0 items-center gap-3 py-1.5 text-left', action && 'cursor-pointer')}
         >
-          {(showCover || searchOnCover) &&
-            (searchOnCover ? missingCover(40) : action ? (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  action();
-                }}
+          {searchOnCover ? missingCover(40) : action ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                action();
+              }}
               aria-label={playLabel}
-                data-menu-cover className="relative h-10 w-10 shrink-0 cursor-pointer"
-              >
-                <Cover src={track.cover_small_url || track.cover_url} size={40} alt="" />
-                <span aria-hidden="true" className={cx('absolute inset-0 flex items-center justify-center rounded-md bg-black/60 text-white', !shownWaiting && 'opacity-0 group-hover/track:opacity-100 group-focus-within/track:opacity-100')}>
-                  {playMark}
-                </span>
-              </button>
-            ) : (
+              data-menu-cover className="relative h-10 w-10 shrink-0 cursor-pointer"
+            >
               <Cover src={track.cover_small_url || track.cover_url} size={40} alt="" />
-            ))}
+              <span aria-hidden="true" className={cx('absolute inset-0 flex items-center justify-center rounded-md bg-black/60 text-white', !shownWaiting && 'opacity-0 group-hover/track:opacity-100 group-focus-within/track:opacity-100')}>
+                {playMark}
+              </span>
+            </button>
+          ) : (
+            <Cover src={track.cover_small_url || track.cover_url} size={40} alt="" />
+          )}
           <span className="block min-w-0 flex-1">
             <span className="flex min-w-0 items-center gap-1">
               {tap(cx('min-w-0 truncate text-left text-[15px]', titleColor), trackName)}
@@ -540,7 +528,7 @@ export function TrackRow({
         right={{ icon: 'queue', onAction: () => { void (async () => { if (needsFile) return void toast('У трека нет файла: выберите его в меню', 'info'); if (await addToQueue([menuTrack.listen as ListenTrack])) toast('Добавлено в очередь', 'success', { label: 'Очередь', to: '/player' }, false, { icon: 'queue', sub: `«${displayTitle}»` }); })(); } }}
         left={{ icon: 'queueNext', onAction: () => { void (async () => { if (needsFile) return void toast('У трека нет файла: выберите его в меню', 'info'); if (await addToQueueNext([menuTrack.listen as ListenTrack])) toast('Включится следующим', 'success', { label: 'Очередь', to: '/player' }, false, { icon: 'queueNext', sub: `«${displayTitle}»` }); })(); } }}
       >
-        <div className={cx('flex min-h-16 items-center transition-colors duration-150', releaseFeed ? 'group/track min-w-0 gap-1 rounded-lg pl-2 py-1 @min-[27rem]/releases:gap-2 @min-[27rem]/releases:pr-2 hover:bg-fg/[0.06] focus-within:bg-fg/[0.06] active:bg-fg/[0.11]' : 'gap-1 pl-4 pr-1 active:bg-fg/[0.08]', selected && 'bg-accent/15', unreachable && 'opacity-40', grey)}>
+        <div className={cx('flex min-h-16 items-center transition-colors duration-150', releaseFeed ? 'group/track min-w-0 gap-2 rounded-lg px-2 py-1 @min-[27rem]/releases:pr-2 [@media(hover:hover)]:hover:bg-fg/[0.06] active:bg-fg/[0.10]' : 'gap-1 pl-4 pr-1 active:bg-fg/[0.08]', selected && 'bg-accent/15', unreachable && 'opacity-40', grey)}>
           {releaseFeed ? (
             <>
               {tap('flex min-h-11 shrink-0 items-center gap-2 rounded-md', lead(desktop))}
@@ -548,7 +536,7 @@ export function TrackRow({
             </>
           ) : (sourceMarks || correctionMark) ? (
             <div className="flex min-w-0 flex-1 items-center gap-3 py-2 text-left" onClick={openTrack}>
-              {(showCover || number !== undefined) && tap('flex shrink-0 items-center gap-3', lead(false))}
+              {tap('flex shrink-0 items-center gap-3', lead(false))}
               {names(artistLine, true)}
             </div>
           ) : tap('flex min-w-0 flex-1 items-center gap-3 py-2 text-left', (

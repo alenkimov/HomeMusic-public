@@ -5,13 +5,15 @@ import { tracksWord } from '../lib/format';
 import { useHubQuery } from '../lib/query';
 import { rememberSnapshot } from '../lib/queryClient';
 import { qk } from '../lib/queryKeys';
+import { useHubReachable } from '../lib/reach';
+import { navigate } from '../lib/router';
 import { copyText } from '../lib/share';
 import { closeShare, LINKS_STALE_MS, trackLinksKey, usePrefetchPlayingLinks, useShare } from '../lib/shareTrack';
 import { deliverToTelegram, openTelegramSetup, type ShareTrack, type TelegramChat } from '../lib/telegram';
 import { attempt, toast } from '../lib/ui';
 import { ServiceIcon } from './ServiceBadge';
 import { Icon } from './Icon';
-import { Checkbox, Sheet, Spinner, cx } from './ui';
+import { Checkbox, Cover, Notice, Sheet, Spinner, cx } from './ui';
 
 const KIND: Record<string, string> = { private: 'личный чат', group: 'группа', supergroup: 'группа', channel: 'канал' };
 
@@ -38,13 +40,15 @@ export function ShareSheet() {
 
 function Body({ tracks }: { tracks: readonly ShareTrack[] }) {
   const one = tracks.length === 1 ? tracks[0] : null;
+  const online = useHubReachable();
   const stQuery = useHubQuery({
     queryKey: qk.system.telegram(),
     queryFn: (s) => api.telegram(s),
     keep: 'telegram',
     staleTime: 60_000,
   });
-  const st = stQuery.data ?? (stQuery.error ? { configured: false, ready: false } : null);
+  const stOfflineError = !online && !stQuery.data && Boolean(stQuery.error);
+  const st = stQuery.data ?? (stQuery.error && online ? { configured: false, ready: false } : null);
   const chatsQuery = useHubQuery({
     queryKey: qk.system.telegramChats(),
     queryFn: (s) => api.telegramChats(s),
@@ -58,10 +62,27 @@ function Body({ tracks }: { tracks: readonly ShareTrack[] }) {
   const linksQuery = useHubQuery({
     queryKey: qk.system.links(linksKey ?? 'none'),
     queryFn: (s) => api.links({ nd_song_id: one?.nd_song_id, ref: one?.ref }, s),
-    enabled: Boolean(one && linksKey),
+    enabled: Boolean(one && linksKey && online),
     staleTime: LINKS_STALE_MS,
   });
-  const linksLoaded = linksQuery.data !== undefined || linksQuery.error !== undefined;
+  const linksLoaded = !online || linksQuery.data !== undefined || linksQuery.error !== undefined;
+  const friendsQuery = useHubQuery({
+    queryKey: qk.system.shareFriends(linksKey ?? 'none'),
+    queryFn: (s) =>
+      api.shareFriends(
+        {
+          track_id: one?.library_track_id,
+          nd_song_id: one?.nd_song_id,
+          ref: one?.ref,
+          artist: one?.artist,
+        },
+        s,
+      ),
+    enabled: Boolean(one && linksKey && online),
+    staleTime: 2 * 60_000,
+  });
+  const hasFriends = friendsQuery.data?.has_track ?? [];
+  const mayLikeFriends = friendsQuery.data?.may_like ?? [];
 
   const [withLyricsOverride, setWithLyricsOverride] = useState<boolean | null>(null);
   const withLyrics = withLyricsOverride ?? Boolean(st?.with_lyrics);
@@ -111,19 +132,70 @@ function Body({ tracks }: { tracks: readonly ShareTrack[] }) {
   return (
     <Sheet open onClose={closeShare} title={one ? <TrackTitle title={`${one.artist ? `${one.artist} — ` : ''}${one.title}`} track={one} /> : `Поделиться: ${tracksWord(tracks.length)}`}>
       <div className="-mx-4 -my-3 flex flex-col pb-2">
+        {one && (hasFriends.length > 0 || mayLikeFriends.length > 0) && (
+          <div className="space-y-2 border-b border-line px-4 py-3">
+            {mayLikeFriends.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="mr-0.5 text-xs text-muted">Понравится:</span>
+                {mayLikeFriends.map((f) => (
+                  <button
+                    key={`like:${f.id}`}
+                    type="button"
+                    onClick={() => {
+                      closeShare();
+                      navigate(`/user/${f.id}`);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-accent/12 py-0.5 pl-1 pr-2.5 text-xs font-medium text-fg transition hover:bg-accent/20"
+                  >
+                    <Cover src={f.avatar_url} size={20} round icon="user" alt="" />
+                    <span className="max-w-28 truncate">{f.username}</span>
+                    {f.match_pct != null && (
+                      <span className="font-semibold text-accent tabular-nums">{f.match_pct}%</span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
+            {hasFriends.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="mr-0.5 text-xs text-muted">Уже знают:</span>
+                {hasFriends.map((f) => (
+                  <button
+                    key={`has:${f.id}`}
+                    type="button"
+                    onClick={() => {
+                      closeShare();
+                      navigate(`/user/${f.id}`);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-raised py-0.5 pl-1 pr-2.5 text-xs text-muted transition hover:bg-hover hover:text-fg"
+                  >
+                    <Cover src={f.avatar_url} size={20} round icon="user" alt="" />
+                    <span className="max-w-28 truncate">{f.username}</span>
+                    {f.liked && <Icon name="heart" size={11} filled className="text-accent" />}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
         <div className={label}><ServiceIcon service="telegram" /> Отправить {one ? 'файлом' : 'файлами'} в Telegram</div>
-        {!st ? (
+        {stOfflineError || (!online && !st) ? (
+          <div className="px-4 py-2">
+            <Notice>Нет связи с сервером — отправка в Telegram и ссылки станут доступны онлайн.</Notice>
+          </div>
+        ) : !st ? (
           <div className="flex h-24 items-center px-4 text-muted"><Spinner size={16} /></div>
         ) : !st.configured ? (
           <p className="px-4 pb-2 text-sm text-muted">Бот Telegram недоступен. Его настраивает администратор Хаба.</p>
         ) : !st.ready ? (
           <button
             type="button"
+            disabled={!online}
             onClick={() => {
               closeShare();
               openTelegramSetup([...tracks], { anonymous });
             }}
-            className="flex min-h-14 items-center gap-4 px-4 py-2 text-left transition hover:bg-fg/5"
+            className="flex min-h-14 items-center gap-4 px-4 py-2 text-left transition hover:bg-fg/5 disabled:opacity-45"
           >
             <ServiceIcon service="telegram" size={22} />
             <span className="min-w-0 flex-1">
@@ -133,11 +205,16 @@ function Body({ tracks }: { tracks: readonly ShareTrack[] }) {
           </button>
         ) : (
           <>
+            {!online && (
+              <div className="px-4 pb-1 pt-1">
+                <Notice>Нет связи с сервером — отправка в чаты сейчас недоступна.</Notice>
+              </div>
+            )}
             <div className="flex gap-1 overflow-x-auto px-3 pb-1 pt-1">
               {!chats && <div className="flex h-24 items-center px-1 text-muted"><Spinner size={16} /></div>}
-              {chats?.map((c) => <ChatTile key={c.id} chat={c} onClick={() => send(c)} />)}
+              {chats?.map((c) => <ChatTile key={c.id} chat={c} disabled={!online} onClick={() => send(c)} />)}
               {chats && (
-                <button type="button" onClick={() => void refresh()} disabled={refreshing} title="Обновить список чатов" className="flex w-[4.75rem] shrink-0 flex-col items-center rounded-xl px-1 py-2 text-center transition hover:bg-fg/5">
+                <button type="button" onClick={() => void refresh()} disabled={refreshing || !online} title="Обновить список чатов" className="flex w-[4.75rem] shrink-0 flex-col items-center rounded-xl px-1 py-2 text-center transition hover:bg-fg/5 disabled:opacity-45">
                   <span className="flex h-[52px] w-[52px] items-center justify-center rounded-full border border-dashed border-line text-muted">
                     {refreshing ? <Spinner size={16} /> : <Icon name="refresh" size={20} />}
                   </span>
@@ -293,11 +370,11 @@ export function ServiceLinkTile({
 }
 
 /** A chat of the bot: its picture (or its letters on a colour of its own), its name, what it is. */
-export function ChatTile({ chat, onClick }: { chat: TelegramChat; onClick: () => void }) {
+export function ChatTile({ chat, disabled, onClick }: { chat: TelegramChat; disabled?: boolean; onClick: () => void }) {
   const mine = chat.kind === 'private';
   const letters = chat.title.replace(/@\S+/g, '').trim().split(/\s+/).slice(0, 2).map((w) => Array.from(w)[0] ?? '').join('').toLocaleUpperCase('ru') || '?';
   return (
-    <button type="button" onClick={onClick} title={`Отправить: ${chat.title}`} className="flex w-[4.75rem] shrink-0 flex-col items-center rounded-xl px-1 py-2 text-center transition hover:bg-fg/5 active:bg-fg/10">
+    <button type="button" disabled={disabled} onClick={onClick} title={`Отправить: ${chat.title}`} className="flex w-[4.75rem] shrink-0 flex-col items-center rounded-xl px-1 py-2 text-center transition hover:bg-fg/5 active:bg-fg/10 disabled:pointer-events-none disabled:opacity-40">
       {chat.photo ? (
         <img src={`/api/telegram/chats/${chat.id}/photo?v=${encodeURIComponent(chat.photo)}`} alt="" className="h-[52px] w-[52px] rounded-full bg-raised object-cover" />
       ) : (

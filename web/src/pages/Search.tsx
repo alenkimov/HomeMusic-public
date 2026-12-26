@@ -19,8 +19,10 @@ import { Icon } from '../components/Icon';
 import { Button, Cover, Empty, ErrorState, IconButton, Notice, PageBar, SectionTitle, Segmented, SkeletonRows, Spinner, cx } from '../components/ui';
 import { startDownload } from '../lib/actions';
 import { useHubEvent } from '../lib/events';
+import { keptPlayableTracks } from '../lib/offline';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
+import { onHubBack, useHubReachable } from '../lib/reach';
 import { isCommittedEnter } from '../lib/keys';
 import { extendQueue, listen, markQueued, useListen } from '../lib/listen';
 import { playCatalogAlbum, playSpotifyPlaylist } from '../lib/quickPlay';
@@ -31,7 +33,6 @@ import { useLiveSearch } from '../lib/search';
 import { getTrackIndex, searchTrackIndex } from '../lib/trackSearch';
 import { spotifyURL } from '../lib/spotify';
 import { FOCUS_SEARCH } from '../components/TabBar';
-import { onHubBack } from '../lib/reach';
 
 type SearchTab = 'catalog' | 'files' | 'reuploads';
 
@@ -64,9 +65,10 @@ export function SearchPage({ initialQuery, initialTab }: { initialQuery: string;
   const query = q.trim();
   const dq = useSettledQuery(query, immediateSeq, 160);
   const publicLink = spotifyURL(query);
+  const online = useHubReachable();
   const inFiles = tab === 'files' || tab === 'reuploads';
   const scope = tab === 'files' ? 'sources' : tab === 'reuploads' ? 'reuploads' : 'catalog';
-  const search = useLiveSearch(query, scope, !!query && !publicLink, query === dq);
+  const search = useLiveSearch(query, scope, online && !!query && !publicLink, query === dq);
   // Progress events often change only the source strip, not a single result.
   const { data, loading, error, reload } = search;
   const results = useMemo(() => ({ data, loading, error, reload }), [data, loading, error, reload]);
@@ -183,9 +185,17 @@ export function SearchPage({ initialQuery, initialTab }: { initialQuery: string;
       </PageBar>
 
       {publicLink ? (
-        <div className="p-4"><Button icon="link" onClick={() => navigate(`/open?url=${enc(publicLink)}`)}>Открыть ссылку Spotify</Button></div>
+        <div className="p-4"><Button icon="link" disabled={!online} onClick={() => navigate(`/open?url=${enc(publicLink)}`)}>Открыть ссылку Spotify</Button></div>
       ) : !q.trim() ? (
         <RecentSearches onPick={pickRecent} />
+      ) : !online && !search.data ? (
+        inFiles ? (
+          <Empty icon="radio" title="Поиск файлов требует сеть" text="Переключитесь на каталог, чтобы искать среди треков на устройстве.">
+            <Button small variant="primary" onClick={() => setTab('catalog')}>Искать на устройстве</Button>
+          </Empty>
+        ) : (
+          <LocalMatches query={query} offline />
+        )
       ) : !inFiles && search.loading && !search.data ? (
         <LocalMatches query={query} />
       ) : !inFiles ? (
@@ -210,7 +220,7 @@ const RECENT_KIND: Record<SearchRecent['kind'], string> = { query: 'Запрос
 /** «Недавнее»: what was opened from the results (with its picture; a tap opens it again) and the queries asked for
  * (a tap searches again). × takes a line out. */
 function RecentSearches({ onPick }: { onPick: (q: string) => void }) {
-  const res = useHubQuery({ queryKey: qk.search.history(), queryFn: (s) => api.searchHistory(s) });
+  const res = useHubQuery({ queryKey: qk.search.history(), queryFn: (s) => api.searchHistory(s), keep: 'search-history' });
   const { reload } = res;
   const [expanded, setExpanded] = useState(false);
   const [clearing, setClearing] = useState(false);
@@ -739,15 +749,40 @@ const subscribeLikedCache = (listener: () => void) =>
 
 const getLikedSongsSnapshot = () => queryClient.getQueryData<NdLikedOut>(qk.library.liked())?.songs;
 
-const LocalMatches = memo(function LocalMatches({ query }: { query: string }) {
+const LocalMatches = memo(function LocalMatches({ query, offline = false }: { query: string; offline?: boolean }) {
   const songs = useSyncExternalStore(subscribeLikedCache, getLikedSongsSnapshot, getLikedSongsSnapshot);
+  const pool = useMemo(() => {
+    if (!offline) return songs ?? [];
+    const seen = new Set<string>();
+    const out = [...keptPlayableTracks(), ...(songs ?? [])].filter((t) => {
+      const k = t.nd_song_id ? `nd:${t.nd_song_id}` : t.ref;
+      if (!k || seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+    return out;
+  }, [offline, songs]);
   const matches = useMemo(() => {
-    if (!songs?.length || !query) return [];
-    const hits = searchTrackIndex(getTrackIndex(songs), query);
-    return hits.slice(0, 8).map((h) => songs[h.index]);
-  }, [query, songs]);
-  return matches.length ? <section>
-    <SectionTitle>Из любимого</SectionTitle>
-    <TrackTable tracks={matches}>{matches.map((t) => <TrackRow key={t.ref} track={t} queue={matches} />)}</TrackTable>
-  </section> : <div className="px-4 py-2 text-sm text-muted" role="status">Ищем «{query}»…</div>;
+    if (!pool.length || !query) return [];
+    const hits = searchTrackIndex(getTrackIndex(pool), query);
+    return hits.slice(0, offline ? 40 : 8).map((h) => pool[h.index]);
+  }, [offline, pool, query]);
+  if (matches.length) {
+    return (
+      <section>
+        <SectionTitle>{offline ? 'На устройстве и в библиотеке' : 'Из любимого'}</SectionTitle>
+        <TrackTable tracks={matches}>{matches.map((t) => <TrackRow key={t.ref} track={t} queue={matches} />)}</TrackTable>
+      </section>
+    );
+  }
+  if (offline) {
+    return (
+      <Empty
+        icon="search"
+        title="На устройстве не найдено"
+        text="В скачанных плейлистах и кэше «Любимого» нет совпадений. Полный каталог откроется, когда появится сеть."
+      />
+    );
+  }
+  return <div className="px-4 py-2 text-sm text-muted" role="status">Ищем «{query}»…</div>;
 });

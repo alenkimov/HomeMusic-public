@@ -17,7 +17,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, deferred, mapped_column
 
 from app.models.base import Base, utcnow
 
@@ -59,6 +59,8 @@ class Playlist(Base):
     projected_from: Mapped[str | None] = mapped_column(String(64))
     is_public: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
     mix_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    banner_image: Mapped[bytes | None] = deferred(mapped_column(LargeBinary, nullable=True))
+    banner_key: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
 
 class SavedPlaylist(Base):

@@ -578,12 +578,28 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         case "clearAuthSession":
             SessionKeychain.clear(host: AppConfig.serverHost)
         case "startWebAuth":
-            let rawPath = (body["path"] as? String) ?? "/?ios_auth=1#/login"
+            let rawPath = (body["path"] as? String) ?? "/?ios_auth=1"
             let cleanPath = rawPath.hasPrefix("/") ? rawPath : "/\(rawPath)"
-            if let url = URL(string: AppConfig.serverURLString + cleanPath) {
-                webAuth.start(url: url, in: view.window) { [weak self] kind, value in
-                    self?.dispatchIosAuthEvent(kind: kind, value: value)
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self else { return }
+                guard let url = URL(string: AppConfig.serverURLString + cleanPath) else {
+                    self.dispatchIosAuthEvent(kind: "failed", value: "Некорректный адрес сервера HomeMusic")
+                    return
                 }
+                self.webAuth.start(
+                    url: url,
+                    in: self.view.window,
+                    onStarted: { [weak self] in
+                        self?.dispatchIosAuthEvent(kind: "started", value: "")
+                    },
+                    completion: { [weak self] kind, value in
+                        self?.dispatchIosAuthEvent(kind: kind, value: value)
+                    }
+                )
+            }
+        case "cancelWebAuth":
+            DispatchQueue.main.async { [weak self] in
+                self?.webAuth.cancel()
             }
         case "openExternal":
             if let raw = body["url"] as? String, let url = URL(string: raw) {

@@ -186,20 +186,20 @@ const ReleaseBlock = memo(function ReleaseBlock({ r, expanded }: { r: ReleaseOut
       {mark}
       <AlbumRow
         album={{ title: r.title, to: '/album/' + enc(r.album_ref), cover: r.cover_url, type: r.record_type, artist: r.artist, year: yearOf(r) }}
-        className="[&>div]:px-2 [&>div]:gap-0 [&>div:first-child>button]:!size-11"
+        className="[&>div:first-child]:px-2 [&>div:first-child]:gap-1 [&>div:first-child>button]:!size-11"
         menu={(at, onClose) => <AlbumMenu album={asAlbum} at={at} onClose={onClose} />}
         actions={tracks.length > 0 && <>
           <IconButton icon="play" label={'Слушать «' + r.title + '»'} filled size={20}
             onClick={() => playAll(tracks, { context: 'album', listId: albumListId(r.album_ref) })} />
           <IconButton icon="down" label={mode === 'closed' ? 'Показать треки альбома' : 'Свернуть треки альбома'}
             aria-expanded={mode !== 'closed'} size={18} onClick={() => change(mode === 'closed' ? 'preview' : 'closed')}
-            className={cx('text-muted', mode !== 'closed' && 'rotate-180')} />
+            className={cx('text-muted transition-transform duration-150', mode !== 'closed' && 'rotate-180')} />
         </>}
         below={mode !== 'closed' && tracks.length > 0 &&
-          <div className="min-w-0 pb-2 @min-[32rem]/releases:pl-5">
+          <div className="mt-0.5 ml-3 min-w-0 border-l border-line/65 pb-1.5 pl-1.5 @min-[32rem]/releases:ml-6 @min-[32rem]/releases:pl-3">
             {visible.map((t, i) => <TrackRow key={t.ref + ':' + i} track={t} number={t.track_no ?? i + 1} queue={tracks} releaseFeed />)}
             {tracks.length > 3 && <button type="button" onClick={() => change(rest ? 'all' : 'preview')}
-              className="ml-2 flex min-h-11 items-center gap-1 whitespace-nowrap text-sm font-medium text-muted hover:text-fg">
+              className="ml-2 flex min-h-10 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-sm font-medium text-muted transition-colors hover:bg-fg/[0.06] hover:text-fg">
               <Icon name="down" size={16} className={rest ? undefined : 'rotate-180'} />
               {rest ? 'Ещё ' + tracksWord(rest) : 'Свернуть до трёх треков'}
             </button>}

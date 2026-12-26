@@ -6,6 +6,7 @@ import { api } from '../api/client';
 import { closePlaylistMenu, usePlaylistMenu, type MenuPlaylist } from '../lib/playlistMenu';
 import { openPlaylistShare } from '../lib/sharePlaylist';
 import { goBack, navigate } from '../lib/router';
+import { useHubReachable } from '../lib/reach';
 import { attempt, confirmDialog } from '../lib/ui';
 import type { ComponentProps } from 'react';
 import { useMarkActions } from './LibraryMarks';
@@ -34,8 +35,10 @@ function PlaylistActions({ playlist, entries, ...props }: ComponentProps<typeof 
  * the Hub tells every page that lists playlists (the «library» event). */
 export function PlaylistMenu() {
   const open = usePlaylistMenu();
+  const online = useHubReachable();
   const [renaming, setRenaming] = useState<MenuPlaylist | null>(null);
   const file = useRef<HTMLInputElement>(null);
+  const mode = useRef<'cover' | 'banner'>('cover');
   const target = useRef<MenuPlaylist | null>(null);
 
   const p = open?.playlist;
@@ -55,8 +58,14 @@ export function PlaylistMenu() {
         onChange={(e) => {
           const f = e.target.files?.[0];
           const x = target.current;
+          const which = mode.current;
           e.target.value = '';
-          if (f && x) void attempt(() => api.setPlaylistCover(x.id, f), 'Обложка обновлена');
+          if (!f || !x) return;
+          if (which === 'banner') {
+            void attempt(() => api.setPlaylistBanner(x.id, f), 'Баннер шапки обновлён');
+          } else {
+            void attempt(() => api.setPlaylistCover(x.id, f), 'Обложка обновлена');
+          }
         }}
       />
       {p && (
@@ -78,10 +87,11 @@ export function PlaylistMenu() {
               }),
             },
             { icon: 'copy', priority: 'title', label: 'Скопировать название', onSelect: () => void copyText(p.name) },
-            { icon: 'edit', priority: 'title', label: 'Переименовать', shortcut: 'F2', onSelect: () => setRenaming(p) },
+            p.editable !== false && { icon: 'edit', priority: 'title', label: 'Переименовать', shortcut: 'F2', disabled: !online, onSelect: () => setRenaming(p) },
             p.editable !== false && {
               icon: p.is_public === false ? 'user' : 'ban',
               label: p.is_public === false ? 'Сделать публичным' : 'Скрыть из профиля',
+              disabled: !online,
               onSelect: () => void attempt(
                 () => api.playlistSetVisibility(p.id, p.is_public === false),
                 p.is_public === false ? 'Плейлист виден в вашем профиле' : 'Плейлист скрыт из профиля',
@@ -89,13 +99,30 @@ export function PlaylistMenu() {
             },
             'sep',
             p.cover_url && { icon: 'image', priority: 'cover', label: 'Скопировать обложку', onSelect: () => void copyImage(imageUrl(p.cover_url)!) },
-            { icon: 'image', priority: 'cover', label: 'Сменить обложку', onSelect: () => {
+            p.editable !== false && { icon: 'image', priority: 'cover', label: 'Сменить обложку', disabled: !online, onSelect: () => {
+              mode.current = 'cover';
               target.current = p;
               file.current?.click();
             } },
-            ownCover(p.cover_url) && { icon: 'refresh', priority: 'cover', label: 'Вернуть коллаж', onSelect: () => void attempt(() => api.dropPlaylistCover(p.id), 'Своя обложка убрана') },
-            'sep',
-            { icon: 'trash', label: 'Удалить плейлист', shortcut: 'Del', danger: true, onSelect: () => void drop(p) },
+            p.editable !== false && ownCover(p.cover_url) && { icon: 'refresh', priority: 'cover', label: 'Вернуть коллаж', disabled: !online, onSelect: () => void attempt(() => api.dropPlaylistCover(p.id), 'Своя обложка убрана') },
+            p.editable !== false && {
+              icon: 'image',
+              label: p.banner_url ? 'Сменить баннер шапки' : 'Загрузить баннер шапки',
+              disabled: !online,
+              onSelect: () => {
+                mode.current = 'banner';
+                target.current = p;
+                file.current?.click();
+              },
+            },
+            p.editable !== false && Boolean(p.banner_url) && {
+              icon: 'refresh',
+              label: 'Убрать баннер шапки',
+              disabled: !online,
+              onSelect: () => void attempt(() => api.dropPlaylistBanner(p.id), 'Баннер шапки убран'),
+            },
+            p.editable !== false && 'sep',
+            p.editable !== false && { icon: 'trash', label: 'Удалить плейлист', shortcut: 'Del', danger: true, disabled: !online, onSelect: () => void drop(p) },
           ]}
         />
       )}

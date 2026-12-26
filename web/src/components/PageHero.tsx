@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react';
 import type { TrackOut } from '../api/types';
+import { useKeptImage } from '../lib/deviceFiles';
+import { imageUrl } from '../lib/img';
 import { cycleListShuffle, useListen } from '../lib/listen';
 import { playAll } from '../lib/playList';
 import { listPolicy, useListShuffle } from '../lib/playbackModes';
@@ -61,8 +63,9 @@ export function PlayPair({ tracks, context, listId, onPlay, compact = false }: {
 // Container width drives both the loaded header and its placeholder.
 // When `tagsPanel` is open on desktop, the cover moves to a left column with title + metadata underneath,
 // and the inline tags panel sits directly beside the cover on the right.
-export function Hero({ cover, round, title, mark, sub, right, kicker, art, onCover, tagsPanel }: {
+export function Hero({ cover, banner, round, title, mark, sub, right, kicker, art, onCover, tagsPanel }: {
   cover?: string | null;
+  banner?: string | null;
   round?: boolean;
   title: string;
   /** after the name: the mark of «Наведение порядка» */
@@ -78,6 +81,8 @@ export function Hero({ cover, round, title, mark, sub, right, kicker, art, onCov
   onCover?: () => void;
   tagsPanel?: ReactNode;
 }) {
+  const keptBanner = useKeptImage(banner ?? null);
+  const bannerSrc = keptBanner || (banner ? imageUrl(banner) : null);
   const picture = art ?? <Cover src={cover} round={round} icon={round ? 'user' : 'disc'} alt="" className="aspect-square size-full" />;
   const coverNode = onCover ? (
     <button type="button" onClick={onCover} aria-label="Открыть обложку" title="Открыть обложку" className="hm-record-art active:scale-[.98]">
@@ -101,6 +106,52 @@ export function Hero({ cover, round, title, mark, sub, right, kicker, art, onCov
             </div>
           </div>
           <div className="min-w-0 flex-1">{tagsPanel}</div>
+        </div>
+      </div>
+    );
+  }
+
+  if (bannerSrc) {
+    const wideCover = onCover ? (
+      <button
+        type="button"
+        onClick={onCover}
+        aria-label="Открыть обложку"
+        title="Открыть обложку"
+        className="size-24 shrink-0 overflow-hidden rounded-xl shadow-2xl ring-1 ring-white/15 transition-transform active:scale-[.98] sm:size-32 lg:size-36"
+      >
+        {picture}
+      </button>
+    ) : (
+      <div className="size-24 shrink-0 overflow-hidden rounded-xl shadow-2xl ring-1 ring-white/15 sm:size-32 lg:size-36">
+        {picture}
+      </div>
+    );
+    return (
+      <div className="@container">
+        <div
+          className="relative isolate -mt-(--hm-page-bar-height) flex min-h-56 items-end bg-cover bg-center pt-(--hm-page-bar-height) sm:min-h-64 lg:min-h-72"
+          style={{ backgroundImage: `url(${bannerSrc})` }}
+        >
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 -z-10"
+            style={{
+              background:
+                'linear-gradient(0deg, var(--color-bg) 0%, rgb(11 11 12 / 0.72) 45%, rgb(11 11 12 / 0.24) 100%)',
+            }}
+          />
+          <div className="flex w-full flex-wrap items-end gap-4 px-4 pb-4 lg:gap-6 lg:px-6 lg:pb-5">
+            {wideCover}
+            <div className="min-w-0 flex-1 pb-0.5 drop-shadow-[0_2px_10px_rgba(0,0,0,0.65)]">
+              {kicker && <div className="mb-1 text-[13px] font-medium text-fg/85">{kicker}</div>}
+              <h2 data-list-title title={title} className="hm-record-name line-clamp-2 wrap-anywhere">
+                {title}{mark && <span className="ml-2 inline-flex align-middle empty:hidden">{mark}</span>}
+              </h2>
+              {sub && <div className="mt-1.5 text-sm text-fg/80 wrap-anywhere">{sub}</div>}
+            </div>
+            {right && <div className="hm-record-actions">{right}</div>}
+          </div>
         </div>
       </div>
     );

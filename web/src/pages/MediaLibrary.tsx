@@ -28,7 +28,7 @@ import { useSession } from '../lib/session';
 import { listChanged, patch, useCardUpdates } from '../lib/cards';
 import { QuickTagChips } from '../components/QuickTagChips';
 import { SaveSelection, TagFilterChips } from '../components/Tags';
-import { Button, Empty, ErrorState, HeroSkeleton, IconButton, PageHeader, SkeletonRows } from '../components/ui';
+import { Button, Empty, ErrorState, HeroSkeleton, IconButton, PageHeader } from '../components/ui';
 import { fmtLength, tracksWord } from '../lib/format';
 import { usePlayCounts } from '../lib/stats';
 import { openAlbumArtwork } from '../lib/coverPicker';
@@ -266,9 +266,9 @@ export function LikedPage({ artistId }: { artistId?: number }) {
           tagsPanel={showInlineTags ? <InlineTagsPanel tags={tagsCfg!} onClose={() => setTagsOpen(false)} /> : undefined}
         />
       )}
-      {res.loading ? (
-        res.data ? <SkeletonRows /> : <HeroSkeleton />
-      ) : res.error ? (
+      {res.loading && !res.data ? (
+        <HeroSkeleton />
+      ) : res.error && !res.data ? (
         <ErrorState text={res.error} onRetry={() => res.reload()} />
       ) : !songs.length ? (
         <Empty icon="heart" title="Пока ничего" text="Нажмите «+» у трека — он окажется здесь." />
@@ -282,6 +282,9 @@ export function LikedPage({ artistId }: { artistId?: number }) {
               onSave={() => setSaving(true)}
               count={shown ? shown.length : songs.length}
             />
+          )}
+          {songs.length > 1 && !search.alone && (
+            <PlaylistOrder tracks={songs} editable={false} allowCustomOrder={false} sort={sort} setSort={setSort} />
           )}
           <SongList tracks={songs} found={shown} sort={sort} onSort={setSort} listId={effectiveListId} />
         </>
@@ -318,6 +321,7 @@ export function SelectionPage({ id }: { id: string }) {
       return { title: 'Вся библиотека', tracks: await api.ndSongs(s) };
     },
     enabled: !!scope,
+    keep: scope ? `selection-scope:${scope}` : undefined,
   });
   useHubEvent('recording', (event) => src.setData((prev) => {
     if (!prev) return prev;
@@ -366,7 +370,7 @@ export function SelectionPage({ id }: { id: string }) {
     }
   };
 
-  if (sel.loading || src.loading) return (<><PageHeader hero title="Подборка" back="/tags" /><HeroSkeleton /></>);
+  if ((sel.loading && !sel.data && !unsaved) || (src.loading && !src.data)) return (<><PageHeader hero title="Подборка" back="/tags" /><HeroSkeleton /></>);
   if (!unsaved && !sel.data) return (<><PageHeader hero title="Подборка" back="/tags" /><ErrorState text={sel.error ?? 'Подборка не найдена'} onRetry={() => sel.reload()} /></>);
   if (!src.data) return (<><PageHeader hero title={name} back="/tags" /><ErrorState text={src.error ?? 'Не удалось получить треки'} onRetry={() => src.reload()} /></>);
   const displayedFound = shown ?? (filterActive(filter) ? [] : null);
@@ -527,7 +531,7 @@ export function PlaylistPage({ id }: { id: string }) {
                   onClick={() => openPlaylistShare({ id, name: p.name, is_public: p.is_public, editable: p.editable, cover_url: p.cover_url, tracks: all })}
                 />
               )}
-              <IconButton icon="more" label="Ещё" className="text-muted hover:text-fg" onClick={(e) => openPlaylistMenu({ id, name: p.name, is_public: p.is_public, cover_url: p.cover_url }, menuAtButton(e.currentTarget))} />
+              <IconButton icon="more" label="Ещё" className="text-muted hover:text-fg" onClick={(e) => openPlaylistMenu({ id, name: p.name, is_public: p.is_public, cover_url: p.cover_url, banner_url: p.banner_url }, menuAtButton(e.currentTarget))} />
             </div>
           ) : isForeignPublic ? (
             <div className="flex items-center">
@@ -556,7 +560,7 @@ export function PlaylistPage({ id }: { id: string }) {
         onTagsToggle={() => setTagsOpen((v) => !v)}
       />
       {viewing && <CoverView src={cover} title={p.name} playlistId={p.editable !== false ? id : undefined} own={ownCover(p.cover_url)} onClose={closeCover} />}
-      {!search.alone && <div {...(p.editable !== false ? playlistMenuProps({ id, name: p.name, is_public: p.is_public, cover_url: p.cover_url }) : {})}><PlaylistHero
+      {!search.alone && <div {...(p.editable !== false ? playlistMenuProps({ id, name: p.name, is_public: p.is_public, cover_url: p.cover_url, banner_url: p.banner_url }) : {})}><PlaylistHero
         playlist={{ ...playlistLook(p), cover }}
         onCover={() => setViewing(true)}
         facts={[
@@ -712,7 +716,7 @@ export function NdAlbumPage({ id }: { id: string }) {
       ? `/album/${enc(`lib:${libraryAlbumId}`)}`
       : undefined;
   useCanonicalPath(`/lib/album/${enc(id)}`, canonicalPath);
-  if (res.loading) return (<><PageHeader hero title="Альбом" back="/lib/albums" /><HeroSkeleton /></>);
+  if (res.loading && !res.data) return (<><PageHeader hero title="Альбом" back="/lib/albums" /><HeroSkeleton /></>);
   if (!res.data) return (<><PageHeader hero title="Альбом" back="/lib/albums" /><ErrorState text={res.error ?? 'Альбом не найден'} onRetry={() => res.reload()} /></>);
   const a = res.data;
   const artwork = { albumId: a.library_album_id, title: a.title, artist: a.artist,

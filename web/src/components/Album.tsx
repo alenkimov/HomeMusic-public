@@ -99,8 +99,8 @@ export function AlbumRow({ album, showArtist = true, lead, actions, below, menu,
   );
   const main = 'group/album flex min-w-0 flex-1 items-center gap-3 py-2 text-left';
   return (
-    <div className={cx('select-none rounded-lg transition-colors duration-150 hover:bg-fg/[0.06] active:bg-fg/[0.11] [-webkit-touch-callout:none]', className)} {...(menu ? menuPressProps(m.openAt) : {})}>
-      <div className="flex min-h-16 items-center gap-3 px-4">
+    <div className={cx('select-none [-webkit-touch-callout:none]', className)} {...(menu ? menuPressProps(m.openAt) : {})}>
+      <div className="flex min-h-16 items-center gap-3 rounded-lg px-4 transition-colors duration-150 [@media(hover:hover)]:hover:bg-fg/[0.06] active:bg-fg/[0.10]">
         {lead}
         {onClick ? (
           <button type="button" onClick={onClick} disabled={disabled} className={cx(main, 'disabled:opacity-50')}>{body}</button>

@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import links
+from app import links, social
 from app.auth import current_user
 from app.catalog.models import CatalogNotFound, split_ref
 from app.catalog.spotify import ID as SPOTIFY_ID
@@ -68,6 +68,56 @@ class AudienceIn(Schema):
 
 class AudienceOut(Schema):
     spotify_plays: int | None = None
+
+
+class ShareFriendOut(Schema):
+    id: int
+    username: str
+    avatar_url: str | None = None
+    liked: bool = False
+    match_pct: int | None = None
+
+
+class ShareFriendsOut(Schema):
+    has_track: list[ShareFriendOut] = []
+    may_like: list[ShareFriendOut] = []
+
+
+@router.get("/share-friends", response_model=ShareFriendsOut)
+async def share_friends(
+    track_id: int | None = Query(None, gt=0),
+    nd_song_id: str | None = Query(None, max_length=128),
+    ref: str | None = Query(None, max_length=280),
+    artist: str | None = Query(None, max_length=300),
+    user: User = Depends(current_user),
+    s: AsyncSession = Depends(get_session, scope="function"),
+) -> ShareFriendsOut:
+    """Friends on this Hub (`show_stats == True`) who already saved/heard the track or match its artist/vibe."""
+    track = await s.get(Track, track_id) if track_id else None
+    track = track or await track_of(s, nd_song_id=nd_song_id, ref=ref)
+    has_rows, like_rows = await social.share_friends_for_track(s, user, track=track, artist_hint=artist)
+    return ShareFriendsOut(
+        has_track=[
+            ShareFriendOut(
+                id=r.user_id,
+                username=r.username,
+                avatar_url=r.avatar_url,
+                liked=r.liked,
+                match_pct=r.match_pct,
+            )
+            for r in has_rows
+        ],
+        may_like=[
+            ShareFriendOut(
+                id=r.user_id,
+                username=r.username,
+                avatar_url=r.avatar_url,
+                liked=r.liked,
+                match_pct=r.match_pct,
+            )
+            for r in like_rows
+        ],
+    )
 
 
 @router.get("", response_model=LinksOut)

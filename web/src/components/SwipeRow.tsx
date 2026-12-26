@@ -66,7 +66,7 @@ export function SwipeRow({
   const armed = Math.abs(dx) >= THRESHOLD;
   const side = dx > 0 ? right : dx < 0 ? left : null;
   return (
-    <div className="relative touch-pan-y select-none overflow-hidden">
+    <div className="relative touch-pan-y select-none overflow-hidden rounded-lg">
       {side && (
         <div
           aria-hidden="true"
@@ -85,7 +85,7 @@ export function SwipeRow({
           e.preventDefault();
           e.stopPropagation();
         }}
-        className={cx('relative bg-bg', !dragging && 'transition-transform duration-200')}
+        className={cx('relative', side && 'bg-bg', !dragging && 'transition-transform duration-200')}
         style={dx ? { transform: `translateX(${dx}px)` } : undefined}
       >
         {children}

@@ -29,6 +29,7 @@ export interface ShareTrack {
   artist?: string | null;
   nd_song_id?: string | null;
   ref?: string | null;
+  library_track_id?: number | null;
 }
 
 interface DeliveryOptions {

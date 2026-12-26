@@ -3,7 +3,7 @@ import { api, errorMessage } from '../api/client';
 import type { MeOut } from '../api/types';
 import { Icon } from '../components/Icon';
 import { Button, Field, Notice } from '../components/ui';
-import { isNativeIos, startIosWebAuth } from '../lib/nativeIos';
+import { cancelIosWebAuth, isNativeIos, startIosWebAuth, supportsIosWebAuth } from '../lib/nativeIos';
 import { humanizePasskeyError, isPasskeySupported, loginWithPasskey, startConditionalPasskeyLogin } from '../lib/passkeys';
 import { matchPath, navigate, useRoute, type Route } from '../lib/router';
 
@@ -28,6 +28,7 @@ const SUBTITLE: Record<Mode, string> = {
 export function LoginPage({ onLogin }: { onLogin: (me: MeOut) => void }) {
   const route = useRoute();
   const nativeIos = isNativeIos();
+  const iosWebAuth = nativeIos && supportsIosWebAuth();
   const iosAuthSheet = isIosSafariAuthSheet();
   const passkeyAvailable = !nativeIos && isPasskeySupported();
   const routeInvite = inviteCodeFromRoute(route);
@@ -119,10 +120,12 @@ export function LoginPage({ onLogin }: { onLogin: (me: MeOut) => void }) {
     setError(undefined);
     try {
       if (nativeIos) {
-        const res = await startIosWebAuth('/?ios_auth=1#/login');
+        const res = await startIosWebAuth('/?ios_auth=1');
         if (res.kind === 'code' && res.value) {
           const me = await api.iosAuthExchange(res.value);
           onLogin(me);
+        } else if (res.kind === 'failed' && res.value) {
+          setError(res.value);
         }
       } else {
         const me = await loginWithPasskey();
@@ -168,6 +171,8 @@ export function LoginPage({ onLogin }: { onLogin: (me: MeOut) => void }) {
     if (newAccount && (!code.trim() || formPass !== password2)) return;
 
     conditionalAbort.current?.abort();
+    if (nativeIos) cancelIosWebAuth();
+    setPasskeyBusy(false);
     setBusy(true);
     setError(undefined);
     try {
@@ -199,25 +204,42 @@ export function LoginPage({ onLogin }: { onLogin: (me: MeOut) => void }) {
           <p className="text-sm text-muted">{SUBTITLE[mode]}</p>
         </div>
 
-        {mode === 'login' && (nativeIos || passkeyAvailable) && (
-          <div className="mb-5 space-y-4">
+        {mode === 'login' && (iosWebAuth || passkeyAvailable) && (
+          <div className="mb-5 space-y-3">
             <Button
               type="button"
-              variant={nativeIos ? 'primary' : 'secondary'}
+              variant={iosWebAuth ? 'primary' : 'secondary'}
               icon="key"
               block
               busy={passkeyBusy}
               disabled={busy}
               onClick={() => void handlePasskeyButton()}
             >
-              {nativeIos ? 'Войти с Face ID или паролем iPhone' : 'Войти по ключу доступа (Passkey)'}
+              {iosWebAuth ? 'Войти с Face ID или паролем iPhone' : 'Войти по ключу доступа (Passkey)'}
             </Button>
+            {passkeyBusy && iosWebAuth && (
+              <button
+                type="button"
+                onClick={() => {
+                  cancelIosWebAuth();
+                  setPasskeyBusy(false);
+                }}
+                className="block w-full text-center text-xs font-medium text-muted hover:text-fg"
+              >
+                Отменить вход через iOS
+              </button>
+            )}
             <div className="flex items-center gap-3 text-xs text-dim">
               <span className="h-px flex-1 bg-line" />
               <span>или логин и пароль</span>
               <span className="h-px flex-1 bg-line" />
             </div>
           </div>
+        )}
+        {mode === 'login' && nativeIos && !iosWebAuth && (
+          <p className="mb-4 rounded-xl bg-surface px-3.5 py-2.5 text-xs text-muted">
+            Для входа с Face ID обновите приложение HomeMusic (.ipa) до свежей сборки.
+          </p>
         )}
 
         <form onSubmit={submit} className="space-y-4">
@@ -357,7 +379,7 @@ export function LoginPage({ onLogin }: { onLogin: (me: MeOut) => void }) {
           )}
           {mismatch && <Notice kind="error">Пароли не совпадают</Notice>}
           {error && <Notice kind="error">{error}</Notice>}
-          <Button type="submit" variant={mode === 'login' && nativeIos ? 'secondary' : 'primary'} block busy={busy} disabled={passkeyBusy}>
+          <Button type="submit" variant={mode === 'login' && iosWebAuth ? 'secondary' : 'primary'} block busy={busy}>
             {mode === 'login' ? 'Войти' : awaitingLetter ? 'Получить код' : 'Создать аккаунт'}
           </Button>
         </form>

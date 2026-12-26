@@ -142,6 +142,7 @@ export const qk = {
     telegramChats: () => ['system', 'telegram', 'chats'] as const,
     telegramLink: () => ['system', 'telegram', 'link'] as const,
     links: (key: string) => ['system', 'links', key] as const,
+    shareFriends: (key: string) => ['system', 'share-friends', key] as const,
     integrations: () => ['system', 'integrations'] as const,
     listenBrainz: () => ['system', 'listenbrainz'] as const,
     subscriptions: () => ['system', 'subscriptions'] as const,

@@ -15,6 +15,7 @@ interface PlaylistLook {
   /** its page; none: not a link */
   to?: string | null;
   cover?: string | null;
+  banner?: string | null;
   /** «Плейлист» unless said: «Плейлист Spotify», «Для вас», «Подборка по тегам» */
   kind?: string;
   /** who made it; none: the Hub («Микс дня», «Для вас») */
@@ -47,8 +48,9 @@ export function playlistLine(p: PlaylistLook, showOwner = true): string {
 }
 
 /** A playlist of the Hub (`PlaylistOut`) as the views draw it; `size`: the picture's pixels to ask for. */
-export const playlistLook = (p: Pick<PlaylistOut, 'id' | 'name' | 'song_count' | 'cover_url'> & Partial<Pick<PlaylistOut, 'pending_count' | 'kind' | 'owners'>>, size = 160): PlaylistLook => ({
+export const playlistLook = (p: Pick<PlaylistOut, 'id' | 'name' | 'song_count' | 'cover_url'> & Partial<Pick<PlaylistOut, 'pending_count' | 'kind' | 'owners' | 'banner_url'>>, size = 160): PlaylistLook => ({
   title: p.name, to: `/playlist/${enc(p.id)}`, cover: p.cover_url ? `${p.cover_url}&size=${size}` : null,
+  banner: p.banner_url ?? null,
   owners: p.kind === 'mix' ? [] : (p.owners ?? []).map((o) => o.name), count: p.song_count + (p.pending_count ?? 0),
 });
 
@@ -109,6 +111,7 @@ export function PlaylistHero({ playlist, facts, onCover, tracks, context = 'play
   return (
     <Hero
       cover={playlist.cover}
+      banner={playlist.banner}
       art={art ?? (playlist.mark && !playlist.cover ? (
         <span className="flex h-full w-full items-center justify-center bg-accent/20 text-accent">
           <Icon name={playlist.mark.icon} size={84} filled={playlist.mark.filled} />
