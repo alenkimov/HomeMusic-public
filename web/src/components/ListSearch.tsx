@@ -66,7 +66,7 @@ function SearchFieldView({
     <div
       className={
         inDock
-          ? 'flex h-12 min-w-0 flex-1 items-center gap-2 rounded-full border border-fg/15 bg-raised/95 pl-3.5 pr-1.5 shadow-2xl backdrop-blur-xl focus-within:border-fg/30'
+          ? 'flex h-11 min-w-0 flex-1 items-center gap-2 rounded-full border border-fg/12 bg-raised/92 pl-3.5 pr-1.5 shadow-[0_8px_28px_rgba(0,0,0,0.45)] backdrop-blur-2xl focus-within:border-fg/25'
           : 'flex h-10 min-w-0 flex-1 items-center gap-2 rounded-xl bg-fg/10 pl-3 pr-1'
       }
       role="search"
@@ -76,6 +76,9 @@ function SearchFieldView({
         ref={inputRef}
         type="search"
         enterKeyHint="search"
+        autoCorrect="off"
+        autoCapitalize="none"
+        spellCheck={false}
         value={q}
         onChange={(e) => setQ(e.target.value)}
         onKeyDown={(e) => isCommittedEnter(e) && e.currentTarget.blur()}
@@ -102,7 +105,13 @@ function SearchFieldView({
           }}
           className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted hover:text-fg"
         >
-          <Icon name="x" size={16} />
+          {inDock ? (
+            <span className="flex size-4.5 items-center justify-center rounded-full bg-fg/22 text-bg">
+              <Icon name="x" size={11} stroke={2.8} />
+            </span>
+          ) : (
+            <Icon name="x" size={16} />
+          )}
         </button>
       )}
     </div>

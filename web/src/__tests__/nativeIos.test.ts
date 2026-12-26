@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { formats, resetFormatsCache } from '../lib/formats';
 import { createNativeIosAudioDeck, getNativeIos, isNativeIos } from '../lib/nativeIos';
 
 interface SentMessage {
@@ -27,6 +28,7 @@ describe('Native iOS AVPlayer audio deck bridge', () => {
   const origWindow = globalThis.window;
 
   afterEach(() => {
+    resetFormatsCache();
     if (origWindow === undefined) {
       Reflect.deleteProperty(globalThis, 'window');
     } else {
@@ -98,5 +100,28 @@ describe('Native iOS AVPlayer audio deck bridge', () => {
       expect(deck.getAttribute('src')).toBeNull();
       expect(sent.some((m) => m.cmd === 'deckClear')).toBe(true);
     });
+  });
+
+  it('disables opus-mp4 negotiation on native iOS so AVPlayer always receives hardware-decoded AAC/MP3/FLAC', () => {
+    const fakeWin = {
+      location: { origin: 'https://music.pleasedonthackme.ru' },
+      HomeMusicIOS: {
+        versionName: '2026.12.65',
+        versionCode: 20261265,
+        serverUrl: 'https://music.pleasedonthackme.ru',
+      },
+      webkit: {
+        messageHandlers: {
+          homemusic: {
+            postMessage: () => {},
+          },
+        },
+      },
+    };
+    Object.assign(globalThis, { window: fakeWin });
+    resetFormatsCache();
+
+    expect(isNativeIos()).toBe(true);
+    expect(formats()).toEqual({ cant: 'ogg,webm', can: '' });
   });
 });

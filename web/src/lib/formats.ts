@@ -6,6 +6,8 @@
  * Safari is never trusted with Ogg, whatever it answers: it says it plays Ogg Opus and does not, or plays it with the
  * time wrong (WebKit bug 293310, Safari 18.5–26.1) — as Navidrome's player does not trust it either. */
 
+import { isNativeIos } from './nativeIos';
+
 const TESTS: Record<string, string[]> = {
   ogg: ['audio/ogg; codecs="opus"', 'audio/ogg; codecs="vorbis"'],
   webm: ['audio/webm; codecs="opus"'],
@@ -32,6 +34,8 @@ let found: Formats | null = null;
 
 export function formats(): Formats {
   if (found) return found;
+  // Native iOS bridges playback to Swift AVPlayer, which hardware-decodes AAC/MP3/FLAC but rejects Opus-in-MP4.
+  if (isNativeIos()) return (found = { cant: 'ogg,webm', can: '' });
   const a = typeof document !== 'undefined' ? document.createElement('audio') : null;
   if (!a) return (found = { cant: '', can: '' });
   const plays = (t: string) => !!a.canPlayType(t).replace(/no/, '');
@@ -50,6 +54,10 @@ export const AS_IT_IS: Formats = { cant: '', can: '' };
 
 /** A copy kept on the device (its `Content-Type`) is in a format this browser does not play: one fetched before the
  * browser was told so — an Ogg Opus file kept on an iPhone before Safari was given Opus in MP4 or AAC. */
+export function resetFormatsCache(): void {
+  found = null;
+}
+
 export function cantPlayType(contentType: string | null | undefined): boolean {
   const type = (contentType ?? '').split(';')[0].trim().toLowerCase();
   const sourceFormat: Record<string, string> = {

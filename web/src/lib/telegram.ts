@@ -76,24 +76,41 @@ export async function deliverToTelegram(tracks: readonly ShareTrack[], { withLyr
     if (tracks.length === 1) {
       toast(`Отправляю ${to}: «${titleWithVersion(tracks[0].title, tracks[0])}»…`, 'info', undefined, true);
       const r = await attempt(() => send(tracks[0]));
-      if (r && !session.aborted) toast(`Отправлено ${to}: «${titleWithVersion(r.title, tracks[0], r.version_label ?? undefined)}»${r.lyrics ? ' с текстом' : withLyrics ? ' (текста у трека нет)' : ''}${r.light ? ' — сжатая копия: файл больше 50 МБ' : ''}`, 'success', undefined, true);
+      if (r && !session.aborted) {
+        if (r.queued) {
+          toast(`Скачиваю «${titleWithVersion(r.title, tracks[0])}» — отправлю ${to} автоматически`, 'info', undefined, true);
+        } else {
+          toast(`Отправлено ${to}: «${titleWithVersion(r.title, tracks[0], r.version_label ?? undefined)}»${r.lyrics ? ' с текстом' : withLyrics ? ' (текста у трека нет)' : ''}${r.light ? ' — сжатая копия: файл больше 50 МБ' : ''}`, 'success', undefined, true);
+        }
+      }
       return;
     }
     toast(`Отправляю ${to} ${tracksWord(tracks.length)} — это займёт время…`, 'info', undefined, true);
     let ok = 0;
+    let queued = 0;
     let firstError = '';
     for (const t of tracks) {
       if (session.aborted) return;
       try {
-        await send(t);
-        ok++;
+        const res = await send(t);
+        if (res.queued) queued++;
+        else ok++;
       } catch (e) {
         firstError ||= `«${titleWithVersion(t.title, t)}»: ${errorMessage(e)}`;
       }
     }
     if (session.aborted) return;
-    if (ok === tracks.length) toast(`Отправлено ${to}: ${tracksWord(ok)}`, 'success', undefined, true);
-    else toast(`Отправлено ${ok} из ${tracks.length}. ${firstError}`, ok ? 'info' : 'error');
+    if (ok + queued === tracks.length) {
+      if (queued > 0 && ok > 0) {
+        toast(`Отправлено ${to}: ${tracksWord(ok)}, ещё ${tracksWord(queued)} скачиваются и уйдут автоматически`, 'success', undefined, true);
+      } else if (queued > 0) {
+        toast(`Скачиваю ${tracksWord(queued)} — отправлю ${to} автоматически`, 'info', undefined, true);
+      } else {
+        toast(`Отправлено ${to}: ${tracksWord(ok)}`, 'success', undefined, true);
+      }
+    } else {
+      toast(`Отправлено ${ok + queued} из ${tracks.length}. ${firstError}`, ok + queued ? 'info' : 'error');
+    }
   } finally {
     sending = false;
   }

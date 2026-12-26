@@ -13,7 +13,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, FastAPI, Response
 
-from app import db, playlists_mirror, telegram_chats
+from app import db, playlists_mirror, telegram_chats, telegram_deferred
 from app import tags as track_tags
 from app import version as hub_version
 from app.api import telegram as telegram_router_mod
@@ -66,7 +66,7 @@ log = logging.getLogger("app")
 # Importing each job module registers its `@handler(...)` callbacks on `app.jobs.queue`.
 JOB_MODULES = (backup_restore, backup_service, discography_pages, probes, imports_core, import_create, import_fetch,
                artist_jobs, downloads, download_covers, nd_scan, mixes_core, discover, playlists_mirror, lyric_sources,
-               lyrics_service, recordings, spotify_isrc, vocal_align)
+               lyrics_service, recordings, spotify_isrc, telegram_deferred, vocal_align)
 
 _ping_router = APIRouter()
 

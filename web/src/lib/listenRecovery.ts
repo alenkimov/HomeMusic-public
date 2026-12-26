@@ -313,6 +313,8 @@ if (typeof window !== 'undefined') {
 
 // --- iOS false-early-end & `<audio>` error recovery (extracted from `listen.ts`) -----------------------------
 
+const isLocalAudioSrc = (src: string): boolean => src.startsWith('blob:') || src.startsWith('hmfile:');
+
 export function endedEarly(a: HTMLAudioElement): boolean {
   const s = getListenState();
   const played = getPlayed();
@@ -326,7 +328,7 @@ export function endedEarly(a: HTMLAudioElement): boolean {
     since_src_ms: Math.round(performance.now() - rt.srcSetAt), src: src.pathname + src.search, retried: !!played && retriedEarly.has(played.playbackId),
   });
   if (!played || retriedEarly.has(played.playbackId)) return false;
-  if (a.src.startsWith('blob:') && rt.activeLocal && hubReachable() && s.track) {
+  if (isLocalAudioSrc(a.src) && rt.activeLocal && hubReachable() && s.track) {
     retriedEarly.add(played.playbackId);
     trimSet(retriedEarly);
     const bad = rt.activeLocal;
@@ -394,7 +396,7 @@ function finishMediaFailure(
   }
   finalizeTrackCache(false, true);
   rt.reportEnd(false, true);
-  if (!a.src.startsWith('blob:') && !hubReachable() && waveHooks?.onStreamUnreachable()) {
+  if (!isLocalAudioSrc(a.src) && !hubReachable() && waveHooks?.onStreamUnreachable()) {
     if (getListenState().track !== track) return;
     because('stream-offline');
     if (rt.advance(true, false)) return;
@@ -410,7 +412,7 @@ export function handleMediaFailed(
   const s = getListenState();
   const track = s.track;
   const code = a.error?.code;
-  if (a.src.startsWith('blob:') && rt.activeLocal
+  if (isLocalAudioSrc(a.src) && rt.activeLocal
     && (code === MediaError.MEDIA_ERR_DECODE || code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED)) {
     const bad = rt.activeLocal;
     rt.activeLocal = null;
@@ -425,7 +427,7 @@ export function handleMediaFailed(
     }
   }
   // Network stream failed mid-flight while a local copy exists -> rescue from OPFS immediately!
-  if (!a.src.startsWith('blob:') && track && onDevice(track, s.context)) {
+  if (!isLocalAudioSrc(a.src) && track && onDevice(track, s.context)) {
     const localSrc = sourceOf(track, s.context);
     if (localSrc.localFile) {
       const localFile = localSrc.localFile;

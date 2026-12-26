@@ -159,7 +159,9 @@ async def test_link_send_and_disconnect(env):
 
     r = await c.post("/api/telegram/send", json={"nd_song_id": "nd1"})
     assert r.status_code == 200, r.text
-    assert r.json() == {"ok": True, "title": "Группа крови", "version_label": None, "light": False, "lyrics": False}
+    assert r.json() == {
+        "ok": True, "queued": False, "title": "Группа крови", "version_label": None, "light": False, "lyrics": False,
+    }
     [sent] = state["sent"]
     assert (sent["chat_id"], sent["title"], sent["performer"], sent["duration"]) == (42, "Группа крови", "Кино", 245)
     assert sent["audio"].filename == "Кино - Группа крови.mp3" and sent["thumbnail"] is None
@@ -198,13 +200,20 @@ async def test_link_send_and_disconnect(env):
     assert (await c.post("/api/telegram/send", json={"nd_song_id": "nd1", "with_lyrics": False})).json()["lyrics"] is False
 
     assert (await c.post("/api/telegram/send", json={"ref": "dz:404"})).status_code == 404  # not in the library
-    # a track the Hub knows, its file not downloaded yet (a transfer made it): not a server error
+    # a known catalog track without a local file yet queues a priority download + deferred Telegram delivery
     from app.matching.normalize import fingerprint
 
     async with session_scope() as s:
+        unfiled_local = Track(ref=None, artist="Кино", title="Черновик", fingerprint=fingerprint("Кино", "Черновик"))
+        s.add(unfiled_local)
         s.add(Track(ref="dz:405", artist="Кино", title="Звезда", fingerprint=fingerprint("Кино", "Звезда")))
+        await s.flush()
+        unfiled_id = unfiled_local.id
+    r_local = await c.post("/api/telegram/send", json={"ref": f"lib:{unfiled_id}"})
+    assert r_local.status_code == 404 and "не скачан" in r_local.json()["detail"]
+
     r = await c.post("/api/telegram/send", json={"ref": "dz:405"})
-    assert r.status_code == 404 and "не скачан" in r.json()["detail"]
+    assert r.status_code == 200 and r.json()["queued"] is True and r.json()["title"] == "Звезда"
 
     state["blocked"] = True
     r = await c.post("/api/telegram/send", json={"nd_song_id": "nd1"})
@@ -519,3 +528,77 @@ async def test_send_album_endpoint_and_per_user_quota(env):
     assert ok.status_code == 200, ok.text
     assert ok.json() == {"ok": True, "name": "Кино — Группа крови", "tracks_sent": 6, "light": False}
     assert len(state["media_groups"]) == 1 and len(state["media_groups"][0]["media"]) == 6
+
+
+async def test_deferred_telegram_send_delivers_once_downloaded(env):
+    from sqlalchemy import select
+
+    from app.db import session_scope
+    from app.jobs.queue import RetryLater
+    from app.matching.normalize import fingerprint
+    from app.models.downloads import DownloadItem
+    from app.models.library import Track, TrackFile
+    from app.models.system import Job
+    from app.telegram_deferred import handle_deferred_telegram_send
+
+    c, state, music = env["client"], env["state"], env["music"]
+    await pair(c, state, 42, first_name="Алён", username="alen")
+
+    async with session_scope() as s:
+        tr = Track(ref="ym:777", artist="Кино", title="Пачка сигарет", duration_s=268,
+                   fingerprint=fingerprint("Кино", "Пачка сигарет"))
+        s.add(tr)
+        await s.flush()
+        tid = tr.id
+
+    r = await c.post("/api/telegram/send", json={"ref": "ym:777"})
+    assert r.status_code == 200, r.text
+    assert r.json() == {
+        "ok": True, "queued": True, "title": "Пачка сигарет", "version_label": None, "light": False, "lyrics": False,
+    }
+    assert state.get("sent", []) == []
+
+    async with session_scope() as s:
+        job = (await s.scalars(select(Job).where(Job.kind == "telegram_deferred_send"))).one()
+        expand_job = (await s.scalars(select(Job).where(Job.kind == "expand_batch"))).one()
+        assert expand_job.status == "queued"
+
+    # 1. While expand_batch is still queued (before DownloadItem rows exist), handler waits via RetryLater.
+    with pytest.raises(RetryLater):
+        await handle_deferred_telegram_send(job)
+
+    # 2. Simulate expand_batch finishing and creating a queued DownloadItem.
+    async with session_scope() as s:
+        exp_row = await s.get(Job, expand_job.id)
+        assert exp_row is not None
+        exp_row.status = "done"
+        dl_item = DownloadItem(
+            batch_id=job.payload_json["batch_id"],
+            user_id=job.payload_json["user_id"],
+            query_json={"query": {"artist": "Кино", "title": "Пачка сигарет"}, "requested": True},
+            status="downloading",
+        )
+        s.add(dl_item)
+        await s.flush()
+        dl_item_id = dl_item.id
+
+    with pytest.raises(RetryLater):
+        await handle_deferred_telegram_send(job)
+
+    # 3. Simulate download completion writing main TrackFile and linking DownloadItem.track_id.
+    rel = "Кино/Пачка сигарет.mp3"
+    full = music / "library" / rel
+    full.parent.mkdir(parents=True, exist_ok=True)
+    full.write_bytes(b"\0" * 1500)
+    async with session_scope() as s:
+        s.add(TrackFile(uid=str(uuid.uuid4()), track_id=tid, path=rel, nd_song_id="nd-777", main=True))
+        item_row = await s.get(DownloadItem, dl_item_id)
+        assert item_row is not None
+        item_row.status = "done"
+        item_row.track_id = tid
+
+    await handle_deferred_telegram_send(job)
+    assert len(state["sent"]) == 1
+    sent = state["sent"][0]
+    assert (sent["chat_id"], sent["title"], sent["performer"]) == (42, "Пачка сигарет", "Кино")
+    assert sent["caption"] == "От @alen"

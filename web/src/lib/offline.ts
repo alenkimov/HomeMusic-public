@@ -298,13 +298,15 @@ async function lose(key: string) {
   const kept = tracks.get(key);
   if (!kept) return;
   if (!wanted.has(key)) wanted.set(key, kept.track);
+  releaseAudioBlob('audio', key);
   release(key);
   lost += 1;
   recordOfflineEvent('ios_evicted', 1, key);
+  await removeFile('audio', key);
+  await deleteTrack(key);
   if (!busy.has(key) && !waiting.includes(key)) waiting.push(key);
   emit();
   pump();
-  await deleteTrack(key);
 }
 
 let reconciledAt = Date.now();

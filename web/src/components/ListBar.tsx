@@ -3,7 +3,8 @@ import { OfflineButton } from './Offline';
 import { createPortal } from 'react-dom';
 import type { TrackOut } from '../api/types';
 import { useDesktop } from '../lib/desktop';
-import { useClaimMobileSearch } from '../lib/mobileSearch';
+import { useClaimMobileSearch, useMobileKeyboardOpen } from '../lib/mobileSearch';
+import { isNativeIos } from '../lib/nativeIos';
 import { goBack } from '../lib/router';
 import { filterActive } from '../lib/tags';
 import { Icon, type IconName } from './Icon';
@@ -33,11 +34,12 @@ function useHeadGone(bar: RefObject<HTMLElement | null>): boolean {
   return gone;
 }
 
-/** How much of the layout viewport's bottom sits below the visual viewport (iOS keyboard offset; 0 on Android
- * where `interactive-widget=resizes-content` shrinks the layout viewport natively). */
+/** How much of the layout viewport's bottom sits below the visual viewport (Safari browser keyboard offset; 0 on
+ * Android `resizes-content` and native iOS `WKWebView` where `webBottomConstraint` resizes the view directly). */
 function useKeyboard(): number {
   const [h, setH] = useState(0);
   useEffect(() => {
+    if (isNativeIos()) return;
     const vv = window.visualViewport;
     if (!vv) return;
     const look = () => setH(Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop)));
@@ -59,6 +61,8 @@ function useKeyboard(): number {
  * results list so the keyboard folds away cleanly. */
 function SearchDock({ onClose, children }: { onClose: () => void; children: ReactNode }) {
   const keyboard = useKeyboard();
+  const kbOpen = useMobileKeyboardOpen();
+  const nativeIos = isNativeIos();
   const dockRef = useRef<HTMLDivElement>(null);
 
   // Collapse the keyboard as soon as the user drags/scrolls the results list outside the dock.
@@ -104,19 +108,20 @@ function SearchDock({ onClose, children }: { onClose: () => void; children: Reac
     };
   }, []);
 
-  const raised = keyboard > 40;
+  const translateY = nativeIos ? 0 : keyboard;
+  const raised = nativeIos ? kbOpen : keyboard > 40;
   return createPortal(
     <div
       ref={dockRef}
-      style={raised ? { transform: `translate3d(0, -${keyboard}px, 0)`, paddingBottom: 10 } : undefined}
+      style={translateY > 40 ? { transform: `translate3d(0, -${translateY}px, 0)` } : undefined}
       className={cx(
-        'pointer-events-none fixed inset-x-0 bottom-0 z-40 px-3 pt-4',
-        !raised && 'pb-[max(12px,env(safe-area-inset-bottom))]',
+        'pointer-events-none fixed inset-x-0 bottom-0 z-40 px-3 pt-3',
+        raised ? 'pb-2' : 'pb-[max(12px,var(--hm-safe-bottom,env(safe-area-inset-bottom)))]',
       )}
     >
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 bottom-0 -z-10 h-28 bg-gradient-to-t from-bg via-bg/85 to-transparent"
+        className="pointer-events-none absolute inset-x-0 bottom-0 -z-10 h-24 bg-gradient-to-t from-bg via-bg/85 to-transparent"
       />
       <div className="pointer-events-auto mx-auto flex max-w-(--app-w) items-center gap-2">
         <SearchDockContext.Provider value={true}>{children}</SearchDockContext.Provider>
@@ -125,9 +130,9 @@ function SearchDock({ onClose, children }: { onClose: () => void; children: Reac
           aria-label="Закрыть поиск"
           title="Закрыть поиск"
           onClick={onClose}
-          className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-fg/15 bg-raised/95 text-fg shadow-2xl backdrop-blur-xl transition active:scale-95"
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-fg/12 bg-raised/92 text-fg shadow-[0_8px_28px_rgba(0,0,0,0.45)] backdrop-blur-2xl transition active:scale-95"
         >
-          <Icon name="x" size={20} />
+          <Icon name="x" size={19} />
         </button>
       </div>
     </div>,

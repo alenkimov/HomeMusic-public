@@ -166,7 +166,9 @@ function pushCurrentNativeMetadata(track: ListenTrack, durationMs: number, hasNe
 export function updateMediaTitle() {
   const track = getListenState().track;
   if (!track) return;
-  if (navigator.mediaSession?.metadata) navigator.mediaSession.metadata.title = mediaTitle(track);
+  if (!isNativeMobile() && navigator.mediaSession?.metadata) {
+    navigator.mediaSession.metadata.title = mediaTitle(track);
+  }
   pushCurrentNativeMetadata(track, lastNativeDurationMs, lastNativeHasNext);
 }
 

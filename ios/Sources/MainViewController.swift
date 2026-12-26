@@ -1,5 +1,36 @@
+import ObjectiveC
 import UIKit
 import WebKit
+
+private enum WebKeyboardAccessory {
+    private static var patchedClasses = Set<String>()
+
+    static func suppress(in webView: WKWebView) {
+        for subview in webView.scrollView.subviews {
+            let className = String(describing: type(of: subview))
+            guard className.hasPrefix("WKContent") else { continue }
+            guard let baseClass: AnyClass = object_getClass(subview) else { continue }
+            let baseName = NSStringFromClass(baseClass)
+            if baseName.hasSuffix("_NoInputAccessory") { return }
+            let subName = "\(baseName)_NoInputAccessory"
+            let targetClass: AnyClass
+            if let existing = NSClassFromString(subName) {
+                targetClass = existing
+            } else if let allocated = objc_allocateClassPair(baseClass, subName, 0) {
+                let nilBlock: @convention(block) (AnyObject) -> UIView? = { _ in nil }
+                let imp = imp_implementationWithBlock(nilBlock)
+                class_addMethod(allocated, #selector(getter: UIResponder.inputAccessoryView), imp, "@@:")
+                objc_registerClassPair(allocated)
+                patchedClasses.insert(subName)
+                targetClass = allocated
+            } else {
+                return
+            }
+            object_setClass(subview, targetClass)
+            return
+        }
+    }
+}
 
 private final class WeakScriptHandler: NSObject, WKScriptMessageHandler {
     weak var target: WKScriptMessageHandler?
@@ -148,6 +179,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         ])
         webView = wv
         webBottomConstraint = bottom
+        WebKeyboardAccessory.suppress(in: wv)
     }
 
     private func makeBootUserScript() -> WKUserScript {
@@ -270,10 +302,14 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     private func injectSafeAreaInsets() {
         guard pageReady else { return }
         let top = Int(view.safeAreaInsets.top.rounded())
-        let bot = Int((webBottomConstraint.constant < 0 ? 0 : view.safeAreaInsets.bottom).rounded())
+        let kbHeight = max(0, Int((-webBottomConstraint.constant).rounded()))
+        let kbOpen = kbHeight > 40
+        let bot = kbOpen ? 0 : Int(view.safeAreaInsets.bottom.rounded())
         let js = """
         document.documentElement.style.setProperty('--hm-safe-top', '\(top)px');
         document.documentElement.style.setProperty('--hm-safe-bottom', '\(bot)px');
+        document.documentElement.style.setProperty('--hm-kb-open', '\(kbOpen ? 1 : 0)');
+        window.dispatchEvent(new CustomEvent('hm:ios-keyboard', { detail: { open: \(kbOpen ? "true" : "false"), height: \(kbHeight) } }));
         """
         webView.evaluateJavaScript(js, completionHandler: nil)
     }
@@ -430,6 +466,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        WebKeyboardAccessory.suppress(in: webView)
         syncCookiesToEngine()
         if offlineOverlay.isHidden {
             pageReady = true
@@ -461,12 +498,10 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         switch cmd {
         case "deckLoad":
             if let deckId = Self.asInt(body["deckId"]), let url = body["url"] as? String {
-                let seq = (deckLoadSeq[deckId] ?? 0) + 1
-                deckLoadSeq[deckId] = seq
-                WKWebsiteDataStore.default().httpCookieStore.getAllCookies { [weak self] cookies in
-                    guard let self = self, self.deckLoadSeq[deckId] == seq else { return }
-                    self.audioEngine.updateCookies(cookies)
-                    self.audioEngine.deckLoad(deckId: deckId, urlString: url)
+                deckLoadSeq[deckId] = (deckLoadSeq[deckId] ?? 0) + 1
+                audioEngine.deckLoad(deckId: deckId, urlString: url)
+                if !url.lowercased().hasPrefix("hmfile:") {
+                    syncCookiesToEngine()
                 }
             }
         case "deckPlay":

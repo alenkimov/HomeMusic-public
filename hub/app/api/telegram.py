@@ -2,32 +2,20 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
-import re
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from mutagen import MutagenError
 from pydantic import Field
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import links, quotas, telegram, telegram_chats, telegram_share
+from app import quotas, telegram, telegram_chats, telegram_deferred, telegram_share
 from app.auth import current_user
-from app.catalog.models import CatalogNotFound
-from app.config import get_settings
 from app.db import get_session
-from app.errors import EXTERNAL_ERRORS
-from app.jobs import download_requests
-from app.jobs.queue import notify
-from app.jobs.schemas import DownloadIn
-from app.library import tagger
-from app.library.versions import label_of
+from app.library.files import main_of
 from app.lyrics import service as lyrics_service
 from app.models.accounts import User
 from app.models.integrations import TelegramGroup
 from app.schema import Schema
-from app.services import svc
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/telegram", tags=["telegram"])
@@ -70,6 +58,7 @@ class TelegramSendIn(Schema):
 
 class TelegramSentOut(Schema):
     ok: bool = True
+    queued: bool = False  # track was queued for priority download and will be delivered to Telegram automatically
     title: str
     version_label: str | None = None
     light: bool = False  # the light copy was sent (the file is over Telegram's limit)
@@ -256,76 +245,34 @@ async def prefs(body: TelegramPrefsIn, user: User = Depends(current_user),
 async def send(body: TelegramSendIn, user: User = Depends(current_user),
                s: AsyncSession = Depends(get_session, scope="function")):
     bot = await _required_bot()
-    await _linked_id(s, user, bot)
-    track = await lyrics_service.track_of(s, nd_song_id=body.nd_song_id, ref=body.ref)
-    if track is None or not track.path:
-        dl_ref = ((track.ref if track else None) or body.ref or "").strip()
-        can_enqueue = False
-        if dl_ref and dl_ref.partition(":")[0] in {"dz", "ym", "sp", "am", "hm"}:
-            if track is not None:
-                can_enqueue = True
-            else:
-                try:
-                    can_enqueue = (await svc.track(dl_ref)) is not None
-                except (CatalogNotFound, *EXTERNAL_ERRORS, AssertionError, RuntimeError, ValueError, KeyError, TypeError):
-                    can_enqueue = False
-        if can_enqueue:
-            await quotas.check_download_quota(s, user)
-            await download_requests.create_batch(s, user, DownloadIn(track_refs=[dl_ref]), origin="catalog")
-            await s.commit()
-            notify()
-            raise HTTPException(
-                404,
-                "Трек ещё не скачан на сервер — поставлен в приоритетную загрузку, повторите отправку через несколько секунд",
-            )
-        raise HTTPException(404, "Трек ещё не скачан на сервер — отправить его можно, когда загрузка закончится")
-    src = get_settings().library_dir / track.path
-    if not await asyncio.to_thread(src.is_file):
-        raise HTTPException(404, "Файл трека не найден в библиотеке")
-    path, is_light = await telegram_share.prepare_audio(src, track.id)
-    try:
-        cover = await asyncio.to_thread(tagger.read_cover, src)
-    except (tagger.UnsupportedFormat, MutagenError, OSError, ValueError) as e:
-        log.info("telegram: no cover of %s: %r", track.path, e)
-        cover = None
-    text = ""
-    if body.with_lyrics if body.with_lyrics is not None else user.tg_with_lyrics:
-        try:
-            text = lyrics_service.text_of(await lyrics_service.ensure(s, track))
-            await s.commit()
-        except (*EXTERNAL_ERRORS, SQLAlchemyError, ValueError) as e:
-            log.info("telegram: no lyrics of %s: %r", track.path, e)
-    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', " ", f"{track.artist} - {track.title}").strip()[:120] or "track"
-    service_links: list[tuple[str, str]] = []
-    try:
-        resolved = await links.of_track(s, track)
-        await s.commit()
-        if hm_url := resolved.get("homemusic"):
-            service_links.append(("HomeMusic", str(hm_url)))
-        service_links.extend(
-            (str(item["title"]), str(item["url"]))
-            for item in (resolved.get("links") or [])
-            if item.get("service") in {"spotify", "yandex", "ytm", "deezer", "youtube", "soundcloud"}
-            and item.get("title") and item.get("url")
-        )
-    except (*EXTERNAL_ERRORS, SQLAlchemyError, ValueError) as e:
-        log.info("telegram: no links of %s: %r", track.path, e)
-
-    version_label = await label_of(s, track.id)
-    display_title = f"{track.title} ({version_label})" if version_label else track.title
-    await s.commit()
     sender_id = await _linked_id(s, user, bot)
-    target = sender_id if body.chat is None else (await _allowed_group(s, bot, body.chat, sender_id)).chat_id
-    try:
-        await telegram.send_audio(bot.token, target, path, filename=f"{name}{path.suffix.lower()}",
-                                  title=display_title, performer=track.artist, duration_s=track.duration_s, cover=cover,
-                                  lyrics=text, service_links=service_links,
-                                  favorite_data=telegram_chats.track_button_data(track, "like"),
-                                  queue_data=telegram_chats.track_button_data(track, "queue"),
-                                  sender_id=None if body.anonymous else int(sender_id))
-    except telegram.TelegramError as e:
-        raise HTTPException(502, str(e)) from e
-    return TelegramSentOut(title=track.title, version_label=version_label, light=is_light, lyrics=bool(text))
+    target = sender_id if body.chat is None else str((await _allowed_group(s, bot, body.chat, sender_id)).chat_id)
+    want_lyrics = body.with_lyrics if body.with_lyrics is not None else user.tg_with_lyrics
+    track = await lyrics_service.track_of(s, nd_song_id=body.nd_song_id, ref=body.ref)
+    main_file = await main_of(s, track.id) if track is not None else None
+    if track is None or main_file is None or not main_file.path:
+        queued_title = await telegram_deferred.enqueue_deferred_track_send(
+            s,
+            user=user,
+            track=track,
+            raw_ref=body.ref,
+            target_chat_id=target,
+            sender_id=sender_id,
+            anonymous=body.anonymous,
+            want_lyrics=want_lyrics,
+        )
+        return TelegramSentOut(queued=True, title=queued_title)
+    sent = await telegram_deferred.deliver_single_track(
+        s,
+        bot_token=bot.token,
+        track=track,
+        rel_path=main_file.path,
+        target_chat_id=target,
+        sender_id=sender_id,
+        anonymous=body.anonymous,
+        want_lyrics=want_lyrics,
+    )
+    return TelegramSentOut(title=sent.title, version_label=sent.version_label, light=sent.light, lyrics=sent.lyrics)
 
 
 @router.post("/send-playlist", response_model=TelegramSentPlaylistOut)

@@ -49,6 +49,7 @@ export function isTextEntryElement(el: EventTarget | null): boolean {
 
 let kbOpen = false;
 let kbViewportShrunk = false;
+let iosNativeKbOpen = false;
 let kbBlurTimer: number | undefined;
 let kbBound = false;
 const kbListeners = new Set<() => void>();
@@ -68,6 +69,10 @@ function setKbOpen(next: boolean) {
 }
 
 function isViewportShrunk(): boolean {
+  if (iosNativeKbOpen) return true;
+  if (typeof document !== 'undefined' && document.documentElement.style.getPropertyValue('--hm-kb-open') === '1') {
+    return true;
+  }
   const vv = typeof window !== 'undefined' ? window.visualViewport : null;
   return vv ? vv.height < window.innerHeight * 0.85 : false;
 }
@@ -103,6 +108,11 @@ function bindKeyboard() {
   }, true);
   window.addEventListener('hashchange', () => {
     kbViewportShrunk = false;
+    updateKeyboard();
+  });
+  window.addEventListener('hm:ios-keyboard', (e: Event) => {
+    const detail = (e as CustomEvent<{ open?: boolean }>).detail;
+    iosNativeKbOpen = Boolean(detail?.open);
     updateKeyboard();
   });
   window.visualViewport?.addEventListener('resize', updateKeyboard);

@@ -54,10 +54,15 @@ export function OfflineButton({ listKey, title, to, tracks }: { listKey: string;
   };
 
   const handleDrop = async () => {
+    const cancelling = details.busy;
     if (await confirmDialog({
-      title: `Убрать «${title}» с устройства?`,
-      body: 'Сам список останется в медиатеке, но сохранённые треки этого списка удалятся с телефона.',
-      okLabel: 'Убрать',
+      title: cancelling
+        ? `Отменить загрузку «${title}» и удалить скачанное?`
+        : `Удалить «${title}» с устройства?`,
+      body: cancelling
+        ? 'Загрузка остановится, а уже сохранённые треки этого списка удалятся с телефона. Сам список останется в медиатеке.'
+        : 'Сам список останется в медиатеке, но сохранённые треки этого списка удалятся с телефона.',
+      okLabel: cancelling ? 'Отменить и удалить' : 'Удалить',
       danger: true,
     })) {
       setSheetOpen(false);
@@ -152,7 +157,7 @@ export function OfflineButton({ listKey, title, to, tracks }: { listKey: string;
               className="ml-auto"
               onClick={() => void handleDrop()}
             >
-              Убрать с устройства
+              {details.busy ? 'Отменить загрузку и удалить' : 'Удалить с устройства'}
             </Button>
           </div>
         }

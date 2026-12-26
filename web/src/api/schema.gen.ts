@@ -17565,6 +17565,11 @@ export interface components {
              * @default true
              */
             ok: boolean;
+            /**
+             * Queued
+             * @default false
+             */
+            queued: boolean;
             /** Title */
             title: string;
             /** Version Label */

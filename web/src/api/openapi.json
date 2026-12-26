@@ -50281,6 +50281,11 @@
       "title": "Ok",
       "default": true
      },
+     "queued": {
+      "type": "boolean",
+      "title": "Queued",
+      "default": false
+     },
      "title": {
       "type": "string",
       "title": "Title"
@@ -50310,6 +50315,7 @@
     "type": "object",
     "required": [
      "ok",
+     "queued",
      "title",
      "version_label",
      "light",

@@ -9,9 +9,10 @@ import { useLasting } from '../lib/hooks';
 import { next, prev, hasNext, toggle, useListen } from '../lib/listen';
 import { isUpload } from '../lib/listenTrack';
 import { Link, navigate } from '../lib/router';
+import { tagKey } from '../lib/tags';
 import { Icon } from './Icon';
-import { LikeButton } from './LikeButton';
 import { ConnectStatusBar } from './PlaybackDevices';
+import { SaveButton } from './PlaylistsButton';
 import { tracksWord } from '../lib/format';
 import { Cover, cx, iconButtonClass } from './ui';
 
@@ -119,10 +120,10 @@ export function MiniPlayer() {
             {head}
           </Link>
           {!isUpload(track) && (
-            <LikeButton
-              trackId={info?.track_id ?? track.library_track_id}
+            <SaveButton
               songId={info?.nd_song_id ?? track.nd_song_id}
               refId={track.ref}
+              listKey={tagKey({ library_track_id: info?.track_id ?? track.library_track_id })}
               title={track.title}
               data={{ ...track }}
               size={20}

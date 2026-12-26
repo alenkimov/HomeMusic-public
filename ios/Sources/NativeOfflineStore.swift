@@ -142,6 +142,13 @@ final class NativeOfflineStore {
             }
             let fileURL = self.bucketDir(folder: folder, sha: sha).appendingPathComponent(entry.fileName)
             if FileManager.default.fileExists(atPath: fileURL.path) {
+                if entry.fileName.hasSuffix(".m4a") && Self.isOpusInMp4(at: fileURL) {
+                    try? FileManager.default.removeItem(at: fileURL)
+                    self.entries.removeValue(forKey: idxKey)
+                    self.totalBytes = max(0, self.totalBytes - entry.size)
+                    completion(nil)
+                    return
+                }
                 completion(entry.size)
             } else {
                 self.entries.removeValue(forKey: idxKey)
@@ -179,6 +186,17 @@ final class NativeOfflineStore {
             }
         }
         return nil
+    }
+
+    private static func isOpusInMp4(at url: URL) -> Bool {
+        guard let fh = try? FileHandle(forReadingFrom: url),
+              let head = try? fh.read(upToCount: 8192) else { return false }
+        try? fh.close()
+        let opusTag = Data([0x4F, 0x70, 0x75, 0x73]) // "Opus" AudioSampleEntry
+        let dOpsTag = Data([0x64, 0x4F, 0x70, 0x73]) // "dOps" OpusSpecificBox
+        guard let opusRange = head.range(of: opusTag) else { return false }
+        let searchEnd = min(head.count, opusRange.upperBound + 96)
+        return head.range(of: dOpsTag, options: [], in: opusRange.upperBound..<searchEnd) != nil
     }
 
     private func existingFileURL(folder: String, sha: String) -> URL? {
