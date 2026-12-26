@@ -68,7 +68,7 @@ enum SessionKeychain {
                 .expires: Date().addingTimeInterval(365 * 86400),
                 HTTPCookiePropertyKey("HttpOnly"): "TRUE",
             ]
-            if AppConfig.serverScheme == "https" {
+            if AppConfig.serverURL.scheme?.lowercased() == "https" {
                 props[.secure] = "TRUE"
             }
             if let cookie = HTTPCookie(properties: props) {
