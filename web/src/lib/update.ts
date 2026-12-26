@@ -173,6 +173,7 @@ async function reload(): Promise<void> {
 export async function applyUpdateNow(): Promise<void> {
   if (applying) return;
   applying = true;
+  if (listenBusy()) writeSession('hm-reload-autoplay', String(Date.now()));
   if (newer) writeSession(RELOADED_FOR, newer);
   emit();
   try {

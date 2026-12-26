@@ -40,9 +40,10 @@ export function resume() {
   const a = rt.audio;
   const s = getListenState();
   if (!a || !s.track) return;
-  if (s.phase === 'error' || s.phase === 'ended') {
+  if (s.phase === 'error' || s.phase === 'ended' || !a.getAttribute('src')) {
+    const pos = s.phase === 'ended' ? 0 : (rt.pendingSeek || s.position || 0);
     because('resume');
-    return rt.start(s.queue, s.index);
+    return rt.start(s.queue, s.index, { position: pos, autoplay: true, immediate: true });
   }
   const ready = a.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA;
   setState({ phase: ready ? 'playing' : s.info || s.position ? 'loading' : 'resolving' });

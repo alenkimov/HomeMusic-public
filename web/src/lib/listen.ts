@@ -425,6 +425,15 @@ function startNow(queue: readonly ListenTrack[], index: number, { auto = false, 
   }
   const { ref, url, info: deviceInfo, localFile } = source;
   const isLocalNow = Boolean(localFile);
+  if (!autoplay && rt.transition?.cause === 'restore') {
+    resolution.pending = false;
+    hardPause(a);
+    clearAudio(a);
+    rt.activeLocal = null;
+    pinAudioBlob(null);
+    clearPrefetching();
+    return;
+  }
   onTrackActivated(track, ref, isLocalNow, autoplay);
   rt.activeLocal = localFile;
   pinAudioBlob(localFile?.blobId ?? null);

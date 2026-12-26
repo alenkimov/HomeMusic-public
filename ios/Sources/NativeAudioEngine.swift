@@ -90,7 +90,6 @@ final class NativeAudioEngine {
             onDeckEvent?(deckId, "error", ["code": 4, "message": "Некорректный URL аудиопотока"])
             return
         }
-        ensureAudioSessionActive()
         if url.scheme?.lowercased() == "hmfile" {
             guard let localURL = offlineStore?.existingFileURL(forSchemeURL: url) else {
                 onDeckEvent?(deckId, "error", ["code": 4, "message": "Локальный аудиофайл не найден на устройстве"])
@@ -139,7 +138,6 @@ final class NativeAudioEngine {
     }
 
     func blobCommit(deckId: Int) {
-        ensureAudioSessionActive()
         blobSeq += 1
         deck(for: deckId).commitBlob(sequence: blobSeq)
     }

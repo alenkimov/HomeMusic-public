@@ -15,6 +15,33 @@ import { OFFLINE_WAVE } from './offlineWave';
 import { newEventId, newLaunch, routeListId, type Launch } from './plays';
 
 const SESSION_KEY = 'hm-listen-session:';
+const RELOAD_AUTOPLAY_KEY = 'hm-reload-autoplay';
+const RELOAD_AUTOPLAY_TTL_MS = 25_000;
+
+export function markReloadAutoplay(): void {
+  if (!listenBusy()) return;
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(RELOAD_AUTOPLAY_KEY, String(Date.now()));
+    }
+  } catch (e) {
+    console.debug('reload autoplay write failed', e);
+  }
+}
+
+function consumeReloadAutoplay(): boolean {
+  try {
+    if (typeof sessionStorage === 'undefined') return false;
+    const raw = sessionStorage.getItem(RELOAD_AUTOPLAY_KEY);
+    if (!raw) return false;
+    sessionStorage.removeItem(RELOAD_AUTOPLAY_KEY);
+    const ts = Number(raw);
+    return Number.isFinite(ts) && Date.now() - ts < RELOAD_AUTOPLAY_TTL_MS;
+  } catch (e) {
+    console.debug('reload autoplay read failed', e);
+    return false;
+  }
+}
 
 /** What a reload goes on from, small enough to write every second; the queue it plays is kept apart
  * (`lib/listenStore.ts`) and named by `queueId`. */
@@ -150,8 +177,9 @@ async function restoreSaved(account: number) {
       ? { id: saved.launch.id, origin: typeof saved.launch.origin === 'string' ? saved.launch.origin : null }
       : newLaunch(saved.context);
     setState({ listId: rt.listId, shuffle: saved.shuffle === true, smart: saved.smart === true, repeat: saved.repeat === 'all' || saved.repeat === 'one' ? saved.repeat : 'off' });
+    const shouldAutoplay = saved.autoplay === true && consumeReloadAutoplay();
     because('restore');
-    rt.start(queue, saved.index, { position: saved.position, autoplay: saved.autoplay === true, immediate: true });
+    rt.start(queue, saved.index, { position: saved.position, autoplay: shouldAutoplay, immediate: true });
     rt.smartHooks?.restored();
     for (const fn of restoredSubs) fn();
   } catch { /* Ignore an incomplete or obsolete snapshot. */ }
