@@ -217,8 +217,15 @@ async def sync_track_layers(
         select(LyricTiming).where(LyricTiming.track_id == track_id).order_by(LyricTiming.id.asc())
     )).all())
 
-    # Scrub any previously persisted section headers or edge credits from existing LyricText clusters
+    # Drop legacy Whisper-only LyricText clusters and scrub any previously persisted section headers or edge credits
     for lt in list(existing_texts):
+        if not lt.is_manual and list(lt.sources or []) == ["whisper"]:
+            for tm in [x for x in existing_timings if x.text_id == lt.id]:
+                await s.delete(tm)
+                existing_timings.remove(tm)
+            await s.delete(lt)
+            existing_texts.remove(lt)
+            continue
         scrubbed = clean.clean_lyrics_payload(None, "\n".join(lt.lines_text)).lines_text
         if scrubbed and scrubbed != lt.lines_text:
             new_hash = norm_hash_of(scrubbed)
@@ -232,17 +239,14 @@ async def sync_track_layers(
     variant_text: dict[int, tuple[LyricsVariant, clean.CleanedLyrics, LyricText]] = {}
     variant_to_layer: dict[int, tuple[LyricText, LyricTiming | None]] = {}
 
-    has_non_whisper = any(v.source not in ("whisper", "instrumental") and v.kind != "none" for v in variants)
     has_provider_text = any(
         v.source not in ("whisper", "instrumental", "aligned") and v.kind != "none" for v in variants
     )
     aligned_variants: list[tuple[LyricsVariant, clean.CleanedLyrics]] = []
 
-    # Pass 1: cluster and upgrade canonical LyricText rows from real text sources (uncensoring masks before timings)
+    # Pass 1: cluster and upgrade canonical LyricText rows from real text sources (raw Whisper is never a visible text)
     for v in variants:
-        if v.kind == "none" or v.source == "instrumental":
-            continue
-        if v.source == "whisper" and has_non_whisper:
+        if v.kind == "none" or v.source in ("instrumental", "whisper"):
             continue
         raw_lines = v.lines_json if isinstance(v.lines_json, list) else None
         cleaned = clean.clean_lyrics_payload(raw_lines, v.plain)

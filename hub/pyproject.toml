@@ -38,6 +38,7 @@ dependencies = [
     "requests>=2.34",  # the Spotify session and yt-dlp go through `requests` (`app.outbound`)
     "protobuf>=3.20",  # `app/catalog/*_pb2.py`
     "librespot @ git+https://github.com/Googolplexed0/librespot-python.git@01abfc8ad012dbc40e90417e640faaf271ea2f98",
+    "webauthn>=3.1,<4",
 ]
 
 [dependency-groups]

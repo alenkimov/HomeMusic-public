@@ -30,6 +30,7 @@ SnapshotKind = Literal["scheduled", "pre_restore"]
 # Ephemeral and auth-session tables excluded from pg_dump (`--exclude-table-data`) and asserted empty on verify.
 NOT_KEPT: tuple[str, ...] = (
     "sessions",
+    "auth_challenges",
     "email_codes",
     "catalog_cache",
     "jobs",

@@ -191,7 +191,7 @@ class Settings(BaseSettings):
 
     hub_secret_key: str = ""
     telegram_bot_token: str = ""
-    session_days: int = 60
+    session_days: int = 365
     # OAuth client ("TV and Limited Input devices" type) the Hub signs in to Google Drive with, to keep its backups
     # there (app/backup; README, «Резервные копии»); empty — the backups stay on the server's disk only
     google_drive_client_id: str = ""

@@ -320,12 +320,22 @@ async def ensure(s: AsyncSession, track: Track, *, force: bool = False) -> Lyric
     settings = await get_settings_row(s)
     auto_v2 = bool(settings.get("auto_v2", False))
     if row is not None and not force:
-        if auto_v2 and row.text_id is None and not row.pinned and row.kind != "none":
+        if row.source == "whisper":
+            archive.activate(row, None)
+            row.text_id = None
+            row.timing_id = None
+            row.offset_ms = 0
+            row.search_text = None
+            row.pinned = False
+            row.text_pinned = False
+            await s.flush()
+        elif auto_v2 and row.text_id is None and not row.pinned and row.kind != "none":
             return await _upgrade_existing_row_v2(s, track, row, settings, allow_network=True)
-        retry = settings["retry_days"]
-        stale = row.kind == "none" and not row.pinned and retry and utcnow() - row.fetched_at > timedelta(days=retry)
-        if not stale:
-            return row
+        else:
+            retry = settings["retry_days"]
+            stale = row.kind == "none" and not row.pinned and retry and utcnow() - row.fetched_at > timedelta(days=retry)
+            if not stale:
+                return row
     active_sources = enabled(settings)
     if force:
         await ensure_row(s, track.id)
@@ -737,5 +747,8 @@ async def handle_scan(job: Job) -> None:
 
 async def variants(s: AsyncSession, track_id: int) -> list[LyricsVariant]:
     """The texts the track had, the latest first."""
-    return list(await s.scalars(select(LyricsVariant).where(LyricsVariant.track_id == track_id)
-                                .order_by(LyricsVariant.created_at.desc(), LyricsVariant.id.desc())))
+    return list(await s.scalars(
+        select(LyricsVariant)
+        .where(LyricsVariant.track_id == track_id, LyricsVariant.source != "whisper")
+        .order_by(LyricsVariant.created_at.desc(), LyricsVariant.id.desc())
+    ))

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from datetime import datetime
+from typing import Annotated, Literal
 
 from pydantic import Field, StringConstraints, model_validator
 
@@ -93,3 +94,114 @@ class EmailRegisterIn(Schema):
     code: str = Field(max_length=16)
     username: str
     password: str
+
+
+class WebAuthnRpOut(Schema):
+    name: str
+    id: str
+
+
+class WebAuthnUserOut(Schema):
+    id: str
+    name: str
+    displayName: str
+
+
+class WebAuthnPubKeyParamOut(Schema):
+    type: Literal["public-key"] = "public-key"
+    alg: int
+
+
+class WebAuthnDescriptorOut(Schema):
+    id: str
+    type: Literal["public-key"] = "public-key"
+    transports: list[str] | None = None
+
+
+class WebAuthnSelectionOut(Schema):
+    authenticatorAttachment: str | None = None
+    residentKey: str | None = None
+    requireResidentKey: bool | None = None
+    userVerification: str | None = None
+
+
+class PasskeyCreationOptionsOut(Schema):
+    rp: WebAuthnRpOut
+    user: WebAuthnUserOut
+    challenge: str
+    pubKeyCredParams: list[WebAuthnPubKeyParamOut]
+    timeout: int = 60000
+    excludeCredentials: list[WebAuthnDescriptorOut] = []
+    authenticatorSelection: WebAuthnSelectionOut | None = None
+    attestation: str = "none"
+
+
+class PasskeyRequestOptionsOut(Schema):
+    challenge: str
+    timeout: int = 60000
+    rpId: str
+    allowCredentials: list[WebAuthnDescriptorOut] = []
+    userVerification: str = "preferred"
+
+
+class PasskeyAttestationResponseIn(Schema):
+    clientDataJSON: str
+    attestationObject: str
+    transports: list[str] = []
+    publicKeyAlgorithm: int | None = None
+    publicKey: str | None = None
+    authenticatorData: str | None = None
+
+
+class PasskeyRegisterVerifyIn(Schema):
+    id: str
+    rawId: str
+    type: Literal["public-key"] = "public-key"
+    authenticatorAttachment: str | None = None
+    clientExtensionResults: dict[str, object] = {}
+    response: PasskeyAttestationResponseIn
+    name: str | None = Field(default=None, max_length=128)
+
+
+class PasskeyAssertionResponseIn(Schema):
+    clientDataJSON: str
+    authenticatorData: str
+    signature: str
+    userHandle: str | None = None
+
+
+class PasskeyLoginVerifyIn(Schema):
+    id: str
+    rawId: str
+    type: Literal["public-key"] = "public-key"
+    authenticatorAttachment: str | None = None
+    clientExtensionResults: dict[str, object] = {}
+    response: PasskeyAssertionResponseIn
+
+
+class PasskeyOut(Schema):
+    id: str
+    name: str
+    device_type: str = "multiDevice"
+    backed_up: bool = False
+    created_at: datetime
+    last_used_at: datetime | None = None
+
+
+class PasskeyListOut(Schema):
+    rp_id: str
+    user_id_b64: str
+    credentials: list[PasskeyOut]
+
+
+class PasskeyRenameIn(Schema):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
+
+
+class IosHandoffOut(Schema):
+    code: str
+    redirect_url: str
+
+
+class IosExchangeIn(Schema):
+    code: Annotated[str, StringConstraints(strip_whitespace=True, min_length=8, max_length=128)]

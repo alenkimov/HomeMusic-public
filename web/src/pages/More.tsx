@@ -1,6 +1,7 @@
 import { AccentPicker } from '../components/Accent';
 import { BackgroundPolicyCard } from '../components/BackgroundPolicyCard';
 import { NowPlayingCard } from '../components/NowPlayingCard';
+import { PasskeysCard } from '../components/PasskeysCard';
 import { openTelegramSetup } from '../lib/telegram';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useSession } from '../lib/session';
@@ -157,6 +158,7 @@ export function MorePage() {
             <Item icon="transfer" brand="spotify" to="/import?from=spotify" title="Spotify" />
           </Group>
         ) : <>
+          <PasskeysCard />
           <AccentPicker id={me.id} />
           <Group title="Интерфейс">
             <li className="flex flex-wrap items-center gap-3 px-2 py-2.5 text-[15px]">

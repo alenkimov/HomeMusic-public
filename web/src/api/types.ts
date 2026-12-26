@@ -35,6 +35,14 @@ export type EmailCodeOut = Schemas['EmailCodeOut'];
 
 export type EmailRegisterIn = Schemas['EmailRegisterIn'];
 
+export type PasskeyCreationOptionsOut = Schemas['PasskeyCreationOptionsOut'];
+export type PasskeyRequestOptionsOut = Schemas['PasskeyRequestOptionsOut'];
+export type PasskeyRegisterVerifyIn = Schemas['PasskeyRegisterVerifyIn'];
+export type PasskeyLoginVerifyIn = Schemas['PasskeyLoginVerifyIn'];
+export type PasskeyOut = Schemas['PasskeyOut'];
+export type PasskeyListOut = Schemas['PasskeyListOut'];
+export type IosHandoffOut = Schemas['IosHandoffOut'];
+
 // --- admin ---------------------------------------------------------------------------------
 
 export type InviteIn = Schemas['InviteIn'];

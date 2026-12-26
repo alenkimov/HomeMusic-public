@@ -53,6 +53,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     private let offlineStore = NativeOfflineStore()
     private lazy var offlineSchemeHandler = OfflineSchemeHandler(store: offlineStore)
     private let audioEngine = NativeAudioEngine()
+    private let webAuth = NativeWebAuthCoordinator()
 
     private var pageReady = false
     private var pendingRoute: String?
@@ -75,8 +76,10 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         setupKeyboardObservers()
 
         WKWebsiteDataStore.default().httpCookieStore.add(self)
-        syncCookiesToEngine()
-        loadInitialServer()
+        SessionKeychain.restoreIfMissing(in: WKWebsiteDataStore.default().httpCookieStore) { [weak self] in
+            self?.syncCookiesToEngine()
+            self?.loadInitialServer()
+        }
     }
 
     deinit {
@@ -409,8 +412,12 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     }
 
     private func syncCookiesToEngine() {
+        let host = AppConfig.serverHost
         WKWebsiteDataStore.default().httpCookieStore.getAllCookies { [weak self] cookies in
             self?.audioEngine.updateCookies(cookies)
+            if let sess = cookies.first(where: { $0.name == "hm_session" && !$0.value.isEmpty && $0.domain.lowercased().hasSuffix(host) }) {
+                SessionKeychain.save(token: sess.value, host: host)
+            }
         }
     }
 
@@ -568,6 +575,16 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
             }
         case "clearSession":
             audioEngine.clearSession()
+        case "clearAuthSession":
+            SessionKeychain.clear(host: AppConfig.serverHost)
+        case "startWebAuth":
+            let rawPath = (body["path"] as? String) ?? "/?ios_auth=1#/login"
+            let cleanPath = rawPath.hasPrefix("/") ? rawPath : "/\(rawPath)"
+            if let url = URL(string: AppConfig.serverURLString + cleanPath) {
+                webAuth.start(url: url, in: view.window) { [weak self] kind, value in
+                    self?.dispatchIosAuthEvent(kind: kind, value: value)
+                }
+            }
         case "openExternal":
             if let raw = body["url"] as? String, let url = URL(string: raw) {
                 UIApplication.shared.open(url, options: [:], completionHandler: nil)
@@ -713,6 +730,13 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
               let jsonStr = String(data: data, encoding: .utf8) else { return }
         let jsEvent = Self.jsString(event)
         let js = "window.__hmIosDeckEvent && window.__hmIosDeckEvent(\(deckId), \(jsEvent), \(jsonStr));"
+        webView?.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    private func dispatchIosAuthEvent(kind: String, value: String) {
+        let jsKind = Self.jsString(kind)
+        let jsVal = Self.jsString(value)
+        let js = "window.__hmIosAuthEvent && window.__hmIosAuthEvent(\(jsKind), \(jsVal));"
         webView?.evaluateJavaScript(js, completionHandler: nil)
     }
 

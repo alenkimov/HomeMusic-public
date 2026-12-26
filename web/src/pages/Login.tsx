@@ -1,15 +1,22 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, errorMessage } from '../api/client';
 import type { MeOut } from '../api/types';
+import { Icon } from '../components/Icon';
 import { Button, Field, Notice } from '../components/ui';
+import { isNativeIos, startIosWebAuth } from '../lib/nativeIos';
+import { humanizePasskeyError, isPasskeySupported, loginWithPasskey, startConditionalPasskeyLogin } from '../lib/passkeys';
 import { matchPath, navigate, useRoute, type Route } from '../lib/router';
 
-// register — by an invite code; email — by a code from a letter, no invite needed
 type Mode = 'login' | 'register' | 'email';
 
 function inviteCodeFromRoute(route: Route): string {
   const match = matchPath('/invite/:code', route.path);
   return (match?.code ?? route.query.get('invite') ?? '').trim().toUpperCase();
+}
+
+function isIosSafariAuthSheet(): boolean {
+  if (typeof window === 'undefined') return false;
+  return new URLSearchParams(window.location.search).get('ios_auth') === '1';
 }
 
 const SUBTITLE: Record<Mode, string> = {
@@ -20,21 +27,26 @@ const SUBTITLE: Record<Mode, string> = {
 
 export function LoginPage({ onLogin }: { onLogin: (me: MeOut) => void }) {
   const route = useRoute();
+  const nativeIos = isNativeIos();
+  const iosAuthSheet = isIosSafariAuthSheet();
+  const passkeyAvailable = !nativeIos && isPasskeySupported();
   const routeInvite = inviteCodeFromRoute(route);
   const [appliedInvite, setAppliedInvite] = useState(routeInvite);
   const [mode, setMode] = useState<Mode>(() => (routeInvite ? 'register' : 'login'));
   const [emailSignup, setEmailSignup] = useState(false);
   const [code, setCode] = useState(() => routeInvite);
   const [email, setEmail] = useState('');
-  // the address the letter went to: the rest of the form shows once it is sent
   const [sentTo, setSentTo] = useState<string>();
   const [resendAt, setResendAt] = useState(0);
   const [now, setNow] = useState(() => Date.now());
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [password2, setPassword2] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const conditionalAbort = useRef<AbortController | null>(null);
 
   if (routeInvite !== appliedInvite) {
     setAppliedInvite(routeInvite);
@@ -45,11 +57,44 @@ export function LoginPage({ onLogin }: { onLogin: (me: MeOut) => void }) {
     }
   }
 
+  const finishLogin = useCallback(
+    async (me: MeOut) => {
+      if (iosAuthSheet) {
+        const handoff = await api.iosAuthHandoff();
+        window.location.replace(handoff.redirect_url);
+        return;
+      }
+      onLogin(me);
+    },
+    [iosAuthSheet, onLogin],
+  );
+
   useEffect(() => {
     const ctl = new AbortController();
-    api.authOptions(ctl.signal).then((o) => setEmailSignup(!!o.email_signup), () => {});
+    api.authOptions(ctl.signal).then(
+      (o) => setEmailSignup(!!o.email_signup),
+      (err) => console.debug('auth options unavailable', err),
+    );
     return () => ctl.abort();
   }, []);
+
+  useEffect(() => {
+    if (mode !== 'login' || !passkeyAvailable) return;
+    const ctl = new AbortController();
+    conditionalAbort.current = ctl;
+    startConditionalPasskeyLogin(ctl.signal)
+      .then((me) => {
+        if (me && !ctl.signal.aborted) return finishLogin(me);
+        return undefined;
+      })
+      .catch((err) => {
+        if (!ctl.signal.aborted) setError(humanizePasskeyError(err));
+      });
+    return () => {
+      ctl.abort();
+      if (conditionalAbort.current === ctl) conditionalAbort.current = null;
+    };
+  }, [mode, passkeyAvailable, finishLogin]);
 
   useEffect(() => {
     if (resendAt <= now) return;
@@ -63,7 +108,31 @@ export function LoginPage({ onLogin }: { onLogin: (me: MeOut) => void }) {
     setCode('');
     setPassword('');
     setPassword2('');
+    setShowPassword(false);
     if (routeInvite) navigate('/', { replace: true });
+  };
+
+  const handlePasskeyButton = async () => {
+    conditionalAbort.current?.abort();
+    conditionalAbort.current = null;
+    setPasskeyBusy(true);
+    setError(undefined);
+    try {
+      if (nativeIos) {
+        const res = await startIosWebAuth('/?ios_auth=1#/login');
+        if (res.kind === 'code' && res.value) {
+          const me = await api.iosAuthExchange(res.value);
+          onLogin(me);
+        }
+      } else {
+        const me = await loginWithPasskey();
+        if (me) await finishLogin(me);
+      }
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setPasskeyBusy(false);
+    }
   };
 
   const sendLetter = async () => {
@@ -85,25 +154,31 @@ export function LoginPage({ onLogin }: { onLogin: (me: MeOut) => void }) {
   const awaitingLetter = mode === 'email' && sentTo === undefined;
   const newAccount = mode !== 'login';
   const mismatch = newAccount && password2 !== '' && password !== password2;
-  const ready = awaitingLetter
-    ? !!email.trim()
-    : !!username.trim() && !!password && (mode === 'login' || (!!code.trim() && password === password2));
 
-  const submit = async (e: FormEvent) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!ready) return;
-    if (awaitingLetter) return void sendLetter();
+    if (awaitingLetter) {
+      if (!email.trim()) return;
+      return void sendLetter();
+    }
+    const form = e.currentTarget;
+    const formUser = (new FormData(form).get('username') as string | null)?.trim() ?? username.trim();
+    const formPass = (new FormData(form).get('password') as string | null) ?? password;
+    if (!formUser || !formPass) return;
+    if (newAccount && (!code.trim() || formPass !== password2)) return;
+
+    conditionalAbort.current?.abort();
     setBusy(true);
     setError(undefined);
     try {
-      const body = { username: username.trim(), password };
-      onLogin(
+      const body = { username: formUser, password: formPass };
+      const me =
         mode === 'login'
           ? await api.login(body)
           : mode === 'register'
             ? await api.register({ ...body, code: code.trim() })
-            : await api.emailRegister({ ...body, code: code.trim(), email: sentTo ?? email.trim() }),
-      );
+            : await api.emailRegister({ ...body, code: code.trim(), email: sentTo ?? email.trim() });
+      await finishLogin(me);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -113,6 +188,7 @@ export function LoginPage({ onLogin }: { onLogin: (me: MeOut) => void }) {
 
   const plain = { autoCapitalize: 'none', autoCorrect: 'off', spellCheck: false } as const;
   const wait = Math.max(0, Math.ceil((resendAt - now) / 1000));
+  const passwordId = mode === 'login' ? 'current-password' : 'new-password';
 
   return (
     <div className="pt-safe flex min-h-dvh flex-col justify-center bg-bg px-6 pb-safe">
@@ -122,10 +198,34 @@ export function LoginPage({ onLogin }: { onLogin: (me: MeOut) => void }) {
           <h1 className="text-2xl font-bold tracking-tight">HomeMusic</h1>
           <p className="text-sm text-muted">{SUBTITLE[mode]}</p>
         </div>
+
+        {mode === 'login' && (nativeIos || passkeyAvailable) && (
+          <div className="mb-5 space-y-4">
+            <Button
+              type="button"
+              variant={nativeIos ? 'primary' : 'secondary'}
+              icon="key"
+              block
+              busy={passkeyBusy}
+              disabled={busy}
+              onClick={() => void handlePasskeyButton()}
+            >
+              {nativeIos ? 'Войти с Face ID или паролем iPhone' : 'Войти по ключу доступа (Passkey)'}
+            </Button>
+            <div className="flex items-center gap-3 text-xs text-dim">
+              <span className="h-px flex-1 bg-line" />
+              <span>или логин и пароль</span>
+              <span className="h-px flex-1 bg-line" />
+            </div>
+          </div>
+        )}
+
         <form onSubmit={submit} className="space-y-4">
           {mode === 'register' && (
-            <Field label="Код приглашения">
+            <Field label="Код приглашения" htmlFor="invite-code">
               <input
+                id="invite-code"
+                name="invite_code"
                 className="input font-mono uppercase tracking-widest"
                 placeholder="ABCD-EFGH"
                 autoComplete="one-time-code"
@@ -137,8 +237,10 @@ export function LoginPage({ onLogin }: { onLogin: (me: MeOut) => void }) {
             </Field>
           )}
           {mode === 'email' && (
-            <Field label="Почта">
+            <Field label="Почта" htmlFor="signup-email">
               <input
+                id="signup-email"
+                name="email"
                 className="input"
                 type="email"
                 inputMode="email"
@@ -158,8 +260,10 @@ export function LoginPage({ onLogin }: { onLogin: (me: MeOut) => void }) {
                 Письмо с кодом отправлено на <span className="font-semibold text-fg">{sentTo}</span>. Если его нет, загляните
                 в «Спам».
               </p>
-              <Field label="Код из письма">
+              <Field label="Код из письма" htmlFor="email-otp">
                 <input
+                  id="email-otp"
+                  name="otp"
                   className="input font-mono tracking-[0.4em]"
                   placeholder="000000"
                   inputMode="numeric"
@@ -195,29 +299,65 @@ export function LoginPage({ onLogin }: { onLogin: (me: MeOut) => void }) {
           )}
           {!awaitingLetter && (
             <>
-              <Field label={mode === 'login' ? 'Имя или почта' : 'Имя'}>
-                <input className="input" autoComplete="username" {...plain} value={username} onChange={(e) => setUsername(e.target.value)} required />
-              </Field>
-              <Field label="Пароль">
+              <Field label={mode === 'login' ? 'Имя или почта' : 'Имя'} htmlFor="username">
                 <input
+                  id="username"
+                  name="username"
                   className="input"
-                  type="password"
-                  autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  autoComplete={mode === 'login' && passkeyAvailable ? 'username webauthn' : 'username'}
+                  enterKeyHint="next"
+                  {...plain}
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
                   required
                 />
               </Field>
+              <Field label="Пароль" htmlFor={passwordId}>
+                <div className="relative">
+                  <input
+                    id={passwordId}
+                    name="password"
+                    className="input pr-12"
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                    enterKeyHint={newAccount ? 'next' : 'done'}
+                    {...(showPassword ? plain : {})}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    required
+                  />
+                  <button
+                    type="button"
+                    aria-label={showPassword ? 'Скрыть пароль' : 'Показать пароль'}
+                    aria-pressed={showPassword}
+                    onClick={() => setShowPassword((v) => !v)}
+                    className="absolute inset-y-0 right-1 grid w-11 place-items-center rounded-lg text-muted transition-colors hover:text-fg"
+                  >
+                    <Icon name={showPassword ? 'eyeOff' : 'eye'} size={18} />
+                  </button>
+                </div>
+              </Field>
               {newAccount && (
-                <Field label="Пароль ещё раз">
-                  <input className="input" type="password" autoComplete="new-password" value={password2} onChange={(e) => setPassword2(e.target.value)} required />
+                <Field label="Пароль ещё раз" htmlFor="new-password-confirm">
+                  <input
+                    id="new-password-confirm"
+                    name="password_confirm"
+                    className="input"
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    enterKeyHint="done"
+                    {...(showPassword ? plain : {})}
+                    value={password2}
+                    onChange={(e) => setPassword2(e.target.value)}
+                    required
+                  />
                 </Field>
               )}
             </>
           )}
           {mismatch && <Notice kind="error">Пароли не совпадают</Notice>}
           {error && <Notice kind="error">{error}</Notice>}
-          <Button type="submit" variant="primary" block busy={busy} disabled={!ready}>
+          <Button type="submit" variant={mode === 'login' && nativeIos ? 'secondary' : 'primary'} block busy={busy} disabled={passkeyBusy}>
             {mode === 'login' ? 'Войти' : awaitingLetter ? 'Получить код' : 'Создать аккаунт'}
           </Button>
         </form>

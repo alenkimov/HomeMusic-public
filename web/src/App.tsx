@@ -31,6 +31,7 @@ import { isDismissEntry } from './lib/backDismiss';
 import { getListenState } from './lib/listenState';
 import { isUpload } from './lib/listenTrack';
 import { initNativeAndroidBridge, isAndroidBrowser, isNativeAndroid, isNativeMobile, pushNativeLiked } from './lib/nativeAndroid';
+import { clearIosAuthSession } from './lib/nativeIos';
 import { useAndroidUpdateState } from './lib/androidUpdate';
 import { restoreListening, stopListening, watchManualQueue } from './lib/listen';
 import { startNowPlayingReporter } from './lib/nowPlayingReporter';
@@ -63,6 +64,7 @@ const searchTab = (v: string | null): 'catalog' | 'files' | 'reuploads' =>
 
 // Route screens and platform-only overlays are code-split so cold start only parses the shell + active route.
 const AndroidUpdateSheet = lazyNamed(() => import('./components/AndroidUpdateSheet'), 'AndroidUpdateSheet');
+const IosPasskeySetupScreen = lazyNamed(() => import('./components/PasskeysCard'), 'IosPasskeySetupScreen');
 const HomePage = lazyNamed(() => import('./pages/Home'), 'HomePage');
 const AlbumPage = lazyNamed(() => import('./pages/Album'), 'AlbumPage');
 const ArtistPage = lazyNamed(() => import('./pages/Artist'), 'ArtistPage');
@@ -526,11 +528,49 @@ export function App() {
       if (!(e instanceof ApiError && e.status === 401)) toastError(e);
       return;
     }
+    clearIosAuthSession();
     if (accountRef.current != null && accountRef.current !== account) return;
     updateSession(null, { clearDevice: true });
     accountChannel.current?.postMessage(null);
     navigate(START, { replace: true });
   }, [updateSession]);
+
+  const urlParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+  const iosPasskeySetup = urlParams?.get('ios_passkey_setup') === '1';
+  const iosAuthHandoff = urlParams?.get('ios_auth') === '1';
+
+  useEffect(() => {
+    if (!iosAuthHandoff || !me) return;
+    let cancelled = false;
+    api
+      .iosAuthHandoff()
+      .then((out) => {
+        if (!cancelled) window.location.replace(out.redirect_url);
+      })
+      .catch((err) => {
+        if (!cancelled) toastError(err);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [iosAuthHandoff, me]);
+
+  if (iosPasskeySetup) {
+    return (
+      <Suspense fallback={<div className="flex min-h-dvh items-center justify-center"><Spinner className="text-accent" /></div>}>
+        <IosPasskeySetupScreen code={urlParams?.get('code') ?? null} />
+      </Suspense>
+    );
+  }
+
+  if (iosAuthHandoff && me) {
+    return (
+      <div className="flex min-h-dvh flex-col items-center justify-center gap-3">
+        <Spinner className="text-accent" />
+        <p className="text-sm text-muted">Возвращаемся в приложение HomeMusic…</p>
+      </div>
+    );
+  }
 
   if (me === undefined) {
     return (

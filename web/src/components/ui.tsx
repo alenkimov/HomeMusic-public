@@ -363,7 +363,15 @@ export function Cover({
 
 // --- forms ---------------------------------------------------------------------------------------
 
-export function Field({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
+export function Field({ label, htmlFor, children, className }: { label: string; htmlFor?: string; children: ReactNode; className?: string }) {
+  if (htmlFor) {
+    return (
+      <div className={cx('block', className)}>
+        <label htmlFor={htmlFor} className="label">{label}</label>
+        {children}
+      </div>
+    );
+  }
   return (
     <label className={cx('block', className)}>
       <span className="label">{label}</span>

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import timedelta
+from http.cookies import SimpleCookie
 
 from fastapi import Depends, HTTPException, Request, Response
 from sqlalchemy import case, delete
@@ -21,6 +22,36 @@ from app.security import decrypt, encrypt, hash_token, new_token
 COOKIE = "hm_session"
 ACCOUNT_HEADER = "X-HomeMusic-Account"
 SEEN_EVERY = timedelta(minutes=2)  # how often a request refreshes User.last_seen_at (online status & admin list)
+RENEW_EVERY = timedelta(days=1)  # sliding 365-day renewal cadence (keeps active devices signed in without write churn)
+
+
+def is_https(request: Request) -> bool:
+    if request.url.scheme == "https":
+        return True
+    proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    return proto == "https"
+
+
+def build_session_cookie_header(token: str, *, secure: bool) -> bytes:
+    jar = SimpleCookie()
+    jar[COOKIE] = token
+    morsel = jar[COOKIE]
+    morsel["max-age"] = str(get_settings().session_days * 86400)
+    morsel["path"] = "/"
+    morsel["httponly"] = True
+    morsel["samesite"] = "lax"
+    if secure:
+        morsel["secure"] = True
+    return morsel.OutputString().encode("latin-1")
+
+
+async def create_session(s: AsyncSession, user_id: int) -> str:
+    """Issue a fresh 365-day persistent cookie session for `user_id` and prune expired rows."""
+    now = utcnow()
+    token, token_hash = new_token()
+    s.add(Session(id=token_hash, user_id=user_id, expires_at=now + timedelta(days=get_settings().session_days)))
+    await s.execute(delete(Session).where(Session.expires_at < now))
+    return token
 
 
 async def login(s: AsyncSession, username: str, password: str) -> tuple[User, str]:
@@ -56,9 +87,7 @@ async def login(s: AsyncSession, username: str, password: str) -> tuple[User, st
         },
     ).returning(User), execution_options={"populate_existing": True})).one()
 
-    token, token_hash = new_token()
-    s.add(Session(id=token_hash, user_id=user.id, expires_at=utcnow() + timedelta(days=get_settings().session_days)))
-    await s.execute(delete(Session).where(Session.expires_at < utcnow()))
+    token = await create_session(s, user.id)
     return user, token
 
 
@@ -69,7 +98,7 @@ def set_session_cookie(request: Request, response: Response, token: str) -> None
         max_age=get_settings().session_days * 86400,
         httponly=True,
         samesite="lax",
-        secure=request.url.scheme == "https",
+        secure=is_https(request),
         path="/",
     )
 
@@ -101,6 +130,11 @@ async def current_user(request: Request, s: AsyncSession = Depends(get_session, 
     now = utcnow()
     if user.last_seen_at is None or now - user.last_seen_at > SEEN_EVERY:
         user.last_seen_at = now
+    target_ttl = timedelta(days=get_settings().session_days)
+    if sess.expires_at - now < target_ttl - RENEW_EVERY:
+        sess.expires_at = now + target_ttl
+        request.state.renew_session_token = token
+        request.state.renew_session_secure = is_https(request)
     # Provider resolution may take minutes and itself needs DB connections. Release the
     # authentication transaction before entering the endpoint, retaining the loaded user
     # in the shared session (expire_on_commit=False) for subsequent account updates.
@@ -142,9 +176,12 @@ __all__ = [
     "ACCOUNT_HEADER",
     "COOKIE",
     "admin_user",
+    "build_session_cookie_header",
+    "create_session",
     "current_user",
     "ensure_perm",
     "has_perm",
+    "is_https",
     "login",
     "logout",
     "require_perm",

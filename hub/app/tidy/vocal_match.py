@@ -21,7 +21,6 @@ import re
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.lyrics import archive, parse
 from app.lyrics.vocal_math import (
     MIN_VOCAL_RATIO_WRONG,
     MIN_WHISPER_TOKENS,
@@ -213,11 +212,6 @@ async def reconcile_wrong_lyrics(s: AsyncSession, budget: ai.Budget | None) -> t
             transcript = analysis.transcript_json if isinstance(analysis.transcript_json, list) else []
             if not transcript:
                 continue
-            plain_w = parse.plain_of(transcript, None)
-            w_variant = await archive.keep(
-                s, track.id, "whisper", "word", transcript, plain_w,
-                details={"vocal_ratio": float(analysis.vocal_ratio or 0.0)},
-            )
             verdict = str(ans.get("verdict") or "wrong_song")
             why = _verdict_why(verdict, str(ans.get("why") or ""), round(score * 100))
             offered = await kinds.offer(
@@ -226,7 +220,7 @@ async def reconcile_wrong_lyrics(s: AsyncSession, budget: ai.Budget | None) -> t
                 subject_type="track",
                 subject_id=track.id,
                 was={"hash": kind_common.text_hash(lyr), "variant_id": lyr.variant_id, "file_uid": analysis.file_uid},
-                to={"variant_id": w_variant.id},
+                to={"clear": True},
                 show={
                     **track_show(track, albums),
                     "match_ratio": score,

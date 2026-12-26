@@ -141,6 +141,143 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/auth/passkeys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Passkeys */
+        get: operations["list_passkeys_api_auth_passkeys_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/passkeys/register/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Passkey Register Options */
+        post: operations["passkey_register_options_api_auth_passkeys_register_options_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/passkeys/register/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Passkey Register Verify */
+        post: operations["passkey_register_verify_api_auth_passkeys_register_verify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/passkeys/login/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Passkey Login Options */
+        post: operations["passkey_login_options_api_auth_passkeys_login_options_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/passkeys/login/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Passkey Login Verify */
+        post: operations["passkey_login_verify_api_auth_passkeys_login_verify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/passkeys/{cred_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Passkey */
+        delete: operations["delete_passkey_api_auth_passkeys__cred_id__delete"];
+        options?: never;
+        head?: never;
+        /** Rename Passkey */
+        patch: operations["rename_passkey_api_auth_passkeys__cred_id__patch"];
+        trace?: never;
+    };
+    "/api/auth/ios-handoff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ios Handoff */
+        post: operations["ios_handoff_api_auth_ios_handoff_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/ios-exchange": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ios Exchange */
+        post: operations["ios_exchange_api_auth_ios_exchange_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/search/history": {
         parameters: {
             query?: never;
@@ -12816,6 +12953,18 @@ export interface components {
             /** Used By */
             used_by: string | null;
         };
+        /** IosExchangeIn */
+        IosExchangeIn: {
+            /** Code */
+            code: string;
+        };
+        /** IosHandoffOut */
+        IosHandoffOut: {
+            /** Code */
+            code: string;
+            /** Redirect Url */
+            redirect_url: string;
+        };
         /** IosLatestOut */
         IosLatestOut: {
             /** Available */
@@ -14713,6 +14862,168 @@ export interface components {
             latest: string;
             /** Why */
             why: string;
+        };
+        /** PasskeyAssertionResponseIn */
+        PasskeyAssertionResponseIn: {
+            /** Clientdatajson */
+            clientDataJSON: string;
+            /** Authenticatordata */
+            authenticatorData: string;
+            /** Signature */
+            signature: string;
+            /** Userhandle */
+            userHandle?: string | null;
+        };
+        /** PasskeyAttestationResponseIn */
+        PasskeyAttestationResponseIn: {
+            /** Clientdatajson */
+            clientDataJSON: string;
+            /** Attestationobject */
+            attestationObject: string;
+            /**
+             * Transports
+             * @default []
+             */
+            transports?: string[];
+            /** Publickeyalgorithm */
+            publicKeyAlgorithm?: number | null;
+            /** Publickey */
+            publicKey?: string | null;
+            /** Authenticatordata */
+            authenticatorData?: string | null;
+        };
+        /** PasskeyCreationOptionsOut */
+        PasskeyCreationOptionsOut: {
+            rp: components["schemas"]["WebAuthnRpOut"];
+            user: components["schemas"]["WebAuthnUserOut"];
+            /** Challenge */
+            challenge: string;
+            /** Pubkeycredparams */
+            pubKeyCredParams: components["schemas"]["WebAuthnPubKeyParamOut"][];
+            /**
+             * Timeout
+             * @default 60000
+             */
+            timeout: number;
+            /**
+             * Excludecredentials
+             * @default []
+             */
+            excludeCredentials: components["schemas"]["WebAuthnDescriptorOut"][];
+            authenticatorSelection: components["schemas"]["WebAuthnSelectionOut"] | null;
+            /**
+             * Attestation
+             * @default none
+             */
+            attestation: string;
+        };
+        /** PasskeyListOut */
+        PasskeyListOut: {
+            /** Rp Id */
+            rp_id: string;
+            /** User Id B64 */
+            user_id_b64: string;
+            /** Credentials */
+            credentials: components["schemas"]["PasskeyOut"][];
+        };
+        /** PasskeyLoginVerifyIn */
+        PasskeyLoginVerifyIn: {
+            /** Id */
+            id: string;
+            /** Rawid */
+            rawId: string;
+            /**
+             * Type
+             * @default public-key
+             * @constant
+             */
+            type?: "public-key";
+            /** Authenticatorattachment */
+            authenticatorAttachment?: string | null;
+            /**
+             * Clientextensionresults
+             * @default {}
+             */
+            clientExtensionResults?: {
+                [key: string]: unknown;
+            };
+            response: components["schemas"]["PasskeyAssertionResponseIn"];
+        };
+        /** PasskeyOut */
+        PasskeyOut: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Device Type
+             * @default multiDevice
+             */
+            device_type: string;
+            /**
+             * Backed Up
+             * @default false
+             */
+            backed_up: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Last Used At */
+            last_used_at: string | null;
+        };
+        /** PasskeyRegisterVerifyIn */
+        PasskeyRegisterVerifyIn: {
+            /** Id */
+            id: string;
+            /** Rawid */
+            rawId: string;
+            /**
+             * Type
+             * @default public-key
+             * @constant
+             */
+            type?: "public-key";
+            /** Authenticatorattachment */
+            authenticatorAttachment?: string | null;
+            /**
+             * Clientextensionresults
+             * @default {}
+             */
+            clientExtensionResults?: {
+                [key: string]: unknown;
+            };
+            response: components["schemas"]["PasskeyAttestationResponseIn"];
+            /** Name */
+            name?: string | null;
+        };
+        /** PasskeyRenameIn */
+        PasskeyRenameIn: {
+            /** Name */
+            name: string;
+        };
+        /** PasskeyRequestOptionsOut */
+        PasskeyRequestOptionsOut: {
+            /** Challenge */
+            challenge: string;
+            /**
+             * Timeout
+             * @default 60000
+             */
+            timeout: number;
+            /** Rpid */
+            rpId: string;
+            /**
+             * Allowcredentials
+             * @default []
+             */
+            allowCredentials: components["schemas"]["WebAuthnDescriptorOut"][];
+            /**
+             * Userverification
+             * @default preferred
+             */
+            userVerification: string;
         };
         /** PassportDiffOut */
         PassportDiffOut: {
@@ -19516,6 +19827,57 @@ export interface components {
             /** Sim */
             sim: number | null;
         };
+        /** WebAuthnDescriptorOut */
+        WebAuthnDescriptorOut: {
+            /** Id */
+            id: string;
+            /**
+             * Type
+             * @default public-key
+             * @constant
+             */
+            type: "public-key";
+            /** Transports */
+            transports: string[] | null;
+        };
+        /** WebAuthnPubKeyParamOut */
+        WebAuthnPubKeyParamOut: {
+            /**
+             * Type
+             * @default public-key
+             * @constant
+             */
+            type: "public-key";
+            /** Alg */
+            alg: number;
+        };
+        /** WebAuthnRpOut */
+        WebAuthnRpOut: {
+            /** Name */
+            name: string;
+            /** Id */
+            id: string;
+        };
+        /** WebAuthnSelectionOut */
+        WebAuthnSelectionOut: {
+            /** Authenticatorattachment */
+            authenticatorAttachment: string | null;
+            /** Residentkey */
+            residentKey: string | null;
+            /** Requireresidentkey */
+            requireResidentKey: boolean | null;
+            /** Userverification */
+            userVerification: string | null;
+        };
+        /** WebAuthnUserOut */
+        WebAuthnUserOut: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Displayname */
+            displayName: string;
+        };
         /** WeeklyIssueOut */
         WeeklyIssueOut: {
             /** Id */
@@ -19769,6 +20131,251 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Appearance-Output"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_passkeys_api_auth_passkeys_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyListOut"];
+                };
+            };
+        };
+    };
+    passkey_register_options_api_auth_passkeys_register_options_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyCreationOptionsOut"];
+                };
+            };
+        };
+    };
+    passkey_register_verify_api_auth_passkeys_register_verify_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasskeyRegisterVerifyIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    passkey_login_options_api_auth_passkeys_login_options_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyRequestOptionsOut"];
+                };
+            };
+        };
+    };
+    passkey_login_verify_api_auth_passkeys_login_verify_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasskeyLoginVerifyIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_passkey_api_auth_passkeys__cred_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cred_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rename_passkey_api_auth_passkeys__cred_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cred_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasskeyRenameIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ios_handoff_api_auth_ios_handoff_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IosHandoffOut"];
+                };
+            };
+        };
+    };
+    ios_exchange_api_auth_ios_exchange_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IosExchangeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeOut"];
                 };
             };
             /** @description Validation Error */

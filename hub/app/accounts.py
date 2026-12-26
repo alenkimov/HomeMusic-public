@@ -288,6 +288,11 @@ async def lock_user(s: AsyncSession, user_id: int) -> None:
     await s.execute(select(User.id).where(User.id == user_id).with_for_update())
 
 
+async def get_appearance(s: AsyncSession, user_id: int) -> dict[str, object] | None:
+    row = await s.get(AppSetting, f"appearance:{user_id}")
+    return row.value_json if row is not None and isinstance(row.value_json, dict) else None
+
+
 async def set_appearance(s: AsyncSession, user_id: int, value: dict[str, str]) -> None:
     stmt = pg_insert(AppSetting).values(key=f"appearance:{user_id}", value_json=value)
     await s.execute(stmt.on_conflict_do_update(

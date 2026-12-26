@@ -223,7 +223,7 @@ export function ProposalCard({ p, busy, onDecide, journal, lit, cards }: {
     p.kind === 'wrong_file' ? 'Подтверждено как верная запись' :
     p.kind === 'censored_audio' ? (p.auto ? 'Заменено на версию без цензуры' : 'Оставлено как есть') :
     p.kind === 'truncated_audio' ? 'Оставлено как есть' :
-    p.kind === 'wrong_lyrics' ? 'Заменено на расшифровку по аудио' : 'Принято';
+    p.kind === 'wrong_lyrics' ? 'Чужой текст убран' : 'Принято';
   const stateWord = p.state === 'accepted' ? done : p.state === 'rejected' ? (p.show.answer === 'different_song' ? 'Разные песни' : 'Отклонено') :
     p.state === 'reverted' ? (double ? 'Разъединено' : 'Откачено') : journal ? 'Снова на рассмотрении' : '';
   const actions = journal ? (
@@ -260,7 +260,7 @@ export function ProposalCard({ p, busy, onDecide, journal, lit, cards }: {
   ) : p.kind === 'wrong_lyrics' ? (
     <span className="flex flex-wrap gap-2 max-sm:w-full">
       <Button small variant="outline" disabled={busy} onClick={() => onDecide('reject')} className="max-sm:flex-1">Оставить текущий</Button>
-      <Button small variant="primary" busy={busy} onClick={() => onDecide('accept')} className="max-sm:flex-1">Взять из аудио</Button>
+      <Button small variant="primary" busy={busy} onClick={() => onDecide('accept')} className="max-sm:flex-1">Убрать чужой текст</Button>
     </span>
   ) : p.kind === 'version' ? (
     <span className="flex flex-wrap gap-2 max-sm:w-full max-sm:flex-col">

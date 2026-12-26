@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app import checks, db, outbound, relay, staging
+from app import auth, checks, db, outbound, relay, staging
 from app.catalog import namesakes
 from app.config import Settings, get_settings
 from app.etag import ETagMiddleware
@@ -37,7 +37,7 @@ class ForGood(StaticFiles):
 
 
 class HubMark:
-    """Every answer of the Hub says it is the Hub's (`X-HomeMusic-Hub`)."""
+    """Every answer of the Hub says it is the Hub's (`X-HomeMusic-Hub`) and refreshes sliding session cookies."""
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -47,9 +47,21 @@ class HubMark:
             await self.app(scope, receive, send)
             return
 
+        state = scope.setdefault("state", {})
+
         async def marked(message: Message) -> None:
             if message["type"] == "http.response.start":
-                message["headers"] = [*message.get("headers", []), (b"x-homemusic-hub", b"1")]
+                headers = [*message.get("headers", []), (b"x-homemusic-hub", b"1")]
+                renew_token = state.get("renew_session_token") if isinstance(state, dict) else None
+                if isinstance(renew_token, str) and renew_token:
+                    cookie_prefix = f"{auth.COOKIE}=".encode("latin-1")
+                    has_explicit = any(
+                        k.lower() == b"set-cookie" and cookie_prefix in v for k, v in headers
+                    )
+                    if not has_explicit:
+                        secure = bool(state.get("renew_session_secure")) if isinstance(state, dict) else False
+                        headers.append((b"set-cookie", auth.build_session_cookie_header(renew_token, secure=secure)))
+                message["headers"] = headers
             await send(message)
 
         await self.app(scope, receive, marked)

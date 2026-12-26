@@ -291,6 +291,305 @@
     }
    }
   },
+  "/api/auth/passkeys": {
+   "get": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "List Passkeys",
+    "operationId": "list_passkeys_api_auth_passkeys_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PasskeyListOut"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/auth/passkeys/register/options": {
+   "post": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "Passkey Register Options",
+    "operationId": "passkey_register_options_api_auth_passkeys_register_options_post",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PasskeyCreationOptionsOut"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/auth/passkeys/register/verify": {
+   "post": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "Passkey Register Verify",
+    "operationId": "passkey_register_verify_api_auth_passkeys_register_verify_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PasskeyRegisterVerifyIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PasskeyOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/auth/passkeys/login/options": {
+   "post": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "Passkey Login Options",
+    "operationId": "passkey_login_options_api_auth_passkeys_login_options_post",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PasskeyRequestOptionsOut"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/auth/passkeys/login/verify": {
+   "post": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "Passkey Login Verify",
+    "operationId": "passkey_login_verify_api_auth_passkeys_login_verify_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PasskeyLoginVerifyIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MeOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/auth/passkeys/{cred_id}": {
+   "patch": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "Rename Passkey",
+    "operationId": "rename_passkey_api_auth_passkeys__cred_id__patch",
+    "parameters": [
+     {
+      "name": "cred_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Cred Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PasskeyRenameIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PasskeyOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "Delete Passkey",
+    "operationId": "delete_passkey_api_auth_passkeys__cred_id__delete",
+    "parameters": [
+     {
+      "name": "cred_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Cred Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OkOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/auth/ios-handoff": {
+   "post": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "Ios Handoff",
+    "operationId": "ios_handoff_api_auth_ios_handoff_post",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/IosHandoffOut"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/auth/ios-exchange": {
+   "post": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "Ios Exchange",
+    "operationId": "ios_exchange_api_auth_ios_exchange_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/IosExchangeIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MeOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/search/history": {
    "get": {
     "tags": [
@@ -36076,6 +36375,39 @@
     ],
     "title": "InviteOut"
    },
+   "IosExchangeIn": {
+    "properties": {
+     "code": {
+      "type": "string",
+      "maxLength": 128,
+      "minLength": 8,
+      "title": "Code"
+     }
+    },
+    "type": "object",
+    "required": [
+     "code"
+    ],
+    "title": "IosExchangeIn"
+   },
+   "IosHandoffOut": {
+    "properties": {
+     "code": {
+      "type": "string",
+      "title": "Code"
+     },
+     "redirect_url": {
+      "type": "string",
+      "title": "Redirect Url"
+     }
+    },
+    "type": "object",
+    "required": [
+     "code",
+     "redirect_url"
+    ],
+    "title": "IosHandoffOut"
+   },
    "IosLatestOut": {
     "properties": {
      "available": {
@@ -41671,6 +42003,391 @@
      "why"
     ],
     "title": "Outdated"
+   },
+   "PasskeyAssertionResponseIn": {
+    "properties": {
+     "clientDataJSON": {
+      "type": "string",
+      "title": "Clientdatajson"
+     },
+     "authenticatorData": {
+      "type": "string",
+      "title": "Authenticatordata"
+     },
+     "signature": {
+      "type": "string",
+      "title": "Signature"
+     },
+     "userHandle": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Userhandle"
+     }
+    },
+    "type": "object",
+    "required": [
+     "clientDataJSON",
+     "authenticatorData",
+     "signature"
+    ],
+    "title": "PasskeyAssertionResponseIn"
+   },
+   "PasskeyAttestationResponseIn": {
+    "properties": {
+     "clientDataJSON": {
+      "type": "string",
+      "title": "Clientdatajson"
+     },
+     "attestationObject": {
+      "type": "string",
+      "title": "Attestationobject"
+     },
+     "transports": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Transports",
+      "default": []
+     },
+     "publicKeyAlgorithm": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Publickeyalgorithm"
+     },
+     "publicKey": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Publickey"
+     },
+     "authenticatorData": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Authenticatordata"
+     }
+    },
+    "type": "object",
+    "required": [
+     "clientDataJSON",
+     "attestationObject"
+    ],
+    "title": "PasskeyAttestationResponseIn"
+   },
+   "PasskeyCreationOptionsOut": {
+    "properties": {
+     "rp": {
+      "$ref": "#/components/schemas/WebAuthnRpOut"
+     },
+     "user": {
+      "$ref": "#/components/schemas/WebAuthnUserOut"
+     },
+     "challenge": {
+      "type": "string",
+      "title": "Challenge"
+     },
+     "pubKeyCredParams": {
+      "items": {
+       "$ref": "#/components/schemas/WebAuthnPubKeyParamOut"
+      },
+      "type": "array",
+      "title": "Pubkeycredparams"
+     },
+     "timeout": {
+      "type": "integer",
+      "title": "Timeout",
+      "default": 60000
+     },
+     "excludeCredentials": {
+      "items": {
+       "$ref": "#/components/schemas/WebAuthnDescriptorOut"
+      },
+      "type": "array",
+      "title": "Excludecredentials",
+      "default": []
+     },
+     "authenticatorSelection": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/WebAuthnSelectionOut"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "attestation": {
+      "type": "string",
+      "title": "Attestation",
+      "default": "none"
+     }
+    },
+    "type": "object",
+    "required": [
+     "rp",
+     "user",
+     "challenge",
+     "pubKeyCredParams",
+     "timeout",
+     "excludeCredentials",
+     "authenticatorSelection",
+     "attestation"
+    ],
+    "title": "PasskeyCreationOptionsOut"
+   },
+   "PasskeyListOut": {
+    "properties": {
+     "rp_id": {
+      "type": "string",
+      "title": "Rp Id"
+     },
+     "user_id_b64": {
+      "type": "string",
+      "title": "User Id B64"
+     },
+     "credentials": {
+      "items": {
+       "$ref": "#/components/schemas/PasskeyOut"
+      },
+      "type": "array",
+      "title": "Credentials"
+     }
+    },
+    "type": "object",
+    "required": [
+     "rp_id",
+     "user_id_b64",
+     "credentials"
+    ],
+    "title": "PasskeyListOut"
+   },
+   "PasskeyLoginVerifyIn": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "rawId": {
+      "type": "string",
+      "title": "Rawid"
+     },
+     "type": {
+      "type": "string",
+      "const": "public-key",
+      "title": "Type",
+      "default": "public-key"
+     },
+     "authenticatorAttachment": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Authenticatorattachment"
+     },
+     "clientExtensionResults": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "Clientextensionresults",
+      "default": {}
+     },
+     "response": {
+      "$ref": "#/components/schemas/PasskeyAssertionResponseIn"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "rawId",
+     "response"
+    ],
+    "title": "PasskeyLoginVerifyIn"
+   },
+   "PasskeyOut": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "device_type": {
+      "type": "string",
+      "title": "Device Type",
+      "default": "multiDevice"
+     },
+     "backed_up": {
+      "type": "boolean",
+      "title": "Backed Up",
+      "default": false
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "last_used_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Last Used At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "name",
+     "device_type",
+     "backed_up",
+     "created_at",
+     "last_used_at"
+    ],
+    "title": "PasskeyOut"
+   },
+   "PasskeyRegisterVerifyIn": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "rawId": {
+      "type": "string",
+      "title": "Rawid"
+     },
+     "type": {
+      "type": "string",
+      "const": "public-key",
+      "title": "Type",
+      "default": "public-key"
+     },
+     "authenticatorAttachment": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Authenticatorattachment"
+     },
+     "clientExtensionResults": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "Clientextensionresults",
+      "default": {}
+     },
+     "response": {
+      "$ref": "#/components/schemas/PasskeyAttestationResponseIn"
+     },
+     "name": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 128
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Name"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "rawId",
+     "response"
+    ],
+    "title": "PasskeyRegisterVerifyIn"
+   },
+   "PasskeyRenameIn": {
+    "properties": {
+     "name": {
+      "type": "string",
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Name"
+     }
+    },
+    "type": "object",
+    "required": [
+     "name"
+    ],
+    "title": "PasskeyRenameIn"
+   },
+   "PasskeyRequestOptionsOut": {
+    "properties": {
+     "challenge": {
+      "type": "string",
+      "title": "Challenge"
+     },
+     "timeout": {
+      "type": "integer",
+      "title": "Timeout",
+      "default": 60000
+     },
+     "rpId": {
+      "type": "string",
+      "title": "Rpid"
+     },
+     "allowCredentials": {
+      "items": {
+       "$ref": "#/components/schemas/WebAuthnDescriptorOut"
+      },
+      "type": "array",
+      "title": "Allowcredentials",
+      "default": []
+     },
+     "userVerification": {
+      "type": "string",
+      "title": "Userverification",
+      "default": "preferred"
+     }
+    },
+    "type": "object",
+    "required": [
+     "challenge",
+     "timeout",
+     "rpId",
+     "allowCredentials",
+     "userVerification"
+    ],
+    "title": "PasskeyRequestOptionsOut"
    },
    "PassportDiffOut": {
     "properties": {
@@ -56327,6 +57044,158 @@
     ],
     "title": "WaveTrackOut",
     "description": "A track of the wave: the catalog track (`ref` \"dz:…\"; a song only the library has — `source` \"nd\", `ref`\n\"nd:<song>\") with the library state: `owned` + `nd_song_id` — play the library song, else stream `ref` from the\nHub (`/api/listen/stream`). A search file seed keeps `source=\"file\"` and its exact `file:…` ref."
+   },
+   "WebAuthnDescriptorOut": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "type": {
+      "type": "string",
+      "const": "public-key",
+      "title": "Type",
+      "default": "public-key"
+     },
+     "transports": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Transports"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "type",
+     "transports"
+    ],
+    "title": "WebAuthnDescriptorOut"
+   },
+   "WebAuthnPubKeyParamOut": {
+    "properties": {
+     "type": {
+      "type": "string",
+      "const": "public-key",
+      "title": "Type",
+      "default": "public-key"
+     },
+     "alg": {
+      "type": "integer",
+      "title": "Alg"
+     }
+    },
+    "type": "object",
+    "required": [
+     "type",
+     "alg"
+    ],
+    "title": "WebAuthnPubKeyParamOut"
+   },
+   "WebAuthnRpOut": {
+    "properties": {
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "id": {
+      "type": "string",
+      "title": "Id"
+     }
+    },
+    "type": "object",
+    "required": [
+     "name",
+     "id"
+    ],
+    "title": "WebAuthnRpOut"
+   },
+   "WebAuthnSelectionOut": {
+    "properties": {
+     "authenticatorAttachment": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Authenticatorattachment"
+     },
+     "residentKey": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Residentkey"
+     },
+     "requireResidentKey": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Requireresidentkey"
+     },
+     "userVerification": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Userverification"
+     }
+    },
+    "type": "object",
+    "required": [
+     "authenticatorAttachment",
+     "residentKey",
+     "requireResidentKey",
+     "userVerification"
+    ],
+    "title": "WebAuthnSelectionOut"
+   },
+   "WebAuthnUserOut": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "displayName": {
+      "type": "string",
+      "title": "Displayname"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "name",
+     "displayName"
+    ],
+    "title": "WebAuthnUserOut"
    },
    "WeeklyIssueOut": {
     "properties": {

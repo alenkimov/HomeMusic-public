@@ -33,6 +33,7 @@ interface IosWindow extends Window {
     };
   };
   __hmIosDeckEvent?: (deckId: number, event: string, payload?: DeckEventPayload) => void;
+  __hmIosAuthEvent?: (kind: string, value?: string) => void;
 }
 
 const BLOB_CHUNK_BYTES = 512 * 1024;
@@ -77,6 +78,44 @@ export function postIosCommand(cmd: string, params: Record<string, unknown> = {}
 
 export function openIosServerPrompt(): void {
   postIosCommand('changeServer');
+}
+
+export type IosAuthEventKind = 'code' | 'passkeyAdded' | 'cancelled';
+
+let pendingAuthResolve: ((res: { kind: IosAuthEventKind; value: string }) => void) | null = null;
+let authListenerInstalled = false;
+
+function ensureAuthDispatcher(): void {
+  if (authListenerInstalled) return;
+  const w = iosWin();
+  if (!w) return;
+  authListenerInstalled = true;
+  w.__hmIosAuthEvent = (rawKind: string, rawVal?: string) => {
+    const resolve = pendingAuthResolve;
+    pendingAuthResolve = null;
+    if (!resolve) return;
+    const kind: IosAuthEventKind =
+      rawKind === 'code' || rawKind === 'passkeyAdded' ? rawKind : 'cancelled';
+    resolve({ kind, value: rawVal ?? '' });
+  };
+}
+
+export function startIosWebAuth(path = '/?ios_auth=1#/login'): Promise<{ kind: IosAuthEventKind; value: string }> {
+  ensureAuthDispatcher();
+  if (pendingAuthResolve) {
+    pendingAuthResolve({ kind: 'cancelled', value: '' });
+    pendingAuthResolve = null;
+  }
+  if (!postIosCommand('startWebAuth', { path })) {
+    return Promise.resolve({ kind: 'cancelled', value: '' });
+  }
+  return new Promise((resolve) => {
+    pendingAuthResolve = resolve;
+  });
+}
+
+export function clearIosAuthSession(): void {
+  postIosCommand('clearAuthSession');
 }
 
 let lastIdleTimerDisabled = false;

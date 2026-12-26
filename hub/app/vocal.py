@@ -2,9 +2,10 @@
 
 Follows the strict synergy order:
 1. Vocal presence (`vocal_ratio`): pure instrumentals without lyrics are marked `instrumental` («без слов»).
-2. Missing lyrics with vocals: Whisper word-level transcript is saved as `LyricsVariant(source="whisper", kind="word")`.
+2. Missing lyrics with vocals: Whisper transcript stays strictly in `TrackAudioAnalysis` for verification, censorship
+   detection, and future manual-text forced alignment — raw Whisper output is never shown as listener lyrics.
 3. Existing lyrics verification:
-   - Low word match (`< 0.25`) -> offers a `wrong_lyrics` proposal in «Наведение порядка» (accepting switches to Whisper).
+   - Low word match (`< 0.25`) -> offers a `wrong_lyrics` proposal in «Наведение порядка» (accepting clears the wrong text).
    - Good match (`>= 0.55`) -> upgrades `plain` lyrics to `word`-level karaoke (`LyricsVariant(source="aligned")`)
      or auto-calibrates `offset_ms` for drifted `synced` lyrics.
 4. Audio censorship detection: muted/bleeped profanity windows on the isolated vocal stem -> offers `censored_audio`
@@ -72,7 +73,6 @@ log = logging.getLogger(__name__)
 
 VOCAL_INSTRUMENTAL_MAX = 0.04
 CURRENT_ALIGNER_VER = 3
-MIN_WHISPER_WORDS = 20
 WRONG_LYRICS_MAX_MATCH = 0.25
 ALIGN_MIN_MATCH = 0.55
 AUTO_V2_ALIGN_MIN_MATCH = 0.42
@@ -259,30 +259,7 @@ async def apply_vocal_result(
                 actor_kind="ai", actor_label="BS-RoFormer + Whisper",
             )
 
-    # 2. Missing lyrics with clear vocals -> save & activate Whisper word-level transcript.
-    elif not has_lyrics and len(res.words) >= MIN_WHISPER_WORDS and transcript_lines:
-        if lyr is None or not lyr.pinned:
-            plain = parse.plain_of(transcript_lines, None)
-            variant = await archive.keep(
-                s, track.id, "whisper", "word", transcript_lines, plain,
-                details={"vocal_ratio": float(res.vocal_ratio)},
-            )
-            if lyr is None:
-                lyr = Lyrics(track_id=track.id, kind="none", fetched_at=now)
-                s.add(lyr)
-                await s.flush()
-            archive.activate(lyr, variant)
-            tags_dirty = True
-            audit.record(
-                s, "track", track.id, category="lyrics", kind="lyrics.updated",
-                diff={"lyrics_kind": ["none", "word"]},
-                meta={"source": "whisper", "kind": "word", "words": len(res.words), "language": res.language},
-                reason="Текст распознан по вокальной дорожке",
-                actor_kind="ai", actor_label="BS-RoFormer + Whisper",
-                ref_type="lyrics_variant", ref_id=variant.id,
-            )
-
-    # 3. Existing lyrics verified against vocals.
+    # 2. Existing lyrics verified against vocals (tracks without external/manual lyrics keep `kind="none"` — raw Whisper is never shown).
     elif has_lyrics and lyr is not None:
         auto_v2 = bool((await lyrics_service.get_settings_row(s)).get("auto_v2"))
         mratio = float(res.match_ratio) if res.match_ratio is not None else None
@@ -427,11 +404,6 @@ async def apply_vocal_result(
             ):
                 busy_wrong = await with_open_proposal(s, kind="wrong_lyrics", track_ids={track.id})
                 if ("track", track.id) not in busy_wrong:
-                    plain_w = parse.plain_of(transcript_lines, None)
-                    w_variant = await archive.keep(
-                        s, track.id, "whisper", "word", transcript_lines, plain_w,
-                        details={"vocal_ratio": float(res.vocal_ratio)},
-                    )
                     albums = await albums_of(s, [track])
                     pct = round(sim_score * 100)
                     await kinds.offer(
@@ -440,7 +412,7 @@ async def apply_vocal_result(
                         subject_type="track",
                         subject_id=track.id,
                         was={"hash": lhash, "variant_id": lyr.variant_id, "file_uid": file.uid},
-                        to={"variant_id": w_variant.id},
+                        to={"clear": True},
                         show={
                             **track_show(track, albums),
                             "match_ratio": sim_score,
@@ -448,7 +420,7 @@ async def apply_vocal_result(
                         },
                         by="rule",
                         sure=False,
-                        why=f"Текст не совпадает с голосом в записи (сходство {pct}%) — можно заменить на расшифровку по аудио",
+                        why=f"Текст не совпадает с голосом в записи (сходство {pct}%) — можно убрать чужой текст",
                     )
 
     # 4. Audio censorship detected on isolated vocal stem -> offer `censored_audio` in Tidy.

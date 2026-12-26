@@ -156,16 +156,24 @@ async def wrong_lyrics_now(s: AsyncSession, p: TidyProposal) -> dict[str, object
 
 async def wrong_lyrics_apply(s: AsyncSession, user: User, p: TidyProposal, after: After,
                              skip: frozenset[str]) -> dict[str, object]:
-    """Switch the track's lyrics to the Whisper vocal transcript variant saved alongside the proposal."""
+    """Clear mismatched external lyrics so listeners are never shown wrong lyrics or raw Whisper transcripts."""
     row = await s.get(Lyrics, p.subject_id)
-    if row is None:
+    if row is None or row.kind == "none":
         raise Changed("У трека уже нет текста")
-    target_id = int((p.to_json or {}).get("variant_id") or 0)
-    variant = await s.get(LyricsVariant, target_id)
-    if variant is None or variant.track_id != p.subject_id:
-        raise Changed("Расшифровка по аудио больше недоступна")
     prev_variant = await archive.selected(s, row)
-    archive.activate(row, variant)
+    to_payload = p.to_json or {}
+    target_id = int(to_payload.get("variant_id") or 0)
+    if not to_payload.get("clear") and target_id:
+        variant = await s.get(LyricsVariant, target_id)
+        if variant is not None and variant.track_id == p.subject_id and variant.source != "whisper":
+            archive.activate(row, variant)
+            await s.flush()
+            return {"prev_variant_id": prev_variant.id if prev_variant else None}
+    archive.activate(row, None)
+    row.text_id = None
+    row.timing_id = None
+    row.offset_ms = 0
+    row.search_text = None
     await s.flush()
     return {"prev_variant_id": prev_variant.id if prev_variant else None}
 

@@ -141,3 +141,35 @@ class Session(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     expires_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class UserPasskey(Base):
+    """FIDO2 / WebAuthn discoverable credential (Face ID, Touch ID, Windows Hello, password manager)."""
+
+    __tablename__ = "user_passkeys"
+
+    id: Mapped[str] = mapped_column(String(512), primary_key=True)  # unpadded Base64URL credential ID
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    public_key: Mapped[bytes] = mapped_column(LargeBinary)
+    sign_count: Mapped[int] = mapped_column(Integer, default=0)
+    name: Mapped[str] = mapped_column(String(128))
+    aaguid: Mapped[str | None] = mapped_column(String(64))
+    transports: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    device_type: Mapped[str] = mapped_column(String(32), default="multiDevice")
+    backed_up: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class AuthChallenge(Base):
+    """Short-lived single-use WebAuthn challenges and native iOS `ASWebAuthenticationSession` handoff codes."""
+
+    __tablename__ = "auth_challenges"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)  # sha256 hex of raw challenge or handoff token
+    kind: Mapped[str] = mapped_column(String(32))
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    rp_id: Mapped[str | None] = mapped_column(String(255))
+    origin: Mapped[str | None] = mapped_column(String(512))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
