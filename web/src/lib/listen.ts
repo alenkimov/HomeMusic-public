@@ -520,7 +520,10 @@ function startNow(queue: readonly ListenTrack[], index: number, { auto = false, 
 
 /** A tap on what cannot play without the network: said, and what plays now goes on. */
 function notOnDevice() {
-  toast('Нет связи с сервером — трека нет на устройстве');
+  toast('Трека нет на телефоне', 'info', { label: 'Скачанные', to: '/offline' }, false, {
+    icon: 'wifiOff',
+    sub: 'Без сети доступны сохранённые треки',
+  });
 }
 
 function playableQueue(track: ListenTrack, queue: readonly ListenTrack[] | undefined, context: string) {

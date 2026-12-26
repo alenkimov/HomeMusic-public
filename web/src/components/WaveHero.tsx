@@ -11,7 +11,7 @@ import { queryClient } from '../lib/queryClient';
 import { qk } from '../lib/queryKeys';
 import { Link, navigate } from '../lib/router';
 import { tastePath, useNewcomer } from '../lib/taste';
-import { attempt, toast } from '../lib/ui';
+import { attempt } from '../lib/ui';
 import { hasOfflineWavePool, setWaveMode, setWaveTagFilter, startWave, useWave } from '../lib/wave';
 import { Icon } from './Icon';
 import { Button, Sheet, Spinner, cx, iconButtonClass } from './ui';
@@ -86,12 +86,11 @@ export function WaveHero() {
   const selectMode = async (next: MixMode) => {
     if (saving || next === mode) return;
     setSaving(true);
-    const live = setWaveMode(next);
+    setWaveMode(next);
     const saved = await attempt(() => api.mixSettings({ mode: next }));
     setSaving(false);
     if (!saved) return;
     void queryClient.invalidateQueries({ queryKey: qk.forYou.all });
-    toast(live ? `Режим «${WAVE_MODES.find((m) => m.value === next)?.label}»: очередь обновлена` : `Режим «${WAVE_MODES.find((m) => m.value === next)?.label}» сохранён`, 'info');
   };
 
   const toggleTagChip = (key: string) => {

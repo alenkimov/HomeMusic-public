@@ -206,7 +206,6 @@ function Translators() {
     setToggling(false);
     if (r) {
       res.setData(r);
-      toast(next ? 'Фоновый перевод включён' : 'Фоновый перевод поставлен на паузу', 'success');
     }
   };
 

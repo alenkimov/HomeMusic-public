@@ -66,7 +66,7 @@ async function apply(kind: DragKind, tracks: SelTrack[]) {
     const add = playable(tracks).filter((t) => !have.has(manualQueueKey(t)));
     if (!add.length) return toast('Эти треки уже в очереди', 'info');
     const n = await addToQueue(add);
-    if (n) toast(`В очереди: ${tracksWord(n)}`, 'success');
+    if (n) toast(`В очереди: ${tracksWord(n)}`, 'success', { label: 'Очередь', to: '/player' }, false, { icon: 'queue' });
     return;
   }
   if (kind === 'unqueue') {

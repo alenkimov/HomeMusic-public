@@ -1,4 +1,5 @@
 import { ApiError, api, errorMessage, isAbort } from '../api/client';
+import { filePickerTarget, openFindFile } from './findFile';
 import { insertManualTrack, releaseUnplayedClaim, renderManualQueue } from './listenManualQueue';
 import {
   aacFallback,
@@ -84,7 +85,14 @@ export function startStandby(
       if (source.ref !== track.ref) markTrackAvailability(source.ref, true);
     }
     cancelPendingPlayback();
-    toast(`«${track.title}» — ${message}`, 'error');
+    const picker = filePickerTarget(track);
+    toast(
+      `Не удалось включить «${track.title}»`,
+      'error',
+      picker ? { label: 'Выбрать файл', run: () => openFindFile({ ...picker, has_file: Boolean(track.file) }) } : undefined,
+      false,
+      { sub: message !== 'Не удалось воспроизвести' ? message : undefined },
+    );
     if (getListenState().phase === 'ended' || (notFound && (options.dir === 'next' || options.auto))) {
       because('opening-failed');
       hooks.advance(true, false);

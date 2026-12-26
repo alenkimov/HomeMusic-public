@@ -17,7 +17,7 @@ import {
   useKeptListDetails,
 } from '../lib/offline';
 import { useHubReachable } from '../lib/reach';
-import { confirmDialog, toast } from '../lib/ui';
+import { confirmDialog } from '../lib/ui';
 import { Icon } from './Icon';
 import { Button, Cover, Notice, ProgressBar, Sheet, Spinner, cx, iconButtonClass } from './ui';
 
@@ -47,7 +47,6 @@ export function OfflineButton({ listKey, title, to, tracks }: { listKey: string;
         okLabel: 'Скачать',
       }))) return;
       await keepList(listKey, title, to, tracks);
-      toast('Скачиваю на устройство — нажмите на значок загрузки, чтобы смотреть прогресс', 'info');
       return;
     }
     setSheetOpen(true);

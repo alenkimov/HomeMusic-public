@@ -97,6 +97,7 @@ export function AboutPage() {
 function Updates() {
   const res = useHubQuery({ queryKey: qk.system.updates(), queryFn: (s) => api.updates(s), keep: 'admin:updates' });
   const [busy, setBusy] = useState(false);
+  const [checkedOk, setCheckedOk] = useState(false);
   const u = res.data;
   if (!u) return null;
   const check = async () => {
@@ -104,9 +105,12 @@ function Updates() {
     try {
       const next = await api.checkUpdates();
       res.setData(next);
-      if (!next.outdated.length) toast('Всё актуально');
+      if (!next.outdated.length) {
+        setCheckedOk(true);
+        window.setTimeout(() => setCheckedOk(false), 2000);
+      }
     } catch (e) {
-      toast(e instanceof Error ? e.message : 'Не удалось проверить');
+      toast(e instanceof Error ? e.message : 'Не удалось проверить', 'error');
     } finally {
       setBusy(false);
     }
@@ -141,7 +145,9 @@ function Updates() {
       )}
       <div className="flex min-h-10 items-center justify-between gap-3 pt-2 text-[13px] text-muted">
         <span>{u.outdated.length ? when : `Всё актуально · ${when.toLowerCase()}`}</span>
-        <Button small icon="refresh" busy={busy} onClick={check}>Проверить сейчас</Button>
+        <Button small icon={checkedOk ? 'check' : 'refresh'} busy={busy} onClick={check}>
+          {checkedOk ? 'Актуально' : 'Проверить сейчас'}
+        </Button>
       </div>
     </div>
   );

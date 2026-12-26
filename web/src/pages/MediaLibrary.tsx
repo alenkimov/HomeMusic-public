@@ -438,7 +438,10 @@ export function PlaylistPage({ id }: { id: string }) {
       if (!original || queryClient.getQueryCache().find({ queryKey: key }) !== original) return;
       queryClient.setQueryData<PlaylistPageOut>(key, (latest) => latest && withoutTracks(latest, new Set([trackId])));
       refreshPlaylist(playlistId);
-      toast('«' + title + '» убран из плейлиста', 'success');
+      toast(`«${title}» убран из плейлиста`, 'success', {
+        label: 'Отменить',
+        run: () => void api.addToPlaylist(playlistId, { track_ids: [trackId] }).then(() => refreshPlaylist(playlistId)),
+      });
     },
     onError: (error, { playlistId }, original) => {
       if (original && queryClient.getQueryCache().find({ queryKey: qk.library.playlist(playlistId) }) === original) toastError(error);
@@ -608,7 +611,7 @@ export function PlaylistPage({ id }: { id: string }) {
               try {
                 await request('PUT', '/api/playlists/' + encodeURIComponent(id) + '/order', { json: { previous, track_ids } });
                 setSort(null);
-                toast('Треки выстроены по темпу и тональности', 'success');
+                toast('Треки выстроены по темпу и тональности', 'success', undefined, false, { icon: 'wave' });
               } catch (e) {
                 res.setData((latest) => (latest ? { ...latest, tracks: all } : latest));
                 toastError(e);

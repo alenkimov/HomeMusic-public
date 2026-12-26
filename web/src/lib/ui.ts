@@ -1,6 +1,7 @@
 // Global toasts and confirm dialogs (module-level stores, rendered by <Overlays/>).
 import { useSyncExternalStore } from 'react';
 import { errorMessage, isAbort } from '../api/client';
+import type { IconName } from '../components/Icon';
 import { hubFetch } from './reach';
 
 type Listener = () => void;
@@ -23,10 +24,22 @@ function createStore<T>(initial: T) {
 
 // --- toasts ---------------------------------------------------------------------------------
 
+export type ToastBrand = 'telegram' | 'spotify' | 'googledrive';
+
+export interface ToastOptions {
+  sub?: string;
+  icon?: IconName;
+  brand?: ToastBrand;
+  durationMs?: number;
+}
+
 export interface Toast {
   id: number;
   text: string;
+  sub?: string;
   kind: 'info' | 'success' | 'error';
+  icon?: IconName;
+  brand?: ToastBrand;
   /** a button: goes to `to`, or runs `run` (an undo) */
   link?: { label: string; to?: string; run?: () => void };
   /** the text names services («в Telegram»): shown by their marks (an error's always is) */
@@ -63,14 +76,39 @@ function expire(id: number, ms: number) {
 
 /** Said again while it is still shown (a button tapped twice), a toast is not shown twice: the one on the screen
  * stays where it is, for its whole time anew — with the new button, whose undo is of the last action. */
-export function toast(text: string, kind: Toast['kind'] = 'info', link?: Toast['link'], services = false): number {
-  if (kind === 'error') report(text);
-  const shown = toastStore.get().find((x) => x.text === text && x.kind === kind);
-  const t: Toast = { id: shown?.id ?? ++toastSeq, text, kind, link, services };
+export function toast(
+  text: string,
+  kind: Toast['kind'] = 'info',
+  link?: Toast['link'],
+  services = false,
+  opts?: ToastOptions,
+): number {
+  if (kind === 'error') report(opts?.sub ? `${text} (${opts.sub})` : text);
+  const shown = toastStore.get().find((x) => x.text === text && x.sub === opts?.sub && x.kind === kind);
+  const t: Toast = {
+    id: shown?.id ?? ++toastSeq,
+    text,
+    sub: opts?.sub,
+    kind,
+    icon: opts?.icon,
+    brand: opts?.brand,
+    link,
+    services,
+  };
   const current = toastStore.get()[0];
   if (current && !shown && kind !== 'error' && !link && (current.link || current.kind === 'error')) return t.id;
   if (!shown) heldId = undefined;
-  expire(t.id, kind === 'error' || link || text.length > 150 ? 6000 : kind === 'success' ? 2000 : 3500);
+  const duration = opts?.durationMs
+    ?? (kind === 'error'
+      ? 5500
+      : link || text.length > 140
+        ? 4200
+        : /скопирован/i.test(text)
+          ? 1700
+          : kind === 'success'
+            ? 2400
+            : 3200);
+  expire(t.id, duration);
   toastStore.set([t]);
   return t.id;
 }

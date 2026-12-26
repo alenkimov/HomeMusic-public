@@ -537,8 +537,8 @@ export function TrackRow({
       if (!e.defaultPrevented) onPick(e);
     }} aria-selected={selected} data-track-row={releaseFeed || undefined}>
       <SwipeRow
-        right={{ icon: 'queue', onAction: () => { void (async () => { if (needsFile) return void toast('У трека нет файла: выберите его в меню', 'info'); if (await addToQueue([menuTrack.listen as ListenTrack])) toast(`В очереди: «${displayTitle}»`, 'success'); })(); } }}
-        left={{ icon: 'queueNext', onAction: () => { void (async () => { if (needsFile) return void toast('У трека нет файла: выберите его в меню', 'info'); if (await addToQueueNext([menuTrack.listen as ListenTrack])) toast(`Следующим: «${displayTitle}»`, 'success'); })(); } }}
+        right={{ icon: 'queue', onAction: () => { void (async () => { if (needsFile) return void toast('У трека нет файла: выберите его в меню', 'info'); if (await addToQueue([menuTrack.listen as ListenTrack])) toast('Добавлено в очередь', 'success', { label: 'Очередь', to: '/player' }, false, { icon: 'queue', sub: `«${displayTitle}»` }); })(); } }}
+        left={{ icon: 'queueNext', onAction: () => { void (async () => { if (needsFile) return void toast('У трека нет файла: выберите его в меню', 'info'); if (await addToQueueNext([menuTrack.listen as ListenTrack])) toast('Включится следующим', 'success', { label: 'Очередь', to: '/player' }, false, { icon: 'queueNext', sub: `«${displayTitle}»` }); })(); } }}
       >
         <div className={cx('flex min-h-16 items-center transition-colors duration-150', releaseFeed ? 'group/track min-w-0 gap-1 rounded-lg pl-2 py-1 @min-[27rem]/releases:gap-2 @min-[27rem]/releases:pr-2 hover:bg-fg/[0.06] focus-within:bg-fg/[0.06] active:bg-fg/[0.11]' : 'gap-1 pl-4 pr-1 active:bg-fg/[0.08]', selected && 'bg-accent/15', unreachable && 'opacity-40', grey)}>
           {releaseFeed ? (

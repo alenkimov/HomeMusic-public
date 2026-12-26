@@ -143,11 +143,16 @@ export async function setDisliked(t: DislikeTarget, on: boolean, quiet = false):
       rows = [row, ...rows.filter((d) => d.id !== 0 && d.id !== row.id)];
       if (!t.artist_ref) void dropDislikedHeard(t);
       emit();
-      if (!quiet)
-        toast(t.artist_ref ? 'Исполнитель скрыт: его треки не включаются сами' : 'Трек не будет попадать в миксы', 'success', {
-          label: 'Отменить',
-          run: () => void setDisliked(t, false, true),
-        });
+      if (!quiet) {
+        const sub = t.title ? `«${t.title}»` : t.artist ?? undefined;
+        toast(
+          t.artist_ref ? 'Исполнитель скрыт из миксов' : 'Трек скрыт из миксов',
+          'success',
+          { label: 'Отменить', run: () => void setDisliked(t, false, true) },
+          false,
+          { icon: 'ban', sub },
+        );
+      }
     } else {
       await api.undislike(what);
       if (!quiet) toast(t.artist_ref ? 'Исполнитель возвращён' : 'Отметка «Не нравится» снята', 'success');

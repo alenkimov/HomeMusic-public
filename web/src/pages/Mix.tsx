@@ -130,7 +130,6 @@ export function TastePage() {
       toast('Собираем ваш «Микс дня» — пара минут', 'success');
       navigate('/mix', { replace: true });
     } else {
-      toast('Сохранено', 'success');
       navigate('/home', { replace: true });
     }
   };

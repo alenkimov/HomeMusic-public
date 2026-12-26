@@ -87,7 +87,7 @@ export function SelectionBar() {
           onClick={async () => {
             const list = take();
             const n = await addToQueue(playable(list));
-            if (n) toast(`В очереди: ${tracksWord(n)}`, 'success');
+            if (n) toast(`В очереди: ${tracksWord(n)}`, 'success', { label: 'Очередь', to: '/player' }, false, { icon: 'queue' });
           }}
           className={cx(btn, 'text-muted hover:text-fg')}
         />

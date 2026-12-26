@@ -1,28 +1,86 @@
+import { useSyncExternalStore } from 'react';
 import { hubReachable, onHubReach } from './reach';
-import { dismissToast, toast } from './ui';
 
-/** The connection to the Hub as a passing word, not a line that stays on the screen: a toast when it is lost (and at
- * start, if the app opens without it) and one when it comes back. «Online» is whether the Hub answers
- * (`lib/reach.ts`). The toasts live in a store of their own: said before the page has drawn, the first one is shown
- * as soon as it does. */
+/** Calm connectivity status with 3-second debounce hysteresis (`DS-21 / NT-07`):
+ * - Short network handovers (< 3 s, Wi-Fi <-> LTE or wake-from-sleep) stay completely silent (zero reconnect spam).
+ * - Sustained offline (>= 3 s) surfaces a compact top status chip (`'offline'`).
+ * - Reconnection flashes `'reconnected'` for 1.4 s ONLY if `'offline'` was actually shown to the listener. */
 
-const OFFLINE = 'Нет связи с сервером';
-const ONLINE = 'Соединение восстановлено';
+export type NetBannerState = 'online' | 'offline' | 'reconnected';
 
-let offlineToast: number | null = null;
-let onlineToast: number | null = null;
+export const OFFLINE_DEBOUNCE_MS = 3000;
+export const RECONNECTED_SHOW_MS = 1400;
 
-function wentOffline() {
-  if (onlineToast != null) dismissToast(onlineToast);
-  onlineToast = null;
-  offlineToast = toast(OFFLINE);
+let state: NetBannerState = 'online';
+let offlineTimer: ReturnType<typeof setTimeout> | undefined;
+let backTimer: ReturnType<typeof setTimeout> | undefined;
+const listeners = new Set<() => void>();
+
+function setState(next: NetBannerState) {
+  if (state === next) return;
+  state = next;
+  listeners.forEach((fn) => fn());
 }
 
-function cameBack() {
-  if (offlineToast != null) dismissToast(offlineToast);
-  offlineToast = null;
-  onlineToast = toast(ONLINE, 'success');
+function clearTimers() {
+  if (offlineTimer !== undefined) {
+    clearTimeout(offlineTimer);
+    offlineTimer = undefined;
+  }
+  if (backTimer !== undefined) {
+    clearTimeout(backTimer);
+    backTimer = undefined;
+  }
 }
 
-onHubReach((reachable) => (reachable ? cameBack() : wentOffline()));
-if (!hubReachable()) wentOffline();
+export function handleReachChange(reachable: boolean) {
+  if (!reachable) {
+    if (backTimer !== undefined) {
+      clearTimeout(backTimer);
+      backTimer = undefined;
+    }
+    if (state === 'offline' || offlineTimer !== undefined) return;
+    offlineTimer = setTimeout(() => {
+      offlineTimer = undefined;
+      if (!hubReachable()) setState('offline');
+    }, OFFLINE_DEBOUNCE_MS);
+    return;
+  }
+
+  if (offlineTimer !== undefined) {
+    clearTimeout(offlineTimer);
+    offlineTimer = undefined;
+  }
+  if (state === 'offline') {
+    setState('reconnected');
+    backTimer = setTimeout(() => {
+      backTimer = undefined;
+      setState('online');
+    }, RECONNECTED_SHOW_MS);
+  }
+}
+
+export function getNetBannerState(): NetBannerState {
+  return state;
+}
+
+export function resetNetBannerForTests() {
+  clearTimers();
+  state = 'online';
+}
+
+export function useNetBannerState(): NetBannerState {
+  return useSyncExternalStore(
+    (cb) => {
+      listeners.add(cb);
+      return () => {
+        listeners.delete(cb);
+      };
+    },
+    () => state,
+    () => 'online',
+  );
+}
+
+onHubReach(handleReachChange);
+if (!hubReachable()) handleReachChange(false);

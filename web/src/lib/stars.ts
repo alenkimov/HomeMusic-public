@@ -316,7 +316,7 @@ export async function setLikes(list: readonly LikeTarget[], liked: boolean): Pro
 
 /** Track ♥ of a catalog track also downloads it (a browser); album ♥ downloads the release after confirmation without starring its tracks.
  * Downloads run independently once the server accepts the decision. */
-export async function toggleLike(t: LikeTarget, quiet = false, notifyDownload = true): Promise<void> {
+export async function toggleLike(t: LikeTarget, quiet = false, _notifyDownload = true): Promise<void> {
   const keys = aliases(t);
   const key = keys[0];
   if (!key || keys.some((a) => busy.has(a))) return;
@@ -360,14 +360,20 @@ export async function toggleLike(t: LikeTarget, quiet = false, notifyDownload = 
       void api.download({ track_refs: [trackRef] }).then((result) => {
         if (generation !== epoch || !(result.queued > 0 || result.expanding)) return;
         markQueued(trackRef);
-        if (!quiet && notifyDownload && isLiked(t)) {
-          toast('Добавлено в «Любимое» — сохраняю в библиотеку', 'success', { label: 'Загрузки', to: '/downloads' });
-        }
       }, () => {
         if (generation === epoch && !quiet && isLiked(t)) toast('Трек в «Любимом», но скачать его не удалось', 'error');
       });
     }
-    if (!quiet && typeOf(t) === 'artist') toast(liked ? 'Вы подписаны. Новые релизы появятся в «Релизах»' : 'Вы отписались', liked ? 'success' : 'info');
+    if (!quiet && typeOf(t) === 'artist') {
+      if (liked) {
+        toast('Подписка оформлена', 'success', { label: 'Релизы', to: '/releases' }, false, {
+          icon: 'bell',
+          sub: 'Новые альбомы появятся в «Релизах»',
+        });
+      } else {
+        toast('Вы отписались', 'info', undefined, false, { icon: 'bell' });
+      }
+    }
   } catch (e) {
     if (generation !== epoch) return;
     // no Hub now: the ♥ stays and waits on the device (`lib/outbox.ts`) — the same decision, its id and time

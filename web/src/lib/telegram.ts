@@ -74,18 +74,29 @@ export async function deliverToTelegram(tracks: readonly ShareTrack[], { withLyr
   sending = true;
   try {
     if (tracks.length === 1) {
-      toast(`Отправляю ${to}: «${titleWithVersion(tracks[0].title, tracks[0])}»…`, 'info', undefined, true);
       const r = await attempt(() => send(tracks[0]));
       if (r && !session.aborted) {
+        const shownTitle = titleWithVersion(r.title, tracks[0], r.version_label ?? undefined);
         if (r.queued) {
-          toast(`Скачиваю «${titleWithVersion(r.title, tracks[0])}» — отправлю ${to} автоматически`, 'info', undefined, true);
+          toast(`Скачиваю — отправлю ${to} сам`, 'info', undefined, true, {
+            brand: 'telegram',
+            sub: `«${shownTitle}»`,
+          });
         } else {
-          toast(`Отправлено ${to}: «${titleWithVersion(r.title, tracks[0], r.version_label ?? undefined)}»${r.lyrics ? ' с текстом' : withLyrics ? ' (текста у трека нет)' : ''}${r.light ? ' — сжатая копия: файл больше 50 МБ' : ''}`, 'success', undefined, true);
+          const details = [
+            `«${shownTitle}»`,
+            r.lyrics ? 'с текстом' : null,
+            r.light ? 'сжато до 50 МБ' : null,
+          ].filter(Boolean).join(' · ');
+          toast(`Отправлено ${to}`, 'success', undefined, true, {
+            brand: 'telegram',
+            sub: details,
+          });
         }
       }
       return;
     }
-    toast(`Отправляю ${to} ${tracksWord(tracks.length)} — это займёт время…`, 'info', undefined, true);
+    toast(`Отправляю ${to}: ${tracksWord(tracks.length)}…`, 'info', undefined, true, { brand: 'telegram' });
     let ok = 0;
     let queued = 0;
     let firstError = '';
@@ -102,14 +113,20 @@ export async function deliverToTelegram(tracks: readonly ShareTrack[], { withLyr
     if (session.aborted) return;
     if (ok + queued === tracks.length) {
       if (queued > 0 && ok > 0) {
-        toast(`Отправлено ${to}: ${tracksWord(ok)}, ещё ${tracksWord(queued)} скачиваются и уйдут автоматически`, 'success', undefined, true);
+        toast(`Отправлено ${to}: ${tracksWord(ok)}`, 'success', undefined, true, {
+          brand: 'telegram',
+          sub: `Ещё ${tracksWord(queued)} скачиваются и уйдут сами`,
+        });
       } else if (queued > 0) {
-        toast(`Скачиваю ${tracksWord(queued)} — отправлю ${to} автоматически`, 'info', undefined, true);
+        toast(`Скачиваю ${tracksWord(queued)} — отправлю ${to} сам`, 'info', undefined, true, { brand: 'telegram' });
       } else {
-        toast(`Отправлено ${to}: ${tracksWord(ok)}`, 'success', undefined, true);
+        toast(`Отправлено ${to}: ${tracksWord(ok)}`, 'success', undefined, true, { brand: 'telegram' });
       }
     } else {
-      toast(`Отправлено ${ok + queued} из ${tracks.length}. ${firstError}`, ok + queued ? 'info' : 'error');
+      toast(`Отправлено ${ok + queued} из ${tracks.length}`, ok + queued ? 'info' : 'error', undefined, true, {
+        brand: ok + queued ? 'telegram' : undefined,
+        sub: firstError,
+      });
     }
   } finally {
     sending = false;
@@ -127,11 +144,12 @@ export async function deliverPlaylistToTelegram(
   const session = apiSessionSignal();
   const to = chat && chat.kind !== 'private' ? `в «${chat.title}»` : 'в Telegram';
   const chatId = chat?.kind === 'private' ? null : chat?.id ?? null;
-  if (sending) return void toast('Предыдущая отправка в Telegram ещё идёт', 'info', undefined, true);
+  if (sending) return void toast('Предыдущая отправка ещё идёт', 'info', undefined, true, { brand: 'telegram' });
   sending = true;
   try {
-    const suffix = trackIds.length ? ` (${tracksWord(trackIds.length)})` : '';
-    toast(`Отправляю ${to}: плейлист «${name}»${suffix}…`, 'info', undefined, true);
+    if (trackIds.length > 1) {
+      toast(`Отправляю ${to}: ${tracksWord(trackIds.length)}…`, 'info', undefined, true, { brand: 'telegram', sub: `Плейлист «${name}»` });
+    }
     const r = await attempt(() => api.telegramSendPlaylist({
       playlist_id: playlistId,
       track_ids: [...trackIds],
@@ -139,9 +157,10 @@ export async function deliverPlaylistToTelegram(
       anonymous,
     }));
     if (r && !session.aborted) {
-      const sentNote = r.tracks_sent > 0 ? ` · ${tracksWord(r.tracks_sent)}` : '';
-      const lightNote = r.light ? ' (часть сжата до лимита 50 МБ)' : '';
-      toast(`Отправлено ${to}: «${r.name}»${sentNote}${lightNote}`, 'success', undefined, true);
+      const sub = [`Плейлист «${r.name}»`, r.tracks_sent > 0 ? tracksWord(r.tracks_sent) : null, r.light ? 'сжато до 50 МБ' : null]
+        .filter(Boolean)
+        .join(' · ');
+      toast(`Отправлено ${to}`, 'success', undefined, true, { brand: 'telegram', sub });
     }
   } finally {
     sending = false;
@@ -158,11 +177,12 @@ export async function deliverAlbumToTelegram(
   const session = apiSessionSignal();
   const to = chat && chat.kind !== 'private' ? `в «${chat.title}»` : 'в Telegram';
   const chatId = chat?.kind === 'private' ? null : chat?.id ?? null;
-  if (sending) return void toast('Предыдущая отправка в Telegram ещё идёт', 'info', undefined, true);
+  if (sending) return void toast('Предыдущая отправка ещё идёт', 'info', undefined, true, { brand: 'telegram' });
   sending = true;
   try {
-    const suffix = trackIds.length ? ` (${tracksWord(trackIds.length)})` : '';
-    toast(`Отправляю ${to}: альбом «${name}»${suffix}…`, 'info', undefined, true);
+    if (trackIds.length > 1) {
+      toast(`Отправляю ${to}: ${tracksWord(trackIds.length)}…`, 'info', undefined, true, { brand: 'telegram', sub: `Альбом «${name}»` });
+    }
     const r = await attempt(() => api.telegramSendAlbum({
       album_ref: target.albumRef ?? null,
       nd_album_id: target.ndAlbumId ?? null,
@@ -171,9 +191,10 @@ export async function deliverAlbumToTelegram(
       anonymous,
     }));
     if (r && !session.aborted) {
-      const sentNote = r.tracks_sent > 0 ? ` · ${tracksWord(r.tracks_sent)}` : '';
-      const lightNote = r.light ? ' (часть сжата до лимита 50 МБ)' : '';
-      toast(`Отправлено ${to}: «${r.name}»${sentNote}${lightNote}`, 'success', undefined, true);
+      const sub = [`Альбом «${r.name}»`, r.tracks_sent > 0 ? tracksWord(r.tracks_sent) : null, r.light ? 'сжато до 50 МБ' : null]
+        .filter(Boolean)
+        .join(' · ');
+      toast(`Отправлено ${to}`, 'success', undefined, true, { brand: 'telegram', sub });
     }
   } finally {
     sending = false;
