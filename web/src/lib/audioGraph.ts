@@ -26,6 +26,8 @@ let eqInput: GainNode | null = null;
 let preampNode: GainNode | null = null;
 let filters: BiquadFilterNode[] = [];
 let limiter: DynamicsCompressorNode | null = null;
+let analyser: AnalyserNode | null = null;
+let analyserBuf: Float32Array<ArrayBuffer> | null = null;
 const decks = new WeakMap<HTMLAudioElement, DeckNodes>();
 const deckTargets = new WeakMap<HTMLAudioElement, { lufs: number | null; peak: number | null }>();
 const fallbackMultipliers = new WeakMap<HTMLAudioElement, number>();
@@ -36,6 +38,11 @@ let eqParams: EqParams = {
   preampDb: 0,
 };
 let suspendTimer: number | undefined;
+let onDeckAttached: (() => void) | null = null;
+
+export function setOnAudioGraphDeckAttached(cb: (() => void) | null): void {
+  onDeckAttached = cb;
+}
 
 function clearSuspendTimer() {
   if (suspendTimer !== undefined && typeof window !== 'undefined') {
@@ -85,12 +92,18 @@ function ensureContext(): AudioContext | null {
     }
     prev.connect(comp);
     comp.connect(ac.destination);
+    const an = ac.createAnalyser();
+    an.fftSize = 1024;
+    an.smoothingTimeConstant = 0;
+    comp.connect(an);
 
     ctx = ac;
     eqInput = input;
     preampNode = preamp;
     filters = bands;
     limiter = comp;
+    analyser = an;
+    analyserBuf = new Float32Array(new ArrayBuffer(an.fftSize * 4));
     applyEqNodes();
     return ac;
   } catch {
@@ -109,11 +122,22 @@ function applyEqNodes() {
   }
 }
 
+function isSameOriginOrBlob(src: string): boolean {
+  if (!src || src.startsWith('blob:')) return true;
+  if (typeof window === 'undefined') return false;
+  try {
+    return new URL(src, window.location.href).origin === window.location.origin;
+  } catch {
+    return false;
+  }
+}
+
 function attachDeck(audio: HTMLAudioElement): DeckNodes | null {
   const existing = decks.get(audio);
   if (existing) return existing;
+  if (audio.src && !isSameOriginOrBlob(audio.src)) return null;
   const ac = ensureContext();
-  if (!ac || !eqInput) return null;
+  if (!ac || !eqInput || ac.state !== 'running') return null;
   try {
     const source = ac.createMediaElementSource(audio);
     const gain = ac.createGain();
@@ -121,6 +145,8 @@ function attachDeck(audio: HTMLAudioElement): DeckNodes | null {
     gain.connect(eqInput);
     const nodes = { source, gain };
     decks.set(audio, nodes);
+    fallbackMultipliers.set(audio, 1);
+    onDeckAttached?.();
     return nodes;
   } catch {
     return null;
@@ -141,9 +167,21 @@ export function loudnessFallbackMultiplier(audio: HTMLAudioElement | null | unde
 export function resumeAudioGraph(audio?: HTMLAudioElement | null): void {
   clearSuspendTimer();
   if (!isGraphNeeded()) return;
-  if (audio) attachDeck(audio);
-  if (ctx && ctx.state === 'suspended') {
-    void ctx.resume().catch(() => { /* wait for gesture */ });
+  const ac = ensureContext();
+  if (!ac) return;
+  if (ac.state === 'running') {
+    if (audio) {
+      attachDeck(audio);
+      const t = deckTargets.get(audio);
+      applyDeckLoudness(audio, t?.lufs ?? null, t?.peak ?? null);
+    }
+    return;
+  }
+  if (ac.state === 'suspended') {
+    const target = audio ?? null;
+    void ac.resume().then(() => {
+      if (target) refreshAudioGraph([target]);
+    }).catch(() => { /* wait for gesture */ });
   }
 }
 
@@ -228,6 +266,16 @@ export function audioGraphLatencyMs(audio: HTMLAudioElement | null | undefined):
   const out = typeof ctx.outputLatency === 'number' && Number.isFinite(ctx.outputLatency) ? ctx.outputLatency : 0;
   const base = typeof ctx.baseLatency === 'number' && Number.isFinite(ctx.baseLatency) ? ctx.baseLatency : 0;
   return Math.max(0, Math.min(400, (out + base) * 1000));
+}
+
+/** Read post-limiter RMS (0..1) from the shared Web Audio graph when active (used by `waveAudio.ts` so `WaveGlow`
+ * shares the same `AudioContext` instead of colliding with `createMediaElementSource`). */
+export function readAudioGraphRms(): number | null {
+  if (!ctx || !analyser || !analyserBuf || ctx.state !== 'running') return null;
+  analyser.getFloatTimeDomainData(analyserBuf);
+  let sum = 0;
+  for (let i = 0; i < analyserBuf.length; i++) sum += analyserBuf[i] * analyserBuf[i];
+  return Math.min(1, Math.sqrt(sum / analyserBuf.length) * 3.2);
 }
 
 /** Expose limiter ref check for diagnostics/tests. */

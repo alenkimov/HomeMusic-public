@@ -1,4 +1,4 @@
-import { loudnessFallbackMultiplier, resumeAudioGraph, suspendAudioGraphSoon } from './audioGraph';
+import { loudnessFallbackMultiplier, resumeAudioGraph, setOnAudioGraphDeckAttached, suspendAudioGraphSoon } from './audioGraph';
 import { imageUrl } from './img';
 import { getListenState, rt, setState } from './listenState';
 import type { ListenTrack } from './listenTrack';
@@ -38,6 +38,8 @@ export function applyVolume() {
     rt.audio.volume = Math.max(0, Math.min(1, v));
   }
 }
+
+setOnAudioGraphDeckAttached(applyVolume);
 
 export function cancelFade() {
   window.clearInterval(fadeTimer);

@@ -1,3 +1,4 @@
+import { isAudioGraphAttached, readAudioGraphRms } from './audioGraph';
 import { isDesktop } from './desktop';
 
 /** Smoothed-loudness source for the «Моя волна» glow (`components/WaveGlow.tsx`): an
@@ -28,6 +29,7 @@ let buf: Float32Array<ArrayBuffer> | null = null;
 
 /** Connects the analyser to `a` (once). Safe to call on every `playing`; does nothing when it isn't safe. */
 export async function attachLoudness(a: HTMLAudioElement): Promise<void> {
+  if (isAudioGraphAttached(a) || readAudioGraphRms() !== null) return;
   if (sources.has(a) || connecting || !loudnessEnabled() || a.paused || !a.src) return;
   try {
     if (new URL(a.src, location.href).origin !== location.origin) return;
@@ -64,6 +66,8 @@ export async function attachLoudness(a: HTMLAudioElement): Promise<void> {
 
 /** Instantaneous RMS of what plays, 0..1 (0 when not connected). The caller smooths it. */
 export function readRms(): number {
+  const shared = readAudioGraphRms();
+  if (shared !== null) return shared;
   if (!analyser || !buf || ctx?.state !== 'running') return 0;
   analyser.getFloatTimeDomainData(buf);
   let sum = 0;

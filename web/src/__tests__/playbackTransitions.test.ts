@@ -1,11 +1,66 @@
 import { describe, expect, it } from 'vitest';
 import {
+  LOUDNESS_DEFAULT_MIGRATED_KEY,
+  type SettingsStorage,
   computeLoudnessGain,
   effectiveMusicBounds,
+  getPlaybackSettings,
+  readStoredPlaybackSettings,
   sameAlbumTransition,
 } from '../lib/playbackSettings';
 
+function makeMemoryStorage(initial: Record<string, string> = {}): SettingsStorage & { data: Map<string, string> } {
+  const data = new Map<string, string>(Object.entries(initial));
+  return {
+    data,
+    getItem: (key) => data.get(key) ?? null,
+    setItem: (key, value) => {
+      data.set(key, value);
+    },
+  };
+}
+
 describe('EBU R128 loudness normalization & smart transitions', () => {
+  it('enables loudness normalization by default and migrates legacy off settings exactly once', () => {
+    expect(getPlaybackSettings().normalizeLoudness).toBe(true);
+
+    // 1. Fresh install: defaults to ON and records migration marker
+    const freshStore = makeMemoryStorage();
+    const fresh = readStoredPlaybackSettings(freshStore);
+    expect(fresh.normalizeLoudness).toBe(true);
+    expect(freshStore.getItem(LOUDNESS_DEFAULT_MIGRATED_KEY)).toBe('1');
+
+    // 2. Existing user updating from older build where normalizeLoudness was false: turned ON once, keeping other prefs
+    const legacyStore = makeMemoryStorage({
+      'hm-playback-settings': JSON.stringify({
+        normalizeLoudness: false,
+        smartTransitions: true,
+        crossfadeSec: 4,
+      }),
+    });
+    const migrated = readStoredPlaybackSettings(legacyStore);
+    expect(migrated).toEqual({
+      normalizeLoudness: true,
+      smartTransitions: true,
+      crossfadeSec: 4,
+    });
+    expect(legacyStore.getItem(LOUDNESS_DEFAULT_MIGRATED_KEY)).toBe('1');
+
+    // 3. User later explicitly disables normalizeLoudness -> future reloads/updates respect their choice
+    legacyStore.setItem(
+      'hm-playback-settings',
+      JSON.stringify({
+        normalizeLoudness: false,
+        smartTransitions: true,
+        crossfadeSec: 4,
+      }),
+    );
+    const afterOptOut = readStoredPlaybackSettings(legacyStore);
+    expect(afterOptOut.normalizeLoudness).toBe(false);
+    expect(afterOptOut.smartTransitions).toBe(true);
+    expect(afterOptOut.crossfadeSec).toBe(4);
+  });
+
   it('computes -14 LUFS gain and protects -1 dBFS sample peak ceiling', () => {
     expect(computeLoudnessGain(null, null)).toBe(1);
     expect(computeLoudnessGain(-14, 0.5)).toBeCloseTo(1, 3);

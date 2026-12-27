@@ -15,13 +15,14 @@ export interface PlaybackSettings {
 }
 
 const STORAGE_KEY = 'hm-playback-settings';
+export const LOUDNESS_DEFAULT_MIGRATED_KEY = 'hm-loudness-default-v1';
 export const TARGET_LUFS = -14.0;
 export const PEAK_CEILING_LINEAR = Math.pow(10, -1.0 / 20); // -1.0 dBFS ≈ 0.89125
 const MIN_GAIN_DB = -12.0;
 const MAX_GAIN_DB = 9.0;
 
 const DEFAULT_SETTINGS: PlaybackSettings = {
-  normalizeLoudness: false,
+  normalizeLoudness: true,
   smartTransitions: false,
   crossfadeSec: 0,
 };
@@ -31,22 +32,44 @@ function clampCrossfade(v: unknown): CrossfadeSec {
   return (CROSSFADE_STEPS as readonly number[]).includes(n) ? (n as CrossfadeSec) : 0;
 }
 
-function loadSettings(): PlaybackSettings {
+export interface SettingsStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
+/** Load playback settings and apply the one-time v1 migration that enables `-14 LUFS` loudness normalization once
+ * for existing installs without overriding any later manual opt-out. */
+export function readStoredPlaybackSettings(
+  storage: SettingsStorage | null = typeof localStorage !== 'undefined' ? localStorage : null,
+): PlaybackSettings {
   try {
-    if (typeof localStorage === 'undefined') return { ...DEFAULT_SETTINGS };
-    const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null') as Partial<PlaybackSettings> | null;
-    if (!raw || typeof raw !== 'object') return { ...DEFAULT_SETTINGS };
-    return {
-      normalizeLoudness: Boolean(raw.normalizeLoudness),
+    if (!storage) return { ...DEFAULT_SETTINGS };
+    const migrated = storage.getItem(LOUDNESS_DEFAULT_MIGRATED_KEY) === '1';
+    const raw = JSON.parse(storage.getItem(STORAGE_KEY) ?? 'null') as Partial<PlaybackSettings> | null;
+    if (!raw || typeof raw !== 'object') {
+      try {
+        storage.setItem(LOUDNESS_DEFAULT_MIGRATED_KEY, '1');
+      } catch { /* storage optional */ }
+      return { ...DEFAULT_SETTINGS };
+    }
+    const next: PlaybackSettings = {
+      normalizeLoudness: !migrated ? true : (raw.normalizeLoudness !== undefined ? Boolean(raw.normalizeLoudness) : true),
       smartTransitions: Boolean(raw.smartTransitions),
       crossfadeSec: clampCrossfade(raw.crossfadeSec),
     };
+    if (!migrated) {
+      try {
+        storage.setItem(STORAGE_KEY, JSON.stringify(next));
+        storage.setItem(LOUDNESS_DEFAULT_MIGRATED_KEY, '1');
+      } catch { /* storage optional */ }
+    }
+    return next;
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
 }
 
-let current: PlaybackSettings = loadSettings();
+let current: PlaybackSettings = readStoredPlaybackSettings();
 const listeners = new Set<() => void>();
 
 function emit() {
@@ -72,7 +95,10 @@ export function updatePlaybackSettings(patch: Partial<PlaybackSettings>): Playba
   }
   current = next;
   try {
-    if (typeof localStorage !== 'undefined') localStorage.setItem(STORAGE_KEY, JSON.stringify(current));
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(current));
+      localStorage.setItem(LOUDNESS_DEFAULT_MIGRATED_KEY, '1');
+    }
   } catch { /* storage optional */ }
   emit();
   return current;
