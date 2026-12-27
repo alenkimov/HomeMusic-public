@@ -41,16 +41,28 @@ class Norm:
 # ---------------------------------------------------------------- low-level text helpers
 
 _DASHES = "‐‑‒–—―−⁃﹘﹣－"
+_ZERO_WIDTH = "\u200b\u200c\u200d\ufeff\u2060\u00ad"
 _PREP_TABLE = str.maketrans(
     {
         **{ch: "-" for ch in _DASHES},
         **{ch: '"' for ch in "«»“”„‟"},
         **{ch: "'" for ch in "‘’‚‛`´′"},
+        **{ch: None for ch in _ZERO_WIDTH},
         "ё": "е",
         "Ё": "Е",
     }
 )
 _CYR_RE = re.compile(r"[Ѐ-ӿ]")
+_LAT_RE = re.compile(r"[A-Za-z]")
+_MIXED_ALPHA_WORD_RE = re.compile(r"\b[A-Za-zЀ-ӿ]{3,}\b")
+_LAT_TO_CYR_HOMO = {
+    "A": "А", "B": "В", "C": "С", "E": "Е", "H": "Н", "K": "К", "M": "М", "O": "О", "P": "Р", "T": "Т",
+    "X": "Х", "Y": "У", "a": "а", "c": "с", "e": "е", "o": "о", "p": "р", "x": "х", "y": "у",
+}
+_CYR_TO_LAT_HOMO = {
+    "А": "A", "В": "B", "С": "C", "Е": "E", "Н": "H", "І": "I", "К": "K", "М": "M", "О": "O", "Р": "P", "Т": "T",
+    "Х": "X", "У": "Y", "а": "a", "с": "c", "е": "e", "і": "i", "о": "o", "р": "p", "х": "x", "у": "y",
+}
 _PUNCT_DROP_RE = re.compile(r"['./\\]")
 _NON_WORD_SPACE_RE = re.compile(r"[\W_]+")
 _NON_ALNUM_LAT_RE = re.compile(r"[^a-z0-9]+")
@@ -66,9 +78,24 @@ def has_cyrillic(s: str | None) -> bool:
     return bool(s) and _CYR_RE.search(s) is not None
 
 
+def _fix_mixed_word(match: re.Match[str]) -> str:
+    word = match.group(0)
+    if len(word) < 3 or not (_CYR_RE.search(word) and _LAT_RE.search(word)):
+        return word
+    lat_chars = [ch for ch in word if "A" <= ch <= "Z" or "a" <= ch <= "z"]
+    cyr_chars = [ch for ch in word if "\u0400" <= ch <= "\u04ff"]
+    if len(cyr_chars) >= 2 and len(cyr_chars) > len(lat_chars) and all(ch in _LAT_TO_CYR_HOMO for ch in lat_chars):
+        return "".join(_LAT_TO_CYR_HOMO.get(ch, ch) for ch in word)
+    if len(lat_chars) >= 2 and len(lat_chars) > len(cyr_chars) and all(ch in _CYR_TO_LAT_HOMO for ch in cyr_chars):
+        return "".join(_CYR_TO_LAT_HOMO.get(ch, ch) for ch in word)
+    return word
+
+
 def _prep(s: str | None) -> str:
-    """NFKC, unified dashes/quotes, `ё→е`, collapsed spaces (case preserved). NFKC turns "…" into "..."."""
+    """NFKC, unified dashes/quotes, `ё→е`, homoglyph repair, collapsed spaces (case preserved)."""
     s = unicodedata.normalize("NFKC", s or "").translate(_PREP_TABLE)
+    if _CYR_RE.search(s) and _LAT_RE.search(s):
+        s = _MIXED_ALPHA_WORD_RE.sub(_fix_mixed_word, s)
     return " ".join(s.split())
 
 

@@ -15,9 +15,10 @@ from app.catalog.identity import recording
 from app.identity.recordings import SAME_AUDIO, SIMILAR_AUDIO, Comparison, Recording, compare
 from app.library import acoustic
 from app.library.files import mains
-from app.matching.normalize import clean_isrc, normalize_title
+from app.matching.normalize import clean_edition_marker, clean_isrc, normalize_title, same_version
 from app.models.artists import Artist, TrackArtist
-from app.models.library import RecordingLikeness, SongTrack, Track, TrackFile, TrackIsrc
+from app.models.catalog import CatalogCleanIsrc
+from app.models.library import RecordingLikeness, SongTrack, Track, TrackAudioAnalysis, TrackFile, TrackIsrc
 
 _OST_TAIL_RE = re.compile(
     r"\s*[\(\[]\s*(?:from\s+[\"«'].*?[\"»']|from\s+the\s+.*?|original\s+(?:motion\s+picture\s+)?soundtrack"
@@ -27,35 +28,65 @@ _OST_TAIL_RE = re.compile(
 
 
 def benign_title_match(left_title: str, right_title: str) -> bool:
-    """True when two titles match after stripping non-version soundtrack/OST parentheticals."""
+    """True when two titles match after stripping non-version soundtrack/OST parentheticals, keeping version parity."""
     a = normalize_title(_OST_TAIL_RE.sub("", left_title or "").strip())
     b = normalize_title(_OST_TAIL_RE.sub("", right_title or "").strip())
-    if a.truncated or b.truncated or not a.text:
+    if a.truncated or b.truncated or not a.text or not same_version(a.version, b.version):
         return False
     return a.text == b.text or (bool(a.latin) and a.latin == b.latin)
 
 
-def confirmed_duplicate(evidence: Comparison, *, left_title: str = "", right_title: str = "") -> bool:
+SAME_MASTER_AUDIO = 0.95
+SAME_MASTER_DURATION_S = 2.0
+
+
+def confirmed_duplicate(
+    evidence: Comparison,
+    *,
+    left_title: str = "",
+    right_title: str = "",
+    allow_isrc_master_dup: bool = False,
+) -> bool:
     if evidence.same_recording and (evidence.title_matches or evidence.same_ref):
         return True
+    title_ok = evidence.title_matches or bool(left_title and right_title and benign_title_match(left_title, right_title))
     if not evidence.conflicts and evidence.sound is not None and evidence.sound >= SAME_AUDIO:
         if evidence.same_code and evidence.artist_similarity >= 0.85:
             return True
-        if evidence.artist_similarity >= 0.92 and (
-            evidence.title_matches or (left_title and right_title and benign_title_match(left_title, right_title))
-        ):
+        if evidence.artist_similarity >= 0.92 and title_ok:
             return True
+    if (
+        allow_isrc_master_dup
+        and evidence.sound is not None
+        and evidence.sound >= SAME_MASTER_AUDIO
+        and evidence.duration_delta is not None
+        and evidence.duration_delta <= SAME_MASTER_DURATION_S
+        and evidence.artist_similarity >= 0.92
+        and title_ok
+        and set(evidence.conflicts) <= {"isrc", "artist_ref"}
+    ):
+        return True
     return False
 
 
 def review_pair(
-    evidence: Comparison, *, related: bool = False, left_title: str = "", right_title: str = "",
+    evidence: Comparison,
+    *,
+    related: bool = False,
+    left_title: str = "",
+    right_title: str = "",
+    allow_isrc_master_dup: bool = False,
 ) -> str | None:
     if related:
         if evidence.sound is not None and evidence.sound >= SAME_AUDIO and evidence.conflicts:
             return "listen"
         return None
-    if confirmed_duplicate(evidence, left_title=left_title, right_title=right_title):
+    if confirmed_duplicate(
+        evidence,
+        left_title=left_title,
+        right_title=right_title,
+        allow_isrc_master_dup=allow_isrc_master_dup,
+    ):
         return "double"
     if evidence.same_code or (evidence.sound is not None and evidence.sound >= SIMILAR_AUDIO):
         return "listen"
@@ -123,6 +154,62 @@ async def file_likeness(s: AsyncSession, left: TrackFile, right: TrackFile) -> f
     return None
 
 
+async def safe_isrc_master_dup_ids(
+    s: AsyncSession,
+    tracks: dict[int, Track],
+    files: dict[int, TrackFile],
+) -> set[int]:
+    """Return track IDs eligible for ISRC-conflict master-duplicate auto-merge (free of clean/censored markers,
+    known `CatalogCleanIsrc` / `TrackIsrc.censored`, vocal censor hits, or failed catalog preview checks)."""
+    if not tracks or not files:
+        return set()
+    tids = list(tracks)
+    censored_tids: set[int] = set()
+    all_codes: dict[str, set[int]] = defaultdict(set)
+    file_uids: dict[str, int] = {}
+    for tid, tr in tracks.items():
+        mf = files.get(tid)
+        if mf is None:
+            censored_tids.add(tid)
+            continue
+        pl = mf.preview_likeness
+        if pl is not None and pl < 0.65:
+            censored_tids.add(tid)
+            continue
+        if clean_edition_marker(tr.title) is False:
+            censored_tids.add(tid)
+            continue
+        file_uids[mf.uid] = tid
+        if code := clean_isrc(tr.isrc):
+            all_codes[code].add(tid)
+    for start in range(0, len(tids), 500):
+        chunk = tids[start : start + 500]
+        for tid, raw_code, is_cens in (await s.execute(
+            select(TrackIsrc.track_id, TrackIsrc.isrc, TrackIsrc.censored).where(TrackIsrc.track_id.in_(chunk))
+        )).all():
+            if is_cens:
+                censored_tids.add(int(tid))
+            elif c := clean_isrc(raw_code):
+                all_codes[c].add(int(tid))
+    if all_codes:
+        code_list = list(all_codes)
+        for start in range(0, len(code_list), 500):
+            for clean_code in await s.scalars(
+                select(CatalogCleanIsrc.isrc).where(CatalogCleanIsrc.isrc.in_(code_list[start : start + 500]))
+            ):
+                censored_tids.update(all_codes.get(clean_code, ()))
+    if file_uids:
+        uid_list = list(file_uids)
+        for start in range(0, len(uid_list), 500):
+            for fuid, chits in (await s.execute(
+                select(TrackAudioAnalysis.file_uid, TrackAudioAnalysis.censor_hits_json)
+                .where(TrackAudioAnalysis.file_uid.in_(uid_list[start : start + 500]))
+            )).all():
+                if isinstance(chits, list) and chits:
+                    censored_tids.add(file_uids[str(fuid)])
+    return set(tracks) - censored_tids
+
+
 async def duplicate_confirmed(s: AsyncSession, left: int, right: int) -> bool:
     ids = {left, right}
     files = await mains(s, ids)
@@ -133,7 +220,15 @@ async def duplicate_confirmed(s: AsyncSession, left: int, right: int) -> bool:
     facts = await library_recordings(s, tracks, codes)
     likeness = await file_likeness(s, files[left], files[right])
     evidence = compare(facts[left], facts[right], sound=likeness)
-    return confirmed_duplicate(evidence, left_title=facts[left].title, right_title=facts[right].title)
+    safe_ids = await safe_isrc_master_dup_ids(s, tracks, files)
+    exp_pair = {tracks[left].explicit, tracks[right].explicit}
+    allow_master = left in safe_ids and right in safe_ids and exp_pair != {True, False}
+    return confirmed_duplicate(
+        evidence,
+        left_title=facts[left].title,
+        right_title=facts[right].title,
+        allow_isrc_master_dup=allow_master,
+    )
 
 
 async def duplicate_evidence(s: AsyncSession, left: int, right: int) -> Comparison | None:

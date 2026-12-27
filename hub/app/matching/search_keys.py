@@ -2,12 +2,26 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 
 from app.library.credits import main_artist
-from app.matching.normalize import _clean, _prep, normalize_title, to_latin
+from app.matching.normalize import (
+    _clean,
+    _prep,
+    clean_edition_marker,
+    normalize_title,
+    to_latin,
+    version_signature,
+)
 
 _SPLIT_SEP = "\x1f"
+_SPLIT_REMIX_LP_RE = re.compile(r"\b(?:the\s+remixes|remixes|remixed|reworks)\b|ремиксы", re.I)
+_SPLIT_LIVE_LP_RE = re.compile(r"\b(?:live|unplugged)\b|концерт|лайв", re.I)
+_OST_QUAL_RE = re.compile(
+    r"\b(?:s\d{1,2}(?:e\d{1,2})?|season\s*\d+|vol(?:ume)?\.?\s*\d+|part\s*\d+|pt\.?\s*\d+|disc\s*\d+|ost\s*\d+)\b",
+    re.I,
+)
 _EN_LAYOUT = "qwertyuiop[]asdfghjkl;'zxcvbnm,./`"
 _RU_LAYOUT = "йцукенгшщзхъфывапролджэячсмитьбю.ё"
 _EN_TO_RU = str.maketrans(_EN_LAYOUT, _RU_LAYOUT)
@@ -140,6 +154,22 @@ def album_split_key(title: str | None, album_artist: str | None) -> str | None:
     nt = normalize_title(title)
     norm_title = nt.latin or nt.text
     main = fold_text(main_artist(album_artist))
-    if norm_title and main:
-        return f"{norm_title}{_SPLIT_SEP}{main}"
-    return None
+    if not (norm_title and main):
+        return None
+    qualifiers: list[str] = []
+    v_kind, v_mod = version_signature(nt.version)
+    if v_kind is not None:
+        qualifiers.append(f"v:{v_kind}:{v_mod}" if v_mod else f"v:{v_kind}")
+    else:
+        raw_title = title or ""
+        if _SPLIT_REMIX_LP_RE.search(raw_title):
+            qualifiers.append("lp:remixes")
+        if _SPLIT_LIVE_LP_RE.search(raw_title):
+            qualifiers.append("lp:live")
+    if clean_edition_marker(title) is False:
+        qualifiers.append("clean")
+    if nt.version:
+        for marker in _OST_QUAL_RE.findall(nt.version):
+            qualifiers.append(f"q:{''.join(marker.casefold().split())}")
+    key_title = f"{norm_title}|{'|'.join(qualifiers)}" if qualifiers else norm_title
+    return f"{key_title}{_SPLIT_SEP}{main}"

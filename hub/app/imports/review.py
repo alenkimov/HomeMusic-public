@@ -13,12 +13,13 @@ from app import playlists
 from app.catalog.models import CatalogTrack
 from app.favorites_liked import project_liked
 from app.imports.import_state import PLAYLIST_UPDATE_LOCK, enqueue_once
-from app.imports.resolve import OBVIOUS_DURATION_S, Resolution, _remember, is_obvious_match, track_query
+from app.imports.resolve import Resolution, _remember, is_obvious_match, track_query
 from app.imports.row_tracks import user_rows
 from app.library import catalog_tracks, tracks
 from app.library.credits import split_artists
+from app.library.files import main_of
 from app.library.owned import ACTIVE_STATUSES
-from app.matching.normalize import normalize_artist, normalize_title, same_version
+from app.matching.normalize import isrc_conflicts, normalize_artist, normalize_title, same_version, version_kind
 from app.matching.score import artist_sim
 from app.models.artists import Artist, TrackArtist
 from app.models.base import utcnow
@@ -104,13 +105,16 @@ async def separate(s: AsyncSession, user_id: int, item_id: int, old_id: int) -> 
     low, high = sorted((target.id, old_id))
     await s.execute(insert(TrackApart).values(low_id=low, high_id=high).on_conflict_do_nothing())
     await _remember(s, source, "track", external_id, Resolution("exact", f"lib:{target.id}", 1.0))
+    has_main = (await main_of(s, target.id)) is not None
     for row in rows:
         row.track_id, row.ref, row.download_item_id = target.id, target.ref, None
-        row.match, row.status, row.score = ("owned", "done", 1.0) if target.path else ("not_found", "failed", None)
+        row.match, row.status, row.score = ("owned", "done", 1.0) if has_main else ("not_found", "failed", None)
     await s.flush()
     likes = False
     for cid in sorted({row.collection_id for row in rows}):
         coll = await s.get(ImportCollection, cid)
+        if coll is None:
+            continue
         likes |= coll.kind == "likes"
         if not coll.playlist_id or old_id not in (coll.given or []):
             continue
@@ -155,6 +159,11 @@ def _items_all():
             .join(ImportCollection, ImportCollection.id == ImportItem.collection_id)
             .where(ImportCollection.selected.is_(True), ImportCollection.kind.in_(("playlist", "likes")),
                    ImportItem.status != "skipped"))
+
+
+def _effective_track_version(track: Track) -> str | None:
+    nt = normalize_title(track.title)
+    return nt.version if version_kind(nt.version) is not None else (track.version or nt.version)
 
 
 async def promote_obvious_matches(s: AsyncSession, user_id: int | None = None, *, run_id: int | None = None) -> int:
@@ -227,6 +236,34 @@ async def promote_obvious_matches(s: AsyncSession, user_id: int | None = None, *
             continue
         raw = item.raw_json or {}
         incoming = track_query(raw)
+        inc_ver = normalize_title(incoming.title).version
+        lib_ver = _effective_track_version(track)
+        inc_vkind, lib_vkind = version_kind(inc_ver), version_kind(lib_ver)
+        hard_version_mismatch = inc_vkind != lib_vkind and (inc_vkind is not None or lib_vkind is not None)
+        hard_isrc_dur_mismatch = (
+            isrc_conflicts(incoming.isrc, track.isrc)
+            and incoming.duration_s is not None
+            and track.duration_s is not None
+            and abs(incoming.duration_s - track.duration_s) > 15
+        )
+        if hard_version_mismatch or hard_isrc_dur_mismatch:
+            try:
+                sep_target = await separate(s, int(owner_id), item.id, track.id)
+            except ValueError:
+                sep_target = None
+            if sep_target is not None:
+                seen_pairs.add(pair)
+                open_prop = next((p for p in props if p.state == "open"), None)
+                if open_prop is not None:
+                    open_prop.state = "rejected"
+                    open_prop.auto = True
+                    open_prop.run_id = run_id
+                    open_prop.decided_at = now
+                    open_prop.decided_by = None
+                    open_prop.show_json = {**(open_prop.show_json or {}), "separated_track_id": sep_target}
+                    open_prop.why = "Авторазделение: отличается версия записи или код ISRC и длительность"
+                promoted += 1
+                continue
         inc_artists = tuple(
             str(nm) for nm in [*(raw.get("artists") or ()), *split_artists(str(raw.get("artist") or ""))] if nm
         )
@@ -239,24 +276,24 @@ async def promote_obvious_matches(s: AsyncSession, user_id: int | None = None, *
             isrc=track.isrc,
             credited=tuple(track_credited.get(track.id, ())),
             incoming_artists=inc_artists,
+            max_duration_delta_s=5,
         ):
             continue
         # Ensure unique library candidate among tracks with the same `song_key`.
         sk = track.song_key or normalize_title(track.title).latin
         qa = normalize_artist(incoming.artist)
-        inc_ver = normalize_title(incoming.title).version
         ambiguous = False
         for peer in peers_by_key.get(sk, []):
             if peer.id == track.id:
                 continue
-            if not same_version(inc_ver, normalize_title(peer.title).version or peer.version):
+            if not same_version(inc_ver, _effective_track_version(peer)):
                 continue
             if artist_sim(qa, normalize_artist(peer.artist)) < 0.90:
                 continue
             if (
                 incoming.duration_s is not None
                 and peer.duration_s is not None
-                and abs(incoming.duration_s - peer.duration_s) > OBVIOUS_DURATION_S + 2
+                and abs(incoming.duration_s - peer.duration_s) > 5
             ):
                 continue
             ambiguous = True
@@ -278,7 +315,7 @@ async def promote_obvious_matches(s: AsyncSession, user_id: int | None = None, *
             open_prop.decided_at = now
             open_prop.decided_by = None
             open_prop.undo_json = undo
-            open_prop.why = "Точное совпадение названия, исполнителя и длительности (±3 с)"
+            open_prop.why = "Точное совпадение названия, исполнителя и длительности (±5 с)"
         else:
             was = {"item": item.id, "probable": True}
             to = {"item": item.id}
@@ -296,7 +333,7 @@ async def promote_obvious_matches(s: AsyncSession, user_id: int | None = None, *
             await s.execute(insert(TidyProposal).values(
                 key=key, kind="import_match", section="imports", subject_type="track", subject_id=track.id,
                 was_json=was, to_json=to, show_json=show, by="rule", sure=True,
-                why="Точное совпадение названия, исполнителя и длительности (±3 с)",
+                why="Точное совпадение названия, исполнителя и длительности (±5 с)",
                 state="accepted", auto=True, run_id=run_id, undo_json=undo,
                 created_at=now, decided_at=now, decided_by=None, user_id=int(owner_id),
             ).on_conflict_do_nothing(index_elements=[TidyProposal.key]))

@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from sqlalchemy import or_, select, update
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import session_scope
@@ -95,6 +96,7 @@ async def apply(run_id: int | None, *, areas: set[str], track_ids: set[int] | No
                         query = query.where(kind_lyrics.recording_peer().not_in(pending))
                 ids = list((await s.execute(query.order_by(TidyProposal.id))).scalars())
             confirmed_ids: set[int] = set()
+            prop_releases: dict[int, tuple[int, int]] = {}
             if kind == "album_edition" and ids:
                 async with session_scope() as s:
                     rows = list(await s.scalars(select(TidyProposal).where(TidyProposal.id.in_(ids)).order_by(TidyProposal.id)))
@@ -107,10 +109,29 @@ async def apply(run_id: int | None, *, areas: set[str], track_ids: set[int] | No
                             .values(sure=False)
                         )
                     confirmed_ids = {pid for pid, ok in checks.items() if ok}
-                    ids = [pid for pid in ids if pid in confirmed_ids]
+                    order_key = {
+                        row.id: (bool((row.was_json or {}).get("attachment")), row.id)
+                        for row in rows
+                    }
+                    prop_releases = {
+                        row.id: (row.subject_id, int((row.to_json or {}).get("into") or 0))
+                        for row in rows
+                    }
+                    ids = sorted(
+                        (pid for pid in ids if pid in confirmed_ids),
+                        key=lambda pid: order_key.get(pid, (True, pid)),
+                    )
             await progress.more(len(ids))
+            mutated_releases: set[int] = set()
             for proposal_id in ids:
-                got = await _accept(proposal_id, actor, run_id, pre_confirmed=proposal_id in confirmed_ids)
+                rel_pair = prop_releases.get(proposal_id)
+                can_skip_recheck = (
+                    proposal_id in confirmed_ids
+                    and (rel_pair is None or not ({rel_pair[0], rel_pair[1]} & mutated_releases))
+                )
+                got = await _accept(proposal_id, actor, run_id, pre_confirmed=can_skip_recheck)
+                if got and rel_pair is not None:
+                    mutated_releases.update(rel_pair)
                 done += got
                 await progress.tick(area=area if got else None)
     return done
@@ -136,6 +157,9 @@ async def _accept(proposal_id: int, actor_id: int, run_id: int | None, *, pre_co
             return 0  # changed since it was found: the proposal is gone (`accept` dropped it)
         except (PermissionError, ValueError) as e:
             log.info("tidy: %s %s not done by itself: %s", kind, proposal_id, e)
+            return 0
+        except SQLAlchemyError:
+            log.exception("tidy: %s %s database error during automatic accept", kind, proposal_id)
             return 0
         p.auto, p.run_id, p.decided_by = True, run_id, None
         await after.queue(s, None)

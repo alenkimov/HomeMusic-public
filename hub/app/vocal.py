@@ -213,7 +213,11 @@ async def apply_vocal_result(
     now = utcnow()
     raw_transcript = words_to_lines(res.words)
     transcript_lines = [ln for ln in raw_transcript if not vocal_match.is_hallucination_line(str(ln.get("text") or ""))]
-    filtered_hits = filter_censor_hits(res.censor_hits)
+    filtered_hits = filter_censor_hits(
+        res.censor_hits,
+        duration_ms=(track.duration_s * 1000 if track.duration_s else req.expected_duration_ms),
+        whisper_words=res.words,
+    )
     censor_dicts: list[dict[str, object]] = [
         {"at_ms": h.at_ms, "end_ms": h.end_ms, "word": h.word, "kind": h.kind, "confidence": float(h.confidence)}
         for h in filtered_hits

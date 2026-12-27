@@ -5,14 +5,14 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import audit
 from app.library import files, trash
 from app.library.layout import lock_library
 from app.library.tracks import bind_merged, merge_into, unmerge
-from app.models.library import Album, LibraryEvent, Track, TrackCover, TrackIsrc
+from app.models.library import Album, LibraryEvent, Track, TrackCover
 
 
 class Parted(ValueError):
@@ -48,14 +48,6 @@ async def join(s: AsyncSession, gone: Track, keep: Track, *, user_id: int | None
         keep.cover_key, record["cover"] = gone.cover_key, True
     # what stays on it after `merge_into` (its places where `keep` stands too, its tags) goes with its row: written down
     record["hung"] = await trash.hung_on(s, gone.id)
-    # the recording codes it was known by are `keep`'s: one recording, all its codes
-    record["codes"] = list((await s.execute(update(TrackIsrc).where(TrackIsrc.track_id == gone.id)
-                                            .values(track_id=keep.id).returning(TrackIsrc.isrc))).scalars())
-    own = (gone.isrc or "").upper()
-    record["code_added"] = None
-    if own and own != (keep.isrc or "").upper() and await s.get(TrackIsrc, own) is None:
-        s.add(TrackIsrc(isrc=own, track_id=keep.id))
-        record["code_added"] = own
     album = None
     if gone.album_id is not None and not (await s.execute(select(func.count(Track.id)).where(
             Track.album_id == gone.album_id, Track.id != gone.id))).scalar_one():
@@ -93,10 +85,5 @@ async def part(s: AsyncSession, keep: Track, record: dict[str, Any], *, user_id:
     elif back.cover_key:
         back.cover_key = None  # its picture was not kept: `keep` had one of its own
     await trash.hang_back(s, back, record.get("hung") or {})
-    if record.get("codes"):
-        await s.execute(update(TrackIsrc).where(TrackIsrc.isrc.in_(record["codes"]), TrackIsrc.track_id == keep.id)
-                        .values(track_id=back.id))
-    if record.get("code_added"):
-        await s.execute(delete(TrackIsrc).where(TrackIsrc.isrc == record["code_added"], TrackIsrc.track_id == keep.id))
     playlists = await unmerge(s, back, keep, record["merged"])
     return back, playlists

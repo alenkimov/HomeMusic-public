@@ -61,7 +61,7 @@ async def _apply_answers(
     touched_areas: set[str] = set()
 
     if task == "cyrillic":
-        busy = await with_open_proposal(s, kind="cyrillic", track_ids=tids) if tids else set()
+        busy = await with_open_proposal(s, "names", tids) if tids else set()
         for ans in answers:
             idx = ans.get("id")
             if not isinstance(idx, int) or idx not in by_idx or not ans.get("sure"):
@@ -80,7 +80,7 @@ async def _apply_answers(
                 )
                 touched_areas.add("cyrillic")
     elif task in ("version", "cross_version"):
-        busy = await with_open_proposal(s, kind="version", track_ids=tids) if tids else set()
+        busy = await with_open_proposal(s, "versions", tids) if tids else set()
         for ans in answers:
             idx = ans.get("id")
             if not isinstance(idx, int) or idx not in by_idx:
@@ -94,12 +94,17 @@ async def _apply_answers(
             if t is None or base is None or ("track", t.id) in busy:
                 continue
             raw_why = str(ans.get("why") or "")
-            if raw_why and _CONTRADICTORY_VER_WHY_RE.search(raw_why):
+            if raw_why and (_CONTRADICTORY_VER_WHY_RE.search(raw_why) or scan_versions._DOUBTFUL_AI_VERSION_WHY_RE.search(raw_why)):
                 continue
             default_label = str((row.meta_json or {}).get("default_label") or "") if task == "cross_version" else ""
             label = " ".join(str(ans.get("label") or default_label).split())[:64]
-            if not label:
+            if not label or scan_versions._INVALID_AI_LABEL_RE.match(label):
                 continue
+            if task == "cross_version":
+                key_t = t.song_key or rules.song_key(t.title)
+                key_b = base.song_key or rules.song_key(base.title)
+                if not key_t or key_t != key_b or not scan_cross_versions.eligible_for_text_ai(base, t, key_t):
+                    continue
             sure = False if task == "cross_version" else bool(ans.get("sure"))
             why = raw_why or (f"Версия другого исполнителя: {label}" if task == "cross_version" else f"Версия: {label}")
             offered += await kinds.offer(
@@ -111,7 +116,7 @@ async def _apply_answers(
             busy.add(("track", t.id))
             touched_areas.add("versions")
     elif task == "vtail":
-        busy = await with_open_proposal(s, kind="vtail", track_ids=tids) if tids else set()
+        busy = await with_open_proposal(s, "versions", tids) if tids else set()
         for ans in answers:
             idx = ans.get("id")
             if not isinstance(idx, int) or idx not in by_idx:
@@ -132,7 +137,7 @@ async def _apply_answers(
             )
             touched_areas.add("versions")
     elif task == "lyrics":
-        busy = await with_open_proposal(s, kind="lyrics", track_ids=tids) if tids else set()
+        busy = await with_open_proposal(s, "lyrics", tids) if tids else set()
         lyr_map = {r.track_id: r for r in await s.scalars(select(Lyrics).where(Lyrics.track_id.in_(tids)))} if tids else {}
         for ans in answers:
             idx = ans.get("id")
@@ -167,7 +172,7 @@ async def _apply_answers(
             )
             touched_areas.add("lyrics")
     elif task == "uncensor":
-        busy = await with_open_proposal(s, kind="uncensor", track_ids=tids) if tids else set()
+        busy = await with_open_proposal(s, "lyrics", tids) if tids else set()
         lyr_map = {r.track_id: r for r in await s.scalars(select(Lyrics).where(Lyrics.track_id.in_(tids)))} if tids else {}
         grouped: dict[int, dict[int, tuple[list[str], bool, str]]] = defaultdict(dict)
         states_by_track: dict[int, dict[str, object]] = {}
@@ -208,7 +213,13 @@ async def _apply_answers(
                 words = prior_words
                 sure = True
             else:
-                sure = bool(ans.get("sure")) and all(w.casefold() in profanity.fits_of(m) for m, w in zip(masks, words, strict=True))
+                sure = (
+                    bool(ans.get("sure"))
+                    and all(
+                        w.casefold() in profanity.fits_of(m) and rules.fits(m, w) == "strict"
+                        for m, w in zip(masks, words, strict=True)
+                    )
+                )
             replaced_line = rules.put_words(lines[line_idx], words)
             if replaced_line == lines[line_idx]:
                 continue

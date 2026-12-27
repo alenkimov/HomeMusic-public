@@ -6,14 +6,15 @@ from __future__ import annotations
 import asyncio
 import re
 from collections import defaultdict
+from collections.abc import Iterable
 from datetime import date
 
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.catalog import corrections, namesakes, registry, release_links
-from app.catalog.identity import edition_pairs, edition_version, edition_weights_matrix, match_edition_tracks
+from app.catalog import corrections, edition_filters, namesakes, registry, release_links
+from app.catalog.identity import edition_version, edition_weights_matrix, match_edition_tracks
 from app.catalog.models import CatalogAlbum, CatalogTrack
 from app.catalog.release_editions import merge_release_editions, part_release_editions
 from app.identity.recordings import Recording
@@ -78,6 +79,10 @@ def _evidence_and_confirmed(
     if target.record_type == source.record_type == "album":
         if not versions.expanded(source.title):
             return None, False
+        if edition_filters.is_compilation_or_mix_album(target) or edition_filters.is_compilation_or_mix_album(source):
+            return None, False
+        if edition_filters.is_live_album(target) != edition_filters.is_live_album(source):
+            return None, False
         if versions.expanded(target.title):
             # Allow Deluxe -> Super Deluxe (expanded -> larger expanded) when distinct marks and strictly more tracks.
             if (len(right) <= len(left)
@@ -123,8 +128,11 @@ def _evidence_and_confirmed(
         if (target_name and (normalize_title(target_name).latin or target_name) == (normalize_title(source_name).latin or source_name)
                 and target_kind is None and source_kind in {"sped up", "slowed"}
                 and not (exp_t is not None and exp_s is not None and exp_t != exp_s)):
+            valid_pair, dur_confirmed = edition_filters.valid_speed_single_pair(target, source, source_kind)
+            if not valid_pair:
+                return None, False
             why = f"Синглы с одной песней · оригинал и {source_kind}"
-            confirmed = speed_version(right[0].title)[1] in {"sped up", "slowed"}
+            confirmed = speed_version(right[0].title)[1] in {"sped up", "slowed"} and dur_confirmed
             return why, confirmed
     return None, False
 
@@ -202,13 +210,15 @@ async def artist_records(s: AsyncSession, artist_id: int, ids: set[int] | None =
 
 
 def _warning(album: CatalogAlbum, siblings: list[CatalogAlbum], target: CatalogAlbum, people: Reader | None = None) -> str | None:
-    """What makes the release doubtful: another release of the same name — the same version of it, not «(Slowed)»
-    beside the original, nor the release it is put with — whose catalog labels a track's version otherwise, or
-    dates it otherwise."""
+    """What makes the release doubtful: another release of the same name and edition mark whose catalog labels a
+    track's version kind otherwise."""
+    _ = people
     name = normalize_title(album.title)
+    exp_a = versions.expanded(album.title)
     for other in siblings:
         theirs = normalize_title(other.title)
         if (other.ref in (album.ref, target.ref) or name.text != theirs.text
+                or exp_a != versions.expanded(other.title)
                 or (name.version or "").casefold() != (theirs.version or "").casefold()
                 or len(whole_tracklist(album)) != len(whole_tracklist(other))):
             continue
@@ -216,10 +226,6 @@ def _warning(album: CatalogAlbum, siblings: list[CatalogAlbum], target: CatalogA
             if (edition_version(track) and edition_version(track) != edition_version(peer)
                     and normalize_title(track.title).text == normalize_title(peer.title).text):
                 return f"В похожем издании иначе подписана версия трека «{track.title}»"
-        year_a = album.release_date.year if album.release_date else album.year
-        year_b = other.release_date.year if other.release_date else other.year
-        if year_a and year_b and year_a < year_b and len(edition_pairs(whole_tracklist(album), whole_tracklist(other), people)) == len(whole_tracklist(album)):
-            return f"Каталоги указывают разные годы выпуска · {year_a} и {year_b}"
     return None
 
 
@@ -240,7 +246,9 @@ async def _attached_targets(s: AsyncSession, albums: dict[int, CatalogAlbum]) ->
         for (ident, row), snapshot in zip(roots.items(), fixed, strict=True)
     }
     return await registry.with_copy_codes(s, albums), {
-        ident for ident, group in children.items() if any(row.album_json.get("record_type") == "album" for row in group)}
+        ident for ident, group in children.items()
+        if any((row.album_json or {}).get("record_type") == "album" for row in group)
+    }
 
 
 def _studio_albums(albums: dict[int, CatalogAlbum], candidates: set[int], people: Reader | None = None,
@@ -252,7 +260,7 @@ def _studio_albums(albums: dict[int, CatalogAlbum], candidates: set[int], people
                 tracks[normalize_title(track.title).text].append((ident, track))
     result = {}
     for ident, album in albums.items():
-        if ident not in candidates:
+        if ident not in candidates or edition_filters.is_compilation_or_mix_album(album):
             continue
         copied = set()
         earlier_titles = set()
@@ -262,7 +270,8 @@ def _studio_albums(albums: dict[int, CatalogAlbum], candidates: set[int], people
                 for other, prior in tracks[normalize_title(track.title).text]:
                     previous = albums[other]
                     earlier = normalize_title(EDITION_SUFFIX.sub("", previous.title)).text
-                    if (earlier != name and (album.release_date - previous.release_date).days >= 90
+                    if (earlier != name and previous.release_date is not None
+                            and (album.release_date - previous.release_date).days >= 90
                             and release_links.recording_weight(prior, track, people, rec_cache=rec_cache)):
                         copied.add(track.ref)
                         earlier_titles.add(earlier)
@@ -274,19 +283,34 @@ def _studio_albums(albums: dict[int, CatalogAlbum], candidates: set[int], people
 def _attachment(single: CatalogAlbum, albums: dict[int, CatalogAlbum], grouped: set[int],
                 people: Reader | None = None,
                 *,
+                all_albums: Iterable[CatalogAlbum] = (),
                 album_indexes: dict[int, release_links.AlbumIndex] | None = None,
                 rec_cache: dict[int, Recording] | None = None) -> tuple[int, str] | None:
-    candidates = {
-        ident: pairs
-        for ident, album in albums.items()
-        if (pairs := release_links.matches(
+    single_is_live = edition_filters.is_live_release_or_single(single)
+    claimed_by_live_lp = (
+        edition_filters.has_matching_live_album(single, all_albums or albums.values())
+        if single_is_live
+        else False
+    )
+    candidates: dict[int, list[release_links.Match]] = {}
+    for ident, album in albums.items():
+        target_is_live = edition_filters.is_live_album(album)
+        if target_is_live and not single_is_live:
+            continue
+        if not target_is_live and single_is_live and claimed_by_live_lp:
+            continue
+        pairs = release_links.matches(
             album, single, people,
             index=album_indexes.get(ident) if album_indexes is not None else None,
             rec_cache=rec_cache,
-        ))
-    }
+        )
+        if pairs:
+            candidates[ident] = pairs
     if not candidates:
         return None
+    non_remix = [ident for ident in candidates if not edition_filters.is_remix_album(albums[ident])]
+    if non_remix and len(non_remix) < len(candidates):
+        candidates = {ident: candidates[ident] for ident in non_remix}
     titles = {ident: normalize_title(albums[ident].title).text for ident in candidates}
     for ident in list(candidates):
         shorter = normalize_title(EDITION_SUFFIX.sub("", versions.without_expanded(albums[ident].title))).text
@@ -294,9 +318,12 @@ def _attachment(single: CatalogAlbum, albums: dict[int, CatalogAlbum], grouped: 
             shorter != titles[ident] or (versions.expanded(albums[ident].title) and not versions.expanded(albums[other].title))
         ) for other in candidates):
             del candidates[ident]
-    dates = {title: min((albums[i].release_date for i in candidates if titles[i] == title and albums[i].release_date),
-                        default=None) for title in {titles[i] for i in candidates}}
-    if len(dates) > 1 and all(dates.values()):
+    dates: dict[str, date] = {}
+    for title in {titles[i] for i in candidates}:
+        title_dates = [d for i in candidates if titles[i] == title and (d := albums[i].release_date) is not None]
+        if title_dates:
+            dates[title] = min(title_dates)
+    if len(dates) > 1 and len(dates) == len({titles[i] for i in candidates}):
         earliest = min(dates.values())
         candidates = {i: pairs for i, pairs in candidates.items() if (dates[titles[i]] - earliest).days < 90}
     if len({titles[i] for i in candidates}) != 1:
@@ -357,6 +384,7 @@ def _plan_cpu(
             sub_targets = {i: target for i, target in targets.items() if target_keys[i] & keys[ident]}
             if sub_targets:
                 attached = _attachment(album, sub_targets, grouped, people,
+                                       all_albums=raw_targets.values(),
                                        album_indexes=album_indexes, rec_cache=rec_cache)
                 if attached is not None:
                     attached_cands[ident] = attached
@@ -392,9 +420,9 @@ def _plan_cpu(
             edition_cands[ident] = min(
                 matched_editions,
                 key=lambda m: (
-                    0 if m[3] else 1,
                     0 if not versions.expanded(m[1].title) else 1,
                     0 if not versions.edition_marks(m[1].title) else 1,
+                    0 if m[3] else 1,
                     -len(records.get(m[0], ())),
                     m[1].release_date or date.max,
                     m[0],
@@ -492,6 +520,11 @@ async def now(s: AsyncSession, proposal: TidyProposal) -> dict | None:
         root = await s.get_one(CatalogRelease, target)
         source = await s.get_one(CatalogRelease, proposal.subject_id)
         album = await registry.combined_edition(s, await registry.editions(s, root), include_attached=False)
+        if edition_filters.is_compilation_or_mix_album(album):
+            return None
+        src_is_live = any(edition_filters.is_live_release_or_single(s_alb) for s_alb in records[proposal.subject_id])
+        if edition_filters.is_live_album(album) and not src_is_live:
+            return None
         return proposal.was_json if await release_links.match_editions(s, album, await registry.editions(s, source)) else None
     people = await reader_of(s, [a for copies in records.values() for a in copies])
     if any(evidence(a, b, people) for a in records.get(target, []) for b in records.get(proposal.subject_id, [])):
@@ -544,8 +577,15 @@ async def now_batch(s: AsyncSession, proposals: list[TidyProposal]) -> dict[int,
                     combined_cache[target] = await registry.combined_edition(
                         s, [roots[target], *kids.get(target, [])], include_attached=False,
                     )
+                comb_target = combined_cache[target]
+                src_is_live = any(edition_filters.is_live_release_or_single(s_alb) for s_alb in records[p.subject_id])
+                if edition_filters.is_compilation_or_mix_album(comb_target) or (
+                    edition_filters.is_live_album(comb_target) and not src_is_live
+                ):
+                    out[p.id] = False
+                    continue
                 source_eds = [roots[p.subject_id], *kids.get(p.subject_id, [])]
-                out[p.id] = bool(await release_links.match_editions(s, combined_cache[target], source_eds))
+                out[p.id] = bool(await release_links.match_editions(s, comb_target, source_eds))
         await asyncio.sleep(0)
     return out
 
@@ -597,4 +637,4 @@ async def apply(s: AsyncSession, user: User, proposal: TidyProposal, after: Afte
 
 
 async def revert(s: AsyncSession, user: User, proposal: TidyProposal, after: After) -> None:
-    after.scan = await part_release_editions(s, user, proposal.undo_json)
+    after.scan = await part_release_editions(s, user, proposal.undo_json or {})

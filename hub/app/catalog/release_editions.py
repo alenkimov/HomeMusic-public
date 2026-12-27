@@ -159,9 +159,10 @@ async def merge_release_editions(s: AsyncSession, user: User, target_id: int, so
         for row in children:
             if row.album_id is not None:
                 await access.need_own_album(s, user, row.album_id)
+        prev_links: list[dict[str, object]] = []
         for row, matches in zip(children, pairs, strict=True):
             try:
-                await store(s, row.id, matches)
+                prev_links.extend(await store(s, row.id, matches))
             except ValueError as error:
                 raise HTTPException(422, str(error)) from error
         moved_ids = [row.id for row in children]
@@ -174,8 +175,14 @@ async def merge_release_editions(s: AsyncSession, user: User, target_id: int, so
                 .values(merged_into_id=target.id)
             )
         await s.flush()
-        return target.id, {"source": source.id, "target": target.id, "children": [row.id for row in children[1:]],
-                           "source_album_id": source.album_id, "attached": True}
+        return target.id, {
+            "source": source.id,
+            "target": target.id,
+            "children": [row.id for row in children[1:]],
+            "source_album_id": source.album_id,
+            "attached": True,
+            "prev_links": prev_links,
+        }
     if require_confirmed_attachment:
         raise HTTPException(422, "Автоматическая привязка требует сингл или EP и основной альбом")
     target_album = await access.need_own_album(s, user, target.album_id) if target.album_id is not None else None
@@ -215,6 +222,16 @@ async def part_release_editions(s: AsyncSession, user: User, undo: dict) -> bool
         await s.execute(delete(CatalogReleaseTrackLink).where(
             CatalogReleaseTrackLink.release_id.in_([source.id, *undo["children"]]),
         ))
+        await s.flush()
+        for saved in undo.get("prev_links") or []:
+            if isinstance(saved, dict) and saved.get("release_id") and saved.get("track_ref"):
+                s.add(CatalogReleaseTrackLink(
+                    release_id=int(saved["release_id"]),
+                    track_ref=str(saved["track_ref"]),
+                    album_track_ref=str(saved["album_track_ref"]),
+                    relation=str(saved["relation"]),
+                    label=str(saved["label"]) if saved.get("label") is not None else None,
+                ))
     source.edition_of_id, source.album_id = None, undo["source_album_id"]
     await s.execute(update(CatalogRelease).where(
         CatalogRelease.id.in_(undo["children"]), CatalogRelease.edition_of_id == target.id,
@@ -257,8 +274,8 @@ async def _existing_version_track(s: AsyncSession, original: Track, pair: Match)
         return None
     original_refs = {r for r in (original.ref, f"lib:{original.id}", pair.album_track.ref) if r}
     original_refs.update(await s.scalars(select(TrackCatalogRef.ref).where(TrackCatalogRef.track_id == original.id)))
-    candidates = list(await s.scalars(
-        select(Track)
+    cand_ids = list(await s.scalars(
+        select(Track.id)
         .join(TrackCatalogRef, TrackCatalogRef.track_id == Track.id)
         .join(CatalogReleaseTrackLink, CatalogReleaseTrackLink.track_ref == TrackCatalogRef.ref)
         .where(
@@ -269,6 +286,7 @@ async def _existing_version_track(s: AsyncSession, original: Track, pair: Match)
         )
         .distinct()
     ))
+    candidates = list(await s.scalars(select(Track).where(Track.id.in_(cand_ids)))) if cand_ids else []
     if not candidates:
         return None
     files = await mains(s, [t.id for t in candidates])
@@ -284,8 +302,24 @@ async def _existing_version_track(s: AsyncSession, original: Track, pair: Match)
     return None
 
 
-async def store(s: AsyncSession, release_id: int, pairs: list[Match]) -> None:
+async def store(s: AsyncSession, release_id: int, pairs: list[Match]) -> list[dict[str, object]]:
     bound = await bound_tracks(s, pairs)
+    existing = {
+        row.track_ref: row
+        for row in await s.scalars(
+            select(CatalogReleaseTrackLink).where(CatalogReleaseTrackLink.release_id == release_id)
+        )
+    }
+    prev_snapshot: list[dict[str, object]] = [
+        {
+            "release_id": row.release_id,
+            "track_ref": row.track_ref,
+            "album_track_ref": row.album_track_ref,
+            "relation": row.relation,
+            "label": row.label,
+        }
+        for row in existing.values()
+    ]
     for pair in pairs:
         original, version = bound.get(pair.album_track.ref), bound.get(pair.track.ref)
         if pair.label:
@@ -301,6 +335,20 @@ async def store(s: AsyncSession, release_id: int, pairs: list[Match]) -> None:
             await tracks.bind_refs(s, version, [pair.track.ref])
         if await separated(s, original, version):
             raise ValueError("Эти записи уже определены как отдельные песни")
-        s.add(CatalogReleaseTrackLink(release_id=release_id, track_ref=pair.track.ref, album_track_ref=pair.album_track.ref,
-                                      relation="version" if pair.label else "same", label=pair.label))
+        rel_kind = "version" if pair.label else "same"
+        if prev := existing.get(pair.track.ref):
+            prev.album_track_ref = pair.album_track.ref
+            prev.relation = rel_kind
+            prev.label = pair.label
+        else:
+            row = CatalogReleaseTrackLink(
+                release_id=release_id,
+                track_ref=pair.track.ref,
+                album_track_ref=pair.album_track.ref,
+                relation=rel_kind,
+                label=pair.label,
+            )
+            s.add(row)
+            existing[pair.track.ref] = row
     await s.flush()
+    return prev_snapshot

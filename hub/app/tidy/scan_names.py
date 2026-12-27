@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.library import artists as artists_
 from app.matching.normalize import has_cyrillic
 from app.models.artists import AlbumArtist, Artist, ArtistName, ArtistRef, TrackArtist
-from app.models.catalog import CatalogCache, CatalogRelease, CatalogReleaseRef
+from app.models.catalog import ArtistCatalogRelease, CatalogCache, CatalogRelease, CatalogReleaseRef
 from app.models.library import Album, Track, TrackCatalogRef
 from app.models.lyrics import Lyrics
 from app.models.tidy import TidyProposal
@@ -134,7 +134,7 @@ def _cyrillic_answer(item: dict[str, Any], was: str) -> str | None:
 # Russian transliteration morphology fallback for uncataloged tracks without Cyrillic titles/lyrics/ISRCs
 # (catches e.g. "Mikhail Krug / Vladimirskiy central", "Egor Kreed / Grustnaya pesnya" while rejecting foreign names).
 _RU_TRANSLIT_RE = re.compile(
-    r"(?:skiy|sky|skaya|skoye|skoe|nyaya|naya|nyy|vskiy|ovich|evich|ovna|evna|tsya|shch|zh|kh"
+    r"(?:(?:skiy|skaya|skoye|skoe|nyaya|vskiy|ovich|evich|ovna|evna|tsya)\b|\bshch"
     r"|\b(?:mikhail|sergey|sergei|dmitry|dmitri|aleksey|alexey|egor|yegor|maksim|nikolay|andrey|viktor|pavel|vladimir"
     r"|pesnya|grustnaya|lyubov|serdtse|gorod|zhizn|vremya|noch|solntse|zvezda|zemlya|doroga|privet|prosti|krug|kino)\b)",
     re.I,
@@ -154,12 +154,76 @@ async def _catalog_names(s: AsyncSession, artist_ids: Iterable[int]) -> dict[int
         return out
     for start in range(0, len(ids), 500):
         chunk = ids[start : start + 500]
+        folded_target: dict[int, str] = {
+            int(aid): artists_.fold(aname)
+            for aid, aname in (await s.execute(select(Artist.id, Artist.name).where(Artist.id.in_(chunk)))).all()
+        }
+        seen_entries: dict[int, set[tuple[str, str]]] = defaultdict(set)
         for artist_id, ref, name in (await s.execute(
             select(ArtistRef.artist_id, ArtistRef.ref, ArtistRef.page_json["artist"]["name"].astext)
             .where(ArtistRef.artist_id.in_(chunk), ArtistRef.page_json.is_not(None))
         )).all():
             if name and name.strip():
-                out[artist_id].append((ref.partition(":")[0], name.strip()))
+                entry = (ref.partition(":")[0], name.strip())
+                if entry not in seen_entries[artist_id]:
+                    seen_entries[artist_id].add(entry)
+                    out[artist_id].append(entry)
+        # Fallback when `ArtistRef.page_json` is NULL: read solo `CatalogReleaseRef` and catalog `Track.catalog` spellings
+        # (never `Track.artist`, which may come from local tags or earlier edits).
+        missing_page = [aid for aid in chunk if not seen_entries[aid]]
+        if not missing_page:
+            continue
+        for artist_id, ref, snap in (await s.execute(
+            select(ArtistRef.artist_id, ArtistRef.ref, CatalogReleaseRef.album_json)
+            .join(ArtistCatalogRelease, ArtistCatalogRelease.profile_ref == ArtistRef.ref)
+            .join(CatalogReleaseRef, CatalogReleaseRef.ref == ArtistCatalogRelease.release_ref)
+            .where(
+                ArtistRef.artist_id.in_(missing_page),
+                CatalogReleaseRef.album_json.is_not(None),
+            )
+        )).all():
+            if not isinstance(snap, dict):
+                continue
+            arts = snap.get("artists")
+            if isinstance(arts, list) and len(arts) > 1:
+                continue
+            aid = int(artist_id)
+            cand = str(snap.get("artist") or "").strip()
+            if cand and artists_.fold(cand) == folded_target.get(aid):
+                entry = (str(ref).partition(":")[0], cand)
+                if entry not in seen_entries[aid]:
+                    seen_entries[aid].add(entry)
+                    out[aid].append(entry)
+        still_missing = [aid for aid in missing_page if not seen_entries[aid]]
+        if not still_missing:
+            continue
+        for artist_id, tref, cat_json in (await s.execute(
+            select(TrackArtist.artist_id, Track.ref, Track.catalog)
+            .join(Track, Track.id == TrackArtist.track_id)
+            .where(
+                TrackArtist.artist_id.in_(still_missing),
+                TrackArtist.position == 0,
+                Track.ref.is_not(None),
+                Track.catalog.is_not(None),
+            )
+        )).all():
+            if not isinstance(cat_json, dict):
+                continue
+            aid = int(artist_id)
+            src = str(tref or "").partition(":")[0]
+            if src not in ("ym", "dz", "sp", "am"):
+                continue
+            if cat_json.get("source") and cat_json.get("source") != src:
+                continue
+            cat_arts = cat_json.get("artists")
+            if isinstance(cat_arts, list) and len(cat_arts) > 1:
+                continue
+            cand = str(cat_json.get("artist") or "").strip()
+            if cand and artists_.fold(cand) == folded_target.get(aid):
+                entry = (src, cand)
+                if entry not in seen_entries[aid]:
+                    seen_entries[aid].add(entry)
+                    out[aid].append(entry)
     return out
 
 

@@ -27,7 +27,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import activity, audit, background_policy, listen, relay, vocal
+from app import activity, audit, background_policy, listen, relay, vocal, vocal_repair
 from app.config import get_settings
 from app.db import session_scope
 from app.errors import EXTERNAL_ERRORS
@@ -192,7 +192,8 @@ def _bitrate_acceptable(old_file: TrackFile, new_codec: str | None, new_kbps: in
     if old_rank is None or old_rank <= 0:
         return new_rank >= 160
     baseline = min(old_rank, BASELINE_MAX_RANK)
-    return new_rank >= max(160, round(baseline * MIN_AUTO_BITRATE_RATIO))
+    floor = 192 if baseline >= 300 else 160
+    return new_rank >= max(floor, round(baseline * MIN_AUTO_BITRATE_RATIO))
 
 
 async def _apply_clean_replacement(
@@ -232,6 +233,16 @@ async def _apply_clean_replacement(
                 await s.flush()
                 effective_run_id = run_row.id
             reason = f"Автозамена на версию без цензуры ({cand.provider}, {fmt})"
+            # Mark accepted BEFORE `take_picked` so `files._check_recording` (which drops open audio proposals on old `file_uid`) keeps this row.
+            live_prop.state = "accepted"
+            live_prop.auto = True
+            live_prop.sure = True
+            live_prop.by = "ai"
+            live_prop.run_id = effective_run_id
+            live_prop.decided_at = utcnow()
+            live_prop.decided_by = None
+            live_prop.why = reason
+            await s.flush()
             with audit.as_actor(
                 "ai",
                 label="BS-RoFormer + Whisper",
@@ -257,14 +268,6 @@ async def _apply_clean_replacement(
             if new_file is not None:
                 new_req = await vocal.prepare_vocal_request(s, live_track, new_file)
                 await vocal.apply_vocal_result(s, live_track, new_file, new_req, res)
-            live_prop.state = "accepted"
-            live_prop.auto = True
-            live_prop.sure = True
-            live_prop.by = "ai"
-            live_prop.run_id = effective_run_id
-            live_prop.decided_at = utcnow()
-            live_prop.decided_by = None
-            live_prop.why = reason
             live_prop.undo_json = {
                 "replaced": True,
                 "file_uid": snapshot_file.uid,
@@ -398,16 +401,21 @@ async def check_track_proposal(
                     )
                 continue
 
-            if res.censor_hits:
+            cand_hits = vocal_repair.filter_censor_hits(
+                res.censor_hits,
+                duration_ms=round(info.duration_s * 1000) if info.duration_s else None,
+                whisper_words=res.words,
+            )
+            if cand_hits:
                 places = ", ".join(
                     f"{_clock(h.at_ms)} («{h.word}», {'бип' if h.kind == 'bleep' else 'тишина'})"
-                    for h in res.censor_hits[:3]
+                    for h in cand_hits[:3]
                 )
                 async with session_scope() as s:
                     await _save_check(
                         s, track_id=snapshot_track.id, cand=cand, verdict="censored",
                         codec=info.codec, bitrate_kbps=info.bitrate_kbps, duration_s=round(info.duration_s),
-                        likeness=alike, censor_count=len(res.censor_hits),
+                        likeness=alike, censor_count=len(cand_hits),
                         detail=f"Обнаружена цензура: {places}",
                     )
                 continue
@@ -469,7 +477,7 @@ async def check_track_proposal(
                     base_why = live_prop.why.split(" · проверено")[0].split(" · найдена")[0]
                     live_prop.why = f"{base_why} · найдена чистая версия ({c_cand.provider}, {fmt})"[:295]
                 else:
-                    base_why = live_prop.why.split(" · проверено")[0]
+                    base_why = live_prop.why.split(" · проверено")[0].split(" · найдена")[0]
                     live_prop.why = f"{base_why} · проверено вариантов: {total_checked}, чистой пока нет"[:295]
                 live_prop.show_json = show
         bus.broadcast("tidy", {"kind": "checked"})
@@ -598,12 +606,17 @@ async def reconcile_cached_clean(
             )
             whisper_texts = [str(x.get("text") or "") for x in vocal.words_to_lines(res.words)]
             bucket, _sim = vocal_match.classify_match(req.lines, whisper_texts, vocal_ratio=float(res.vocal_ratio))
-            if res.censor_hits or float(res.vocal_ratio) < vocal.VOCAL_INSTRUMENTAL_MAX or bucket == "wrong":
-                new_verdict = "censored" if res.censor_hits else "wrong_lyrics"
+            cand_hits = vocal_repair.filter_censor_hits(
+                res.censor_hits,
+                duration_ms=round(info.duration_s * 1000) if info.duration_s else None,
+                whisper_words=res.words,
+            )
+            if cand_hits or float(res.vocal_ratio) < vocal.VOCAL_INSTRUMENTAL_MAX or bucket == "wrong":
+                new_verdict = "censored" if cand_hits else "wrong_lyrics"
                 async with session_scope() as s:
                     await s.execute(
                         update(CandidateCheck).where(CandidateCheck.id == chk.id)
-                        .values(verdict=new_verdict, censor_count=len(res.censor_hits))
+                        .values(verdict=new_verdict, censor_count=len(cand_hits))
                     )
                 continue
             ok = await _apply_clean_replacement(

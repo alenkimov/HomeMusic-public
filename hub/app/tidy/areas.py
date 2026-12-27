@@ -14,8 +14,9 @@ AREAS: dict[str, tuple[str, tuple[str, ...]]] = {
     "artists": ("Исполнители и двойники", ("twin", "artist", "profile")),
     "doubles": ("Одна запись дважды", ("double",)),
     "versions": ("Версии песен", ("version", "vtail")),
-    "lyrics": ("Тексты песен", ("lyrics", "uncensor")),
+    "lyrics": ("Тексты песен", ("lyrics", "uncensor", "wrong_lyrics")),
     "censored_audio": ("Замена треков с цензурой", ("censored_audio",)),
+    "broken_files": ("Замена битых и чужих файлов", ("wrong_file", "truncated_audio")),
     ALBUM_ATTACHMENTS: ("Издания, синглы и EP", ("album_edition",)),
 }
 

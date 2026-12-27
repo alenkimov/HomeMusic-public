@@ -16,7 +16,7 @@ from app.identity import names as identity_names
 from app.identity.recordings import ROUNDING_S
 from app.library import acoustic
 from app.library import artists as artists_
-from app.matching.normalize import has_cyrillic
+from app.matching.normalize import clean_isrc, has_cyrillic
 from app.models.artists import (
     AlbumArtist,
     Artist,
@@ -27,6 +27,7 @@ from app.models.artists import (
     ArtistRef,
     TrackArtist,
 )
+from app.models.catalog import ArtistCatalogRelease, CatalogReleaseRef
 from app.models.library import Album, Track
 from app.models.tidy import TidyProposal
 from app.tidy import ai, kinds, twins
@@ -60,6 +61,170 @@ _CONTRADICTORY_WHY_RE = re.compile(
     r"|одного\s+артиста\s+нельзя|коллективный\s+трек|слабое\s+основание|нужна\s+проверка",
     re.I,
 )
+_CIS_ISRC_CC = frozenset({"RU", "UA", "BY", "KZ", "AM", "GE", "AZ", "UZ", "KG", "MD", "LV", "LT", "EE"})
+_GENERIC_DIST_CC = frozenset({"QM", "QZ", "TC", "GX", "ZZ"})
+_REMIX_TAG_WORDS = ("remix", "flip", "bootleg", "rework", "edit", "ремикс")
+_GENERIC_TRACK_KEYS = frozenset({
+    "stay", "home", "love", "time", "intro", "outro", "interlude", "alone", "night", "fire", "rain", "dream", "dreams",
+})
+
+
+async def artist_pair_signals(
+    s: AsyncSession,
+    who: dict[int, Artist],
+    split_pairs: Iterable[tuple[int, int]] = (),
+    *,
+    check_pairs: Iterable[tuple[int, int]] = (),
+) -> tuple[
+    set[tuple[int, int]],
+    set[tuple[int, int]],
+    set[tuple[int, int]],
+    set[tuple[int, int]],
+    set[tuple[int, int]],
+]:
+    """Compute `(rule_corroborated, ai_corroborated, cross_country_veto, proven_namesakes, co_credited)`
+    over normalized `(min_id, max_id)` pairs."""
+    if len(who) < 2:
+        return set(), set(), set(), set(), set()
+    who_ids = list(who)
+    by_track: dict[str, list[tuple[int, int, int | None]]] = defaultdict(list)
+    by_isrc: dict[str, list[tuple[int, int]]] = defaultdict(list)
+    track_credits: dict[int, set[int]] = defaultdict(set)
+    artist_tracks: dict[int, list[str]] = defaultdict(list)
+    artist_ccs: dict[int, set[str]] = defaultdict(set)
+    artist_has_cyr_track: set[int] = set()
+
+    for start in range(0, len(who_ids), 1000):
+        for tid, artist_id, title, duration_s, isrc in (await s.execute(
+            select(Track.id, TrackArtist.artist_id, Track.title, Track.duration_s, Track.isrc)
+            .join(Track, Track.id == TrackArtist.track_id)
+            .where(TrackArtist.artist_id.in_(who_ids[start : start + 1000]))
+        )).all():
+            tid_i, aid_i = int(tid), int(artist_id)
+            track_credits[tid_i].add(aid_i)
+            artist_tracks[aid_i].append(title)
+            if has_cyrillic(title):
+                artist_has_cyr_track.add(aid_i)
+            tkey = identity_names.title(title)
+            if len(tkey) >= 5 and tkey not in _GENERIC_TRACK_KEYS:
+                by_track[tkey].append((tid_i, aid_i, duration_s))
+            if code := clean_isrc(isrc):
+                by_isrc[code].append((tid_i, aid_i))
+                artist_ccs[aid_i].add(code[:2])
+        await asyncio.sleep(0)
+
+    co_credited: set[tuple[int, int]] = set()
+    for aids in track_credits.values():
+        if len(aids) >= 2:
+            alist = sorted(aids)
+            for x, a in enumerate(alist):
+                for b in alist[x + 1 :]:
+                    co_credited.add((a, b))
+
+    folded_map = {aid: artists_.fold(art.name) for aid, art in who.items()}
+    corroborated: set[tuple[int, int]] = set()
+    ai_corroborated: set[tuple[int, int]] = set()
+    for entries_isrc in by_isrc.values():
+        distinct_artists = {aid for _, aid in entries_isrc}
+        if 2 <= len(distinct_artists) <= 4:
+            for x, (ta, a) in enumerate(entries_isrc):
+                for tb, b in entries_isrc[x + 1 :]:
+                    if ta != tb and a != b:
+                        pair = (min(a, b), max(a, b))
+                        if pair not in co_credited:
+                            ai_corroborated.add(pair)
+                            if folded_map.get(a) and folded_map.get(a) == folded_map.get(b):
+                                corroborated.add(pair)
+
+    for entries in by_track.values():
+        if 2 <= len(entries) <= 6:
+            for x, (ta, a, da) in enumerate(entries):
+                for tb, b, db in entries[x + 1 :]:
+                    pair = (min(a, b), max(a, b))
+                    if ta == tb or a == b or pair in co_credited:
+                        continue
+                    if da is not None and db is not None and abs(da - db) <= ROUNDING_S:
+                        ai_corroborated.add(pair)
+
+    by_fold: dict[str, list[int]] = defaultdict(list)
+    for aid, f in folded_map.items():
+        if len(f) >= 3:
+            by_fold[f].append(aid)
+    for f, aids in by_fold.items():
+        if len(aids) < 2:
+            continue
+        for a in aids:
+            tr_titles = artist_tracks.get(a, [])
+            if 1 <= len(tr_titles) <= 3 and all(
+                f in artists_.fold(t) and any(rw in t.casefold() for rw in _REMIX_TAG_WORDS)
+                for t in tr_titles
+            ):
+                for b in aids:
+                    if a != b and (min(a, b), max(a, b)) not in co_credited:
+                        corroborated.add((min(a, b), max(a, b)))
+    ai_corroborated |= corroborated
+
+    def is_cross_country_false_friend(a: int, b: int) -> bool:
+        if (min(a, b), max(a, b)) in corroborated:
+            return False
+        ca, cb = has_cyrillic(who[a].name), has_cyrillic(who[b].name)
+        if ca == cb:
+            return False
+        cyr_id, lat_id = (a, b) if ca else (b, a)
+        lat_ccs = artist_ccs.get(lat_id, set())
+        lat_western = {cc for cc in lat_ccs if cc not in _CIS_ISRC_CC and cc not in _GENERIC_DIST_CC}
+        if not lat_western or (lat_ccs & _CIS_ISRC_CC) or lat_id in artist_has_cyr_track:
+            return False
+        cyr_ccs = artist_ccs.get(cyr_id, set())
+        return bool((cyr_ccs & _CIS_ISRC_CC) or cyr_id in artist_has_cyr_track or not (cyr_ccs & lat_western))
+
+    cross_country_veto: set[tuple[int, int]] = set()
+    for a, b in (*split_pairs, *check_pairs):
+        if a in who and b in who and is_cross_country_false_friend(a, b):
+            cross_country_veto.add((min(a, b), max(a, b)))
+    for aid_a in who_ids:
+        if not has_cyrillic(who[aid_a].name):
+            continue
+        fa = folded_map[aid_a]
+        if len(fa) < 3:
+            continue
+        for aid_b in by_fold.get(fa, ()):
+            if aid_b != aid_a and is_cross_country_false_friend(aid_a, aid_b):
+                cross_country_veto.add((min(aid_a, aid_b), max(aid_a, aid_b)))
+
+    proven_namesakes: set[tuple[int, int]] = set()
+    split_norm = {
+        (min(a, b), max(a, b))
+        for a, b in split_pairs
+        if a in who and b in who and (min(a, b), max(a, b)) not in corroborated
+    }
+    if split_norm:
+        check_aids = list({i for pair in split_norm for i in pair})
+        solo_by_artist_src: dict[int, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
+        for start in range(0, len(check_aids), 500):
+            for aid, pref, tkey in (await s.execute(
+                select(ArtistRef.artist_id, ArtistRef.ref, CatalogReleaseRef.title_key)
+                .join(ArtistCatalogRelease, ArtistCatalogRelease.profile_ref == ArtistRef.ref)
+                .join(CatalogReleaseRef, CatalogReleaseRef.ref == ArtistCatalogRelease.release_ref)
+                .where(
+                    ArtistRef.artist_id.in_(check_aids[start : start + 500]),
+                    CatalogReleaseRef.is_solo.is_(True),
+                    CatalogReleaseRef.title_key.is_not(None),
+                )
+            )).all():
+                if tkey:
+                    solo_by_artist_src[int(aid)][str(pref).partition(":")[0]].add(str(tkey))
+        for lo, hi in split_norm:
+            shared_srcs = set(solo_by_artist_src.get(lo, ())) & set(solo_by_artist_src.get(hi, ()))
+            if shared_srcs and all(
+                bool(solo_by_artist_src[lo][src])
+                and bool(solo_by_artist_src[hi][src])
+                and solo_by_artist_src[lo][src].isdisjoint(solo_by_artist_src[hi][src])
+                for src in shared_srcs
+            ):
+                proven_namesakes.add((lo, hi))
+
+    return corroborated, ai_corroborated, cross_country_veto, proven_namesakes, co_credited
 
 
 async def find_twins(
@@ -235,15 +400,31 @@ async def find_artists(s: AsyncSession, budget: ai.Budget | None) -> int:
     # — one artist, by rule. Namesakes are what a catalog itself has as two profiles (two «Mirèle» on Spotify): a
     # person decides. The questions asked so before this was told are answered so too.
     split = await apart_in_a_catalog(s, same)
+    corroborated, ai_corroborated, cross_country_veto, proven_namesakes, co_credited = await artist_pair_signals(
+        s, who, split,
+    )
     told = {(p.subject_id, int(p.to_json.get("into", 0))): p for p in (await s.execute(select(TidyProposal).where(
         TidyProposal.kind == "artist", TidyProposal.by == "rule", TidyProposal.state == "open",
         TidyProposal.why == ONE_NAME_ASKED))).scalars()}
     for into, other in same:
+        norm_pair = (min(into, other), max(into, other))
+        if norm_pair in cross_country_veto or norm_pair in co_credited:
+            continue
         if artists_.key(who[other].name) != artists_.key(who[into].name):
+            if (into, other) in split and norm_pair not in corroborated:
+                if norm_pair in proven_namesakes:
+                    continue
+                n += await offer(into, other, "rule", False, ONE_NAME_APART)
+                continue
             n += await offer(into, other, "rule", True, f"«{who[other].name}» и «{who[into].name}» читаются одинаково")
             continue
         apart = (into, other) in split
-        sure, why = (False, ONE_NAME_APART) if apart else (True, ONE_NAME)
+        if apart and norm_pair in proven_namesakes:
+            continue
+        if apart and norm_pair in corroborated:
+            sure, why = True, "Одно имя и общие записи или коды — дубль профиля в каталоге"
+        else:
+            sure, why = (False, ONE_NAME_APART) if apart else (True, ONE_NAME)
         if (p := told.get((other, into))) is not None:
             p.sure, p.why = sure, why
             busy.add(("artist", other))
@@ -265,7 +446,7 @@ async def find_artists(s: AsyncSession, budget: ai.Budget | None) -> int:
                 for b in ids[x + 1:]:
                     ka, kb = kmap[a], kmap[b]
                     pair = (min(a, b), max(a, b))
-                    if ka == kb or pair in joined or pair in seen_p or off(a, b):
+                    if ka == kb or pair in joined or pair in seen_p or pair in co_credited or off(a, b):
                         continue
                     ratio = difflib.SequenceMatcher(None, ka, kb).ratio()
                     cross = has_cyrillic(who[a].name) != has_cyrillic(who[b].name)
@@ -279,56 +460,19 @@ async def find_artists(s: AsyncSession, budget: ai.Budget | None) -> int:
         keys, pairs, seen_pairs = await asyncio.to_thread(_similar_name_pairs)
     else:
         keys, pairs, seen_pairs = _similar_name_pairs()
-    # cross-script artists sharing TWO DIFFERENT local tracks with the same title/duration or ISRC
-    # (never co-credited artists on the same collaboration track!)
-    by_track: dict[str, list[tuple[int, int, int | None]]] = defaultdict(list)
-    by_isrc: dict[str, list[tuple[int, int]]] = defaultdict(list)
-    track_credits: dict[int, set[int]] = defaultdict(set)
-    for idx, (tid, artist_id, title, duration_s, isrc) in enumerate((await s.execute(
-        select(Track.id, TrackArtist.artist_id, Track.title, Track.duration_s, Track.isrc)
-        .join(Track, Track.id == TrackArtist.track_id)
-        .where(TrackArtist.artist_id.in_(list(who)))
-    )).all()):
-        if idx and idx % 2000 == 0:
-            await asyncio.sleep(0)
-        tid_i, aid_i = int(tid), int(artist_id)
-        track_credits[tid_i].add(aid_i)
-        tkey = identity_names.title(title)
-        if len(tkey) >= 4:
-            by_track[tkey].append((tid_i, aid_i, duration_s))
-        if isrc:
-            by_isrc[isrc.upper()].append((tid_i, aid_i))
-    co_credited: set[tuple[int, int]] = set()
-    for aids in track_credits.values():
-        if len(aids) >= 2:
-            alist = sorted(aids)
-            for x, a in enumerate(alist):
-                for b in alist[x + 1 :]:
-                    co_credited.add((a, b))
-    corroborated: set[tuple[int, int]] = set()
-    for entries_isrc in by_isrc.values():
-        distinct_artists = {aid for _, aid in entries_isrc}
-        if 2 <= len(distinct_artists) <= 4:
-            for x, (ta, a) in enumerate(entries_isrc):
-                for tb, b in entries_isrc[x + 1 :]:
-                    if ta == tb or a == b:
-                        continue
-                    pair = (min(a, b), max(a, b))
-                    if pair not in co_credited:
-                        corroborated.add(pair)
-    for entries in by_track.values():
-        if len(entries) < 2 or len(entries) > 8:
+    for lo, hi in ai_corroborated:
+        pair = (lo, hi)
+        if pair in joined or pair in seen_pairs or pair in co_credited or off(lo, hi):
             continue
-        for x, (ta, a, da) in enumerate(entries):
-            for tb, b, db in entries[x + 1:]:
-                pair = (min(a, b), max(a, b))
-                if ta == tb or a == b or pair in co_credited or pair in joined or off(a, b):
-                    continue
-                if da is not None and db is not None and abs(da - db) <= ROUNDING_S:
-                    corroborated.add(pair)
-                    if has_cyrillic(who[a].name) != has_cyrillic(who[b].name) and pair not in seen_pairs:
-                        seen_pairs.add(pair)
-                        pairs.append(into_of(a, b))
+        if has_cyrillic(who[lo].name) != has_cyrillic(who[hi].name):
+            seen_pairs.add(pair)
+            pairs.append(into_of(lo, hi))
+    if pairs:
+        _, _, more_veto, _, _ = await artist_pair_signals(
+            s, {i: who[i] for p in pairs for i in p}, check_pairs=pairs,
+        )
+        cross_country_veto |= more_veto
+        pairs = [p for p in pairs if (min(p[0], p[1]), max(p[0], p[1])) not in cross_country_veto]
     if not pairs:
         return n
     sample: dict[int, list[str]] = defaultdict(list)
@@ -349,13 +493,16 @@ async def find_artists(s: AsyncSession, budget: ai.Budget | None) -> int:
         if _CONTRADICTORY_WHY_RE.search(why):
             continue
         into, other = pairs[item["id"]]
+        norm_pair = (min(into, other), max(into, other))
+        if norm_pair in cross_country_veto or norm_pair in co_credited:
+            continue
         if (into, other) in split:
+            if norm_pair in proven_namesakes:
+                continue
             n += await offer(into, other, "ai", False, f"{why}. Но в каталоге это два разных профиля")
             continue
-        norm_pair = (min(into, other), max(into, other))
         ka, kb = keys.get(into, ""), keys.get(other, "")
-        # Require objective corroboration (shared track/duration, shared ISRC, or spacing-only match) for AI `sure=True`.
-        has_proof = norm_pair in corroborated or (bool(ka) and ka.replace(" ", "") == kb.replace(" ", ""))
+        has_proof = norm_pair in ai_corroborated or (bool(ka) and ka.replace(" ", "") == kb.replace(" ", ""))
         n += await offer(into, other, "ai", has_proof, why)
     return n
 

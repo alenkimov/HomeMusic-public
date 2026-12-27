@@ -49,8 +49,45 @@ async def wrong_file_apply(s: AsyncSession, user: User, p: TidyProposal, after: 
     return {"file_uid": file_uid, "prev_likeness": prev}
 
 
+async def _revert_replaced_file(
+    s: AsyncSession, user: User, track_id: int, undo: dict[str, object], after: After,
+) -> None:
+    file_uid = str(undo.get("file_uid") or "")
+    restored = False
+    upg_id = undo.get("upgrade_id")
+    if isinstance(upg_id, int):
+        upg = await s.get(Upgrade, upg_id)
+        if upg is not None and upg.state == "replaced":
+            try:
+                await upgrade.revert(s, upg, user.id)
+                restored = True
+            except ValueError as e:
+                raise Changed(str(e)) from e
+    if not restored:
+        ev_id = undo.get("was_event_id")
+        ev = await s.get(LibraryEvent, ev_id) if isinstance(ev_id, int) else None
+        if ev is None or library_files.kept(ev) is None:
+            raise Changed("Прежнего файла уже нет в корзине — он хранится 30 дней")
+        current = await library_files.main_of(s, track_id)
+        await library_files.restore(s, ev, why="revert", user_id=user.id)
+        if current is not None and current.uid != file_uid:
+            await library_files.trash(s, current, why="revert", user_id=user.id)
+    if file_uid and "prev_likeness" in undo:
+        restored_row = (await s.execute(
+            select(TrackFile).where(TrackFile.track_id == track_id, TrackFile.uid == file_uid)
+        )).scalar_one_or_none()
+        if restored_row is not None:
+            prev_lk = undo.get("prev_likeness")
+            restored_row.preview_likeness = float(prev_lk) if isinstance(prev_lk, (int, float)) else None
+    after.scan = True
+
+
 async def wrong_file_revert(s: AsyncSession, user: User, p: TidyProposal, after: After) -> None:
     undo = p.undo_json or {}
+    if undo.get("replaced"):
+        await _revert_replaced_file(s, user, p.subject_id, undo, after)
+        await s.flush()
+        return
     file_uid = str(undo.get("file_uid") or "")
     if not file_uid:
         return
@@ -83,26 +120,7 @@ async def censored_audio_revert(s: AsyncSession, user: User, p: TidyProposal, af
     undo = p.undo_json or {}
     file_uid = str(undo.get("file_uid") or "")
     if undo.get("replaced"):
-        restored = False
-        upg_id = undo.get("upgrade_id")
-        if isinstance(upg_id, int):
-            upg = await s.get(Upgrade, upg_id)
-            if upg is not None and upg.state == "replaced":
-                try:
-                    await upgrade.revert(s, upg, user.id)
-                    restored = True
-                except ValueError as e:
-                    raise Changed(str(e)) from e
-        if not restored:
-            ev_id = undo.get("was_event_id")
-            ev = await s.get(LibraryEvent, ev_id) if isinstance(ev_id, int) else None
-            if ev is None or library_files.kept(ev) is None:
-                raise Changed("Прежнего файла уже нет в корзине — он хранится 30 дней")
-            current = await library_files.main_of(s, p.subject_id)
-            await library_files.restore(s, ev, why="revert", user_id=user.id)
-            if current is not None and current.uid != file_uid:
-                await library_files.trash(s, current, why="revert", user_id=user.id)
-        after.scan = True
+        await _revert_replaced_file(s, user, p.subject_id, undo, after)
     if not file_uid:
         return
     row = await s.get(TrackAudioAnalysis, file_uid)
@@ -123,7 +141,10 @@ async def truncated_audio_apply(s: AsyncSession, user: User, p: TidyProposal, af
 
 
 async def truncated_audio_revert(s: AsyncSession, user: User, p: TidyProposal, after: After) -> None:
-    return None
+    undo = p.undo_json or {}
+    if undo.get("replaced"):
+        await _revert_replaced_file(s, user, p.subject_id, undo, after)
+        await s.flush()
 
 
 def acquired_after_proposal(acquired_at: datetime | None, created_at: datetime | None) -> bool:
@@ -144,12 +165,12 @@ async def wrong_lyrics_now(s: AsyncSession, p: TidyProposal) -> dict[str, object
     )).scalar_one_or_none()
     if main_file is None:
         return None
+    ana = await s.get(TrackAudioAnalysis, main_file.uid)
+    if ana is not None and ana.lyrics_match_ratio is not None and ana.lyrics_match_ratio >= 0.40:
+        return None
     if "file_uid" in (p.was_json or {}):
         return {"hash": kind_common.text_hash(row), "variant_id": row.variant_id, "file_uid": main_file.uid}
     if acquired_after_proposal(main_file.acquired_at, p.created_at):
-        return None
-    ana = await s.get(TrackAudioAnalysis, main_file.uid)
-    if ana is not None and ana.lyrics_match_ratio is not None and ana.lyrics_match_ratio >= 0.40:
         return None
     return {"hash": kind_common.text_hash(row), "variant_id": row.variant_id}
 
@@ -161,6 +182,13 @@ async def wrong_lyrics_apply(s: AsyncSession, user: User, p: TidyProposal, after
     if row is None or row.kind == "none":
         raise Changed("У трека уже нет текста")
     prev_variant = await archive.selected(s, row)
+    undo_state: dict[str, object] = {
+        "prev_variant_id": prev_variant.id if prev_variant else None,
+        "prev_offset_ms": row.offset_ms,
+        "prev_text_id": row.text_id,
+        "prev_timing_id": row.timing_id,
+        "prev_pinned": row.pinned,
+    }
     to_payload = p.to_json or {}
     target_id = int(to_payload.get("variant_id") or 0)
     if not to_payload.get("clear") and target_id:
@@ -168,14 +196,14 @@ async def wrong_lyrics_apply(s: AsyncSession, user: User, p: TidyProposal, after
         if variant is not None and variant.track_id == p.subject_id and variant.source != "whisper":
             archive.activate(row, variant)
             await s.flush()
-            return {"prev_variant_id": prev_variant.id if prev_variant else None}
+            return undo_state
     archive.activate(row, None)
     row.text_id = None
     row.timing_id = None
     row.offset_ms = 0
     row.search_text = None
     await s.flush()
-    return {"prev_variant_id": prev_variant.id if prev_variant else None}
+    return undo_state
 
 
 async def wrong_lyrics_revert(s: AsyncSession, user: User, p: TidyProposal, after: After) -> None:
@@ -183,8 +211,19 @@ async def wrong_lyrics_revert(s: AsyncSession, user: User, p: TidyProposal, afte
     prev_id = undo.get("prev_variant_id")
     row = await s.get(Lyrics, p.subject_id)
     if row is None or not isinstance(prev_id, int):
-        return
+        raise Changed("Прежний вариант текста уже удалён")
     prev = await s.get(LyricsVariant, prev_id)
-    if prev is not None and prev.track_id == p.subject_id:
-        archive.activate(row, prev)
-        await s.flush()
+    if prev is None or prev.track_id != p.subject_id:
+        raise Changed("Прежний вариант текста уже удалён")
+    archive.activate(row, prev)
+    if isinstance(undo.get("prev_offset_ms"), int):
+        row.offset_ms = int(undo["prev_offset_ms"])
+    if isinstance(undo.get("prev_text_id"), int) or undo.get("prev_text_id") is None:
+        if "prev_text_id" in undo:
+            row.text_id = int(undo["prev_text_id"]) if isinstance(undo["prev_text_id"], int) else None
+    if isinstance(undo.get("prev_timing_id"), int) or undo.get("prev_timing_id") is None:
+        if "prev_timing_id" in undo:
+            row.timing_id = int(undo["prev_timing_id"]) if isinstance(undo["prev_timing_id"], int) else None
+    if isinstance(undo.get("prev_pinned"), bool):
+        row.pinned = bool(undo["prev_pinned"])
+    await s.flush()

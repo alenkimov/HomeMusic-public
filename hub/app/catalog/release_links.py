@@ -11,14 +11,14 @@ from typing import TYPE_CHECKING
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.catalog import corrections
+from app.catalog import corrections, edition_filters
 from app.catalog.identity import compare_recordings, recording
 from app.catalog.models import CatalogAlbum, CatalogTrack
-from app.identity.recordings import ROUNDING_S, Recording
+from app.identity.recordings import ROUNDING_S, SAME_RECORDING_S, Recording
 from app.library import tracks
 from app.library.artists import NOBODY_KNOWN, reader_of
 from app.matching import versions
-from app.matching.normalize import clean_isrc, same_version, to_latin
+from app.matching.normalize import clean_isrc, effective_explicit, same_version, to_latin, version_kind
 from app.models.base import utcnow
 from app.models.catalog import CatalogCache, CatalogRelease, CatalogReleaseRef, CatalogReleaseTrackLink
 from app.models.library import Track, TrackApart
@@ -105,12 +105,26 @@ def _weight_with_recs(
     evidence = compare_recordings(rec_a, rec_b)
     if evidence.same_ref:
         return SAME_REF_WEIGHT
+    title_a, label_a = _name_version(a)
+    title_b, label_b = _name_version(b)
     if evidence.same_code and not ({"explicit", "artist_ref"} & set(evidence.conflicts)):
+        vk_a, vk_b = version_kind(label_a), version_kind(label_b)
+        if vk_a != vk_b and (vk_a is not None or vk_b is not None):
+            return 0
+        if "version" in evidence.conflicts and evidence.duration_delta is not None and evidence.duration_delta > 4:
+            return 0
+        if (
+            not evidence.title_matches
+            and title_a
+            and title_b
+            and title_a != title_b
+            and evidence.duration_delta is not None
+            and evidence.duration_delta > 4
+        ):
+            return 0
         return SAME_ISRC_WEIGHT
     if evidence.conflicts:
         return 0
-    title_a, label_a = _name_version(a)
-    title_b, label_b = _name_version(b)
     if not same_version(label_a, label_b) or bool(label_a) != bool(label_b):
         return 0
     if evidence.same_recording:
@@ -236,6 +250,13 @@ def matches(
         ]
         if len(versions_hit) != 1:
             return []
+        ours = people.main(album)
+        same_primary = bool(ours) and (ours == people.main(single) or ours == people.main(track))
+        if not same_primary:
+            album_yr = edition_filters.album_effective_year(album)
+            single_yr = single.release_date.year if single.release_date else single.year
+            if album_yr and single_yr and (single_yr < album_yr - 1 or single_yr - album_yr >= 15):
+                return []
         result.append(Match(track, versions_hit[0], 1, label))
     return result
 
@@ -257,12 +278,14 @@ def _strong(pair: Match) -> bool:
 
 def _proved(pair: Match) -> bool:
     """The single's track is the album's recording: the same reference or code; or the same name, the same artists
-    and the same length to a second — a catalog without codes (Yandex) says no more, and a single's own edit of a
-    song is never as long as the album's."""
+    and the same length (to 1 s on code-bearing catalogs, or 3 s when Yandex Music gives no codes)."""
     if _strong(pair):
         return True
     a, b = pair.track.duration_s, pair.album_track.duration_s
-    return pair.weight >= 3 and a is not None and b is not None and abs(a - b) <= SAME_DURATION_S
+    if pair.weight < 3 or a is None or b is None:
+        return False
+    tol = SAME_RECORDING_S if ("ym" in (pair.track.source, pair.album_track.source)) else SAME_DURATION_S
+    return abs(a - b) <= tol
 
 
 def _fetchable(pair: Match) -> set[str] | None:
@@ -279,16 +302,28 @@ def _place(pair: Match) -> tuple[str, str | None]:
     return pair.album_track.ref, pair.label.casefold() if pair.label is not None else None
 
 
+def _valid_group_places(group: Sequence[Match]) -> bool:
+    if not group:
+        return False
+    by_place: dict[tuple[str, str | None], list[Match]] = defaultdict(list)
+    for pair in group:
+        by_place[_place(pair)].append(pair)
+    for (_, label), items in by_place.items():
+        if len(items) == 1:
+            continue
+        if label is not None:
+            return False
+        exps = [effective_explicit(p.track.source, p.track.explicit, p.track.title) for p in items]
+        codes = [clean_isrc(p.track.isrc) for p in items]
+        if len(set(exps)) < len(items) and not (all(codes) and len(set(codes)) == 1):
+            return False
+    return True
+
+
 def _missing_spotify_refs(groups: Sequence[Sequence[Match]], unknown: Set[str] = frozenset()) -> set[str] | None:
     """Of every catalog's copy of a release, matched to the album: the Spotify recordings whose codes are still
-    wanted. A place on the album is proved by any copy that has its recording (`_proved`: by the same reference or
-    code, or by name, artists and length — a Yandex single, which knows no codes, too); one not proved yet, by the
-    codes of a copy's Spotify recordings. A new version of an album's song («Remix», «Sped Up») needs no proof: it
-    is another recording, put with the one song of the album it is a version of (`matches`); several versions of
-    one song («Dance Remixes») each in its own place. Empty: every place is proved. None: some place cannot be (a
-    copy that matches no recording, or the album's recording twice; codes nobody has — `unknown`: Spotify said it
-    has none)."""
-    if not groups or any(not group or len({_place(pair) for pair in group}) != len(group) for group in groups):
+    wanted. Empty: every place is proved. None: some place cannot be proved."""
+    if not groups or any(not _valid_group_places(group) for group in groups):
         return None
     places: dict[tuple[str, str | None], list[Match]] = {}
     for group in groups:
@@ -367,15 +402,19 @@ async def separated(s: AsyncSession, original: Track | None, version: Track | No
 async def attachment_evidence(s: AsyncSession, album: CatalogAlbum, rows: Sequence[CatalogRelease],
                               groups: list[list[Match]]) -> AttachmentEvidence:
     ids = [row.id for row in rows]
-    if not groups or await links(s, ids):
+    if not groups:
         return AttachmentEvidence()
+    existing_links = await links(s, ids)
+    if existing_links:
+        album_refs = {t.ref for t in album.tracks or []}
+        for rel_links in existing_links.values():
+            if any(lk.album_track_ref not in album_refs for lk in rel_links.values()):
+                return AttachmentEvidence()
     canonical = {row.album_json["ref"] for row in rows if row.album_json}
     snapshots = (await s.execute(select(CatalogReleaseRef.release_id, CatalogReleaseRef.album_json).where(
         CatalogReleaseRef.release_id.in_(ids), CatalogReleaseRef.album_json.is_not(None),
         CatalogReleaseRef.ref.not_in(canonical), ~CatalogReleaseRef.ref.startswith("lib:"),
     ))).all()
-    # a copy whose tracklist its catalog did not give (a Deezer release listed without tracks) says nothing of the
-    # recordings: it neither proves nor gainsays
     told = [(ident, copy) for ident, snapshot in snapshots
             if (copy := CatalogAlbum.model_validate(snapshot)).tracks
             and (copy.nb_tracks is None or copy.nb_tracks == len(copy.tracks))]
@@ -383,10 +422,23 @@ async def attachment_evidence(s: AsyncSession, album: CatalogAlbum, rows: Sequen
     alternatives = await corrections.albums(s, (copy for _, copy in told))
     people = await reader_of(s, [album, *alternatives])
     idx = AlbumIndex(album, people)
-    alternative_groups = [matches(album, alt, people, index=idx) for alt in alternatives]
+    raw_alt_groups = [matches(album, alt, people, index=idx) for alt in alternatives]
+    primary_groups = dict(zip(ids, groups, strict=True))
     positions = {ident: {pair.album_track.ref for pair in group} for ident, group in zip(ids, groups, strict=True)}
-    if any({pair.album_track.ref for pair in group} != positions[ident]
-           for (ident, _), group in zip(told, alternative_groups, strict=True)):
+    primary_strong = {ident: all(_strong(pair) for pair in group) for ident, group in zip(ids, groups, strict=True)}
+    alternative_groups: list[list[Match]] = []
+    for (ident, alt), group in zip(told, raw_alt_groups, strict=True):
+        if {pair.album_track.ref for pair in group} == positions[ident]:
+            alternative_groups.append(group)
+            continue
+        prim = primary_groups.get(ident, [])
+        if (
+            primary_strong.get(ident, False)
+            and not any(clean_isrc(t.isrc) for t in alt.tracks or ())
+            and len(alt.tracks or ()) == len(prim)
+            and all(_name_version(at)[0] == _name_version(pt.track)[0] for at, pt in zip(alt.tracks or (), prim, strict=True))
+        ):
+            continue
         return AttachmentEvidence()
     every = [*groups, *alternative_groups]
     missing = _missing_spotify_refs(every, await no_code(s, {

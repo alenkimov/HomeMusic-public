@@ -43,7 +43,7 @@ from app.library.importer import album_reldir
 from app.library.layout import library_abs
 from app.library.quality import rank
 from app.lyrics import similarity as lyrics_similarity
-from app.matching.normalize import has_cyrillic
+from app.matching.normalize import clean_edition_marker, has_cyrillic
 from app.models.artists import AlbumArtist, Artist, ArtistApart, ArtistLink, ArtistName, ArtistRef, TrackArtist
 from app.models.catalog import ArtistCatalogRelease, CatalogReleaseRef
 from app.models.library import Album, SongTrack, Track, TrackApart, TrackFile
@@ -61,11 +61,27 @@ CATALOG_SURE_MIN = 10  # >=10 shared solo releases across disjoint catalogs with
 CATALOG_SURE_WEIGHT = 9
 
 
+_UPLOADER_ARTIST_RE = re.compile(
+    r"(?:\b(?:fan\s*club|official\s+channel|reupload|reuploaded)\b|\s+(?:russia|archive|topic)\s*$)",
+    re.I,
+)
+
+
 def better(f: TrackFile | None, t: Track) -> tuple:
-    """Which of the files of one recording plays when their tracks are one: the one without censorship (always —
-    the library is listened to as the songs were sung), then the better sound, then one in an album, then the older
-    track."""
-    return (t.explicit is True, rank(f.codec, f.bitrate_kbps) or 0 if f else -1, t.album_id is not None, -t.id)
+    """Which of the files of one recording plays when their tracks are one: official artist over fan re-uploader,
+    uncensored over clean, higher audio quality (catalog over YouTube rip on ties), album over loose track, older id."""
+    not_clean = t.explicit is not False and clean_edition_marker(t.title) is not False
+    from_catalog = f is not None and (f.source or "") not in ("ytdlp", "youtube", "")
+    return (
+        not bool(_UPLOADER_ARTIST_RE.search(t.artist or "")),
+        not_clean,
+        rank(f.codec, f.bitrate_kbps) or 0 if f else -1,
+        t.explicit is True,
+        from_catalog,
+        t.album_id is not None,
+        bool(t.isrc),
+        -t.id,
+    )
 
 
 def _pair(a: int, b: int) -> tuple[int, int]:

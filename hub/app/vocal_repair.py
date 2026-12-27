@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,6 +17,17 @@ from app.models.tidy import TidyProposal
 
 TRUNCATED_DURATION_TOL_S = 8.0
 SINGLE_MUTE_MIN_CONFIDENCE = 0.85
+MULTI_MUTE_MIN_CONFIDENCE = 0.75
+BLEEP_MIN_CONFIDENCE = 0.72
+MIN_CENSOR_SPAN_MS = 160
+MAX_CENSOR_SPAN_MS = 2500
+OUTRO_GUARD_MS = 3000
+_NON_CENSOR_WORDS = frozenset({
+    "molly", "damn", "goddamn", "hell", "drugs", "drug", "codeine", "xanax", "percocet", "weed",
+    "smoke", "drunk", "alcohol", "kill", "dead", "die", "gun", "blood", "sex", "sexy",
+    "секс", "кайф", "дурь", "водка", "вино", "кровь", "смерть", "убить", "черт", "чёрт", "блин",
+})
+_CLEAN_WORD_RE = re.compile(r"[^\w]+", re.UNICODE)
 _INTENTIONAL_CUT_RE = re.compile(
     r"\b(?:cut|short(?:\s+ver(?:sion)?)?|tv\s*size|tv\s*ver(?:sion)?|radio\s*edit|single\s*edit"
     r"|edit|snippet|preview|intro|outro|interlude|skit|demo|teaser|excerpt|abridged|sped\s*up|tiktok)\b"
@@ -38,13 +50,49 @@ def matches_catalog_duration(track: Track) -> bool:
     return False
 
 
-def filter_censor_hits(hits: list[embedder.VocalCensorHit]) -> list[embedder.VocalCensorHit]:
-    """Filter noisy single low-confidence mute dips while keeping all bleeps, multi-hit cuts, and crisp single mutes."""
+def filter_censor_hits(
+    hits: Sequence[embedder.VocalCensorHit],
+    *,
+    duration_ms: int | None = None,
+    whisper_words: Sequence[embedder.VocalWord] = (),
+) -> list[embedder.VocalCensorHit]:
+    """Filter false-alarm vocal censor hits: non-profanity words, micro-glitches (<160 ms), long beat-drop silences
+    (>2.5 s), final 3 s outro fades, low-confidence mute dips, and words Whisper clearly heard uncensored."""
     if not hits:
         return []
-    if len(hits) >= 2 or any(h.kind == "bleep" for h in hits):
-        return list(hits)
-    return [h for h in hits if float(h.confidence) >= SINGLE_MUTE_MIN_CONFIDENCE]
+    kept: list[embedder.VocalCensorHit] = []
+    for h in hits:
+        word_norm = _CLEAN_WORD_RE.sub("", (h.word or "").casefold()).replace("ё", "е")
+        if word_norm in _NON_CENSOR_WORDS:
+            continue
+        if 0 <= h.at_ms < 700 and h.kind == "mute":
+            continue
+        if duration_ms and duration_ms > 6000 and h.at_ms >= duration_ms - OUTRO_GUARD_MS:
+            continue
+        if h.end_ms and h.end_ms > h.at_ms:
+            span = h.end_ms - h.at_ms
+            if span < MIN_CENSOR_SPAN_MS or span > MAX_CENSOR_SPAN_MS:
+                continue
+        conf = float(h.confidence)
+        if h.kind == "bleep":
+            if conf < BLEEP_MIN_CONFIDENCE:
+                continue
+        elif conf < MULTI_MUTE_MIN_CONFIDENCE:
+            continue
+        if h.kind != "bleep" and len(word_norm) >= 3 and whisper_words:
+            end_ref = h.end_ms if (h.end_ms and h.end_ms > h.at_ms) else (h.at_ms + 400)
+            heard_uncensored = any(
+                vw.end_ms >= h.at_ms - 600
+                and vw.start_ms <= end_ref + 600
+                and _CLEAN_WORD_RE.sub("", vw.w.casefold()).replace("ё", "е") == word_norm
+                for vw in whisper_words
+            )
+            if heard_uncensored:
+                continue
+        kept.append(h)
+    if len(kept) == 1 and kept[0].kind != "bleep" and float(kept[0].confidence) < SINGLE_MUTE_MIN_CONFIDENCE:
+        return []
+    return kept
 
 
 def trim_where(start_n: int, end_n: int) -> str:

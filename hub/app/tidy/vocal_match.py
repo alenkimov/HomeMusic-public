@@ -15,12 +15,15 @@ Stage 2 (batched LLM arbiter, cached in `TidyAsked`):
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.library import acoustic, verify
+from app.library.layout import library_abs
 from app.lyrics.vocal_math import (
     MIN_VOCAL_RATIO_WRONG,
     MIN_WHISPER_TOKENS,
@@ -29,14 +32,16 @@ from app.lyrics.vocal_math import (
     SIMILARITY_WRONG,
     MatchBucket,
     classify_match,
+    distinctive_word_overlap,
     is_hallucination_line,
     is_looping_hallucination,
     is_whisper_usable,
     strip_whisper_hallucinations,
     vocal_lyrics_similarity,
 )
+from app.models.base import utcnow
 from app.models.library import Track, TrackAudioAnalysis, TrackFile
-from app.models.lyrics import Lyrics
+from app.models.lyrics import Lyrics, LyricsVariant
 from app.models.tidy import TidyProposal
 from app.tidy import ai, kind_common, kind_files, kinds
 from app.tidy.scan_subjects import albums_of, track_show, with_open_proposal
@@ -88,12 +93,58 @@ def _verdict_why(verdict: str, reason: str, pct: int) -> str:
     return prefix
 
 
+def _is_troll_placeholder_lyrics(l_lines: list[str], w_lines: list[str], *, vocal_ratio: float | None) -> bool:
+    """True when stored lyrics are a 1-2 line placeholder/troll stub while Whisper heard a full vocal song."""
+    if vocal_ratio is not None and vocal_ratio < MIN_VOCAL_RATIO_WRONG:
+        return False
+    non_empty = [" ".join(ln.casefold().split()) for ln in l_lines if ln and ln.strip()]
+    unique_lines = set(non_empty)
+    l_words = re.findall(r"\w+", " ".join(non_empty))
+    w_words = re.findall(r"\w+", " ".join(w_lines))
+    return len(unique_lines) <= 2 and len(l_words) <= 10 and len(w_words) >= 24
+
+
+def _variant_lines(var: LyricsVariant) -> list[str]:
+    if var.lines_json:
+        return [str(item.get("text") or "") for item in var.lines_json if isinstance(item, dict)]
+    if var.plain:
+        return var.plain.splitlines()
+    return []
+
+
+async def _corroborated_external_lyric_sources(
+    s: AsyncSession, track_id: int, l_lines: list[str], primary_source: str | None,
+) -> int:
+    """Count distinct external human/catalog lyric providers corroborating `l_lines` (`similarity >= 0.72`)."""
+    sources: set[str] = set()
+    if primary_source and primary_source not in ("whisper", "aligned", "manual", "none", "instrumental"):
+        sources.add(primary_source)
+    rows = list(await s.scalars(
+        select(LyricsVariant).where(
+            LyricsVariant.track_id == track_id,
+            LyricsVariant.source.not_in(("whisper", "aligned", "manual", "none", "instrumental")),
+        )
+    ))
+    for var in rows:
+        if var.source in sources:
+            continue
+        v_lines = _variant_lines(var)
+        if not v_lines:
+            continue
+        sim, _ = vocal_lyrics_similarity(l_lines, v_lines, cleaned_w=v_lines)
+        if sim >= 0.72:
+            sources.add(var.source)
+    return len(sources)
+
+
 async def reconcile_wrong_lyrics(s: AsyncSession, budget: ai.Budget | None) -> tuple[int, int]:
     """Audit open `wrong_lyrics` proposals and arbitrate grey-zone tracks via LLM (`task='vocal_lyrics'`).
 
     Returns `(created_count, dropped_count)`:
     - False open proposals (`same` / `unusable` by math, or cleared as `same` by LLM) are deleted immediately.
-    - Confirmed grey-zone mismatches get a `wrong_lyrics` proposal (or an updated AI explanation if already open).
+    - 1-2 line troll/placeholder lyrics on full vocal tracks are marked `sure=True` for automatic clearing.
+    - Corroborated multi-source lyrics (`>= 2` providers) whose audio file fails catalog preview are routed to
+      `wrong_file` so accurate lyrics are never deleted because of a mis-downloaded audio file.
     """
     dropped = 0
     created = 0
@@ -106,6 +157,9 @@ async def reconcile_wrong_lyrics(s: AsyncSession, budget: ai.Budget | None) -> t
         .outerjoin(TrackAudioAnalysis, TrackAudioAnalysis.file_uid == TrackFile.uid)
         .where(TidyProposal.kind == "wrong_lyrics", TidyProposal.state == "open")
     )).all()
+
+    wf_busy = await with_open_proposal(s, kind="wrong_file") if open_rows else set()
+    open_albums = await albums_of(s, [tr for _, tr, _, _, _ in open_rows]) if open_rows else {}
 
     grey_open: dict[int, tuple[TidyProposal, Track, Lyrics, TrackAudioAnalysis, float, list[str], list[str]]] = {}
     open_ids: set[int] = set()
@@ -135,7 +189,59 @@ async def reconcile_wrong_lyrics(s: AsyncSession, budget: ai.Budget | None) -> t
         if bucket in ("same", "unusable"):
             await s.delete(prop)
             dropped += 1
-        elif bucket == "grey":
+            continue
+        dist_overlap, dist_words = distinctive_word_overlap(l_lines, raw_w_lines, title=track.title, cleaned_w=w_lines)
+        if bucket == "wrong" and ((dist_words >= 5 and dist_overlap >= 0.35) or (dist_words >= 8 and dist_overlap >= 0.28)):
+            bucket = "grey"
+        if dist_words >= 10 and dist_overlap >= 0.65:
+            await s.delete(prop)
+            dropped += 1
+            continue
+        if _is_troll_placeholder_lyrics(l_lines, w_lines, vocal_ratio=vr):
+            prop.sure = True
+            prop.by = "rule"
+            prop.why = "Заглушка из 1–2 строк вместо текста песни"
+            continue
+        ext_count = await _corroborated_external_lyric_sources(s, track.id, l_lines, lyr.source)
+        if ext_count >= 2 and dist_words <= 1:
+            sim_prev = main_file.preview_likeness
+            if sim_prev is None and main_file.preview_checked_at is None and acoustic.available():
+                fpath = library_abs(main_file.path)
+                if await asyncio.to_thread(fpath.is_file):
+                    cat = track.catalog if isinstance(track.catalog, dict) else {}
+                    p_url = cat.get("preview_url") if isinstance(cat.get("preview_url"), str) else None
+                    pref = await verify.fetch_preview_ref(ref=track.ref, preview_url=p_url, isrc=track.isrc)
+                    if pref is not None:
+                        sim_prev = await verify.preview_likeness(fpath, pref)
+                        main_file.preview_likeness = sim_prev
+                        main_file.preview_checked_at = utcnow()
+            if sim_prev is not None and sim_prev < verify.PREVIEW_MATCH:
+                if ("track", track.id) not in wf_busy:
+                    pct_note = f" (превью {round(sim_prev * 100)}%)"
+                    created += await kinds.offer(
+                        s,
+                        kind="wrong_file",
+                        subject_type="track",
+                        subject_id=track.id,
+                        was={"file_uid": main_file.uid},
+                        to={"action": "replace"},
+                        show={
+                            **track_show(track, open_albums),
+                            "file_uid": main_file.uid,
+                            "preview_sim": sim_prev,
+                            "source": main_file.source,
+                            "bitrate_kbps": main_file.bitrate_kbps,
+                            "codec": main_file.codec,
+                        },
+                        by="rule",
+                        sure=False,
+                        why=f"Текст подтверждён {ext_count} источниками, но аудио поёт другую песню{pct_note}",
+                    )
+                    wf_busy.add(("track", track.id))
+                await s.delete(prop)
+                dropped += 1
+                continue
+        if bucket == "grey":
             grey_open[track.id] = (prop, track, lyr, analysis, score, l_lines, w_lines)
 
     grey_new: dict[int, tuple[Track, Lyrics, TrackAudioAnalysis, float, list[str], list[str]]] = {}

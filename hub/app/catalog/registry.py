@@ -12,7 +12,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.catalog import corrections, release_links
 from app.catalog.identity import edition_pairs, edition_weight, match_edition_tracks
 from app.catalog.models import CATALOGS, CatalogAlbum, CatalogTrack, numeric_id
-from app.catalog.release_links import edition_snapshot
 from app.library.artists import Reader, reader_of
 from app.library.artwork import album_cover_url
 from app.matching import versions
@@ -432,7 +431,26 @@ async def combined_edition(s: AsyncSession, rows: list[CatalogRelease], *, inclu
     included = [row for row in rows if not row.is_clean_edition and (include_attached or row.id not in attached)]
     if not included:
         included = [rows[0]]
-    albums = await corrections.albums(s, [edition_snapshot(row) for row in included])
+    missing_ids = [row.id for row in included if not ((row.album_json or {}).get("tracks"))]
+    hydrated: dict[int, dict[str, object]] = {}
+    if missing_ids:
+        for rid, snap in (await s.execute(select(CatalogReleaseRef.release_id, CatalogReleaseRef.album_json).where(
+            CatalogReleaseRef.release_id.in_(missing_ids),
+            CatalogReleaseRef.has_tracks.is_(True),
+            CatalogReleaseRef.album_json.is_not(None),
+            ~CatalogReleaseRef.ref.startswith("lib:"),
+        ).order_by(CatalogReleaseRef.release_id, CatalogReleaseRef.ref))).all():
+            if isinstance(snap, dict) and snap.get("tracks"):
+                hydrated.setdefault(int(rid), snap)
+    snapshots: list[CatalogAlbum] = []
+    for row in included:
+        base_json = dict(row.album_json or {})
+        if not base_json.get("tracks") and row.id in hydrated:
+            base_json["tracks"] = hydrated[row.id]["tracks"]
+            if base_json.get("nb_tracks") is None:
+                base_json["nb_tracks"] = hydrated[row.id].get("nb_tracks")
+        snapshots.append(CatalogAlbum.model_validate(base_json))
+    albums = await corrections.albums(s, snapshots)
     head, *rest = [album for row, album in zip(included, albums, strict=True) if row.id not in attached]
     library = await library_album(s, rows[0].album_id, with_tracks=False) if rows[0].album_id is not None else None
     records = [record for record in [head, *rest] if record.source != "nd"]

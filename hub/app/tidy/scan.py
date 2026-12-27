@@ -23,6 +23,7 @@ from app.db import session_scope
 from app.events import bus
 from app.imports import review as import_review
 from app.jobs.queue import enqueue, handler
+from app.library import album_splits
 from app.library import artists as artists_
 from app.models.base import utcnow
 from app.models.system import AppSetting, Job
@@ -31,6 +32,7 @@ from app.tidy import (
     ai,
     ai_flush,
     areas,
+    auto_replace_audio,
     autopilot,
     editions,
     isrc_requests,
@@ -113,6 +115,8 @@ async def run() -> dict[str, Any]:
     async with session_scope() as s:
         dropped = await kinds.drop_stale(s)
         dropped += await scan_reconcile.reconcile_open(s)
+        audio_dropped, _ = await auto_replace_audio.reconcile_open_audio_and_uncensor(s)
+        dropped += audio_dropped
         row = TidyRun()
         s.add(row)
         await s.flush()
@@ -128,6 +132,15 @@ async def run() -> dict[str, Any]:
             await isrc_requests.request(s)
         await progress.step("attach")
         applied_albums = await autopilot.apply(run_id, areas={areas.ALBUM_ATTACHMENTS})
+        async with session_scope() as s:
+            allow_split_auto = (await autopilot.trust(s)).levels[areas.ALBUM_ATTACHMENTS] == "auto"
+        rekeyed_splits, merged_splits = await album_splits.reconcile_and_auto_merge(
+            allow_auto_merge=allow_split_auto, run_id=run_id,
+        )
+        applied_albums += merged_splits
+        if rekeyed_splits or merged_splits:
+            log.info("tidy: rekeyed %s split albums, auto-merged %s complementary split groups",
+                     rekeyed_splits, merged_splits)
         async with session_scope() as s:  # those left with nothing — by this look-through too — are let go
             if split := await artists_.split_composites(s):
                 log.info("tidy: %s catalog pages of an artist with a guest credited anew: %s", len(split), ", ".join(split[:20]))
@@ -148,6 +161,10 @@ async def run() -> dict[str, Any]:
             vocal_found, vocal_dropped = await vocal_match.reconcile_wrong_lyrics(s, vocal_budget)
             found += vocal_found
             dropped += vocal_dropped
+            audio_dropped_after, _ = await auto_replace_audio.reconcile_open_audio_and_uncensor(s)
+            dropped += audio_dropped_after
+        applied_audio = await autopilot.apply(run_id, areas={"lyrics", "censored_audio", "broken_files"})
+        applied_albums += applied_audio
         if ai.available():
             async with session_scope() as s:
                 tag_budget = await ai.Budget.of_month(s)

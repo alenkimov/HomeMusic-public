@@ -287,10 +287,16 @@ def masks(line: str) -> list[str]:
     return [w for t in _tokens(line) if (w := _core(t)[1]) and is_mask(w)]
 
 
+_VALID_UNMASK_WORD_RE = re.compile(
+    r"^[^\W\d_]{2,}(?:['’-][^\W\d_]+)*['’]?$",
+    re.UNICODE,
+)
+
+
 def fits(mask: str, word: str) -> str | None:
     """Whether a word can be what the mask hides: "strict" — the letters shown are in their places and every star
     is one letter; "loose" — a star run stands for any number of letters (or a bleep for any word); None — no."""
-    if not word or any(c in _STARS for c in word) or not any(c.isalpha() for c in word):
+    if not word or any(c in _STARS for c in word) or not _VALID_UNMASK_WORD_RE.match(word):
         return None
     if _MARKER.match(mask):
         return "loose"

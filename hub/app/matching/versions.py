@@ -154,7 +154,8 @@ def without_expanded(title: str) -> str:
 def speed(title: str) -> tuple[str, str | None]:
     """A single's name and its speed, if its name says it («Song Sped Up» → «song», «sped up»)."""
 
-    if match := _SPEED.search(title):
-        return normalize_title(title[:match.start()]).text, version_kind(match[1])
+    stripped = _GUESTS.sub("", title)
+    if match := _SPEED.search(stripped):
+        return normalize_title(stripped[:match.start()]).text, version_kind(match[1])
     normal = normalize_title(title)
     return normal.text, version_kind(normal.version)

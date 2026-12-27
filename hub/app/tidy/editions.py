@@ -112,11 +112,28 @@ async def _offer(s: AsyncSession, artist_id: int, records: dict[int, list[Catalo
     if subjects is not None:
         query = query.where(TidyProposal.subject_id.in_(subjects) | TidyProposal.to_json["into"].as_integer().in_(affected))
     opened = {(p.subject_id, p.to_json["into"]): p for p in await s.scalars(query.order_by(TidyProposal.id).with_for_update())}
+    planned_subjects = {ident for ident, _, _, _ in proposals}
+    other_artist_open: set[tuple[int, int]] = set()
+    if planned_subjects:
+        for sid, tid in (await s.execute(
+            select(TidyProposal.subject_id, TidyProposal.to_json["into"].as_integer()).where(
+                TidyProposal.kind == "album_edition",
+                TidyProposal.state == "open",
+                TidyProposal.subject_id.in_(planned_subjects),
+                TidyProposal.was_json["artist_id"].as_integer() != artist_id,
+            )
+        )).all():
+            if tid is not None:
+                other_artist_open.add((int(sid), int(tid)))
     count = 0
     for ident, target_id, reason, show in proposals:
         before = {"artist_id": artist_id, "into": target_id}
         if show["attachment"]:
             before["attachment"] = True
+        if (ident, target_id) in other_artist_open:
+            if dup := opened.pop((ident, target_id), None):
+                await s.delete(dup)
+            continue
         if proposal := opened.pop((ident, target_id), None):
             if proposal.show_json.get("manual_review"):
                 show["manual_review"] = True
@@ -142,16 +159,15 @@ async def _scan_artist_ids(s: AsyncSession, *, only_dirty: bool) -> list[int]:
         .where(Artist.merged_into_id.is_(None), Artist.editions_dirty.is_(True))
         .distinct()
     ))
-    open_unconfirmed = set(await s.scalars(
+    open_edition_artists = set(await s.scalars(
         select(TidyProposal.was_json["artist_id"].as_integer())
         .where(
             TidyProposal.kind == "album_edition",
             TidyProposal.state == "open",
-            TidyProposal.sure.is_(False),
         )
         .distinct()
     ))
-    dirty.update(aid for aid in open_unconfirmed if isinstance(aid, int))
+    dirty.update(aid for aid in open_edition_artists if isinstance(aid, int))
     return sorted(dirty)
 
 

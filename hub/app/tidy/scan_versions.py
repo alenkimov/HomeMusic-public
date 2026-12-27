@@ -49,6 +49,19 @@ def _label_key(label: str) -> str:
     return " ".join(re.findall(r"[^\W_]+", label.casefold()))
 
 
+_SEQUEL_TAIL_RE = re.compile(
+    r"^(?:№\s*\d+|no\.?\s*\d+|part\s*(?:\d+|[ivx]+)|pt\.?\s*(?:\d+|[ivx]+)|vol(?:ume)?\.?\s*\d+"
+    r"|chapter\s*\d+|act\s*\d+|часть\s*\d+|\d+)$",
+    re.I,
+)
+_INVALID_AI_LABEL_RE = re.compile(r"^<?unknown>?$", re.I)
+_DOUBTFUL_AI_VERSION_WHY_RE = re.compile(
+    r"продолжение|отдельн(?:ая|ой|ый)\s+(?:песн|трек)|не\s+другая\s+(?:запись|версия)"
+    r"|тот\s+же\s+трек\s+из\s+саундтрек|тип\s+версии\s+неясен|версия\s+неочевидна",
+    re.I,
+)
+
+
 async def find_versions(
     s: AsyncSession,
     budget: ai.Budget | None,
@@ -209,10 +222,13 @@ async def find_versions(
                         continue
                     if not other_key.startswith(prefix):
                         break
+                    tail_words = other_key[plen:].strip()
                     if (
                         tid != base_id
                         and (track_id is None or base_id == track_id or tid == track_id)
                         and len(other_key) - plen <= 30
+                        and not _SEQUEL_TAIL_RE.match(tail_words)
+                        and not recording_checks.benign_title_match(meta[base_id][0], meta[tid][0])
                         and ("track", tid) not in busy
                         and not answered(base_id, tid)
                         and _ver(base_id) is None
@@ -239,11 +255,12 @@ async def find_versions(
                 for item in await ai.ask(s, budget, "version", questions):
                     base, t = pairs[item["id"]]
                     label = " ".join(str(item.get("label") or "").split())[:64]
-                    if not label:
+                    why_str = str(item.get("why") or f"Версия: {label}")
+                    if not label or _INVALID_AI_LABEL_RE.match(label) or _DOUBTFUL_AI_VERSION_WHY_RE.search(why_str):
                         continue
                     n += await kinds.offer(s, kind="version", subject_type="track", subject_id=t.id, was={"together": False},
                                            to={"of": base.id, "label": label}, show=_version_show(t, base, label, albums),
-                                           by="ai", sure=bool(item.get("sure")), why=str(item.get("why") or f"Версия: {label}"))
+                                           by="ai", sure=bool(item.get("sure")), why=why_str)
     n += await scan_cross_versions.find(s, budget, track_id=track_id, lyric_pairs=lyric_pairs, defer_ai=defer_ai)
     return n
 
@@ -283,6 +300,7 @@ async def find_doubles(s: AsyncSession, track_id: int | None = None, *, related_
     tracks = {t.id: t for t in await s.scalars(select(Track).where(Track.id.in_(ids)))}
     files = await library_files.mains(s, ids)
     facts = await recording_checks.library_recordings(s, tracks, codes)
+    safe_master_ids = await recording_checks.safe_isrc_master_dup_ids(s, tracks, files)
     albums = await albums_of(s, tracks.values())
     songs = await _songs(s, ids)
     busy = await kind_lyrics.lyrics_waiting(s, ids if track_id is not None else None, comparison_only=True)
@@ -303,8 +321,17 @@ async def find_doubles(s: AsyncSession, track_id: int | None = None, *, related_
         if likeness is None:
             likeness = await recording_checks.file_likeness(s, files[a], files[b])
         evidence = compare(facts[a], facts[b], sound=likeness)
+        allow_master = (
+            a in safe_master_ids
+            and b in safe_master_ids
+            and {tracks[a].explicit, tracks[b].explicit} != {True, False}
+        )
         kind = recording_checks.review_pair(
-            evidence, related=_same_song(songs, a, b), left_title=facts[a].title, right_title=facts[b].title,
+            evidence,
+            related=_same_song(songs, a, b),
+            left_title=facts[a].title,
+            right_title=facts[b].title,
+            allow_isrc_master_dup=allow_master,
         )
         if kind is None:
             continue

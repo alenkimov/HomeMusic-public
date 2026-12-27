@@ -458,7 +458,13 @@ async def find_uncensored(
                         fixes[tid][i] = (prior[0], True, prior[2])
                         evidence[tid][i].append({"source": "ai", "variant_id": None})
                     continue
-                chosen = sure and all(w.casefold() in profanity.fits_of(m) for m, w in zip(masks, words, strict=True))
+                chosen = (
+                    sure
+                    and all(
+                        w.casefold() in profanity.fits_of(m) and rules.fits(m, w) == "strict"
+                        for m, w in zip(masks, words, strict=True)
+                    )
+                )
                 fixes[tid][i] = (words, chosen, "ai")
                 evidence[tid][i].append({"source": "ai", "variant_id": None})
     albums = await albums_of(s, tracks.values())
@@ -469,7 +475,8 @@ async def find_uncensored(
         if not fixed:
             continue
         sources = {src for _, _, src in fixed.values()}
-        named = [SOURCES.get(x, x) for x in sorted(sources - {"ai", "mask"})]
+        src_names = {**SOURCES, "whisper": "вокале"}
+        named = [src_names.get(x, x) for x in sorted(sources - {"ai", "mask"})]
         if sources == {"ai"}:
             why = "Восстановил ИИ по маске"
         else:

@@ -10,7 +10,9 @@ using three objective signals rather than fragile title-length heuristics:
 3. Nightly AI verification (`cross_version`) for grey/unfetched tracks that share a title and carry an
    explicit derivative tag (`Remix`, `Hoodtrap`, `Breakcore`, `Slowed`, `Sped Up`, `Cover`…).
 
-All cross-artist version proposals are emitted with `sure=False` so a human always confirms them.
+Audio/AI cross-artist proposals remain `sure=False` for human confirmation; only same-title pairs
+corroborated on both sides by full curated human lyrics (`is_sure_lyric_cross_version`) emit `sure=True`
+for reversible `SongTrack` autopilot linking.
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ from collections import defaultdict
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.catalog import edition_filters
 from app.library.versions import manually_separated
 from app.lyrics import similarity
 from app.matching.normalize import has_cyrillic, normalize_artist, version_kind
@@ -72,6 +75,23 @@ _TRIBUTE_ARTIST_RE = re.compile(
     r"|backing\s+track|minus|remix(?:es)?|bootleg|studio\s+allstars)\b|караоке|минус(?:овка)?|кавер",
     re.I,
 )
+_COVER_ALBUM_RE = re.compile(
+    r"\b(?:cover\s+sessions?|covers\s+vol|tribute\s+to|karaoke|originally\s+performed\s+by"
+    r"|made\s+famous\s+by|in\s+the\s+style\s+of|lullaby\s+renditions?)\b|кавер\w*|трибьют|караоке",
+    re.I,
+)
+_OWN_CUT_REMIX_RE = re.compile(
+    r"\b(?:extended\s+mix|radio\s+(?:mix|edit)|club\s+mix|original\s+mix|dub\s+mix|dub\b|vip(?:\s+mix)?|instrumental\s+mix)\b",
+    re.I,
+)
+_TITLE_STOPWORDS = frozenset({
+    "a", "an", "the", "of", "in", "on", "at", "to", "for", "by", "with", "from", "up", "out", "off", "over",
+    "and", "or", "but", "is", "are", "was", "were", "be", "am", "im", "ive", "id", "ill", "you", "your",
+    "me", "my", "mine", "we", "our", "us", "he", "him", "his", "she", "her", "it", "its", "they", "them",
+    "who", "what", "why", "how", "when", "where", "dont", "cant", "wont", "not", "no", "so", "all", "just",
+    "и", "в", "во", "на", "с", "со", "к", "ко", "по", "за", "из", "от", "до", "о", "об", "у", "не", "ни",
+    "я", "ты", "он", "она", "мы", "вы", "они", "мой", "моя", "мое", "мои", "твой", "твоя", "это", "как", "что",
+})
 
 # Generic single-word titles that collide constantly across unrelated songs -> never send to text-only AI.
 _GENERIC_AI_TITLES = frozenset({
@@ -103,6 +123,17 @@ def is_derivative(title: str | None) -> bool:
 
 def _is_tribute_artist(artist: str | None) -> bool:
     return bool(artist and _TRIBUTE_ARTIST_RE.search(artist))
+
+
+def _is_cover_context(track: Track) -> bool:
+    return _is_tribute_artist(track.artist) or bool(track.album and _COVER_ALBUM_RE.search(track.album))
+
+
+def _effective_track_year(track: Track) -> int:
+    stated = track.year if (track.year and 1900 <= track.year <= 2100) else None
+    isrc_yr = edition_filters.isrc_recording_year(track.isrc, ref_year=stated)
+    candidates = [y for y in (stated, isrc_yr) if y is not None]
+    return min(candidates) if candidates else 9999
 
 
 def _named_as_remixer(track: Track, peers: list[Track]) -> bool:
@@ -152,7 +183,6 @@ def eligible_for_text_ai(base: Track, track: Track, key: str) -> bool:
     """Strict gate before sending a lyric-less, vector-less cross-artist pair to text-only LLM."""
     if not key or len(key) < 4 or key in _GENERIC_AI_TITLES:
         return False
-    # Never pair Cyrillic title ("Море") with Latin title ("More") via transliterated song_key without lyrics/audio.
     if has_cyrillic(base.title) != has_cyrillic(track.title):
         return False
     v = rules.version_of(track.title)
@@ -161,26 +191,41 @@ def eligible_for_text_ai(base: Track, track: Track, key: str) -> bool:
     vkind = version_kind(v.label)
     if vkind not in _AI_DERIVATIVE_KINDS and not (_is_tribute_artist(track.artist) and vkind in DERIVATIVE_KINDS):
         return False
+    if base.duration_s and track.duration_s and base.duration_s > 0 and track.duration_s > 0:
+        if vkind == "sped up" and track.duration_s > base.duration_s + 2:
+            return False
+        if vkind == "slowed" and track.duration_s < base.duration_s - 2:
+            return False
     if _has_third_party_remixer(track, base):
         return False
-    if _is_tribute_artist(track.artist):
+    if _is_cover_context(track):
         return True
     b_art = normalize_artist(base.artist).latin
     if len(b_art) >= 3 and (b_art in normalize_artist(track.title).latin or b_art in normalize_artist(track.artist).latin):
         return True
-    # Single-word titles collide heavily across unrelated artists unless explicitly linked to `base.artist` or tribute uploader.
-    return len(key.split()) >= 2
+    if _OWN_CUT_REMIX_RE.search(v.label):
+        return False
+    words = key.split()
+    if len(words) < 3:
+        return False
+    content_words = [w for w in words if len(w) >= 3 and w not in _TITLE_STOPWORDS]
+    if len(content_words) < 2:
+        return False
+    return _spotify_plays(base) >= 1_000_000 or bool(base.isrc)
 
 
 def has_proven_anchor(base: Track, track: Track) -> bool:
     """True only when `base` is unambiguously proven to be the original and `track` the cover/derivative
     (so stamping `preferred_track_id=base.id` and `label='Кавер'` will not invert real originals vs cover bands)."""
-    if _is_tribute_artist(base.artist) or is_derivative(base.title) or rules.version_of(base.title) is not None:
+    if _is_cover_context(base) or is_derivative(base.title) or rules.version_of(base.title) is not None:
         return False
-    if _is_tribute_artist(track.artist):
+    if _is_cover_context(track):
         return True
     bp, tp = _spotify_plays(base), _spotify_plays(track)
     if bp >= 50_000 and bp >= 3 * max(tp, 1):
+        return True
+    yb, yt = _effective_track_year(base), _effective_track_year(track)
+    if yb < 9999 and yt < 9999 and yb <= yt - 5 and ((bp > tp and bp >= 5_000) or (bp >= 10_000 and tp == 0)):
         return True
     b_art = normalize_artist(base.artist).latin
     if len(b_art) >= 3 and b_art in normalize_artist(track.title).latin:
@@ -211,29 +256,37 @@ def is_sure_lyric_cross_version(
         return False
     if tok_count < SURE_LYRIC_MIN_WORDS or shingle_count < SURE_LYRIC_MIN_SHINGLES:
         return False
+    is_deriv_or_tribute = (
+        _is_tribute_artist(track.artist)
+        or _is_tribute_artist(base.artist)
+        or is_derivative(track.title)
+        or is_derivative(base.title)
+    )
+    if key in _GENERIC_AI_TITLES and not is_deriv_or_tribute:
+        return cont >= 0.92 and jac >= 0.80
     if cont >= SURE_LYRIC_CONTAINMENT and jac >= SURE_LYRIC_JACCARD:
         return True
-    if (
-        cont >= SURE_DERIV_CONTAINMENT
-        and jac >= SURE_DERIV_JACCARD
-        and (
-            _is_tribute_artist(track.artist)
-            or _is_tribute_artist(base.artist)
-            or is_derivative(track.title)
-            or is_derivative(base.title)
-        )
-    ):
+    if cont >= SURE_DERIV_CONTAINMENT and jac >= SURE_DERIV_JACCARD and is_deriv_or_tribute:
         return True
     return False
 
 
 def _anchor_key(t: Track, peers: list[Track], songs: dict[int, int], with_file: set[int]) -> tuple[object, ...]:
-    year = t.year if (t.year and 1900 <= t.year <= 2100) else 9999
+    year = _effective_track_year(t)
+    plays = _spotify_plays(t)
+    obscure_vs_hit = any(
+        _spotify_plays(p) >= 500_000
+        and _spotify_plays(p) >= 10 * max(plays, 1)
+        and not _is_cover_context(p)
+        for p in peers
+        if p.id != t.id
+    )
     return (
-        _is_tribute_artist(t.artist),
-        is_derivative(t.title),
+        _is_cover_context(t),
         _named_as_remixer(t, peers),
-        -_spotify_plays(t),
+        obscure_vs_hit,
+        is_derivative(t.title),
+        -plays,
         year,
         rules.version_of(t.title) is not None,
         t.id not in with_file,
@@ -441,7 +494,9 @@ async def find(
                 sh_a, sh_b = similarity.shingles(ta), similarity.shingles(tb)
                 if min(len(sh_a), len(sh_b)) >= SAME_TITLE_MIN_SHINGLES:
                     jac, cont = similarity.text_similarity(sh_a, sh_b)
-                    if cont >= SAME_TITLE_CONTAINMENT or jac >= SAME_TITLE_JACCARD:
+                    title_toks = set(key.split()) | _TITLE_STOPWORDS
+                    shared_non_title = (set(toks_a) & set(toks_b)) - title_toks
+                    if (cont >= SAME_TITLE_CONTAINMENT or jac >= SAME_TITLE_JACCARD) and len(shared_non_title) >= 3:
                         pct = round(max(cont, jac) * 100)
                         sure = is_sure_lyric_cross_version(
                             base,
@@ -471,8 +526,8 @@ async def find(
                         )
                         claimed.add(t.id)
                         continue
-                    if min(len(toks_a), len(toks_b)) >= 20 and cont < 0.25:
-                        continue  # full lyrics clearly disagree: two unrelated songs sharing a title
+                    if cont < 0.25 and has_cyrillic(ta) == has_cyrillic(tb):
+                        continue  # lyrics clearly disagree: never fall through to MuQ or text LLM
         if base.id in nd_by_track and t.id in nd_by_track:
             unresolved_muq.append((base, t, key))
         else:

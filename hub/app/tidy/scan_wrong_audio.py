@@ -22,7 +22,7 @@ from app.library.layout import library_abs
 from app.models.base import utcnow
 from app.models.library import Track, TrackFile
 from app.models.tidy import TidyProposal
-from app.tidy import kinds
+from app.tidy import auto_replace_audio, kinds
 from app.tidy.scan_subjects import albums_of, track_show, with_open_proposal
 
 log = logging.getLogger(__name__)
@@ -190,6 +190,12 @@ async def loop() -> None:
                             .limit(1)
                         ) or 0)
                     delay = pace if (still_same and still_same != before_unchecked) else 600
+            if not activity.listening():
+                replaced = await auto_replace_audio.replace_confirmed_bad_files(
+                    limit=3, respect_listening=True,
+                )
+                if replaced:
+                    delay = min(delay, 120)
         except (OSError, RuntimeError, ValueError, SQLAlchemyError):
             log.exception("wrong_audio background loop failed")
             delay = 300

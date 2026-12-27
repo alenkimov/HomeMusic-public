@@ -186,27 +186,23 @@ async def holds_batch(s: AsyncSession, proposals: list[TidyProposal]) -> dict[in
                 lyr_map[row.track_id] = row
             for mf in await s.scalars(select(TrackFile).where(TrackFile.main.is_(True), TrackFile.track_id.in_(chunk))):
                 wl_mains[mf.track_id] = mf
-        legacy_uids = [
-            wl_mains[p.subject_id].uid
-            for p in wl_props
-            if "file_uid" not in (p.was_json or {}) and p.subject_id in wl_mains
-        ]
+        all_wl_uids = [wl_mains[p.subject_id].uid for p in wl_props if p.subject_id in wl_mains]
         ana_ratios: dict[str, float | None] = {}
-        for start in range(0, len(legacy_uids), 500):
+        for start in range(0, len(all_wl_uids), 500):
             ana_ratios.update((await s.execute(
                 select(TrackAudioAnalysis.file_uid, TrackAudioAnalysis.lyrics_match_ratio)
-                .where(TrackAudioAnalysis.file_uid.in_(legacy_uids[start : start + 500]))
+                .where(TrackAudioAnalysis.file_uid.in_(all_wl_uids[start : start + 500]))
             )).all())
         for p in wl_props:
             row = lyr_map.get(p.subject_id)
             mf = wl_mains.get(p.subject_id)
             if row is None or row.kind == "none" or mf is None:
                 now_val = None
+            elif (ratio := ana_ratios.get(mf.uid)) is not None and ratio >= 0.40:
+                now_val = None
             elif "file_uid" in (p.was_json or {}):
                 now_val = {"hash": text_hash(row), "variant_id": row.variant_id, "file_uid": mf.uid}
-            elif acquired_after_proposal(mf.acquired_at, p.created_at) or (
-                (ratio := ana_ratios.get(mf.uid)) is not None and ratio >= 0.40
-            ):
+            elif acquired_after_proposal(mf.acquired_at, p.created_at):
                 now_val = None
             else:
                 now_val = {"hash": text_hash(row), "variant_id": row.variant_id}

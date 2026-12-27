@@ -22,9 +22,17 @@ from app.catalog.track_records import remember_track, remembered_track
 from app.config import get_settings
 from app.db import session_scope
 from app.library.credits import split_artists
+from app.library.files import main_of
 from app.library.owned import find_owned
 from app.library.tracks import by_ref
-from app.matching.normalize import isrc_conflicts, normalize_artist, normalize_title, same_version
+from app.matching.normalize import (
+    clean_isrc,
+    isrc_conflicts,
+    normalize_artist,
+    normalize_title,
+    same_version,
+    version_kind,
+)
 from app.matching.score import artist_sim, score
 from app.matching.select import classify_scores
 from app.models.base import utcnow
@@ -71,7 +79,7 @@ async def owned_track(s: AsyncSession, raw: dict[str, Any], ref: str | None = No
         known = await _remembered(s, source, "track", external_id)
         if known and known.ref and known.ref.startswith("lib:"):
             target = await by_ref(s, known.ref)
-            return target if target and target.path else None
+            return target if target and (await main_of(s, target.id)) is not None else None
     catalog = raw.get("catalog") or {}
     q = track_query(raw)
     return await find_owned(s, artist=q.artist, title=q.title, duration_s=q.duration_s, isrc=q.isrc,
@@ -101,19 +109,22 @@ def is_obvious_match(
     isrc: str | None = None,
     credited: tuple[str, ...] = (),
     incoming_artists: tuple[str, ...] = (),
+    max_duration_delta_s: int = OBVIOUS_DURATION_S,
 ) -> bool:
     """True when an import row matches a single track on normalized title, compatible version, artist >=0.95
-    (across primary or co-credited artists, ignoring generic `Various Artists`), duration <=3 s, and no ISRC conflict."""
+    (across primary or co-credited artists, ignoring generic `Various Artists`), duration within `max_duration_delta_s`,
+    and no ISRC conflict (or shares an exact ISRC with matching title, version, and duration)."""
     left, right = normalize_title(q.title), normalize_title(title)
     if left.truncated or right.truncated or not left.text:
         return False
     if left.text != right.text and not (left.latin and left.latin == right.latin):
         return False
-    if not same_version(left.version, right.version or version):
+    right_ver = right.version if version_kind(right.version) is not None else (version or right.version)
+    if not same_version(left.version, right_ver):
         return False
     if isrc_conflicts(q.isrc, isrc):
         return False
-    if q.duration_s is not None and duration_s is not None and abs(q.duration_s - duration_s) > OBVIOUS_DURATION_S:
+    if q.duration_s is not None and duration_s is not None and abs(q.duration_s - duration_s) > max_duration_delta_s:
         return False
     inc_raw = tuple(dict.fromkeys([q.artist, *split_artists(q.artist), *incoming_artists]))
     inc_norms = [
@@ -128,6 +139,9 @@ def is_obvious_match(
     if not inc_norms or not lib_norms:
         return False
     best_art = max((artist_sim(ia, la) for ia in inc_norms for la in lib_norms), default=0.0)
+    q_code, lib_code = clean_isrc(q.isrc), clean_isrc(isrc)
+    if q_code and q_code == lib_code:
+        return best_art >= 0.80
     if q.duration_s is None or duration_s is None:
         return best_art >= 0.98 and left.text == right.text
     return best_art >= OBVIOUS_ARTIST_SIM
@@ -155,7 +169,8 @@ async def resolve_track(source: str, external_id: str, raw: dict[str, Any]) -> R
     async with session_scope() as s:
         known = await _remembered(s, source, "track", external_id)
         if known and known.ref and known.ref.startswith("lib:") and (target := await by_ref(s, known.ref)):
-            return Resolution("owned" if target.path else "not_found", target.ref, 1.0, target)
+            has_file = (await main_of(s, target.id)) is not None
+            return Resolution("owned" if has_file else "not_found", target.ref, 1.0, target)
         lib = await owned_track(s, raw)
     if lib is not None:
         return Resolution("owned", lib.ref, 1.0, lib)
