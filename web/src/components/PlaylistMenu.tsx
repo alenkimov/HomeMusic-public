@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useBackDismiss } from '../lib/backDismiss';
 import { api } from '../api/client';
 import { closePlaylistMenu, usePlaylistMenu, type MenuPlaylist } from '../lib/playlistMenu';
+import { usePlaylistLayoutMode } from '../lib/playlistLayoutMode';
 import { openPlaylistShare } from '../lib/sharePlaylist';
 import { goBack, navigate } from '../lib/router';
 import { useHubReachable } from '../lib/reach';
@@ -36,6 +37,7 @@ function PlaylistActions({ playlist, entries, ...props }: ComponentProps<typeof 
 export function PlaylistMenu() {
   const open = usePlaylistMenu();
   const online = useHubReachable();
+  const [layoutMode, setLayoutMode] = usePlaylistLayoutMode();
   const [renaming, setRenaming] = useState<MenuPlaylist | null>(null);
   const file = useRef<HTMLInputElement>(null);
   const mode = useRef<'cover' | 'banner'>('cover');
@@ -120,6 +122,36 @@ export function PlaylistMenu() {
               label: 'Убрать баннер шапки',
               disabled: !online,
               onSelect: () => void attempt(() => api.dropPlaylistBanner(p.id), 'Баннер шапки убран'),
+            },
+            layoutMode === 'header' && p.editable !== false && p.onEditOrder && {
+              icon: 'grip',
+              label: 'Изменить порядок треков',
+              onSelect: p.onEditOrder,
+            },
+            p.onHarmonicSort && {
+              icon: 'sparkle',
+              label: 'Выстроить по BPM и тональности',
+              onSelect: p.onHarmonicSort,
+            },
+            p.onSaveSelection && {
+              icon: 'filter',
+              label: 'Сохранить фильтр в подборку',
+              onSelect: p.onSaveSelection,
+            },
+            'sep',
+            {
+              icon: 'sliders',
+              active: layoutMode === 'pills',
+              done: layoutMode === 'pills',
+              label: 'Вид: пилюли под обложкой',
+              onSelect: () => setLayoutMode('pills'),
+            },
+            {
+              icon: 'sliders',
+              active: layoutMode === 'header',
+              done: layoutMode === 'header',
+              label: 'Вид: настройки в шапке',
+              onSelect: () => setLayoutMode('header'),
             },
             p.editable !== false && 'sep',
             p.editable !== false && { icon: 'trash', label: 'Удалить плейлист', shortcut: 'Del', danger: true, disabled: !online, onSelect: () => void drop(p) },

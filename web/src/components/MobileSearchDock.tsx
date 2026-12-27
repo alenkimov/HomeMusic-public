@@ -29,7 +29,7 @@ function hasBlockingOverlay(): boolean {
   return Boolean(document.querySelector('[aria-modal="true"], [role="menu"]'));
 }
 
-function useBlockingOverlayPresent(): boolean {
+export function useBlockingOverlayPresent(): boolean {
   const route = useRoute();
   const [domOverlay, setDomOverlay] = useState(() => hasBlockingOverlay());
 

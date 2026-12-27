@@ -23,6 +23,12 @@ export interface Found {
   ranked?: boolean;
 }
 
+/** Options for `useSearchField` and `useListSearch`. */
+export interface SearchFieldOptions {
+  /** Keep the typed query active as a filter when closing/submitting the input dock instead of clearing it. */
+  keepQueryOnClose?: boolean;
+}
+
 /** The search of a list, as its bar (`ListBar`) shows it. */
 export interface ListSearch {
   /** the rows to show (null: no search — the whole list) */
@@ -30,10 +36,15 @@ export interface ListSearch {
   open: boolean;
   /** a phone's search takes the whole top of the page: the head of the list steps aside for what is found */
   alone: boolean;
+  q?: string;
+  keepQueryOnClose?: boolean;
   show: () => void;
   close: () => void;
+  clear?: () => void;
+  dismiss?: () => void;
   /** the field itself, for the bar */
   field: ReactNode;
+  renderField?: (count?: number | null) => ReactNode;
 }
 
 function SearchFieldView({
@@ -45,6 +56,7 @@ function SearchFieldView({
   placeholder,
   count,
   onClose,
+  onSubmit,
 }: {
   inputRef: RefObject<HTMLInputElement | null>;
   open: boolean;
@@ -54,6 +66,7 @@ function SearchFieldView({
   placeholder: string;
   count?: number | null;
   onClose: () => void;
+  onSubmit?: () => void;
 }) {
   const inDock = useContext(SearchDockContext);
 
@@ -71,6 +84,7 @@ function SearchFieldView({
         open={open}
         value={q}
         onChange={setQ}
+        onSubmit={onSubmit}
         placeholder={placeholder}
         count={count}
         focusSeq={focusSeq}
@@ -94,7 +108,12 @@ function SearchFieldView({
         spellCheck={false}
         value={q}
         onChange={(e) => setQ(e.target.value)}
-        onKeyDown={(e) => isCommittedEnter(e) && e.currentTarget.blur()}
+        onKeyDown={(e) => {
+          if (!isCommittedEnter(e)) return;
+          e.preventDefault();
+          e.currentTarget.blur();
+          onSubmit?.();
+        }}
         placeholder={placeholder}
         aria-label={placeholder}
         className="min-w-0 flex-1 bg-transparent text-[15px] outline-none placeholder:text-dim [&::-webkit-search-cancel-button]:hidden"
@@ -123,12 +142,28 @@ function SearchFieldView({
  * own find, which sees only the rows on the page) opens it in the bar itself; Esc closes it and clears it. What is
  * searched, and how, is the page's: a list of tracks looks through its own rows (`useListSearch`), «История» asks the
  * Hub. `field(count)`: the field, with how many were found. */
-export function useSearchField(placeholder: string, persistKey?: string, initialOpen = false): { q: string; open: boolean; alone: boolean; show: () => void; close: () => void; field: (count?: number | null) => ReactNode } {
+export function useSearchField(
+  placeholder: string,
+  persistKey?: string,
+  initialOpen = false,
+  options?: SearchFieldOptions,
+): {
+  q: string;
+  open: boolean;
+  alone: boolean;
+  keepQueryOnClose: boolean;
+  show: () => void;
+  close: () => void;
+  clear: () => void;
+  dismiss: () => void;
+  field: (count?: number | null) => ReactNode;
+} {
+  const keepQueryOnClose = Boolean(options?.keepQueryOnClose);
   const desktop = useDesktop();
   const route = useRoute();
   const storageKey = persistKey ?? route.path;
   const [trackedKey, setTrackedKey] = useState(storageKey);
-  const [open, setOpen] = useState(() => initialOpen || Boolean(getSavedListSearch(storageKey)));
+  const [open, setOpen] = useState(() => initialOpen || (!keepQueryOnClose && Boolean(getSavedListSearch(storageKey))));
   const [q, setQState] = useState(() => getSavedListSearch(storageKey));
   const [focusSeq, setFocusSeq] = useState(() => (initialOpen ? 1 : 0));
   const input = useRef<HTMLInputElement>(null);
@@ -137,7 +172,7 @@ export function useSearchField(placeholder: string, persistKey?: string, initial
     setTrackedKey(storageKey);
     const restored = getSavedListSearch(storageKey);
     setQState(restored);
-    setOpen(initialOpen || Boolean(restored));
+    setOpen(initialOpen || (!keepQueryOnClose && Boolean(restored)));
     setFocusSeq(initialOpen ? 1 : 0);
   }
 
@@ -158,23 +193,31 @@ export function useSearchField(placeholder: string, persistKey?: string, initial
       input.current.select();
     }
   };
+  const clear = () => {
+    setQ('');
+  };
+  const dismiss = () => {
+    input.current?.blur();
+    setOpen(false);
+  };
   const close = () => {
     input.current?.blur();
     setOpen(false);
     setQ('');
   };
+  const onExit = keepQueryOnClose ? dismiss : close;
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.code === 'KeyF') {
         e.preventDefault();
         show();
-      } else if (e.key === 'Escape' && open) close();
+      } else if (e.key === 'Escape' && open) onExit();
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, desktop, storageKey]);
+  }, [open, desktop, storageKey, keepQueryOnClose]);
 
   const field = (count?: number | null) => (
     <SearchFieldView
@@ -185,17 +228,23 @@ export function useSearchField(placeholder: string, persistKey?: string, initial
       setQ={setQ}
       placeholder={placeholder}
       count={count}
-      onClose={close}
+      onClose={onExit}
+      onSubmit={keepQueryOnClose ? dismiss : undefined}
     />
   );
-  return { q, open, alone: open && !desktop, show, close, field };
+  return { q, open, alone: open && !desktop, keepQueryOnClose, show, close, clear, dismiss, field };
 }
 
 /** The search inside a list of tracks (a playlist, «Любимое»): instant normalized + fuzzy + translit/layout search
  * over title/artist/album ranked by relevance, plus lyrics matches (`/api/lyrics/search`) appended below so metadata
  * results never jump. */
-export function useListSearch(tracks: readonly TrackOut[], placeholder = 'Название, исполнитель или строчка', persistKey?: string): ListSearch {
-  const f = useSearchField(placeholder, persistKey);
+export function useListSearch(
+  tracks: readonly TrackOut[],
+  placeholder = 'Название, исполнитель или строчка',
+  persistKey?: string,
+  options?: SearchFieldOptions,
+): ListSearch {
+  const f = useSearchField(placeholder, persistKey, false, options);
   const raw = f.q.trim();
   // Build/fetch the search index lazily only when the user actually opens list search.
   const indexed = useMemo(() => (f.open || raw ? getTrackIndex(tracks) : null), [f.open, raw, tracks]);
@@ -252,5 +301,17 @@ export function useListSearch(tracks: readonly TrackOut[], placeholder = 'Наз
     return out;
   }, [tracks, indexed, raw, inLyrics]);
 
-  return { found, open: f.open, alone: f.alone, show: f.show, close: f.close, field: f.field(found?.length) };
+  return {
+    found,
+    open: f.open,
+    alone: f.alone,
+    q: f.q,
+    keepQueryOnClose: f.keepQueryOnClose,
+    show: f.show,
+    close: f.close,
+    clear: f.clear,
+    dismiss: f.dismiss,
+    field: f.field(found?.length),
+    renderField: f.field,
+  };
 }

@@ -116,6 +116,8 @@ export function ListBar({
   tagsOpen: controlledTagsOpen,
   onTagsToggle,
   search,
+  searchAlone,
+  onSearchClose,
   searchAction,
   like,
   end,
@@ -146,6 +148,9 @@ export function ListBar({
   tagsOpen?: boolean;
   onTagsToggle?: () => void;
   search?: ListSearch;
+  /** Used when mobile search dock is rendered outside `ListBar` (e.g. `PlaylistFilterBar`) so the header switches to `‹ Закрыть поиск`. */
+  searchAlone?: boolean;
+  onSearchClose?: () => void;
   /** Custom search icon action (e.g. Artist -> discography search). */
   searchAction?: ReactNode;
   /** Favorite / follow heart button. */
@@ -179,7 +184,8 @@ export function ListBar({
 
   const activeTagCount = tags ? Object.keys(tags.filter).length : 0;
   const narrowed = !!tags && filterActive(tags.filter);
-  const solid = gone || !!search?.alone;
+  const searchBarOpen = Boolean(search?.alone || searchAlone);
+  const solid = gone || searchBarOpen;
   const floating = Boolean(overBanner && !solid);
 
   const compactActions = !desktop;
@@ -209,9 +215,17 @@ export function ListBar({
           />
         )}
         <div className={cx('relative flex min-h-(--hm-bar-row-h) items-center gap-0.5 sm:gap-1', compactActions ? (floating ? 'px-2.5' : 'px-1.5') : 'px-2 lg:px-5')}>
-          {search?.alone ? (
+          {searchBarOpen ? (
             <>
-              <IconButton icon="back" label="Закрыть поиск" onClick={search.close} />
+              <IconButton
+                icon="back"
+                label="Закрыть поиск"
+                onClick={() => {
+                  if (onSearchClose) onSearchClose();
+                  else if (search?.keepQueryOnClose) (search.dismiss ?? search.close)();
+                  else search?.close();
+                }}
+              />
               <h1 className="min-w-0 flex-1 truncate px-1 text-lg font-bold">{title}</h1>
               {end}
             </>

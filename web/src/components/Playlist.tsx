@@ -20,6 +20,8 @@ interface PlaylistLook {
   kind?: string;
   /** who made it; none: the Hub («Микс дня», «Для вас») */
   owners?: string[];
+  /** optional profile route for the playlist author */
+  ownerTo?: string | null;
   /** how many tracks */
   count?: number | null;
   /** a mark in place of a picture: «Любимое»'s heart, a tag selection's filter */
@@ -123,7 +125,11 @@ export function PlaylistHero({ playlist, facts, onCover, tracks, context = 'play
       tagsPanel={tagsPanel}
       sub={
         <span className="flex flex-wrap items-center gap-x-1.5">
-          <span className="font-semibold text-fg">{who.join(', ')}</span>
+          {playlist.ownerTo ? (
+            <Link to={playlist.ownerTo} className="font-semibold text-fg hover:underline">{who.join(', ')}</Link>
+          ) : (
+            <span className="font-semibold text-fg">{who.join(', ')}</span>
+          )}
           {shown.length > 0 && <span className="basis-full">{shown.join(' · ')}</span>}
         </span>
       }

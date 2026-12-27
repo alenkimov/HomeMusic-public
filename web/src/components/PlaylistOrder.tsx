@@ -7,7 +7,7 @@ import { Icon } from './Icon';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import type { NdSongOut } from '../api/types';
 import type { ListSort } from './catalog';
-import { Cover, Sheet, cx } from './ui';
+import { Cover, IconButton, Sheet, cx } from './ui';
 import { toastError } from '../lib/ui';
 
 const ROW = 56;
@@ -129,25 +129,18 @@ export function useOrderMode() {
   };
 }
 
-export function PlaylistOrder({
-  tracks,
-  editable,
-  allowCustomOrder = true,
-  pending,
+function useSortPicker({
+  allowCustomOrder,
   sort,
   setSort,
-  edit,
+  align = 'left',
 }: {
-  tracks: NdSongOut[];
-  editable: boolean;
-  allowCustomOrder?: boolean;
-  pending?: boolean;
+  allowCustomOrder: boolean;
   sort: ListSort;
   setSort: (s: ListSort) => void;
-  edit?: () => void;
+  align?: 'left' | 'right';
 }) {
   const desktop = useDesktop();
-  const online = useHubReachable();
   const [sheetOpen, setSheetOpen] = useState(false);
   const [panelPos, setPanelPos] = useState<FloatingPos | null>(null);
   const anchorRef = useRef<HTMLDivElement>(null);
@@ -170,7 +163,7 @@ export function PlaylistOrder({
       return;
     }
     if (desktop) {
-      setPanelPos(placeFloatingPanel(e.currentTarget.getBoundingClientRect(), 268, visibleCriteria.length * 46 + 16, 'left'));
+      setPanelPos(placeFloatingPanel(e.currentTarget.getBoundingClientRect(), 268, visibleCriteria.length * 46 + 16, align));
     } else {
       setSheetOpen(true);
     }
@@ -229,7 +222,121 @@ export function PlaylistOrder({
     </div>
   );
 
+  const pickerOverlay = desktop ? (
+    <FloatingPanel open={open} at={panelPos} onClose={closePicker} anchorRef={anchorRef} className="w-[268px] p-1.5">
+      {optionsList}
+    </FloatingPanel>
+  ) : (
+    <Sheet open={sheetOpen} onClose={closePicker} title="Сортировка">
+      <div className="-mx-2 -my-1">{optionsList}</div>
+    </Sheet>
+  );
+
   const arrow = active.dir === 'asc' ? ' ↑' : active.dir === 'desc' ? ' ↓' : '';
+  const isCustomActive = allowCustomOrder ? sort !== null : sort !== null && sort !== 'new';
+  return { anchorRef, active, arrow, open, togglePicker, pickerOverlay, isCustomActive };
+}
+
+/** Variant 1 pill trigger (`[⇅ <SortLabel>]`) used under the playlist/liked hero. */
+export function SortPillButton({
+  allowCustomOrder = true,
+  sort,
+  setSort,
+  ranked = false,
+}: {
+  allowCustomOrder?: boolean;
+  sort: ListSort;
+  setSort: (s: ListSort) => void;
+  ranked?: boolean;
+}) {
+  const { anchorRef, active, arrow, open, togglePicker, pickerOverlay, isCustomActive } = useSortPicker({
+    allowCustomOrder,
+    sort,
+    setSort,
+    align: 'left',
+  });
+  const label = ranked ? 'По совпадению' : `${active.criterion.label}${arrow}`;
+  return (
+    <div ref={anchorRef} className="shrink-0">
+      <button
+        type="button"
+        aria-label={`Сортировка: ${label}`}
+        aria-expanded={open}
+        onClick={togglePicker}
+        className={cx(
+          'inline-flex min-h-9 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 text-[13px] font-medium transition duration-150 active:scale-[0.97]',
+          ranked
+            ? 'border-fg/14 bg-surface text-muted hover:bg-raised hover:text-fg'
+            : isCustomActive
+              ? 'border-accent/40 bg-accent/18 text-accent hover:bg-accent/25'
+              : 'border-fg/14 bg-surface text-fg/90 hover:bg-raised',
+        )}
+      >
+        <Icon name="arrowsUpDown" size={14} className="shrink-0" />
+        <span>{label}</span>
+        <Icon name="down" size={13} className={cx('shrink-0 transition-transform duration-150', open && 'rotate-180')} />
+      </button>
+      {pickerOverlay}
+    </div>
+  );
+}
+
+/** Variant 2 compact header icon button for `ListBar` (`icon="arrowsUpDown"`). */
+export function SortHeaderButton({
+  allowCustomOrder = true,
+  sort,
+  setSort,
+}: {
+  allowCustomOrder?: boolean;
+  sort: ListSort;
+  setSort: (s: ListSort) => void;
+}) {
+  const { anchorRef, active, arrow, open, togglePicker, pickerOverlay } = useSortPicker({
+    allowCustomOrder,
+    sort,
+    setSort,
+    align: 'right',
+  });
+  const highlighted = sort !== null;
+  return (
+    <div ref={anchorRef} className="inline-flex">
+      <IconButton
+        icon="arrowsUpDown"
+        size={20}
+        label={`Сортировка: ${active.criterion.label}${arrow}`}
+        aria-expanded={open}
+        onClick={togglePicker}
+        className={highlighted ? '!text-accent' : 'text-muted hover:text-fg'}
+      />
+      {pickerOverlay}
+    </div>
+  );
+}
+
+export function PlaylistOrder({
+  tracks,
+  editable,
+  allowCustomOrder = true,
+  pending,
+  sort,
+  setSort,
+  edit,
+}: {
+  tracks: NdSongOut[];
+  editable: boolean;
+  allowCustomOrder?: boolean;
+  pending?: boolean;
+  sort: ListSort;
+  setSort: (s: ListSort) => void;
+  edit?: () => void;
+}) {
+  const online = useHubReachable();
+  const { anchorRef, active, arrow, open, togglePicker, pickerOverlay, isCustomActive } = useSortPicker({
+    allowCustomOrder,
+    sort,
+    setSort,
+    align: 'left',
+  });
   const canReorder = Boolean(editable && edit);
 
   return (
@@ -242,7 +349,7 @@ export function PlaylistOrder({
           onClick={togglePicker}
           className={cx(
             'inline-flex min-h-10 max-w-full items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium transition-colors',
-            (allowCustomOrder ? sort !== null : sort !== null && sort !== 'new')
+            isCustomActive
               ? 'bg-accent/14 text-accent hover:bg-accent/20'
               : 'bg-surface text-muted hover:bg-raised hover:text-fg',
           )}
@@ -263,15 +370,7 @@ export function PlaylistOrder({
           <span>Порядок</span>
         </button>
       )}
-      {desktop ? (
-        <FloatingPanel open={open} at={panelPos} onClose={closePicker} anchorRef={anchorRef} className="w-[268px] p-1.5">
-          {optionsList}
-        </FloatingPanel>
-      ) : (
-        <Sheet open={sheetOpen} onClose={closePicker} title="Сортировка">
-          <div className="-mx-2 -my-1">{optionsList}</div>
-        </Sheet>
-      )}
+      {pickerOverlay}
     </div>
   );
 }

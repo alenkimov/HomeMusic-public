@@ -11,6 +11,9 @@ export interface MenuPlaylist {
   is_public?: boolean;
   cover_url?: string | null;
   banner_url?: string | null;
+  onEditOrder?: () => void;
+  onHarmonicSort?: () => void;
+  onSaveSelection?: () => void;
 }
 
 interface PlaylistMenuState {

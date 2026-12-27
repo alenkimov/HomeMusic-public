@@ -3,35 +3,30 @@ import { queryClient } from '../lib/queryClient';
 import { refreshPlaylist } from '../lib/querySync';
 import { withoutTracks } from '../lib/playlistRemoval';
 import { useDesktop } from '../lib/desktop';
-import { withAlbumCover } from '../lib/albumTracks';
 import { PinButton } from '../components/LibraryMarks';
-import { LikeButton } from '../components/LikeButton';
-import { OrderEditor, PlaylistOrder, useOrderMode } from '../components/PlaylistOrder';
+import { OrderEditor, SortHeaderButton, useOrderMode } from '../components/PlaylistOrder';
 import { request } from '../api/http';
 import { Children, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api } from '../api/client';
 import type { LikedArtistOut, NdLikedOut, NdSongOut, PlaylistPageOut, TrackOut } from '../api/types';
-import { LibraryAlbumMenu } from '../components/AlbumEdit';
 import { TrackRow, TrackTableHeader, type ListSort } from '../components/catalog';
 import { TrackTable } from '../components/TrackTable';
 import { Icon } from '../components/Icon';
 import { InlineTagsPanel, ListBar } from '../components/ListBar';
 import { useListSearch, type Found } from '../components/ListSearch';
 import { CoverView, ownCover } from '../components/PlaylistMenu';
-import { menuPressProps, menuAtButton, useContextMenu } from '../components/ContextMenu';
-import { NdAlbumMenu } from '../components/EntityMenus';
-import { AlbumHero } from '../components/Album';
+import { menuAtButton, useContextMenu } from '../components/ContextMenu';
+export { NdAlbumPage } from './NdAlbumPage';
 export { NdAlbumsPage } from './NdAlbumsPage';
 export { ArtistsPage, NdArtistPage } from './NdArtistsPage';
 import { LIKED_MARK, PlaylistHero, playlistLook } from '../components/Playlist';
 import { useSession } from '../lib/session';
 import { listChanged, patch, useCardUpdates } from '../lib/cards';
-import { QuickTagChips } from '../components/QuickTagChips';
+import { LikedOverflowMenu, MixHeaderButton, PlaylistFilterBar, PlaylistSettingPills } from '../components/PlaylistControls';
 import { SaveSelection, TagFilterChips } from '../components/Tags';
 import { Button, Empty, ErrorState, HeroSkeleton, IconButton, PageHeader } from '../components/ui';
 import { fmtLength, tracksWord } from '../lib/format';
 import { usePlayCounts } from '../lib/stats';
-import { openAlbumArtwork } from '../lib/coverPicker';
 import { useHubEvent } from '../lib/events';
 import { needsTrackFile, withRecordingAvailability } from '../lib/findFile';
 import { useListSort } from '../lib/listSort';
@@ -39,26 +34,25 @@ import { orderedDisplayedTracks, splitDisplayedRows } from '../lib/listOrder';
 import { useCoalesced } from '../lib/hooks';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
-import { enc, navigate, useCanonicalPath, useRoute } from '../lib/router';
+import { useHubReachable } from '../lib/reach';
+import { enc, navigate, useRoute } from '../lib/router';
 import { filterActive, filterOfQuery, filterWords, passes, selectionsChanged, tagKey, useTags, type TagFilter } from '../lib/tags';
 import { useSavedTagFilter } from '../lib/tagFilterStore';
 import { attempt, confirmDialog, toast, toastError } from '../lib/ui';
-import { openPlaylistMenu, playlistMenuProps } from '../lib/playlistMenu';
-import { openAlbumShare, openPlaylistShare } from '../lib/sharePlaylist';
+import { openPlaylistMenu, playlistMenuProps, type MenuPlaylist } from '../lib/playlistMenu';
+import { usePlaylistLayoutMode } from '../lib/playlistLayoutMode';
 import { useSmartPage } from '../lib/smartShuffle';
-import { filteredListId, likedListId, ndAlbumListId, playlistListId, selectionListId } from '../lib/playbackModes';
+import { filteredListId, likedListId, playlistListId, selectionListId } from '../lib/playbackModes';
 import { titleWithVersion } from '../lib/versionLabels';
-import { linkAlbumAlias } from '../lib/stars';
 import { PlaylistRecs } from '../components/PlaylistRecs';
 import {
-  PlaylistMixToolbar,
   PlaylistTransitionSheet,
   TrackMixMetaBadge,
   TransitionConnectorRow,
 } from '../components/PlaylistMixSheet';
 import { VirtualRows } from '../components/VirtualRows';
 import { IOS_BROWSER } from '../lib/listenState';
-import { normalizeMixTransition, syncPlaylistMixState, type MixTransitionConfig } from '../lib/playlistMix';
+import { sortTracksHarmonically, toCamelot, normalizeMixTransition, syncPlaylistMixState, type MixTransitionConfig } from '../lib/playlistMix';
 
 /** The Navidrome library as a player shows it. Songs are `NdSongOut` (owned catalog-like tracks), so `TrackRow` plays them. */
 
@@ -116,7 +110,8 @@ export function SongList<T extends TrackOut>({ tracks, extra, found, sort, onSor
             rowKey={songRowKey}
             render={({ t, i }, at) => {
               const mixActive = Boolean(mix?.enabled && !IOS_BROWSER);
-              const nextRow = mixActive && at + 1 < primary.length ? primary[at + 1] : null;
+              const mixConnectors = Boolean(mixActive && !found && !sort);
+              const nextRow = mixConnectors && at + 1 < primary.length ? primary[at + 1] : null;
               const cfg: MixTransitionConfig = normalizeMixTransition(
                 t.library_track_id != null ? mix?.transitions?.[String(t.library_track_id)] : undefined,
               );
@@ -221,10 +216,12 @@ export function LikedPage({ artistId }: { artistId?: number }) {
   const title = by ? `Вам нравится · ${by.artist_name}` : scoped ? 'Вам нравится' : 'Любимое';
   const back = scoped ? `/artist/${by?.artist_id ?? artistId}` : '/library';
   const desktop = useDesktop();
-  const search = useListSearch(songs);
-  const [sort, setSort] = useListSort('liked');
+  const menu = useContextMenu();
+  const [layoutMode] = usePlaylistLayoutMode();
+  const [filterBarVisible, setFilterBarVisible] = useState(true);
+  const search = useListSearch(songs, undefined, undefined, { keepQueryOnClose: true });
+  const [sort, setSort] = useListSort(scoped ? `liked:artist:${artistId}` : 'liked');
   const [filter, setFilter] = useSavedTagFilter(scoped ? `liked:artist:${artistId}` : 'liked');
-  const [tagsOpen, setTagsOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const shown = useShown(songs, search.found, filter);
   const counts = usePlayCounts();
@@ -237,11 +234,13 @@ export function LikedPage({ artistId }: { artistId?: number }) {
 
   const listId = likedListId(artistId);
   const effectiveListId = shown ? filteredListId(listId) : listId;
-  const tagsCfg = songs.length ? { songIds, filter, onChange: setFilter, onSave: () => setSaving(true), count: shown ? shown.length : songs.length } : undefined;
-  const showInlineTags = desktop && tagsOpen && !!tagsCfg;
+  const shownCount = shown ? shown.length : songs.length;
+  const hasAnyFilter = Boolean(search.q?.trim()) || filterActive(filter);
+  const ranked = Boolean(search.found?.length);
+  const reserveMobileFilter = !desktop && songs.length > 0 && !search.open && (layoutMode === 'header' || filterBarVisible || hasAnyFilter);
 
   return (
-    <div>
+    <div className={reserveMobileFilter ? 'pb-14' : undefined}>
       {saving && <SaveSelection scope="liked" filter={filter} onClose={() => setSaving(false)} onSaved={(r) => navigate(`/selection/${r.id}`)} />}
       <ListBar
         title={title}
@@ -251,19 +250,18 @@ export function LikedPage({ artistId }: { artistId?: number }) {
         context="liked"
         listId={effectiveListId}
         offline={!scoped && res.data ? { key: 'liked', to: '/liked', tracks: plays(songs) } : undefined}
-        search={songs.length ? search : undefined}
-        tags={tagsCfg}
-        tagsOpen={tagsOpen}
-        onTagsToggle={() => setTagsOpen((v) => !v)}
+        searchAlone={search.alone}
+        onSearchClose={search.dismiss}
+        menu={<IconButton icon="more" label="Ещё" className="text-muted hover:text-fg" onClick={menu.fromButton} />}
+        extra={layoutMode === 'header' && songs.length > 1 ? <SortHeaderButton sort={sort} setSort={setSort} allowCustomOrder={false} /> : undefined}
       />
       {res.data && !search.alone && (
         <PlaylistHero
           playlist={{ title, kind: by ? 'Из «Любимого»' : 'Плейлист', owners: [me.username], mark: LIKED_MARK }}
-          facts={[tracksWord(songs.length), length ? fmtLength(length) : null]}
+          facts={[shown ? `${tracksWord(shown.length)} из ${songs.length}` : tracksWord(songs.length), length ? fmtLength(length) : null]}
           tracks={playing}
           context="liked"
           listId={effectiveListId}
-          tagsPanel={showInlineTags ? <InlineTagsPanel tags={tagsCfg!} onClose={() => setTagsOpen(false)} /> : undefined}
         />
       )}
       {res.loading && !res.data ? (
@@ -274,20 +272,42 @@ export function LikedPage({ artistId }: { artistId?: number }) {
         <Empty icon="heart" title="Пока ничего" text="Нажмите «+» у трека — он окажется здесь." />
       ) : (
         <>
-          {!showInlineTags && (
-            <QuickTagChips
-              songIds={songIds}
-              filter={filter}
-              onChange={setFilter}
-              onSave={() => setSaving(true)}
-              count={shown ? shown.length : songs.length}
+          {!search.alone && layoutMode === 'pills' && (
+            <PlaylistSettingPills
+              filterBarVisible={filterBarVisible}
+              onToggleFilterBar={() => setFilterBarVisible((v) => !v)}
+              hasAnyFilter={hasAnyFilter}
+              onFocusSearch={search.show}
+              sort={sort}
+              onSort={setSort}
+              allowCustomOrder={false}
+              ranked={ranked}
+              canSaveSelection={filterActive(filter)}
+              onSaveSelection={() => setSaving(true)}
             />
           )}
-          {songs.length > 1 && !search.alone && (
-            <PlaylistOrder tracks={songs} editable={false} allowCustomOrder={false} sort={sort} setSort={setSort} />
-          )}
+          <PlaylistFilterBar
+            search={search}
+            songIds={songIds}
+            filter={filter}
+            onFilterChange={setFilter}
+            shownCount={shownCount}
+            layoutMode={layoutMode}
+            filterBarVisible={filterBarVisible}
+            onSaveSelection={() => setSaving(true)}
+          />
           <SongList tracks={songs} found={shown} sort={sort} onSort={setSort} listId={effectiveListId} />
         </>
+      )}
+      {menu.shown && (
+        <LikedOverflowMenu
+          at={menu.at}
+          title={title}
+          sub={by ? 'Из «Любимого»' : 'Плейлист'}
+          canSaveSelection={filterActive(filter)}
+          onSaveSelection={() => setSaving(true)}
+          onClose={menu.close}
+        />
       )}
     </div>
   );
@@ -452,15 +472,17 @@ export function PlaylistPage({ id }: { id: string }) {
     },
   });
   const desktop = useDesktop();
+  const online = useHubReachable();
+  const [layoutMode] = usePlaylistLayoutMode();
+  const [filterBarVisible, setFilterBarVisible] = useState(true);
   const parent = desktop ? '/playlists' : '/library';
   useSmartPage(`playlist:${id}`, p?.name ?? null);
   // the playlist is the Hub's: every track stands in its place, whether the library has its file yet or not
   const all = useMemo(() => p?.tracks ?? [], [p]);
-  const search = useListSearch(all);
+  const search = useListSearch(all, undefined, undefined, { keepQueryOnClose: true });
   const [sort, setSort] = useListSort(`playlist:${id}`);
   const [viewing, setViewing] = useState(false);
   const [filter, setFilter] = useSavedTagFilter(`playlist:${id}`);
-  const [tagsOpen, setTagsOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [savingPublic, setSavingPublic] = useState(false);
   const [inspectPair, setInspectPair] = useState<{ out: NdSongOut; in: NdSongOut } | null>(null);
@@ -472,6 +494,10 @@ export function PlaylistPage({ id }: { id: string }) {
   const counts = usePlayCounts();
   const sortCounts = sort === 'most' || sort === 'least' ? counts : undefined;
   const songIds = useMemo(() => all.map(tagKey), [all]);
+  const analyzedCount = useMemo(
+    () => all.filter((t) => Boolean(t.file?.bpm || toCamelot(t.file?.musical_key))).length,
+    [all],
+  );
   const closeCover = useCallback(() => setViewing(false), []);
   // The shared library listener handles playlist changes even while this page is unmounted.
   useCardUpdates(res.data?.tracks, (cards) => res.setData((prev) => {
@@ -496,9 +522,17 @@ export function PlaylistPage({ id }: { id: string }) {
   const playing = plays(orderedDisplayedTracks(all, shown, sort, sortCounts));
   const listId = playlistListId(id);
   const effectiveListId = shown ? filteredListId(listId) : listId;
-  const plTagsCfg = !editing && all.length ? { songIds, filter, onChange: setFilter, onSave: () => setSaving(true), count: shown ? shown.length : all.length } : undefined;
-  const showInlineTags = desktop && tagsOpen && !!plTagsCfg;
+  const shownCount = shown ? shown.length : all.length;
+  const hasAnyFilter = Boolean(search.q?.trim()) || filterActive(filter);
+  const ranked = Boolean(search.found?.length);
+  const editable = p.editable !== false;
   const isForeignPublic = p.editable === false && p.kind === 'user';
+  const showMixControl = !IOS_BROWSER && all.length > 1 && (editable || Boolean(p.mix_enabled));
+  const canHarmonicSort = Boolean(p.mix_enabled) && editable && !shown && analyzedCount >= 2 && all.every((t) => t.library_track_id != null);
+  const canReorder = editable && !shown && all.length > 1;
+  const reorderDisabled = !online || pending.length > 0 || all.some((t) => !t.library_track_id);
+  const reserveMobileFilter = !desktop && !editing && all.length > 0 && !search.open && (layoutMode === 'header' || filterBarVisible || hasAnyFilter);
+
   const toggleSaveForeign = async () => {
     setSavingPublic(true);
     const wasSaved = Boolean(p.saved);
@@ -511,122 +545,139 @@ export function PlaylistPage({ id }: { id: string }) {
       res.setData((prev) => (prev ? { ...prev, saved: !wasSaved } : prev));
     }
   };
+  const toggleMix = async () => {
+    const nextEnabled = !p.mix_enabled;
+    const updated = await attempt(
+      () => api.playlistSetMix(id, nextEnabled),
+      nextEnabled ? 'Режим «Микс» включён' : 'Режим «Микс» выключен',
+    );
+    if (updated) {
+      res.setData((prev) => (prev ? { ...prev, mix_enabled: updated.mix_enabled } : prev));
+    }
+  };
+  const runHarmonicSort = async () => {
+    const sortedTracks = sortTracksHarmonically(all);
+    const previous = all.map((t) => t.library_track_id);
+    const track_ids = sortedTracks.map((t) => t.library_track_id);
+    res.setData({ ...p, tracks: sortedTracks });
+    try {
+      await request('PUT', '/api/playlists/' + encodeURIComponent(id) + '/order', { json: { previous, track_ids } });
+      setSort(null);
+      toast('Треки выстроены по темпу и тональности', 'success', undefined, false, { icon: 'wave' });
+    } catch (e) {
+      res.setData((latest) => (latest ? { ...latest, tracks: all } : latest));
+      toastError(e);
+    } finally {
+      res.reload(true);
+    }
+  };
+
+  const menuPlaylist: MenuPlaylist = {
+    id,
+    name: p.name,
+    editable: p.editable,
+    is_public: p.is_public,
+    cover_url: p.cover_url,
+    banner_url: p.banner_url,
+    onEditOrder: layoutMode === 'header' && canReorder && !reorderDisabled
+      ? () => {
+          if (sort !== null) setSort(null);
+          edit();
+        }
+      : undefined,
+    onHarmonicSort: canHarmonicSort ? () => void runHarmonicSort() : undefined,
+    onSaveSelection: filterActive(filter) ? () => setSaving(true) : undefined,
+  };
+
   return (
-    <div>
+    <div className={reserveMobileFilter ? 'pb-14' : undefined}>
       <ListBar
-        title={p.name} overBanner={Boolean(p.banner_url) && !showInlineTags}
+        title={p.name}
+        overBanner={Boolean(p.banner_url)}
         kind={isForeignPublic && p.owner_name ? `Плейлист · ${p.owner_name}` : 'Плейлист'}
         back={parent}
         tracks={playing}
         context="playlist"
         listId={effectiveListId}
+        searchAlone={search.alone}
+        onSearchClose={search.dismiss}
         menu={
-          p.editable !== false ? (
+          <IconButton
+            icon="more"
+            label="Ещё"
+            className="text-muted hover:text-fg"
+            onClick={(e) => openPlaylistMenu(menuPlaylist, menuAtButton(e.currentTarget))}
+          />
+        }
+        extra={
+          layoutMode === 'header' && !editing && all.length > 1 ? (
             <div className="flex items-center">
-              {p.kind === 'user' && (
-                <IconButton
-                  icon="share"
-                  label="Поделиться плейлистом"
-                  className="text-muted hover:text-fg"
-                  onClick={() => openPlaylistShare({ id, name: p.name, is_public: p.is_public, editable: p.editable, cover_url: p.cover_url, tracks: all })}
-                />
+              {showMixControl && (
+                <MixHeaderButton enabled={Boolean(p.mix_enabled)} editable={editable} onToggle={toggleMix} />
               )}
-              <IconButton icon="more" label="Ещё" className="text-muted hover:text-fg" onClick={(e) => openPlaylistMenu({ id, name: p.name, is_public: p.is_public, cover_url: p.cover_url, banner_url: p.banner_url }, menuAtButton(e.currentTarget))} />
-            </div>
-          ) : isForeignPublic ? (
-            <div className="flex items-center">
-              <IconButton
-                icon="share"
-                label="Поделиться плейлистом"
-                className="text-muted hover:text-fg"
-                onClick={() => openPlaylistShare({ id, name: p.name, is_public: p.is_public, editable: false, cover_url: p.cover_url, tracks: all })}
-              />
-              <IconButton
-                icon="heart"
-                filled={Boolean(p.saved)}
-                busy={savingPublic}
-                label={p.saved ? 'Убрать из медиатеки' : 'Сохранить плейлист в медиатеку'}
-                className={p.saved ? '!text-accent' : 'text-muted hover:text-fg'}
-                onClick={() => void toggleSaveForeign()}
-              />
+              <SortHeaderButton sort={sort} setSort={setSort} allowCustomOrder />
             </div>
           ) : undefined
         }
-        pin={<PinButton target={{ kind: 'playlist', path: `/playlist/${enc(id)}`, title: p.name, cover: p.cover_url }} />}
         offline={{ key: `playlist:${id}`, to: `/playlist/${id}`, tracks: plays(all) }}
-        search={!editing && all.length ? search : undefined}
-        tags={plTagsCfg}
-        tagsOpen={tagsOpen}
-        onTagsToggle={() => setTagsOpen((v) => !v)}
+        like={
+          isForeignPublic ? (
+            <IconButton
+              icon="heart"
+              filled={Boolean(p.saved)}
+              busy={savingPublic}
+              label={p.saved ? 'Убрать из медиатеки' : 'Сохранить плейлист в медиатеку'}
+              className={p.saved ? '!text-accent' : 'text-muted hover:text-fg'}
+              onClick={() => void toggleSaveForeign()}
+            />
+          ) : undefined
+        }
       />
-      {viewing && <CoverView src={cover} title={p.name} playlistId={p.editable !== false ? id : undefined} own={ownCover(p.cover_url)} onClose={closeCover} />}
-      {!search.alone && <div {...(p.editable !== false ? playlistMenuProps({ id, name: p.name, is_public: p.is_public, cover_url: p.cover_url, banner_url: p.banner_url }) : {})}><PlaylistHero
-        playlist={{ ...playlistLook(p), cover }}
-        onCover={() => setViewing(true)}
-        facts={[
-          isForeignPublic && p.owner_name ? `от ${p.owner_name}` : null,
-          p.editable !== false && p.is_public === false ? 'скрытый' : null,
-          tracksWord(all.length),
-          p.duration_s ? fmtLength(p.duration_s) : null,
-        ]}
-        tracks={playing}
-        context="playlist"
-        listId={effectiveListId}
-        tagsPanel={showInlineTags ? <InlineTagsPanel tags={plTagsCfg!} onClose={() => setTagsOpen(false)} /> : undefined}
-      /></div>}
-      {isForeignPublic && p.owner_id != null && !search.alone && (
-        <div className="flex flex-wrap items-center gap-2 px-4 pb-3 lg:px-6">
-          <Button
-            small
-            variant={p.saved ? 'outline' : 'primary'}
-            icon={p.saved ? 'check' : 'heart'}
-            busy={savingPublic}
-            onClick={() => void toggleSaveForeign()}
-          >
-            {p.saved ? 'В моей медиатеке' : 'Сохранить в медиатеку'}
-          </Button>
-          {p.owner_name && (
-            <Button small variant="ghost" icon="user" onClick={() => navigate(`/user/${p.owner_id}`)}>
-              Профиль {p.owner_name}
-            </Button>
-          )}
+      {viewing && <CoverView src={cover} title={p.name} playlistId={editable ? id : undefined} own={ownCover(p.cover_url)} onClose={closeCover} />}
+      {!search.alone && (
+        <div {...playlistMenuProps(menuPlaylist)}>
+          <PlaylistHero
+            playlist={{
+              ...playlistLook(p),
+              cover,
+              ownerTo: isForeignPublic && p.owner_id != null ? `/user/${p.owner_id}` : undefined,
+            }}
+            onCover={() => setViewing(true)}
+            facts={[
+              editable && p.is_public === false ? 'скрытый' : null,
+              shown ? `${tracksWord(shown.length)} из ${all.length}` : tracksWord(all.length),
+              p.duration_s ? fmtLength(p.duration_s) : null,
+            ]}
+            tracks={playing}
+            context="playlist"
+            listId={effectiveListId}
+          />
         </div>
       )}
-      {!editing && all.length > 1 && !search.alone && (
-        <>
-          <PlaylistMixToolbar
-            tracks={all}
-            mixEnabled={Boolean(p.mix_enabled)}
-            editable={p.editable !== false}
-            filtered={Boolean(shown || sort)}
-            onToggleMix={async (nextEnabled) => {
-              const updated = await attempt(
-                () => api.playlistSetMix(id, nextEnabled),
-                nextEnabled ? 'Режим «Микс» включён' : 'Режим «Микс» выключен',
-              );
-              if (updated) {
-                res.setData((prev) => (prev ? { ...prev, mix_enabled: updated.mix_enabled } : prev));
-              }
-            }}
-            onHarmonicallySorted={async (sortedTracks) => {
-              const previous = all.map((t) => t.library_track_id);
-              const track_ids = sortedTracks.map((t) => t.library_track_id);
-              res.setData({ ...p, tracks: sortedTracks });
-              try {
-                await request('PUT', '/api/playlists/' + encodeURIComponent(id) + '/order', { json: { previous, track_ids } });
-                setSort(null);
-                toast('Треки выстроены по темпу и тональности', 'success', undefined, false, { icon: 'wave' });
-              } catch (e) {
-                res.setData((latest) => (latest ? { ...latest, tracks: all } : latest));
-                toastError(e);
-              } finally {
-                res.reload(true);
-              }
-            }}
-          />
-          <PlaylistOrder tracks={all} editable={p.editable !== false && !shown} pending={pending.length > 0} sort={sort} setSort={setSort}
-            edit={edit} />
-        </>
+      {!editing && all.length > 0 && !search.alone && layoutMode === 'pills' && (
+        <PlaylistSettingPills
+          filterBarVisible={filterBarVisible}
+          onToggleFilterBar={() => setFilterBarVisible((v) => !v)}
+          hasAnyFilter={hasAnyFilter}
+          onFocusSearch={search.show}
+          sort={sort}
+          onSort={setSort}
+          allowCustomOrder
+          ranked={ranked}
+          mix={showMixControl ? {
+            enabled: Boolean(p.mix_enabled),
+            editable,
+            canHarmonicSort,
+            onToggle: toggleMix,
+            onHarmonicSort: runHarmonicSort,
+          } : undefined}
+          canReorder={canReorder}
+          reorderDisabled={reorderDisabled}
+          reorderTitle={!online ? 'Нужна сеть для изменения порядка' : undefined}
+          onEditOrder={edit}
+          canSaveSelection={filterActive(filter)}
+          onSaveSelection={() => setSaving(true)}
+        />
       )}
       {editing ? <OrderEditor rows={all} close={close}
         identify={(t) => String(t.library_track_id)}
@@ -646,15 +697,17 @@ export function PlaylistPage({ id }: { id: string }) {
         }} /> : all.length ? (
         <>
           {saving && <SaveSelection scope={`playlist:${id}`} filter={filter} onClose={() => setSaving(false)} onSaved={(r) => navigate(`/selection/${r.id}`)} />}
-          {!showInlineTags && (
-            <QuickTagChips
-              songIds={songIds}
-              filter={filter}
-              onChange={setFilter}
-              onSave={() => setSaving(true)}
-              count={shown ? shown.length : all.length}
-            />
-          )}
+          <PlaylistFilterBar
+            search={search}
+            songIds={songIds}
+            filter={filter}
+            onFilterChange={setFilter}
+            shownCount={shownCount}
+            layoutMode={layoutMode}
+            filterBarVisible={filterBarVisible}
+            editing={editing}
+            onSaveSelection={() => setSaving(true)}
+          />
           <SongList
             tracks={all}
             found={shown}
@@ -666,7 +719,7 @@ export function PlaylistPage({ id }: { id: string }) {
               transitions: p.transitions,
               onInspect: (outTrack, inTrack) => setInspectPair({ out: outTrack, in: inTrack }),
             }}
-            extra={(t) => [{ icon: 'x', label: 'Убрать из плейлиста', shortcut: 'Del', onClick: () => remove(t) }]}
+            extra={editable ? (t) => [{ icon: 'x', label: 'Убрать из плейлиста', shortcut: 'Del', onClick: () => remove(t) }] : undefined}
           />
           {inspectPair && (
             <PlaylistTransitionSheet
@@ -675,7 +728,7 @@ export function PlaylistPage({ id }: { id: string }) {
               outTrack={inspectPair.out}
               inTrack={inspectPair.in}
               initial={inspectPair.out.library_track_id != null ? p.transitions?.[String(inspectPair.out.library_track_id)] : undefined}
-              editable={p.editable !== false}
+              editable={editable}
               onSaved={(trackId, cfg) => {
                 res.setData((prev) => {
                   if (!prev) return prev;
@@ -688,101 +741,11 @@ export function PlaylistPage({ id }: { id: string }) {
               onClose={() => setInspectPair(null)}
             />
           )}
-          {p.editable !== false && !shown && !search.alone && <PlaylistRecs key={id} playlistId={id} trackCount={all.length} />}
+          {editable && !shown && !search.alone && <PlaylistRecs key={id} playlistId={id} trackCount={all.length} />}
         </>
       ) : (
         <Empty icon="playlist" title="Плейлист пуст" text="Добавляйте треки через ⋯ → «Добавить в плейлист»." />
       )}
-    </div>
-  );
-}
-
-export function NdAlbumPage({ id }: { id: string }) {
-  const menu = useContextMenu();
-  const res = useHubQuery({
-    queryKey: qk.library.ndAlbum(id),
-    queryFn: (s) => api.ndAlbum(id, s),
-    keep: `nd-album:${id}`,
-  });
-  const tracks = useMemo(() => withAlbumCover(res.data?.tracks, res.data?.cover_url), [res.data]);
-  const releaseId = res.data?.release_id;
-  const libraryAlbumId = res.data?.library_album_id;
-  useEffect(() => {
-    if (releaseId) linkAlbumAlias(id, releaseId);
-  }, [id, releaseId]);
-  const canonicalPath = releaseId
-    ? `/album/${releaseId}`
-    : libraryAlbumId != null
-      ? `/album/${enc(`lib:${libraryAlbumId}`)}`
-      : undefined;
-  useCanonicalPath(`/lib/album/${enc(id)}`, canonicalPath);
-  if (res.loading && !res.data) return (<><PageHeader hero title="Альбом" back="/lib/albums" /><HeroSkeleton /></>);
-  if (!res.data) return (<><PageHeader hero title="Альбом" back="/lib/albums" /><ErrorState text={res.error ?? 'Альбом не найден'} onRetry={() => res.reload()} /></>);
-  const a = res.data;
-  const artwork = { albumId: a.library_album_id, title: a.title, artist: a.artist,
-    src: a.cover_url?.replace(/size=\d+/, 'size=1000'), tracks };
-  const albumRoutePath = a.release_id ? '/album/' + a.release_id : '/lib/album/' + enc(id);
-  const shareAlbumRef = a.release_id ? String(a.release_id) : a.library_album_id != null ? `lib:${a.library_album_id}` : undefined;
-  const openTelegramShare = () =>
-    openAlbumShare({
-      id: shareAlbumRef ?? id,
-      name: a.title,
-      artist: a.artist,
-      albumRef: shareAlbumRef,
-      ndAlbumId: id,
-      cover_url: a.cover_url,
-      tracks,
-    });
-  return (
-    <div>
-      <ListBar
-        title={a.title}
-        kind="Альбом"
-        back="/lib/albums"
-        tracks={tracks}
-        context="album"
-        listId={ndAlbumListId(id)}
-        menu={
-          <div className="flex items-center">
-            <IconButton icon="share" label="Поделиться альбомом" onClick={openTelegramShare} className="text-muted hover:text-fg" />
-            {artwork.albumId != null ? (
-              <LibraryAlbumMenu shared={menu} cover={a.cover_url} id={artwork.albumId} title={a.title}
-                onCover={() => openAlbumArtwork(artwork, 'edit')}
-                onSaved={(saved) => res.setData((prev) => prev && { ...prev, title: saved.title, artist: saved.album_artist })} />
-            ) : (
-              <IconButton icon="more" label="Ещё" onClick={menu.fromButton} className="text-muted hover:text-fg" />
-            )}
-          </div>
-        }
-        pin={
-          <PinButton target={{ kind: 'album', path: albumRoutePath, title: a.title, artist: a.artist, cover: a.cover_url }} />
-        }
-        offline={tracks.length ? { key: `nd-album:${id}`, to: albumRoutePath, tracks } : undefined}
-        like={
-          <LikeButton targetType="album" ndId={id} refId={a.release_id ? String(a.release_id) : undefined}
-            title={a.title} data={{ title: a.title, artist: a.artist, cover_url: a.cover_url }} />
-        }
-      />
-      <div {...menuPressProps(menu.openAt)}><AlbumHero
-        album={{ title: a.title, cover: a.cover_url?.replace(/size=\d+/, 'size=600') }}
-        mark={a.library_album_id ? { album: a.library_album_id } : null}
-        artists={[{ name: a.artist, to: a.artist_id ? `/lib/artist/${enc(a.artist_id)}` : null }]}
-        facts={[a.year, tracksWord(a.song_count), a.duration_s ? fmtLength(a.duration_s) : null]}
-        onCover={() => openAlbumArtwork(artwork)}
-        tracks={tracks}
-        listId={ndAlbumListId(id)}
-      /></div>
-      {menu.shown && artwork.albumId == null && <NdAlbumMenu album={a} at={menu.at} onClose={menu.close} />}
-      <TrackTable tracks={tracks} numbered kind="album">
-        <ul>
-          {tracks.length > 0 && <li><TrackTableHeader numbered /></li>}
-          {tracks.map((t, i) => (
-            <li key={`${t.nd_song_id}:${i}`}>
-              <TrackRow track={t} number={t.track_no ?? i + 1} queue={tracks} />
-            </li>
-          ))}
-        </ul>
-      </TrackTable>
     </div>
   );
 }
