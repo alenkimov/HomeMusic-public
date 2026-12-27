@@ -78,11 +78,19 @@ export function Button({ variant = 'secondary', icon, busy, small, block, classN
   );
 }
 
-type IconBtnProps = ButtonHTMLAttributes<HTMLButtonElement> & { icon: IconName; label: string; busy?: boolean; size?: number; filled?: boolean };
+type IconBtnProps = ButtonHTMLAttributes<HTMLButtonElement> & {
+  ref?: Ref<HTMLButtonElement>;
+  icon: IconName;
+  label: string;
+  busy?: boolean;
+  size?: number;
+  filled?: boolean;
+};
 
-export function IconButton({ icon, label, busy, size = 22, filled, className, disabled, ...rest }: IconBtnProps) {
+export function IconButton({ ref, icon, label, busy, size = 22, filled, className, disabled, ...rest }: IconBtnProps) {
   return (
     <button
+      ref={ref}
       type="button"
       aria-label={label}
       title={label}

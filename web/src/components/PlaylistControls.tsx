@@ -1,30 +1,20 @@
-import { useMemo, useRef, useState, type MouseEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { tracksWord } from '../lib/format';
 import { useDesktop } from '../lib/desktop';
-import { usePlaylistLayoutMode, type PlaylistLayoutMode } from '../lib/playlistLayoutMode';
+import { useMobileKeyboardOpen } from '../lib/mobileSearch';
+import { supportsIosNativeSearchBar } from '../lib/nativeIos';
 import { useSelectionCount } from '../lib/selection';
-import { filterActive, useTags, type TagFilter } from '../lib/tags';
-import type { ListSort } from './catalog';
-import { ContextMenu, type MenuAt } from './ContextMenu';
+import { filterActive, passes, useTags, type TagFilter } from '../lib/tags';
 import { FloatingPanel, placeFloatingPanel, type FloatingPos } from './FloatingPanel';
 import { Icon } from './Icon';
 import { SearchDockContext, type ListSearch } from './ListSearch';
-import { useBlockingOverlayPresent } from './MobileSearchDock';
-import { SortPillButton } from './PlaylistOrder';
-import { rankQuickTags } from './QuickTagChips';
+import { useBlockingOverlayPresent, useVisualViewportKeyboard } from './MobileSearchDock';
+import { matchPlaylistTags, type QuickTagItem } from './QuickTagChips';
 import { TagFilterBody } from './Tags';
 import { Button, IconButton, Sheet, cx } from './ui';
 
-export interface PlaylistMixControl {
-  enabled: boolean;
-  editable: boolean;
-  canHarmonicSort: boolean;
-  onToggle: () => Promise<void>;
-  onHarmonicSort: () => Promise<void>;
-}
-
-/** Compact Mix icon button placed inside `ListBar` in Variant 2 (`layoutMode === 'header'`). */
+/** Compact Mix icon button placed inside `ListBar`. */
 export function MixHeaderButton({
   enabled,
   editable,
@@ -46,7 +36,7 @@ export function MixHeaderButton({
   };
   return (
     <IconButton
-      icon="sliders"
+      icon="mix"
       size={20}
       busy={busy}
       disabled={!editable}
@@ -58,223 +48,96 @@ export function MixHeaderButton({
   );
 }
 
-/** Overflow `⋯` menu on `LikedPage` with layout mode switching and optional tag-selection saving. */
-export function LikedOverflowMenu({
-  at,
-  title,
-  sub,
-  canSaveSelection,
-  onSaveSelection,
-  onClose,
-}: {
-  at: MenuAt | null;
-  title: string;
-  sub: string;
-  canSaveSelection: boolean;
-  onSaveSelection: () => void;
-  onClose: () => void;
-}) {
-  const [layoutMode, setLayoutMode] = usePlaylistLayoutMode();
-  return (
-    <ContextMenu
-      at={at}
-      head={{ title, sub }}
-      onClose={onClose}
-      entries={[
-        canSaveSelection && { icon: 'filter', label: 'Сохранить фильтр в подборку', onSelect: onSaveSelection },
-        canSaveSelection && 'sep',
-        {
-          icon: 'sliders',
-          active: layoutMode === 'pills',
-          done: layoutMode === 'pills',
-          label: 'Вид: пилюли под обложкой',
-          onSelect: () => setLayoutMode('pills'),
-        },
-        {
-          icon: 'sliders',
-          active: layoutMode === 'header',
-          done: layoutMode === 'header',
-          label: 'Вид: настройки в шапке',
-          onSelect: () => setLayoutMode('header'),
-        },
-      ]}
-    />
-  );
+function readCssKbHeight(): number {
+  if (typeof document === 'undefined') return 0;
+  const raw = document.documentElement.style.getPropertyValue('--hm-kb-height').trim();
+  const parsed = raw.endsWith('px') ? Number.parseFloat(raw) : NaN;
+  return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : 0;
 }
 
-/** Variant 1 setting pills row rendered directly under `PlaylistHero`. */
-export function PlaylistSettingPills({
-  filterBarVisible,
-  onToggleFilterBar,
-  hasAnyFilter,
-  onFocusSearch,
-  sort,
-  onSort,
-  allowCustomOrder,
-  ranked = false,
-  mix,
-  canReorder = false,
-  reorderDisabled = false,
-  reorderTitle,
-  onEditOrder,
-  canSaveSelection = false,
-  onSaveSelection,
-}: {
-  filterBarVisible: boolean;
-  onToggleFilterBar: () => void;
-  hasAnyFilter: boolean;
-  onFocusSearch: () => void;
-  sort: ListSort;
-  onSort: (next: ListSort) => void;
-  allowCustomOrder: boolean;
-  ranked?: boolean;
-  mix?: PlaylistMixControl;
-  canReorder?: boolean;
-  reorderDisabled?: boolean;
-  reorderTitle?: string;
-  onEditOrder?: () => void;
-  canSaveSelection?: boolean;
-  onSaveSelection?: () => void;
-}) {
-  const [busyMix, setBusyMix] = useState(false);
-  const [busySort, setBusySort] = useState(false);
-  const filterActiveVisual = filterBarVisible || hasAnyFilter;
-
-  const handleToggleMix = async () => {
-    if (!mix || !mix.editable || busyMix) return;
-    setBusyMix(true);
-    try {
-      await mix.onToggle();
-    } finally {
-      setBusyMix(false);
-    }
-  };
-
-  const handleHarmonicSort = async () => {
-    if (!mix || !mix.canHarmonicSort || busySort) return;
-    setBusySort(true);
-    try {
-      await mix.onHarmonicSort();
-    } finally {
-      setBusySort(false);
-    }
-  };
-
-  return (
-    <div
-      role="region"
-      aria-label="Настройки списка"
-      className="no-scrollbar flex items-center gap-2 overflow-x-auto px-4 pb-3 lg:px-6"
-    >
-      <button
-        type="button"
-        aria-pressed={filterActiveVisual}
-        onClick={() => {
-          if (hasAnyFilter && filterBarVisible) onFocusSearch();
-          else onToggleFilterBar();
-        }}
-        className={cx(
-          'inline-flex min-h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 text-[13px] font-medium transition duration-150 active:scale-[0.97]',
-          filterActiveVisual
-            ? 'border-accent/45 bg-accent/20 text-accent hover:bg-accent/26'
-            : 'border-fg/14 bg-surface text-fg/90 hover:bg-raised',
-        )}
-      >
-        <Icon name="filter" size={14} />
-        <span>Фильтр</span>
-      </button>
-
-      <SortPillButton
-        allowCustomOrder={allowCustomOrder}
-        sort={sort}
-        setSort={onSort}
-        ranked={ranked}
-      />
-
-      {mix && (
-        <button
-          type="button"
-          disabled={!mix.editable || busyMix}
-          aria-pressed={mix.enabled}
-          onClick={() => void handleToggleMix()}
-          className={cx(
-            'inline-flex min-h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 text-[13px] font-semibold transition duration-150 active:scale-[0.97]',
-            mix.enabled
-              ? 'border-accent/40 bg-accent/18 text-accent hover:bg-accent/25'
-              : 'border-fg/14 bg-surface text-fg/90 hover:bg-raised',
-            !mix.editable && 'cursor-default opacity-90',
-          )}
-        >
-          <Icon name="sliders" size={14} />
-          <span>Микс</span>
-          {mix.enabled && <span className="h-1.5 w-1.5 rounded-full bg-accent" />}
-        </button>
-      )}
-
-      {mix?.enabled && mix.canHarmonicSort && (
-        <button
-          type="button"
-          disabled={busySort}
-          onClick={() => void handleHarmonicSort()}
-          className="inline-flex min-h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-fg/14 bg-surface px-3.5 text-[13px] font-medium text-muted transition duration-150 hover:bg-raised hover:text-fg active:scale-[0.97] disabled:opacity-50"
-        >
-          <Icon name="sparkle" size={14} className="text-accent" />
-          <span>{busySort ? 'Выстраиваем…' : 'По BPM'}</span>
-        </button>
-      )}
-
-      {canReorder && onEditOrder && (
-        <button
-          type="button"
-          disabled={reorderDisabled}
-          title={reorderTitle}
-          onClick={() => {
-            if (sort !== null) onSort(null);
-            onEditOrder();
-          }}
-          className="inline-flex min-h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-fg/14 bg-surface px-3.5 text-[13px] font-medium text-fg/90 transition duration-150 hover:bg-raised active:scale-[0.97] disabled:opacity-45"
-        >
-          <Icon name="grip" size={14} />
-          <span>Порядок</span>
-        </button>
-      )}
-
-      {canSaveSelection && onSaveSelection && (
-        <button
-          type="button"
-          onClick={onSaveSelection}
-          className="inline-flex min-h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-accent/40 bg-accent/14 px-3.5 text-[13px] font-semibold text-accent transition duration-150 hover:bg-accent/22 active:scale-[0.97]"
-        >
-          <Icon name="filter" size={13} />
-          <span>В подборку</span>
-        </button>
-      )}
-    </div>
-  );
+function useIosNativeKeyboardHeight(enabled: boolean): number {
+  const [kbHeight, setKbHeight] = useState(() => (enabled ? readCssKbHeight() : 0));
+  useEffect(() => {
+    if (!enabled || typeof window === 'undefined') return;
+    const onKb = (e: Event) => {
+      const detail = (e as CustomEvent<{ open?: boolean; height?: number }>).detail;
+      if (typeof detail?.height === 'number' && Number.isFinite(detail.height)) {
+        setKbHeight(detail.open === false ? 0 : Math.max(0, Math.round(detail.height)));
+      } else {
+        setKbHeight(readCssKbHeight());
+      }
+    };
+    window.addEventListener('hm:ios-keyboard', onKb);
+    return () => window.removeEventListener('hm:ios-keyboard', onKb);
+  }, [enabled]);
+  return enabled ? kbHeight : 0;
 }
 
 const FROSTED_PILL =
   'border border-white/12 bg-[#222227]/88 text-fg/90 shadow-md backdrop-blur-xl hover:bg-[#2c2c33]';
 
+function TagFilterPill({
+  item,
+  showCount,
+  onSelect,
+  preserveFocus = false,
+}: {
+  item: QuickTagItem;
+  showCount: boolean;
+  onSelect: () => void;
+  preserveFocus?: boolean;
+}) {
+  const isYes = item.mode === 'yes';
+  const isNo = item.mode === 'no';
+  return (
+    <button
+      type="button"
+      aria-pressed={Boolean(item.mode)}
+      onPointerDown={preserveFocus ? (e) => e.preventDefault() : undefined}
+      onMouseDown={preserveFocus ? (e) => e.preventDefault() : undefined}
+      onClick={onSelect}
+      title={
+        isYes
+          ? `Убрать фильтр «${item.label}»`
+          : isNo
+            ? `Снять исключение «${item.label}»`
+            : `${item.label} (${tracksWord(item.count)})`
+      }
+      className={cx(
+        'inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 text-[13px] transition active:scale-[0.97]',
+        isYes
+          ? 'bg-accent font-semibold text-on-accent shadow-md'
+          : isNo
+            ? 'border border-danger/40 bg-danger/22 font-medium text-danger line-through shadow-md'
+            : cx('font-medium', FROSTED_PILL),
+      )}
+    >
+      <span>{item.label}</span>
+      {showCount && item.count > 0 && !isYes && (
+        <span className="text-[11px] tabular-nums opacity-65">{item.count}</span>
+      )}
+      {isYes && <Icon name="x" size={12} className="opacity-75" />}
+    </button>
+  );
+}
+
 /** Unified floating bottom filter strip (mobile) / sticky top filter strip (desktop) for Playlist & «Любимое». */
 export function PlaylistFilterBar({
   search,
   songIds,
+  shownSongIds,
   filter,
   onFilterChange,
   shownCount,
-  layoutMode,
-  filterBarVisible,
   editing = false,
   onSaveSelection,
 }: {
   search: ListSearch;
   songIds: readonly (string | null | undefined)[];
+  shownSongIds?: readonly (string | null | undefined)[];
   filter: TagFilter;
   onFilterChange: (next: TagFilter) => void;
   shownCount: number;
-  layoutMode: PlaylistLayoutMode;
-  filterBarVisible: boolean;
   editing?: boolean;
   onSaveSelection?: () => void;
 }) {
@@ -282,36 +145,107 @@ export function PlaylistFilterBar({
   const selectionCount = useSelectionCount();
   const overlayPresent = useBlockingOverlayPresent();
   const tags = useTags();
+  const nativeGlass = supportsIosNativeSearchBar();
+  const iosKbHeight = useIosNativeKeyboardHeight(nativeGlass && !desktop && search.open);
+  const vvKeyboard = useVisualViewportKeyboard();
+  useMobileKeyboardOpen();
 
   const [allTagsOpen, setAllTagsOpen] = useState(false);
   const [tagsPanelPos, setTagsPanelPos] = useState<FloatingPos | null>(null);
   const tagsAnchorRef = useRef<HTMLButtonElement>(null);
+  const stripRef = useRef<HTMLDivElement>(null);
 
   const query = search.q?.trim() ?? '';
   const hasQuery = Boolean(query);
+  const activeTagCount = Object.keys(filter).length;
   const hasTagFilter = filterActive(filter);
   const hasAnyFilter = hasQuery || hasTagFilter;
 
-  const quickTags = useMemo(
-    () => (tags.loaded ? rankQuickTags(songIds, tags.map, tags.byId, filter) : []),
-    [songIds, tags.loaded, tags.map, tags.byId, filter],
-  );
+  const tagSliceSongIds = useMemo(() => {
+    if (!hasTagFilter) return songIds;
+    return songIds.filter((id) => passes(id ? tags.map[id] : undefined, filter, tags.byId));
+  }, [songIds, hasTagFilter, filter, tags.map, tags.byId]);
 
-  // On mobile, mount MobileSearchDock whenever `search.open` is active and hide the floating pill strip.
-  if (!desktop && search.open) {
-    return (
-      <SearchDockContext.Provider value={true}>
-        {search.renderField ? search.renderField(shownCount) : search.field}
-      </SearchDockContext.Provider>
-    );
-  }
+  const matchingTags = useMemo(() => {
+    if (!tags.loaded) return [];
+    const slice = hasQuery ? tagSliceSongIds : (shownSongIds ?? songIds);
+    return matchPlaylistTags(query, songIds, slice, tags.map, tags.byId, filter);
+  }, [tags.loaded, tags.map, tags.byId, hasQuery, query, songIds, tagSliceSongIds, shownSongIds, filter]);
 
-  const toggleTag = (key: string) => {
+  useEffect(() => {
+    if (!desktop) return;
+    const el = stripRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (el.scrollWidth <= el.clientWidth) return;
+      e.preventDefault();
+      el.scrollLeft += Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [desktop]);
+
+  const selectTag = (key: string) => {
     const next = { ...filter };
+    if (search.open && hasQuery && !next[key]) {
+      next[key] = 'yes';
+      onFilterChange(next);
+      search.clear?.();
+      return;
+    }
     if (next[key]) delete next[key];
     else next[key] = 'yes';
     onFilterChange(next);
   };
+
+  const handleDesktopTab = () => {
+    if (!hasQuery) return false;
+    const first = matchingTags.find((item) => !filter[item.key]);
+    if (!first) return false;
+    onFilterChange({ ...filter, [first.key]: 'yes' });
+    search.clear?.();
+    return true;
+  };
+
+  // On mobile while search is open, mount MobileSearchDock + live matching tags directly above the dock.
+  if (!desktop && search.open) {
+    const liveStripBottom = nativeGlass
+      ? iosKbHeight > 40
+        ? `${iosKbHeight + 58}px`
+        : 'calc(max(12px, var(--hm-safe-bottom, env(safe-area-inset-bottom))) + 58px)'
+      : vvKeyboard > 40
+        ? `${vvKeyboard + 62}px`
+        : 'calc(max(12px, var(--hm-safe-bottom, env(safe-area-inset-bottom))) + 58px)';
+
+    return (
+      <>
+        <SearchDockContext.Provider value={true}>
+          {search.renderField ? search.renderField(shownCount) : search.field}
+        </SearchDockContext.Provider>
+        {!overlayPresent && matchingTags.length > 0 && typeof document !== 'undefined' && createPortal(
+          <div
+            role="region"
+            aria-label="Подходящие теги"
+            style={{ bottom: liveStripBottom }}
+            className="pointer-events-none fixed inset-x-0 z-40"
+          >
+            <div className="pointer-events-auto no-scrollbar mx-auto flex max-w-(--app-w) items-center gap-2 overflow-x-auto px-3 py-1">
+              {matchingTags.map((item) => (
+                <TagFilterPill
+                  key={item.key}
+                  item={item}
+                  showCount={hasQuery}
+                  preserveFocus
+                  onSelect={() => selectTag(item.key)}
+                />
+              ))}
+            </div>
+          </div>,
+          document.body,
+        )}
+      </>
+    );
+  }
 
   const resetAll = () => {
     search.clear?.();
@@ -325,7 +259,7 @@ export function PlaylistFilterBar({
     setAllTagsOpen(true);
   };
 
-  const pills = (
+  const leadingPills = (
     <>
       {hasAnyFilter && (
         <button
@@ -376,37 +310,6 @@ export function PlaylistFilterBar({
         )
       )}
 
-      {quickTags.map((item) => {
-        const isYes = item.mode === 'yes';
-        const isNo = item.mode === 'no';
-        return (
-          <button
-            key={item.key}
-            type="button"
-            aria-pressed={Boolean(item.mode)}
-            onClick={() => toggleTag(item.key)}
-            title={
-              isYes
-                ? `Убрать фильтр «${item.label}»`
-                : isNo
-                  ? `Снять исключение «${item.label}»`
-                  : `${item.label} (${tracksWord(item.count)})`
-            }
-            className={cx(
-              'inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 text-[13px] transition active:scale-[0.97]',
-              isYes
-                ? 'bg-accent font-semibold text-on-accent shadow-md'
-                : isNo
-                  ? 'border border-danger/40 bg-danger/22 font-medium text-danger line-through shadow-md'
-                  : cx('font-medium', FROSTED_PILL),
-            )}
-          >
-            <span>{item.label}</span>
-            {isYes && <Icon name="x" size={12} className="opacity-75" />}
-          </button>
-        );
-      })}
-
       <button
         ref={tagsAnchorRef}
         type="button"
@@ -418,10 +321,15 @@ export function PlaylistFilterBar({
         )}
       >
         <Icon name="tag" size={14} />
-        <span>Все теги</span>
+        <span>Теги</span>
+        {activeTagCount > 0 && (
+          <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-bold leading-none text-on-accent tabular-nums">
+            {activeTagCount}
+          </span>
+        )}
       </button>
 
-      {(layoutMode === 'header' || desktop) && hasTagFilter && onSaveSelection && (
+      {hasTagFilter && onSaveSelection && (
         <button
           type="button"
           onClick={onSaveSelection}
@@ -435,8 +343,6 @@ export function PlaylistFilterBar({
   );
 
   if (desktop) {
-    const visibleDesktop = layoutMode === 'header' || filterBarVisible || hasAnyFilter || search.open;
-    if (!visibleDesktop) return null;
     return (
       <>
         <div
@@ -444,13 +350,25 @@ export function PlaylistFilterBar({
           aria-label="Поиск и фильтры"
           className="sticky top-[calc(var(--hm-page-bar-height)+var(--page-top))] z-10 flex items-center gap-2 bg-bg/95 px-4 py-2 backdrop-blur-md lg:px-6"
         >
-          <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-2 overflow-x-auto">
+          <div
+            ref={stripRef}
+            className="no-scrollbar overscroll-contain flex min-w-0 flex-1 items-center gap-2 overflow-x-auto"
+          >
             {search.open && (
               <div className="w-60 shrink-0 lg:w-72">
-                {search.renderField ? search.renderField(shownCount) : search.field}
+                {search.renderField ? search.renderField(shownCount, handleDesktopTab) : search.field}
               </div>
             )}
-            {pills}
+            {leadingPills}
+            {matchingTags.map((item) => (
+              <TagFilterPill
+                key={item.key}
+                item={item}
+                showCount={hasQuery}
+                preserveFocus={search.open}
+                onSelect={() => selectTag(item.key)}
+              />
+            ))}
           </div>
           {hasAnyFilter && (
             <span className="shrink-0 text-xs tabular-nums text-muted">{tracksWord(shownCount)}</span>
@@ -461,7 +379,7 @@ export function PlaylistFilterBar({
           at={tagsPanelPos}
           onClose={() => setAllTagsOpen(false)}
           anchorRef={tagsAnchorRef}
-          label="Все теги"
+          label="Теги"
           className="max-h-[70dvh] w-96 overflow-y-auto p-4"
         >
           <div className="mb-3 flex items-baseline justify-between gap-2">
@@ -490,7 +408,6 @@ export function PlaylistFilterBar({
   }
 
   const hiddenByOverlay = Boolean(editing || selectionCount > 0 || overlayPresent || allTagsOpen);
-  const hiddenByMode = layoutMode === 'pills' && !filterBarVisible && !hasAnyFilter;
 
   return (
     <>
@@ -520,7 +437,7 @@ export function PlaylistFilterBar({
         />
       </Sheet>
 
-      {!hiddenByOverlay && !hiddenByMode && typeof document !== 'undefined' && createPortal(
+      {!hiddenByOverlay && typeof document !== 'undefined' && createPortal(
         <div
           role="region"
           aria-label="Поиск и фильтры"
@@ -531,7 +448,15 @@ export function PlaylistFilterBar({
             className="pointer-events-none absolute inset-x-0 -bottom-2 -top-3 -z-10 bg-gradient-to-t from-bg/85 via-bg/40 to-transparent"
           />
           <div className="pointer-events-auto no-scrollbar mx-auto flex max-w-(--app-w) items-center gap-2 overflow-x-auto px-3 py-1">
-            {pills}
+            {leadingPills}
+            {matchingTags.map((item) => (
+              <TagFilterPill
+                key={item.key}
+                item={item}
+                showCount={hasQuery}
+                onSelect={() => selectTag(item.key)}
+              />
+            ))}
           </div>
         </div>,
         document.body,

@@ -54,7 +54,7 @@ export function useBlockingOverlayPresent(): boolean {
   return route.path === '/player' || domOverlay;
 }
 
-function useVisualViewportKeyboard(): number {
+export function useVisualViewportKeyboard(): number {
   const [h, setH] = useState(0);
   useEffect(() => {
     if (isNativeIos()) return;

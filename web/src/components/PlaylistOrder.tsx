@@ -130,11 +130,13 @@ export function useOrderMode() {
 }
 
 function useSortPicker({
+  anchorRef,
   allowCustomOrder,
   sort,
   setSort,
   align = 'left',
 }: {
+  anchorRef: { readonly current: HTMLElement | null };
   allowCustomOrder: boolean;
   sort: ListSort;
   setSort: (s: ListSort) => void;
@@ -143,7 +145,6 @@ function useSortPicker({
   const desktop = useDesktop();
   const [sheetOpen, setSheetOpen] = useState(false);
   const [panelPos, setPanelPos] = useState<FloatingPos | null>(null);
-  const anchorRef = useRef<HTMLDivElement>(null);
 
   const visibleCriteria = useMemo(
     () => (allowCustomOrder ? SORT_CRITERIA : SORT_CRITERIA.filter((c) => c.id !== 'custom')),
@@ -234,54 +235,10 @@ function useSortPicker({
 
   const arrow = active.dir === 'asc' ? ' ↑' : active.dir === 'desc' ? ' ↓' : '';
   const isCustomActive = allowCustomOrder ? sort !== null : sort !== null && sort !== 'new';
-  return { anchorRef, active, arrow, open, togglePicker, pickerOverlay, isCustomActive };
+  return { active, arrow, open, togglePicker, pickerOverlay, isCustomActive };
 }
 
-/** Variant 1 pill trigger (`[⇅ <SortLabel>]`) used under the playlist/liked hero. */
-export function SortPillButton({
-  allowCustomOrder = true,
-  sort,
-  setSort,
-  ranked = false,
-}: {
-  allowCustomOrder?: boolean;
-  sort: ListSort;
-  setSort: (s: ListSort) => void;
-  ranked?: boolean;
-}) {
-  const { anchorRef, active, arrow, open, togglePicker, pickerOverlay, isCustomActive } = useSortPicker({
-    allowCustomOrder,
-    sort,
-    setSort,
-    align: 'left',
-  });
-  const label = ranked ? 'По совпадению' : `${active.criterion.label}${arrow}`;
-  return (
-    <div ref={anchorRef} className="shrink-0">
-      <button
-        type="button"
-        aria-label={`Сортировка: ${label}`}
-        aria-expanded={open}
-        onClick={togglePicker}
-        className={cx(
-          'inline-flex min-h-9 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 text-[13px] font-medium transition duration-150 active:scale-[0.97]',
-          ranked
-            ? 'border-fg/14 bg-surface text-muted hover:bg-raised hover:text-fg'
-            : isCustomActive
-              ? 'border-accent/40 bg-accent/18 text-accent hover:bg-accent/25'
-              : 'border-fg/14 bg-surface text-fg/90 hover:bg-raised',
-        )}
-      >
-        <Icon name="arrowsUpDown" size={14} className="shrink-0" />
-        <span>{label}</span>
-        <Icon name="down" size={13} className={cx('shrink-0 transition-transform duration-150', open && 'rotate-180')} />
-      </button>
-      {pickerOverlay}
-    </div>
-  );
-}
-
-/** Variant 2 compact header icon button for `ListBar` (`icon="arrowsUpDown"`). */
+/** Compact header icon button for `ListBar` (`icon="arrowsUpDown"`). */
 export function SortHeaderButton({
   allowCustomOrder = true,
   sort,
@@ -291,7 +248,9 @@ export function SortHeaderButton({
   sort: ListSort;
   setSort: (s: ListSort) => void;
 }) {
-  const { anchorRef, active, arrow, open, togglePicker, pickerOverlay } = useSortPicker({
+  const anchorRef = useRef<HTMLButtonElement>(null);
+  const { active, arrow, open, togglePicker, pickerOverlay } = useSortPicker({
+    anchorRef,
     allowCustomOrder,
     sort,
     setSort,
@@ -299,8 +258,9 @@ export function SortHeaderButton({
   });
   const highlighted = sort !== null;
   return (
-    <div ref={anchorRef} className="inline-flex">
+    <>
       <IconButton
+        ref={anchorRef}
         icon="arrowsUpDown"
         size={20}
         label={`Сортировка: ${active.criterion.label}${arrow}`}
@@ -309,7 +269,7 @@ export function SortHeaderButton({
         className={highlighted ? '!text-accent' : 'text-muted hover:text-fg'}
       />
       {pickerOverlay}
-    </div>
+    </>
   );
 }
 
@@ -331,7 +291,9 @@ export function PlaylistOrder({
   edit?: () => void;
 }) {
   const online = useHubReachable();
-  const { anchorRef, active, arrow, open, togglePicker, pickerOverlay, isCustomActive } = useSortPicker({
+  const anchorRef = useRef<HTMLDivElement>(null);
+  const { active, arrow, open, togglePicker, pickerOverlay, isCustomActive } = useSortPicker({
+    anchorRef,
     allowCustomOrder,
     sort,
     setSort,

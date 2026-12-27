@@ -15,14 +15,14 @@ import { Icon } from '../components/Icon';
 import { InlineTagsPanel, ListBar } from '../components/ListBar';
 import { useListSearch, type Found } from '../components/ListSearch';
 import { CoverView, ownCover } from '../components/PlaylistMenu';
-import { menuAtButton, useContextMenu } from '../components/ContextMenu';
+import { menuAtButton } from '../components/ContextMenu';
 export { NdAlbumPage } from './NdAlbumPage';
 export { NdAlbumsPage } from './NdAlbumsPage';
 export { ArtistsPage, NdArtistPage } from './NdArtistsPage';
 import { LIKED_MARK, PlaylistHero, playlistLook } from '../components/Playlist';
 import { useSession } from '../lib/session';
 import { listChanged, patch, useCardUpdates } from '../lib/cards';
-import { LikedOverflowMenu, MixHeaderButton, PlaylistFilterBar, PlaylistSettingPills } from '../components/PlaylistControls';
+import { MixHeaderButton, PlaylistFilterBar } from '../components/PlaylistControls';
 import { SaveSelection, TagFilterChips } from '../components/Tags';
 import { Button, Empty, ErrorState, HeroSkeleton, IconButton, PageHeader } from '../components/ui';
 import { fmtLength, tracksWord } from '../lib/format';
@@ -40,7 +40,6 @@ import { filterActive, filterOfQuery, filterWords, passes, selectionsChanged, ta
 import { useSavedTagFilter } from '../lib/tagFilterStore';
 import { attempt, confirmDialog, toast, toastError } from '../lib/ui';
 import { openPlaylistMenu, playlistMenuProps, type MenuPlaylist } from '../lib/playlistMenu';
-import { usePlaylistLayoutMode } from '../lib/playlistLayoutMode';
 import { useSmartPage } from '../lib/smartShuffle';
 import { filteredListId, likedListId, playlistListId, selectionListId } from '../lib/playbackModes';
 import { titleWithVersion } from '../lib/versionLabels';
@@ -216,9 +215,6 @@ export function LikedPage({ artistId }: { artistId?: number }) {
   const title = by ? `Вам нравится · ${by.artist_name}` : scoped ? 'Вам нравится' : 'Любимое';
   const back = scoped ? `/artist/${by?.artist_id ?? artistId}` : '/library';
   const desktop = useDesktop();
-  const menu = useContextMenu();
-  const [layoutMode] = usePlaylistLayoutMode();
-  const [filterBarVisible, setFilterBarVisible] = useState(true);
   const search = useListSearch(songs, undefined, undefined, { keepQueryOnClose: true });
   const [sort, setSort] = useListSort(scoped ? `liked:artist:${artistId}` : 'liked');
   const [filter, setFilter] = useSavedTagFilter(scoped ? `liked:artist:${artistId}` : 'liked');
@@ -227,6 +223,10 @@ export function LikedPage({ artistId }: { artistId?: number }) {
   const counts = usePlayCounts();
   const sortCounts = sort === 'most' || sort === 'least' ? counts : undefined;
   const songIds = useMemo(() => songs.map(tagKey), [songs]);
+  const shownSongIds = useMemo(
+    () => (shown ? shown.map((f) => songIds[f.index]) : songIds),
+    [shown, songIds],
+  );
   const playing = useMemo(
     () => plays(orderedDisplayedTracks(songs, shown, sort, sortCounts)),
     [songs, shown, sort, sortCounts],
@@ -235,9 +235,7 @@ export function LikedPage({ artistId }: { artistId?: number }) {
   const listId = likedListId(artistId);
   const effectiveListId = shown ? filteredListId(listId) : listId;
   const shownCount = shown ? shown.length : songs.length;
-  const hasAnyFilter = Boolean(search.q?.trim()) || filterActive(filter);
-  const ranked = Boolean(search.found?.length);
-  const reserveMobileFilter = !desktop && songs.length > 0 && !search.open && (layoutMode === 'header' || filterBarVisible || hasAnyFilter);
+  const reserveMobileFilter = !desktop && songs.length > 0 && !search.open;
 
   return (
     <div className={reserveMobileFilter ? 'pb-14' : undefined}>
@@ -252,8 +250,7 @@ export function LikedPage({ artistId }: { artistId?: number }) {
         offline={!scoped && res.data ? { key: 'liked', to: '/liked', tracks: plays(songs) } : undefined}
         searchAlone={search.alone}
         onSearchClose={search.dismiss}
-        menu={<IconButton icon="more" label="Ещё" className="text-muted hover:text-fg" onClick={menu.fromButton} />}
-        extra={layoutMode === 'header' && songs.length > 1 ? <SortHeaderButton sort={sort} setSort={setSort} allowCustomOrder={false} /> : undefined}
+        extra={songs.length > 1 ? <SortHeaderButton sort={sort} setSort={setSort} allowCustomOrder={false} /> : undefined}
       />
       {res.data && !search.alone && (
         <PlaylistHero
@@ -272,42 +269,17 @@ export function LikedPage({ artistId }: { artistId?: number }) {
         <Empty icon="heart" title="Пока ничего" text="Нажмите «+» у трека — он окажется здесь." />
       ) : (
         <>
-          {!search.alone && layoutMode === 'pills' && (
-            <PlaylistSettingPills
-              filterBarVisible={filterBarVisible}
-              onToggleFilterBar={() => setFilterBarVisible((v) => !v)}
-              hasAnyFilter={hasAnyFilter}
-              onFocusSearch={search.show}
-              sort={sort}
-              onSort={setSort}
-              allowCustomOrder={false}
-              ranked={ranked}
-              canSaveSelection={filterActive(filter)}
-              onSaveSelection={() => setSaving(true)}
-            />
-          )}
           <PlaylistFilterBar
             search={search}
             songIds={songIds}
+            shownSongIds={shownSongIds}
             filter={filter}
             onFilterChange={setFilter}
             shownCount={shownCount}
-            layoutMode={layoutMode}
-            filterBarVisible={filterBarVisible}
             onSaveSelection={() => setSaving(true)}
           />
           <SongList tracks={songs} found={shown} sort={sort} onSort={setSort} listId={effectiveListId} />
         </>
-      )}
-      {menu.shown && (
-        <LikedOverflowMenu
-          at={menu.at}
-          title={title}
-          sub={by ? 'Из «Любимого»' : 'Плейлист'}
-          canSaveSelection={filterActive(filter)}
-          onSaveSelection={() => setSaving(true)}
-          onClose={menu.close}
-        />
       )}
     </div>
   );
@@ -473,8 +445,6 @@ export function PlaylistPage({ id }: { id: string }) {
   });
   const desktop = useDesktop();
   const online = useHubReachable();
-  const [layoutMode] = usePlaylistLayoutMode();
-  const [filterBarVisible, setFilterBarVisible] = useState(true);
   const parent = desktop ? '/playlists' : '/library';
   useSmartPage(`playlist:${id}`, p?.name ?? null);
   // the playlist is the Hub's: every track stands in its place, whether the library has its file yet or not
@@ -494,6 +464,10 @@ export function PlaylistPage({ id }: { id: string }) {
   const counts = usePlayCounts();
   const sortCounts = sort === 'most' || sort === 'least' ? counts : undefined;
   const songIds = useMemo(() => all.map(tagKey), [all]);
+  const shownSongIds = useMemo(
+    () => (shown ? shown.map((f) => songIds[f.index]) : songIds),
+    [shown, songIds],
+  );
   const analyzedCount = useMemo(
     () => all.filter((t) => Boolean(t.file?.bpm || toCamelot(t.file?.musical_key))).length,
     [all],
@@ -523,15 +497,13 @@ export function PlaylistPage({ id }: { id: string }) {
   const listId = playlistListId(id);
   const effectiveListId = shown ? filteredListId(listId) : listId;
   const shownCount = shown ? shown.length : all.length;
-  const hasAnyFilter = Boolean(search.q?.trim()) || filterActive(filter);
-  const ranked = Boolean(search.found?.length);
   const editable = p.editable !== false;
   const isForeignPublic = p.editable === false && p.kind === 'user';
   const showMixControl = !IOS_BROWSER && all.length > 1 && (editable || Boolean(p.mix_enabled));
   const canHarmonicSort = Boolean(p.mix_enabled) && editable && !shown && analyzedCount >= 2 && all.every((t) => t.library_track_id != null);
   const canReorder = editable && !shown && all.length > 1;
   const reorderDisabled = !online || pending.length > 0 || all.some((t) => !t.library_track_id);
-  const reserveMobileFilter = !desktop && !editing && all.length > 0 && !search.open && (layoutMode === 'header' || filterBarVisible || hasAnyFilter);
+  const reserveMobileFilter = !desktop && !editing && all.length > 0 && !search.open;
 
   const toggleSaveForeign = async () => {
     setSavingPublic(true);
@@ -579,7 +551,7 @@ export function PlaylistPage({ id }: { id: string }) {
     is_public: p.is_public,
     cover_url: p.cover_url,
     banner_url: p.banner_url,
-    onEditOrder: layoutMode === 'header' && canReorder && !reorderDisabled
+    onEditOrder: canReorder && !reorderDisabled
       ? () => {
           if (sort !== null) setSort(null);
           edit();
@@ -610,13 +582,13 @@ export function PlaylistPage({ id }: { id: string }) {
           />
         }
         extra={
-          layoutMode === 'header' && !editing && all.length > 1 ? (
-            <div className="flex items-center">
+          !editing && all.length > 1 ? (
+            <>
               {showMixControl && (
                 <MixHeaderButton enabled={Boolean(p.mix_enabled)} editable={editable} onToggle={toggleMix} />
               )}
               <SortHeaderButton sort={sort} setSort={setSort} allowCustomOrder />
-            </div>
+            </>
           ) : undefined
         }
         offline={{ key: `playlist:${id}`, to: `/playlist/${id}`, tracks: plays(all) }}
@@ -654,31 +626,6 @@ export function PlaylistPage({ id }: { id: string }) {
           />
         </div>
       )}
-      {!editing && all.length > 0 && !search.alone && layoutMode === 'pills' && (
-        <PlaylistSettingPills
-          filterBarVisible={filterBarVisible}
-          onToggleFilterBar={() => setFilterBarVisible((v) => !v)}
-          hasAnyFilter={hasAnyFilter}
-          onFocusSearch={search.show}
-          sort={sort}
-          onSort={setSort}
-          allowCustomOrder
-          ranked={ranked}
-          mix={showMixControl ? {
-            enabled: Boolean(p.mix_enabled),
-            editable,
-            canHarmonicSort,
-            onToggle: toggleMix,
-            onHarmonicSort: runHarmonicSort,
-          } : undefined}
-          canReorder={canReorder}
-          reorderDisabled={reorderDisabled}
-          reorderTitle={!online ? 'Нужна сеть для изменения порядка' : undefined}
-          onEditOrder={edit}
-          canSaveSelection={filterActive(filter)}
-          onSaveSelection={() => setSaving(true)}
-        />
-      )}
       {editing ? <OrderEditor rows={all} close={close}
         identify={(t) => String(t.library_track_id)}
         describe={(t) => ({ title: t.title, subtitle: t.artist, album: t.album_title, cover: t.cover_url })}
@@ -700,11 +647,10 @@ export function PlaylistPage({ id }: { id: string }) {
           <PlaylistFilterBar
             search={search}
             songIds={songIds}
+            shownSongIds={shownSongIds}
             filter={filter}
             onFilterChange={setFilter}
             shownCount={shownCount}
-            layoutMode={layoutMode}
-            filterBarVisible={filterBarVisible}
             editing={editing}
             onSaveSelection={() => setSaving(true)}
           />

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { rankQuickTags } from '../components/QuickTagChips';
+import { matchPlaylistTags, rankQuickTags } from '../components/QuickTagChips';
 import { parseRangeIntQuota } from '../components/UserAccessPanel';
 import type { Tag } from '../lib/tags';
 import { isDocumentHidden } from '../lib/visibility';
@@ -54,6 +54,57 @@ describe('rankQuickTags (#F-034)', () => {
     const ranked = rankQuickTags(songIds, tagMap, byId, { '8': 'yes', '4': 'no' });
     expect(ranked[0]).toMatchObject({ key: '8', mode: 'yes' });
     expect(ranked[1]).toMatchObject({ key: '4', mode: 'no' });
+  });
+});
+
+describe('matchPlaylistTags', () => {
+  const tags: Tag[] = [
+    makeTag(1, 'Аниме', 'genre'),
+    makeTag(2, 'Азиатская', 'lang'),
+    makeTag(3, 'Инди-рок', 'genre'),
+    makeTag(4, 'Спокойное', 'mood', '🌙'),
+    makeTag(5, 'Дорожная азия', 'own'),
+  ];
+  const byId = new Map(tags.map((t) => [t.id, t] as const));
+  const songIds = ['101', '102', '103', '104'];
+  const tagMap: Record<string, number[]> = {
+    '101': [1, 2, 4],
+    '102': [2, 3],
+    '103': [2, 5],
+    '104': [3, 4],
+  };
+
+  it('matches all playlist tags from 1-2 letters prioritizing word/tag prefixes over substrings', () => {
+    const oneLetter = matchPlaylistTags('а', songIds, songIds, tagMap, byId, {});
+    expect(oneLetter.map((t) => t.label)).toEqual(['Азиатская', 'Аниме', 'Дорожная азия']);
+    expect(oneLetter[0].count).toBe(3);
+    expect(oneLetter[1].count).toBe(1);
+
+    const twoLetters = matchPlaylistTags('аз', songIds, songIds, tagMap, byId, {});
+    expect(twoLetters.map((t) => t.label)).toEqual(['Азиатская', 'Дорожная азия']);
+  });
+
+  it('matches across QWERTY <-> ЙЦУКЕН keyboard layout', () => {
+    const swapped = matchPlaylistTags('fp', songIds, songIds, tagMap, byId, {});
+    expect(swapped.map((t) => t.label)).toEqual(['Азиатская', 'Дорожная азия']);
+  });
+
+  it('returns [] when no tags match the query', () => {
+    expect(matchPlaylistTags('Король и Шут', songIds, songIds, tagMap, byId, {})).toEqual([]);
+  });
+
+  it('recomputes counts against shownSongIds both when query is empty and when searching', () => {
+    const shownSlice = ['101', '104'];
+    const facetedEmpty = matchPlaylistTags('', songIds, shownSlice, tagMap, byId, {});
+    expect(facetedEmpty.map((t) => [t.label, t.count])).toEqual([
+      ['🌙 Спокойное', 2],
+      ['Аниме', 1],
+      ['Инди-рок', 1],
+    ]);
+
+    const facetedQuery = matchPlaylistTags('аз', songIds, shownSlice, tagMap, byId, {});
+    expect(facetedQuery.find((t) => t.label === 'Азиатская')?.count).toBe(1);
+    expect(facetedQuery.find((t) => t.label === 'Дорожная азия')?.count).toBe(0);
   });
 });
 

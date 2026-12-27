@@ -44,7 +44,7 @@ export interface ListSearch {
   dismiss?: () => void;
   /** the field itself, for the bar */
   field: ReactNode;
-  renderField?: (count?: number | null) => ReactNode;
+  renderField?: (count?: number | null, onTab?: () => boolean) => ReactNode;
 }
 
 function SearchFieldView({
@@ -57,6 +57,7 @@ function SearchFieldView({
   count,
   onClose,
   onSubmit,
+  onTab,
 }: {
   inputRef: RefObject<HTMLInputElement | null>;
   open: boolean;
@@ -67,6 +68,7 @@ function SearchFieldView({
   count?: number | null;
   onClose: () => void;
   onSubmit?: () => void;
+  onTab?: () => boolean;
 }) {
   const inDock = useContext(SearchDockContext);
 
@@ -109,6 +111,10 @@ function SearchFieldView({
         value={q}
         onChange={(e) => setQ(e.target.value)}
         onKeyDown={(e) => {
+          if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && !e.nativeEvent.isComposing && onTab?.()) {
+            e.preventDefault();
+            return;
+          }
           if (!isCommittedEnter(e)) return;
           e.preventDefault();
           e.currentTarget.blur();
@@ -156,7 +162,7 @@ export function useSearchField(
   close: () => void;
   clear: () => void;
   dismiss: () => void;
-  field: (count?: number | null) => ReactNode;
+  field: (count?: number | null, onTab?: () => boolean) => ReactNode;
 } {
   const keepQueryOnClose = Boolean(options?.keepQueryOnClose);
   const desktop = useDesktop();
@@ -219,7 +225,7 @@ export function useSearchField(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, desktop, storageKey, keepQueryOnClose]);
 
-  const field = (count?: number | null) => (
+  const field = (count?: number | null, onTab?: () => boolean) => (
     <SearchFieldView
       inputRef={input}
       open={open}
@@ -230,6 +236,7 @@ export function useSearchField(
       count={count}
       onClose={onExit}
       onSubmit={keepQueryOnClose ? dismiss : undefined}
+      onTab={onTab}
     />
   );
   return { q, open, alone: open && !desktop, keepQueryOnClose, show, close, clear, dismiss, field };

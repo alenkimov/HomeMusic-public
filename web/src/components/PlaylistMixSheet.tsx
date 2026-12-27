@@ -106,7 +106,7 @@ export function PlaylistMixToolbar({
           !editable && 'cursor-default opacity-90',
         )}
       >
-        <Icon name="sliders" size={16} />
+        <Icon name="mix" size={16} />
         <span>Микс</span>
         {mixEnabled && <span className="h-1.5 w-1.5 rounded-full bg-accent" />}
       </button>
