@@ -113,8 +113,66 @@ function countTagOccurrences(
   return counts;
 }
 
+const RAW_TAG_SEARCH_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  'мейдкор': ['maidcore', 'мэйдкор'],
+  'пост-рок': ['post-rock', 'post rock', 'postrock', 'post-metal', 'пост-метал'],
+  'брейккор': ['breakcore', 'mashcore', 'мэшкор'],
+  'витч-хаус': ['witch house', 'witchhouse', 'вич-хаус'],
+  'евробит': ['eurobeat'],
+  'дрим-поп': ['dream pop', 'dreampop'],
+  'дарксинт': ['darksynth', 'cyberpunk'],
+  'вейпорвейв': ['vaporwave', 'future funk'],
+  'совьетвейв': ['sovietwave', 'советвейв'],
+  'дарквейв': ['darkwave', 'coldwave', 'колдвейв'],
+  'металкор': ['metalcore', 'deathcore', 'дэткор'],
+  'idm': ['айдиэм', 'glitch', 'глитч', 'wonky'],
+  'нейрофанк': ['neurofunk'],
+  'джангл': ['jungle', 'footwork', 'футворк'],
+  'ликвид-фанк': ['liquid funk', 'liquid dnb'],
+  'гэридж': ['uk garage', 'future garage', 'garage', '2-step'],
+  'хэппи-хардкор': ['happy hardcore', 'gabber', 'speedcore', 'габбер', 'спидкор'],
+  'j-core': ['jcore', 'джей-кор', 'touhou', 'doujin', 'denpa'],
+  'диджикор': ['digicore', 'glitchcore', 'dariacore', 'глитчкор'],
+  'сигилкор': ['sigilkore', 'sigilcore', 'krushclub', 'hexd'],
+  'архивкор': ['archivecore', 'angelcore', 'ангелкор'],
+  'хардвейв': ['hardwave', 'wave'],
+  'дрифт-фонк': ['drift phonk'],
+  'фонк': ['phonk'],
+  'мемфис-рэп': ['memphis rap', 'horrorcore', 'хорроркор'],
+  'рейдж-рэп': ['rage rap', 'rage', 'plugg', 'pluggnb', 'jerk'],
+  'мат-рок': ['math rock'],
+  'мидвест-эмо': ['midwest emo'],
+  'блэкгейз': ['blackgaze'],
+  'кьют-рок': ['cute rock'],
+  'ebm': ['ибиэм', 'aggrotech', 'аггротек', 'digital hardcore'],
+  'нью-рейв': ['new rave', 'french touch', 'electroclash', 'электроклэш'],
+  'шугейз': ['shoegaze'],
+  'гиперпоп': ['hyperpop'],
+  'синтвейв': ['synthwave', 'retrowave'],
+  'синтпоп': ['synthpop', 'new wave'],
+  'клауд-рэп': ['cloud rap'],
+  'пост-панк': ['post-punk', 'postpunk'],
+  'драм-н-бэйс': ['drum and bass', 'dnb'],
+  'дабстеп': ['dubstep'],
+  'хардстайл': ['hardstyle'],
+  'чиптюн': ['chiptune', '8-bit'],
+  'вокалоид': ['vocaloid', 'utaite'],
+  'сити-поп': ['city pop', 'shibuya-kei'],
+  'lo-fi': ['лоу-фай', 'лоуфай', 'lofi'],
+};
+
+/** Keyed by `normalizeSearchText(tag.name)` (hyphens folded to spaces) with normalized aliases. */
+export const TAG_SEARCH_ALIASES: Readonly<Record<string, readonly string[]>> = Object.fromEntries(
+  Object.entries(RAW_TAG_SEARCH_ALIASES).map(([key, aliases]) => [
+    normalizeSearchText(key),
+    aliases.map(normalizeSearchText).filter(Boolean),
+  ]),
+);
+
 function tagMatchPriority(tag: Tag, needle: string, swapped: string): number | null {
-  const candidates = [normalizeSearchText(tagLabel(tag)), normalizeSearchText(tag.name)];
+  const normName = normalizeSearchText(tag.name);
+  const aliases = normName ? (TAG_SEARCH_ALIASES[normName] ?? []) : [];
+  const candidates = [normalizeSearchText(tagLabel(tag)), normName, ...aliases];
   let best: number | null = null;
   for (const norm of candidates) {
     if (!norm) continue;

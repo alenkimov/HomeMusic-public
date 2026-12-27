@@ -30,7 +30,7 @@ from app.models.library import Album, Track, TrackLink
 from app.services import svc
 
 log = logging.getLogger(__name__)
-BATCH_SIZE = 16
+BATCH_SIZE = 32
 REFRESH = timedelta(days=30)
 RETRY = timedelta(days=1)
 # Last.fm's freeform tags include moods, artist names, years and personal notes.
@@ -172,8 +172,12 @@ async def enrich_batch() -> int:
         cached_entry = artist_cache.get(track.id)
         if cached_entry is not None:
             checked_at, a_gs = cached_entry
-            if checked_at is not None and checked_at > now - REFRESH:
-                cached_mb_by_track[track.id] = list((a_gs or {}).get("musicbrainz") or ())
+            cached_mb_tags = list((a_gs or {}).get("musicbrainz") or ())
+            if checked_at is not None and (
+                (bool(cached_mb_tags) and checked_at > now - REFRESH)
+                or checked_at > now - RETRY
+            ):
+                cached_mb_by_track[track.id] = cached_mb_tags
                 continue
         need_mb_names.setdefault(track.artist, []).append(track.id)
         if track.title and track.artist not in sample_titles:
@@ -184,7 +188,7 @@ async def enrich_batch() -> int:
         if sample_titles:
             try:
                 async with asyncio.timeout(25):
-                    lb_tags = await listenbrainz_artist_tags_batch(sample_titles, limit=10)
+                    lb_tags = await listenbrainz_artist_tags_batch(sample_titles, limit=14)
                 for name, vals in lb_tags.items():
                     if vals:
                         mb_artist_map[name] = vals
@@ -196,7 +200,7 @@ async def enrich_batch() -> int:
             for name, track_ids in remaining.items():
                 try:
                     async with asyncio.timeout(20):
-                        mb_artist_map[name] = await musicbrainz_artist_tags(name, limit=10)
+                        mb_artist_map[name] = await musicbrainz_artist_tags(name, limit=14)
                 except EXTERNAL_ERRORS:
                     failures.update(track_ids)
         elif lb_failed and remaining:
@@ -247,7 +251,9 @@ async def enrich_batch() -> int:
                     artist_row.genres_checked_at = now
             artist_mb = mb_artist_map.get(snapshot.artist)
             if artist_mb is not None:
-                clean_mb = tags.genre_names([name for name in artist_mb if tag_taxonomy.is_known_tag(name)])
+                clean_mb = tags.genre_names(
+                    [name for name in artist_mb if tag_taxonomy.is_trusted_mb_tag(name, is_genre=False, count=2)]
+                )
                 if (artist_row := artist_by_track.get(track.id)) is not None:
                     a_sources = dict(artist_row.genre_sources or {})
                     if clean_mb:
@@ -257,9 +263,11 @@ async def enrich_batch() -> int:
                 if clean_mb:
                     updates["musicbrainz"] = clean_mb
             elif cached_mb := cached_mb_by_track.get(track.id):
-                updates["musicbrainz"] = tags.genre_names(
-                    [name for name in cached_mb if tag_taxonomy.is_known_tag(name)]
+                clean_cached_mb = tags.genre_names(
+                    [name for name in cached_mb if tag_taxonomy.is_trusted_mb_tag(name, is_genre=False, count=2)]
                 )
+                if clean_cached_mb:
+                    updates["musicbrainz"] = clean_cached_mb
             merged_listener: list[str] | None = None
             if listener is not None:
                 merged_listener = list(listener)

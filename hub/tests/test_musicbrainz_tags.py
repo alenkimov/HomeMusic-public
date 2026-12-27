@@ -75,7 +75,8 @@ async def test_musicbrainz_artist_tags_prioritizes_genres_and_deduplicates() -> 
         "app.catalog.musicbrainz.cached", no_cache
     ):
         got = await client.artist_tags("mb-1", limit=4)
-    assert got == ["shoegaze", "post-punk", "seen live", "russian indie"]
+    # "seen live" is junk and intentionally dropped by tag_taxonomy.is_trusted_mb_tag.
+    assert got == ["shoegaze", "post-punk", "russian indie"]
     await client.aclose()
 
 
@@ -198,11 +199,14 @@ async def test_genres_enrich_falls_back_to_musicbrainz_and_reuses_artist_cache(
         async with db.session_scope() as s:
             art = await s.get(Artist, art_id)
             assert art is not None and art.genres_checked_at is not None
-            assert (art.genre_sources or {}).get("musicbrainz") == ["russian indie", "shoegaze"]
+            # Genres preserves vetted multi-vote/curated MB labels so tag_aliases can learn new micro-genres.
+            assert (art.genre_sources or {}).get("musicbrainz") == [
+                "russian indie", "shoegaze", "not-a-known-genre-xyz"
+            ]
             for tid in (t1_id, t2_id):
                 tr_row = await s.get(Track, tid)
                 assert tr_row is not None and (tr_row.genre_sources or {}).get("musicbrainz") == [
-                    "russian indie", "shoegaze"
+                    "russian indie", "shoegaze", "not-a-known-genre-xyz"
                 ]
                 assigned = set((await s.execute(
                     select_tag_names(tid)
@@ -221,7 +225,7 @@ async def test_genres_enrich_falls_back_to_musicbrainz_and_reuses_artist_cache(
         async with db.session_scope() as s:
             t3_row = await s.get(Track, t3_id)
             assert t3_row is not None and (t3_row.genre_sources or {}).get("musicbrainz") == [
-                "russian indie", "shoegaze"
+                "russian indie", "shoegaze", "not-a-known-genre-xyz"
             ]
     finally:
         await db.dispose()

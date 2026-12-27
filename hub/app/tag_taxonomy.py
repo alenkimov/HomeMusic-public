@@ -5,7 +5,7 @@ of overlapping, multilingual, composite, or corrupted tag strings. Raw evidence 
 while this module projects trusted service/GPU strings onto a small, curated canonical vocabulary split across three
 Hub-managed groups:
 
-- `genre`   («Жанр»)       — ~55 clean genres (Russian names + standard international names like K-Pop, J-Pop, R&B, Lo-Fi)
+- `genre`   («Жанр»)       — ~92 clean genres (Russian names + standard international names like K-Pop, J-Pop, R&B, Lo-Fi) and internet micro-genres
 - `context` («Контекст»)   — 10 contexts (Саундтрек, Аниме, Игры, Детская, Акустика, Концерт, А капелла, Азиатская, Африканская, Ближневосточная)
 - `mood`    («Настроение») — 8 moods (Спокойное, Энергичное, Грустное, Мрачное, Танцевальное, Романтичное, Агрессивное, Светлое)
 
@@ -84,7 +84,45 @@ CANONICAL_GENRES: tuple[str, ...] = (
     "J-Rock",
     "Сити-поп",
     "Вокалоид",
+    "Мейдкор",
+    "Пост-рок",
+    "Брейккор",
+    "Витч-хаус",
+    "Евробит",
+    "Дрим-поп",
+    "Дарксинт",
+    "Вейпорвейв",
+    "Совьетвейв",
+    "Дарквейв",
+    "Металкор",
+    "IDM",
+    "Нейрофанк",
+    "Джангл",
+    "Ликвид-фанк",
+    "Гэридж",
+    "Хэппи-хардкор",
+    "J-Core",
+    "Диджикор",
+    "Сигилкор",
+    "Архивкор",
+    "Хардвейв",
+    "Дрифт-фонк",
+    "Мемфис-рэп",
+    "Рейдж-рэп",
+    "Мат-рок",
+    "Мидвест-эмо",
+    "Блэкгейз",
+    "Кьют-рок",
+    "EBM",
+    "Нью-рейв",
 )
+
+MICRO_GENRES: frozenset[str] = frozenset({
+    "Мейдкор", "Брейккор", "Витч-хаус", "Евробит", "Дарксинт", "Вейпорвейв",
+    "Совьетвейв", "Дарквейв", "IDM", "Нейрофанк", "Джангл", "J-Core",
+    "Диджикор", "Сигилкор", "Архивкор", "Хардвейв", "Дрифт-фонк",
+    "Мат-рок", "Мидвест-эмо", "Блэкгейз",
+})
 
 CANONICAL_CONTEXTS: tuple[str, ...] = (
     "Саундтрек",
@@ -141,13 +179,14 @@ _SPLIT_RE = re.compile(r"[/;,|•]+")
 _PURE_NUM = re.compile(r"^[\d\W_]+$")
 _EDGE_JUNK = re.compile(r"^[\s\[\]\(\)\{\}\"'`«»·•\-–—_]+|[\s\[\]\(\)\{\}\"'`«»·•\-–—_]+$")
 
-_IGNORE_EXACT: frozenset[str] = frozenset({
-    "other", "unknown", "misc", "miscellaneous", "none", "n/a", "na", "null", "empty", "blank", "_blnk",
-    "various", "various artists", "music", "audio", "mp3", "song", "songs", "track", "sound", "sounds",
-    "general", "genre", "other genre", "international", "internat", "international pop", "modern",
-    "favorites", "favourite", "favourites", "favorite", "loved", "awesome", "good", "nice", "best",
-    "seen live", "under 2000 listeners", "spotify", "deezer", "yandex", "apple music", "hitmos", "itunes",
-    "все жанры", "другое", "разное", "неизвестно", "без жанра", "музыка",
+_DECADE_RE = re.compile(r"^(?:(?:19|20)\d0s?|\d0s)$", re.IGNORECASE)
+_MB_FOLKSONOMY_NOISE: frozenset[str] = frozenset({
+    "russian", "russia", "american", "usa", "british", "uk", "english", "french", "german",
+    "italian", "spanish", "swedish", "canadian", "australian", "ukrainian", "belarusian", "polish",
+    "male vocalists", "female vocalists", "vocalist", "vocalists", "singer", "band", "group",
+    "solo", "duo", "alliteration", "queer", "lgbt", "lgbtq", "govno", "dicksucker", "ass",
+    "racist", "shit", "crap", "trash", "garbage", "meme", "memes", "tiktok", "youtube",
+    "soundcloud", "bandcamp", "roblox",
 })
 
 
@@ -183,6 +222,15 @@ def normalize_raw(value: str) -> str:
 def _key(value: str) -> str:
     return value.casefold().replace("ё", "е")
 
+
+_IGNORE_EXACT: frozenset[str] = frozenset({
+    "other", "unknown", "misc", "miscellaneous", "none", "n/a", "na", "null", "empty", "blank", "_blnk",
+    "various", "various artists", "music", "audio", "mp3", "song", "songs", "track", "sound", "sounds",
+    "general", "genre", "other genre", "international", "internat", "international pop", "modern",
+    "favorites", "favourite", "favourites", "favorite", "loved", "awesome", "good", "nice", "best",
+    "seen live", "under 2000 listeners", "spotify", "deezer", "yandex", "apple music", "hitmos", "itunes",
+    "все жанры", "другое", "разное", "неизвестно", "без жанра", "музыка",
+})
 
 def is_junk(raw: str) -> bool:
     """True for obvious non-tag metadata noise (URLs, domains, numbers, generic placeholders)."""
@@ -256,10 +304,9 @@ def _build_static_map() -> dict[str, tuple[TagTarget, ...]]:
     put((_g("Поп"), _g("Хип-хоп")),
         "pop rap", "pop-rap", "поп-рэп")
     put((_g("Синтпоп"),),
-        "synthpop", "synth-pop", "synth pop", "new wave", "newwave", "coldwave", "cold wave", "darkwave",
-        "dark wave", "minimal wave", "новая волна", "синт-поп")
+        "synthpop", "synth-pop", "synth pop", "new wave", "newwave", "новая волна", "синт-поп")
     put((_g("Гиперпоп"),),
-        "hyperpop", "hyperpopgenre", "glitchcore", "digicore", "гипер-поп")
+        "hyperpop", "hyperpopgenre", "гипер-поп")
     put((_g("Эстрада"),),
         "estrada", "rusestrada", "russian estrada", "советская эстрада", "русская эстрада")
     put((_g("K-Pop"),),
@@ -277,7 +324,7 @@ def _build_static_map() -> dict[str, tuple[TagTarget, ...]]:
     put((_g("Рок"),),
         "rock", "allrock", "rusrock", "russian rock", "classic rock", "modern rock", "hard rock", "hardrock",
         "roots rock", "southern rock", "heartland rock", "arena rock", "glam rock", "art rock", "surf rock",
-        "stoner rock", "desert rock", "space rock", "math rock", "noise rock", "psychedelic rock", "psych rock",
+        "stoner rock", "desert rock", "space rock", "noise rock", "psychedelic rock", "psych rock",
         "progressive rock", "prog rock", "prog-rock", "symphonic rock", "krautrock", "rock en español",
         "rock en espanol", "latin rock", "ukrrock", "ukrainian rock", "русский рок", "классический рок",
         "хард-рок", "хард рок", "прогрессивный рок", "психоделический рок", "софт-рок", "рок-музыка")
@@ -302,12 +349,10 @@ def _build_static_map() -> dict[str, tuple[TagTarget, ...]]:
         "russian indie", "ru indie", "русское инди", "русский инди")
     put((_g("Инди"), _g("Фолк")),
         "indie folk", "indie-folk", "инди-фолк")
-    put((_g("Инди"), _m("Романтичное")),
-        "dream pop", "dreampop", "dream-pop", "дрим-поп")
     put((_g("Пост-панк"),),
-        "post-punk", "postpunk", "post punk", "gothic rock", "goth rock", "goth", "post-rock", "postrock",
-        "post rock", "постпанк", "пост-рок", "готик-рок", "готический рок",
-        "russian post-punk", "russian post punk", "russian postpunk", "русский пост-панк", "русский постпанк")
+        "post-punk", "postpunk", "post punk", "gothic rock", "goth rock", "goth", "постпанк", "готик-рок",
+        "готический рок", "russian post-punk", "russian post punk", "russian postpunk", "русский пост-панк",
+        "русский постпанк")
     put((_g("Панк"),),
         "punk", "punk rock", "punk-rock", "pop punk", "pop-punk", "skate punk", "art-punk", "art punk",
         "garage punk", "folk punk", "anarcho-punk", "street punk", "панк-рок", "панк рок", "поп-панк",
@@ -319,24 +364,24 @@ def _build_static_map() -> dict[str, tuple[TagTarget, ...]]:
         "melodic hardcore", "beatdown", "хардкор-панк", "пост-хардкор", "скримо")
     put((_g("Метал"),),
         "metal", "металл", "heavy metal", "classicmetal", "classic metal", "alternative metal", "alternativemetal",
-        "nu metal", "numetal", "nu-metal", "metalcore", "metalcoregenre", "deathcore", "black metal",
+        "nu metal", "numetal", "nu-metal", "black metal",
         "death metal", "melodic death metal", "doom metal", "gothic metal", "gothicmetal", "power metal",
         "thrash metal", "progressive metal", "prog metal", "symphonic metal", "folk metal", "industrial metal",
         "sludge metal", "stoner metal", "groove metal", "speed metal", "glam metal", "viking metal",
-        "djent", "хэви-метал", "ню-метал", "металкор", "блэк-метал", "дэт-метал", "дум-метал")
+        "djent", "хэви-метал", "ню-метал", "блэк-метал", "дэт-метал", "дум-метал")
     put((_g("Гранж"),),
         "grunge", "post-grunge", "пост-гранж")
     put((_g("Шугейз"),),
-        "shoegaze", "nu-gaze", "blackgaze", "russian shoegaze", "русский шугейз")
+        "shoegaze", "nu-gaze", "russian shoegaze", "русский шугейз")
     put((_g("Эмо"), _m("Грустное")),
-        "emo", "emo rock", "midwest emo", "эмо-рок", "russian emo", "русское эмо", "русский эмо")
+        "emo", "emo rock", "эмо-рок", "russian emo", "русское эмо", "русский эмо")
     put((_g("Эмо-рэп"), _m("Грустное")),
         "emo rap", "emo-rap", "russian emo rap", "эмо-рэп", "эмо рэп", "русский эмо-рэп", "sad rap")
     put((_g("Рок-н-ролл"),),
         "rock and roll", "rock & roll", "rock'n'roll", "rock n roll", "rnr", "rockabilly", "psychobilly",
         "рокабилли", "рокнролл")
     put((_g("Индастриал"),),
-        "industrial", "industrial rock", "ebm", "aggrotech", "dark electro", "witch house", "индастриал-рок")
+        "industrial", "industrial rock", "индастриал-рок")
 
     # --- Hip-Hop, Rap, R&B, Soul, Funk, Disco ---
     put((_g("Хип-хоп"),),
@@ -354,7 +399,7 @@ def _build_static_map() -> dict[str, tuple[TagTarget, ...]]:
     put((_g("Дрилл"),),
         "drill", "uk drill", "ny drill", "russian drill", "grime", "дрилл", "грайм")
     put((_g("Гангста-рэп"),),
-        "gangsta rap", "gangster rap", "g-rap", "street rap", "hardcore hip hop", "horrorcore",
+        "gangsta rap", "gangster rap", "g-rap", "street rap", "hardcore hip hop",
         "crunk", "dirty south", "гангста-рэп", "гангста рэп", "уличный рэп", "пацанский рэп")
     put((_g("Бум-бэп"),),
         "boom bap", "boom-bap", "old school hip hop", "old school rap",
@@ -363,7 +408,7 @@ def _build_static_map() -> dict[str, tuple[TagTarget, ...]]:
     put((_g("Трэп"),),
         "trap", "trap music", "latin trap", "trap latino", "melodic trap", "edm trap", "russian trap", "трэп-музыка")
     put((_g("Фонк"),),
-        "phonk", "phonkgenre", "drift phonk", "brazilian phonk")
+        "phonk", "phonkgenre")
     put((_g("R&B"),),
         "r&b", "rnb", "r & b", "rhythm and blues", "contemporary r&b", "alternative r&b", "alt r&b", "рнб")
     put((_g("R&B"), _g("Соул")),
@@ -379,8 +424,8 @@ def _build_static_map() -> dict[str, tuple[TagTarget, ...]]:
 
     # --- Electronic & Dance ---
     put((_g("Электроника"),),
-        "electronic", "electro", "electronica", "electronics", "idm", "idmgenre", "glitch", "glitch hop",
-        "electroclash", "minimalism", "minimal", "microhouse", "bassgenre", "bass", "bass music", "future bass",
+        "electronic", "electro", "electronica", "electronics",
+        "minimalism", "minimal", "microhouse", "bassgenre", "bass", "bass music", "future bass",
         "uk bass", "leftfield", "modular", "electrotango", "электронная музыка", "электро", "электронная")
     put((_m("Танцевальное"),),
         "dance", "club", "club music", "dance music", "танец", "танцевальная", "танцевальная музыка",
@@ -390,8 +435,8 @@ def _build_static_map() -> dict[str, tuple[TagTarget, ...]]:
     put((_g("Хаус"),),
         "house", "electro house", "deep house", "tech house", "progressive house", "tropical house",
         "future house", "bass house", "slap house", "acid house", "french house", "chicago house",
-        "soulful house", "melodic house", "afro house", "organic house", "uk garage", "ukgaragegenre",
-        "2-step", "speed garage", "дип-хаус", "электро-хаус", "тек-хаус")
+        "soulful house", "melodic house", "afro house", "organic house",
+        "дип-хаус", "электро-хаус", "тек-хаус")
     put((_g("Техно"),),
         "techno", "minimal techno", "detroit techno", "acid techno", "melodic techno", "hard techno",
         "industrial techno", "dub techno", "минимал-техно")
@@ -399,15 +444,13 @@ def _build_static_map() -> dict[str, tuple[TagTarget, ...]]:
         "trance", "psytrance", "psy-trance", "goa trance", "progressive trance", "uplifting trance",
         "vocal trance", "hard trance", "гоа-транс", "пси-транс")
     put((_g("Драм-н-бэйс"),),
-        "drum and bass", "drum & bass", "drum'n'bass", "drum n bass", "dnb", "d&b", "jungle",
-        "melodic jungle", "liquid funk", "liquid dnb", "neurofunk", "jump up", "джангл", "драм н бэйс")
+        "drum and bass", "drum & bass", "drum'n'bass", "drum n bass", "dnb", "d&b", "jump up", "драм н бэйс")
     put((_g("Дабстеп"),),
-        "dubstep", "brostep", "riddim", "melodic dubstep", "post-dubstep", "future garage", "colour bass")
+        "dubstep", "brostep", "riddim", "melodic dubstep", "post-dubstep", "colour bass")
     put((_g("Брейкбит"),),
-        "breakbeat", "breakbeatgenre", "breaks", "big beat", "breakcore", "брейккор", "биг-бит")
+        "breakbeat", "breakbeatgenre", "breaks", "big beat", "биг-бит")
     put((_g("Синтвейв"),),
-        "synthwave", "retrowave", "outrun", "darksynth", "cyberpunk", "vaporwave", "future funk",
-        "ретровейв", "вейпорвейв")
+        "synthwave", "retrowave", "outrun", "ретровейв")
     put((_g("Эмбиент"),),
         "ambient", "ambientgenre", "dark ambient", "drone", "new age", "newage", "space ambient",
         "soundscape", "нью-эйдж", "дарк-эмбиент")
@@ -421,8 +464,7 @@ def _build_static_map() -> dict[str, tuple[TagTarget, ...]]:
     put((_g("Lo-Fi"),),
         "lo-fi", "lofi", "lo fi", "lofi hip hop", "lo-fi hip hop", "lofi beats", "lo-fi beats", "лоу-фай")
     put((_g("Хардстайл"),),
-        "hardstyle", "hardcore techno", "happy hardcore", "gabber", "frenchcore", "uptempo", "rawstyle",
-        "speedcore", "hands up", "makina", "jumpstyle", "хардкор-техно")
+        "hardstyle", "hardcore techno", "rawstyle", "hands up", "jumpstyle", "хардкор-техно")
     put((_g("Чиптюн"),),
         "chiptune", "8-bit", "8bit", "bitpop", "nintendocore")
 
@@ -542,6 +584,52 @@ def _build_static_map() -> dict[str, tuple[TagTarget, ...]]:
     put((_g("Поп"), _c("Акустика")), "acoustic pop")
     put((_g("Фолк"), _c("Акустика")), "acoustic folk")
 
+    # --- Subgenres & Internet Micro-Genres (dual-mapped to specific tag + parent macro-genre/mood) ---
+    put((_g("Мейдкор"), _g("Пост-рок"), _g("Пост-панк")), "maidcore", "maid-core", "maid core", "мэйдкор", "мейдкор")
+    put((_g("Пост-рок"),), "post-rock", "postrock", "post rock", "пост-рок", "построк")
+    put((_g("Пост-рок"), _g("Метал")), "post-metal", "postmetal", "post metal", "пост-метал")
+    put((_g("Брейккор"), _g("Брейкбит")), "breakcore", "mashcore", "raggacore", "lolicore", "брейккор", "мэшкор")
+    put((_g("Витч-хаус"), _g("Электроника"), _m("Мрачное")), "witch house", "witch-house", "witchhouse", "витч-хаус", "вич-хаус")
+    put((_g("Евробит"), _g("Электроника"), _m("Энергичное")), "eurobeat", "super eurobeat", "евробит")
+    put((_g("Дрим-поп"), _g("Инди"), _m("Романтичное")), "dream pop", "dreampop", "dream-pop", "дрим-поп")
+    put((_g("Дарксинт"), _g("Синтвейв")), "darksynth", "cyberpunk", "horror synth", "дарксинт")
+    put((_g("Вейпорвейв"), _g("Синтвейв")), "vaporwave", "future funk", "mallsoft", "slushwave", "вейпорвейв", "фьюче-фанк")
+    put((_g("Совьетвейв"), _g("Синтвейв")), "sovietwave", "soviet wave", "совьетвейв", "советвейв")
+    put((_g("Дарквейв"), _g("Пост-панк"), _g("Синтпоп")),
+        "darkwave", "dark wave", "coldwave", "cold wave", "minimal wave", "ethereal wave", "дарквейв", "колдвейв")
+    put((_g("Металкор"), _g("Метал"), _g("Хардкор")),
+        "metalcore", "metalcoregenre", "deathcore", "mathcore", "electronicore", "металкор", "дэткор")
+    put((_g("IDM"), _g("Электроника")),
+        "idm", "idmgenre", "glitch", "glitch hop", "glitch pop", "wonky", "braindance", "complextro")
+    put((_g("Нейрофанк"), _g("Драм-н-бэйс")), "neurofunk", "neurohop", "techstep", "нейрофанк")
+    put((_g("Джангл"), _g("Драм-н-бэйс")),
+        "jungle", "melodic jungle", "ragga jungle", "atmospheric jungle", "footwork", "footwork jungle", "juke", "джангл", "футворк")
+    put((_g("Ликвид-фанк"), _g("Драм-н-бэйс")), "liquid funk", "liquid dnb", "liquid drum and bass", "ликвид-фанк")
+    put((_g("Гэридж"), _g("Хаус")), "uk garage", "ukgaragegenre", "2-step", "speed garage", "bassline", "гэридж")
+    put((_g("Гэридж"), _g("Дабстеп"), _g("Электроника")), "future garage", "фьюче-гэридж")
+    put((_g("Хэппи-хардкор"), _g("Хардстайл")),
+        "happy hardcore", "uk hardcore", "gabber", "speedcore", "frenchcore", "uptempo", "makina", "хэппи-хардкор", "габбер", "спидкор")
+    put((_g("J-Core"), _g("Электроника"), _c("Азиатская")),
+        "j-core", "jcore", "denpa", "doujin", "doujin music", "touhou", "джей-кор")
+    put((_g("Диджикор"), _g("Гиперпоп")), "digicore", "glitchcore", "dariacore", "hyperflip", "диджикор", "глитчкор")
+    put((_g("Сигилкор"), _g("Гиперпоп"), _g("Трэп")),
+        "sigilkore", "sigilcore", "hexd", "krushclub", "odecore", "сигилкор", "крашклаб")
+    put((_g("Архивкор"), _g("Диджикор"), _g("Гиперпоп")), "archivecore", "angelcore", "архивкор", "ангелкор")
+    put((_g("Хардвейв"), _g("Электроника"), _g("Транс")), "hardwave", "wave", "wave phonk", "хардвейв")
+    put((_g("Дрифт-фонк"), _g("Фонк")), "drift phonk", "brazilian phonk", "house phonk", "cowbell phonk", "дрифт-фонк")
+    put((_g("Мемфис-рэп"), _g("Хип-хоп"), _g("Фонк")), "memphis rap", "memphis hip hop", "мемфис-рэп")
+    put((_g("Мемфис-рэп"), _g("Гангста-рэп")), "horrorcore", "хорроркор")
+    put((_g("Рейдж-рэп"), _g("Трэп"), _g("Хип-хоп")),
+        "rage rap", "rage trap", "plugg", "pluggnb", "jerk", "jerk rap", "scam rap", "detroit trap", "hoodtrap", "рейдж-рэп", "плагг")
+    put((_g("Мат-рок"), _g("Рок"), _g("Инди")), "math rock", "math-rock", "мат-рок")
+    put((_g("Мидвест-эмо"), _g("Эмо"), _m("Грустное")), "midwest emo", "мидвест-эмо")
+    put((_g("Блэкгейз"), _g("Шугейз"), _g("Метал")), "blackgaze", "post-black metal", "doomgaze", "блэкгейз")
+    put((_g("Кьют-рок"), _g("Поп"), _g("Рок")), "cute rock", "кьют-рок")
+    put((_g("EBM"), _g("Индастриал"), _g("Электроника")),
+        "ebm", "electronic body music", "aggrotech", "dark electro", "electro-industrial", "digital hardcore", "new beat")
+    put((_g("Нью-рейв"), _g("Электроника"), _m("Танцевальное")),
+        "new rave", "french touch", "french electro", "bloghouse", "electroclash", "нью-рейв", "электроклэш")
+
     return raw_entries
 
 
@@ -613,6 +701,20 @@ def resolve_static(raw: str) -> tuple[TagTarget, ...]:
 def is_known_tag(raw: str) -> bool:
     """True when `raw` maps to at least one canonical genre, context, or mood via static rules."""
     return bool(resolve_static(raw))
+
+
+def is_trusted_mb_tag(raw: str, *, is_genre: bool, count: int) -> bool:
+    """Quality gate for MusicBrainz / ListenBrainz folksonomy and genre tags."""
+    if count < 0:
+        return False
+    cleaned = _EDGE_JUNK.sub("", normalize_raw(raw)).strip()
+    if is_junk(cleaned):
+        return False
+    if _DECADE_RE.fullmatch(cleaned) or _key(cleaned) in _MB_FOLKSONOMY_NOISE:
+        return False
+    if is_known_tag(cleaned):
+        return is_genre or count >= 1
+    return is_genre or count >= 2
 
 
 def is_canonical(group: str, name: str) -> bool:

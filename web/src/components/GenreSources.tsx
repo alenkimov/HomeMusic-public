@@ -9,23 +9,26 @@ const EMPTY: TrackGenreSources = {};
 
 const SOURCE_DETAILS: Record<GenreSource, string> = {
   spotify: 'Жанр трека',
+  musicbrainz: 'Жанр исполнителя',
   deezer: 'Жанр альбома',
   applemusic: 'Жанр альбома',
   yandex: 'Жанр альбома',
   hitmoz: 'Жанр альбома',
   lastfm: 'Тег слушателей',
   embedder: 'Анализ звучания на GPU',
+  embedder_knn: 'Звуковое соседство на GPU',
   unknown: 'Источник не сохранён',
 };
 
 function sourceName(source: GenreSource) {
   if (source === 'unknown') return 'Неизвестен';
   if (source === 'embedder') return 'Аудио-модель';
+  if (source === 'embedder_knn') return 'Аудио-соседство';
   return serviceName(source);
 }
 
 function GenreIcon({ source, size = 14 }: { source: GenreSource; size?: number }) {
-  if (source === 'unknown' || source === 'embedder') {
+  if (source === 'unknown' || source === 'embedder' || source === 'embedder_knn') {
     const icon = source === 'unknown' ? 'help' : 'sparkle';
     return <Icon name={icon} size={size} className="shrink-0 text-muted" />;
   }

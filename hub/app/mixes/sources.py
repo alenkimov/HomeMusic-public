@@ -304,6 +304,8 @@ def _parse_lb_artist_tags(row: Mapping[str, object], limit: int) -> list[str]:
         if count < 0:
             continue
         is_genre = 1 if entry.get("genre_mbid") else 0
+        if not tag_taxonomy.is_trusted_mb_tag(label, is_genre=bool(is_genre), count=count):
+            continue
         ranked.append((is_genre, count, label))
     ranked.sort(key=lambda item: (-item[0], -item[1], item[2].casefold()))
     seen: set[str] = set()
@@ -421,7 +423,7 @@ async def musicbrainz_artist_tags(artist: str, limit: int = 12) -> list[str]:
         except (*EXTERNAL_ERRORS, ValueError) as e:
             raise SourceDown(f"MusicBrainz: {e!r}") from e
 
-    return list(await cached(f"mix:mb_artist_tags:{limit}:{_key(clean)}", TTL_S, produce) or [])
+    return list(await cached(f"mix:mb_artist_tags:v2:{limit}:{_key(clean)}", TTL_S, produce) or [])
 
 
 async def listenbrainz_near_artists(

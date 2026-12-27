@@ -47,6 +47,7 @@ from app.library.tracks import fold_known
 from app.listenbrainz import loop as listenbrainz_loop
 from app.lyrics import service as lyrics_service
 from app.lyrics.bg_translate import loop as lyrics_translate_loop
+from app.microgenre_knn import loop as microgenre_knn_loop
 from app.mixes import core as mixes_core
 from app.mixes import discover
 from app.mixes.core import schedule_loop
@@ -121,6 +122,7 @@ async def start_worker_tasks(pool: WorkerPool) -> list[asyncio.Task]:
     tasks.append(_loop_task(genres_loop(), "genres"))
     tasks.append(_loop_task(grey_tracks_loop(), "grey-tracks"))
     tasks.append(_loop_task(moods_loop(), "moods"))
+    tasks.append(_loop_task(microgenre_knn_loop(), "microgenre-knn"))
     tasks.append(_loop_task(audio_features_loop(), "audio-features"))
     tasks.append(_loop_task(loudness_loop(), "loudness-scan"))
     tasks.append(_loop_task(vocal_loop(), "vocal"))

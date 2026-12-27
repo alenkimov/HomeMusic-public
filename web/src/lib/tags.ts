@@ -21,9 +21,9 @@ export type TagsData = Schemas['TagsOut'];
 /** Hub track id -> its genre tags -> the sources that tell each */
 export type GenreSourcesData = Record<string, TrackGenreSources>;
 
-export type GenreSource = 'spotify' | 'deezer' | 'applemusic' | 'yandex' | 'hitmoz' | 'lastfm' | 'embedder' | 'unknown';
+export type GenreSource = 'spotify' | 'musicbrainz' | 'deezer' | 'applemusic' | 'yandex' | 'hitmoz' | 'lastfm' | 'embedder' | 'embedder_knn' | 'unknown';
 export type TrackGenreSources = Record<number, GenreSource[]>;
-export const GENRE_SOURCES: readonly GenreSource[] = ['spotify', 'deezer', 'applemusic', 'yandex', 'hitmoz', 'lastfm', 'embedder', 'unknown'];
+export const GENRE_SOURCES: readonly GenreSource[] = ['spotify', 'musicbrainz', 'deezer', 'applemusic', 'yandex', 'hitmoz', 'lastfm', 'embedder', 'embedder_knn', 'unknown'];
 
 interface State extends TagsData {
   loaded: boolean;

@@ -17,6 +17,7 @@ from typing import Any
 
 import httpx
 
+from app import tag_taxonomy
 from app.catalog.cache import cached
 from app.catalog.models import (
     ArtistPage,
@@ -536,6 +537,8 @@ class MusicBrainzClient:
                         count = 0
                     if count < 0:
                         continue
+                    if not tag_taxonomy.is_trusted_mb_tag(label, is_genre=bool(is_genre), count=count):
+                        continue
                     ranked.append((is_genre, count, label))
             ranked.sort(key=lambda item: (-item[0], -item[1], item[2].casefold()))
             seen: set[str] = set()
@@ -549,7 +552,7 @@ class MusicBrainzClient:
                         break
             return out
 
-        rows: list[str] | None = await cached(f"mb:artist-tags:{ident}", ARTIST_TTL_S, produce)
+        rows: list[str] | None = await cached(f"mb:artist-tags:v2:{ident}", ARTIST_TTL_S, produce)
         return rows[:limit] if rows else []
 
     async def get_artist_page(self, mbid: str) -> ArtistPage:

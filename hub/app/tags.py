@@ -29,7 +29,7 @@ GROUPS = {"lang": "Язык", "genre": "Жанр", "context": "Контекст"
 AUTO_GROUPS = ("lang", "genre", "context", "mood")
 TAXONOMY_GROUPS = ("genre", "context", "mood")
 TRUSTED_GENRE_SOURCES = frozenset({
-    "spotify", "deezer", "applemusic", "yandex", "hitmoz", "lastfm", "musicbrainz", "embedder",
+    "spotify", "deezer", "applemusic", "yandex", "hitmoz", "lastfm", "musicbrainz", "embedder", "embedder_knn",
 })
 LANG_NAMES = {"ja": "Японский", "en": "Английский", "ru": "Русский", "uk": "Украинский", "ko": "Корейский",
               "zh": "Китайский"}
@@ -46,7 +46,10 @@ _EMOJI_MODS = frozenset(("\ufe0e", "\ufe0f"))
 CHUNK = 400
 RELEASE_GENRE_SOURCES = {"am": "applemusic", "dz": "deezer", "ym": "yandex", "hm": "hitmoz"}
 RELEASE_SOURCE_NAMES = frozenset(RELEASE_GENRE_SOURCES.values())
-NARROW_ROCK_GENRES = frozenset({"Инди", "Шугейз", "Эмо", "Пост-панк", "Панк", "Хардкор", "Метал", "Гранж"})
+NARROW_ROCK_GENRES = frozenset({
+    "Инди", "Шугейз", "Эмо", "Пост-панк", "Панк", "Хардкор", "Метал", "Гранж",
+    "Мейдкор", "Пост-рок", "Мат-рок", "Мидвест-эмо", "Блэкгейз", "Металкор", "Дрим-поп", "Дарквейв", "Кьют-рок",
+})
 
 
 def resolve_track_targets(
@@ -383,7 +386,7 @@ async def sources_version(s: AsyncSession, user_id: int) -> str:
 
 async def genre_sources_json(s: AsyncSession, user_id: int) -> str:
     """track -> canonical tag -> the trusted sources whose raw labels mapped into it (`spotify`, `deezer`, `yandex`,
-    `applemusic`, `hitmoz`, `lastfm`, `embedder`, or `unknown` when no source matches)."""
+    `applemusic`, `hitmoz`, `lastfm`, `musicbrainz`, `embedder`, `embedder_knn`, or `unknown` when no source matches)."""
     db_aliases = await load_aliases(s)
     rows = (await s.execute(
         select(TrackTag.track_id, TrackTag.tag_id, Tag.group, Tag.name)
