@@ -97,10 +97,14 @@ def is_compilation_or_mix_album(album: CatalogAlbum) -> bool:
     if _COMPILATION_TITLE_RE.search(album.title or ""):
         return True
     tracks = album.tracks or []
-    if len(tracks) >= 8:
+    base_tracks = [t for t in tracks if not t.album_bonus]
+    has_expanded = versions.expanded(album.title) or any(
+        versions.expanded(alt) for alt in (album.alternate_titles or ())
+    )
+    if len(base_tracks) >= 8:
         stated = album.release_date.year if album.release_date else album.year
         years = [
-            yr for t in tracks
+            yr for t in base_tracks
             if (yr := isrc_recording_year(t.isrc, ref_year=stated)) is not None
         ]
         if len(years) >= 6 and len(set(years)) >= 4 and (max(years) - min(years)) >= 7:
@@ -108,10 +112,10 @@ def is_compilation_or_mix_album(album: CatalogAlbum) -> bool:
             best_two_year = max(counts[y] + counts[y + 1] for y in counts)
             if best_two_year / len(years) < 0.55:
                 return True
-    if len(tracks) >= 12 and not versions.expanded(album.title) and not is_remix_album(album):
+    if len(base_tracks) >= 12 and not has_expanded and not is_remix_album(album):
         stems = [
-            stem
-            for t in tracks
+            (stem, nt.featured)
+            for t in base_tracks
             if (nt := normalize_title(t.title)).text
             and nt.version is None
             and (stem := nt.latin or nt.text) not in _INTERLUDE_STEMS

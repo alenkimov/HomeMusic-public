@@ -18,6 +18,7 @@ from app.matching.normalize import (
 _SPLIT_SEP = "\x1f"
 _SPLIT_REMIX_LP_RE = re.compile(r"\b(?:the\s+remixes|remixes|remixed|reworks)\b|ремиксы", re.I)
 _SPLIT_LIVE_LP_RE = re.compile(r"\b(?:live|unplugged)\b|концерт|лайв", re.I)
+_SPLIT_SPEED_LP_RE = re.compile(r"\b(?:slowed|sped\s*up|nightcore)\b", re.I)
 _OST_QUAL_RE = re.compile(
     r"\b(?:s\d{1,2}(?:e\d{1,2})?|season\s*\d+|vol(?:ume)?\.?\s*\d+|part\s*\d+|pt\.?\s*\d+|disc\s*\d+|ost\s*\d+)\b",
     re.I,
@@ -166,6 +167,8 @@ def album_split_key(title: str | None, album_artist: str | None) -> str | None:
             qualifiers.append("lp:remixes")
         if _SPLIT_LIVE_LP_RE.search(raw_title):
             qualifiers.append("lp:live")
+        if _SPLIT_SPEED_LP_RE.search(raw_title):
+            qualifiers.append("lp:speed")
     if clean_edition_marker(title) is False:
         qualifiers.append("clean")
     if nt.version:

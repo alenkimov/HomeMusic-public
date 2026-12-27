@@ -53,7 +53,7 @@ log = logging.getLogger(__name__)
 
 MAX_CANDIDATES_PER_TRACK = 6
 MAX_TRACKS_PER_BATCH = 2
-MIN_AUTO_BITRATE_RATIO = 0.58  # MP3-equivalent ratio (baseline capped at 320 -> accepts Opus >=128, AAC >=144, MP3 >=192)
+MIN_AUTO_BITRATE_RATIO = 0.55  # MP3-equivalent ratio (baseline capped at 320 -> accepts Opus >=122, AAC >=144, MP3 >=192)
 BASELINE_MAX_RANK = 320  # cap FLAC (rank=10000) baseline so a clean 320 MP3 / 128 Opus / 144 AAC can replace a censored FLAC
 RECONCILE_SKIP_COOLDOWN_S = 6 * 3600
 _reconcile_skip: dict[tuple[int, str], float] = {}

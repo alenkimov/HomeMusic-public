@@ -30,7 +30,7 @@ from app.models.library import SongTrack, Track, TrackFile
 from app.models.lyrics import Lyrics
 from app.models.tidy import TidyProposal
 from app.tidy import kinds, rules, scan_artists, scan_cross_versions, scan_names, scan_versions
-from app.tidy.scan_subjects import albums_of, track_artists, track_show, with_open_proposal
+from app.tidy.scan_subjects import albums_of, music_counts, track_artists, track_show, with_open_proposal
 
 _CONTRADICTORY_VER_WHY_RE = re.compile(
     r"разн(?:ые|ых)\s+песн|возможно\s+не\s+тот|не\s+уверен|может\s+быть\s+отдельн"
@@ -105,6 +105,7 @@ async def reconcile_open(s: AsyncSession) -> int:
         )
     ))
     if art_rows:
+        music = await music_counts(s)
         art_ids = list({i for p in art_rows for i in (p.subject_id, int((p.to_json or {}).get("into") or 0)) if i})
         who_art: dict[int, Artist] = {}
         for start in range(0, len(art_ids), 500):
@@ -126,8 +127,10 @@ async def reconcile_open(s: AsyncSession) -> int:
                 continue
             pair = (min(prop.subject_id, into_id), max(prop.subject_id, into_id))
             base_why = (prop.why or "").split(". Но в каталоге это два разных профиля")[0]
+            has_real_card = bool((prop.show_json or {}).get("what"))
             if (
-                pair in co_credited_pairs
+                (has_real_card and (prop.subject_id not in music or into_id not in music))
+                or pair in co_credited_pairs
                 or pair in cross_country_veto
                 or pair in proven_namesakes
                 or (prop.by == "ai" and base_why and scan_artists._CONTRADICTORY_WHY_RE.search(base_why))

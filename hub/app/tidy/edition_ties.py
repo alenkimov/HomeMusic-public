@@ -21,7 +21,7 @@ from app.identity.recordings import Recording
 from app.identity.tracklists import pair_positions_matrix
 from app.library.artists import Reader, reader_of
 from app.matching import versions
-from app.matching.normalize import effective_explicit, normalize_title
+from app.matching.normalize import effective_explicit, normalize_title, version_kind
 from app.models.accounts import User
 from app.models.artists import ArtistRef
 from app.models.catalog import ArtistCatalogRelease, CatalogRelease, CatalogReleaseRef
@@ -40,6 +40,17 @@ EDITION_SUFFIX = re.compile(r"\s+\([^()]+\)$")
 SAME_RECORDING_WEIGHT = 8  # `edition_weight` of one recording by its code (8) or reference (12); below: by name
 
 
+def _deluxe_track_sigs(
+    track: CatalogTrack,
+) -> tuple[tuple[str, tuple[str, ...], str], tuple[str, tuple[str, ...], str]]:
+    nt = normalize_title(track.title)
+    stem = nt.latin or nt.text
+    raw_ver = (nt.version or "").casefold()
+    vk = version_kind(nt.version)
+    studio_tag = "studio" if (nt.version is None or vk == "remaster") else f"v:{raw_ver}"
+    return (stem, nt.featured, raw_ver), (stem, nt.featured, studio_tag)
+
+
 def _deluxe_pairs_confirmed(
     left: list[CatalogTrack],
     right: list[CatalogTrack],
@@ -52,6 +63,8 @@ def _deluxe_pairs_confirmed(
         return False
     left_names = [" ".join(a.title.casefold().split()) for a in left]
     right_names = [" ".join(b.title.casefold().split()) for b in right]
+    left_sigs = [_deluxe_track_sigs(a) for a in left]
+    right_sigs = [_deluxe_track_sigs(b) for b in right]
 
     def told(i: int, j: int) -> bool:
         row = [k for k, w in enumerate(weights[i]) if k != j and w]
@@ -62,9 +75,20 @@ def _deluxe_pairs_confirmed(
         if weights[i][j] >= same_recording_weight and max(others) < same_recording_weight:
             return True  # the same recording by its code or reference, the rest alike by name only
         # named the same word for word, the rest otherwise: «I Eat Boys», not «I Eat Boys (feat. dodie)» beside it
-        return (left_names[i] == right_names[j]
+        if (left_names[i] == right_names[j]
                 and not any(left_names[i] == right_names[k] for k in row)
-                and not any(left_names[k] == right_names[j] for k in column))
+                and not any(left_names[k] == right_names[j] for k in column)):
+            return True
+        for slot in (0, 1):
+            lsig = left_sigs[i][slot]
+            if (
+                lsig[0]
+                and lsig == right_sigs[j][slot]
+                and not any(lsig == right_sigs[k][slot] for k in row)
+                and not any(left_sigs[k][slot] == right_sigs[j][slot] for k in column)
+            ):
+                return True
+        return False
 
     return all(told(i, j) for i, j in pairs)
 

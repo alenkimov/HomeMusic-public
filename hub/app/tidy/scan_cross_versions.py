@@ -52,6 +52,7 @@ _STYLE_REMIX_WORDS = frozenset({
     "reverb", "the", "a", "an", "and", "of", "in", "by", "feat", "ft", "x",
 })
 _REMIXER_PREFIX_RE = re.compile(r"^(.+?)\s+(?:remix|rework|flip|bootleg|edit|mix)\b", re.I)
+_REMASTER_YEAR_RE = re.compile(r"\b(19[5-9]\d|20[0-2]\d)\b")
 SAME_TITLE_MIN_WORDS = 12
 SAME_TITLE_MIN_SHINGLES = 8
 SAME_TITLE_CONTAINMENT = 0.55
@@ -132,7 +133,12 @@ def _is_cover_context(track: Track) -> bool:
 def _effective_track_year(track: Track) -> int:
     stated = track.year if (track.year and 1900 <= track.year <= 2100) else None
     isrc_yr = edition_filters.isrc_recording_year(track.isrc, ref_year=stated)
-    candidates = [y for y in (stated, isrc_yr) if y is not None]
+    remaster_yr: int | None = None
+    v = rules.version_of(track.title)
+    if v is not None and version_kind(v.label) == "remaster":
+        if m := _REMASTER_YEAR_RE.search(v.label):
+            remaster_yr = int(m.group(1))
+    candidates = [y for y in (stated, isrc_yr, remaster_yr) if y is not None]
     return min(candidates) if candidates else 9999
 
 
@@ -264,6 +270,11 @@ def is_sure_lyric_cross_version(
     )
     if key in _GENERIC_AI_TITLES and not is_deriv_or_tribute:
         return cont >= 0.92 and jac >= 0.80
+    shared_shingles = round(cont * shingle_count)
+    if is_deriv_or_tribute and cont >= 0.75 and shared_shingles >= 14:
+        return True
+    if cont >= 0.78 and shared_shingles >= 18:
+        return True
     if cont >= SURE_LYRIC_CONTAINMENT and jac >= SURE_LYRIC_JACCARD:
         return True
     if cont >= SURE_DERIV_CONTAINMENT and jac >= SURE_DERIV_JACCARD and is_deriv_or_tribute:
@@ -281,6 +292,8 @@ def _anchor_key(t: Track, peers: list[Track], songs: dict[int, int], with_file: 
         for p in peers
         if p.id != t.id
     )
+    v = rules.version_of(t.title)
+    non_studio_ver = v is not None and version_kind(v.label) not in ("remaster", "edit")
     return (
         _is_cover_context(t),
         _named_as_remixer(t, peers),
@@ -288,7 +301,7 @@ def _anchor_key(t: Track, peers: list[Track], songs: dict[int, int], with_file: 
         is_derivative(t.title),
         -plays,
         year,
-        rules.version_of(t.title) is not None,
+        non_studio_ver,
         t.id not in with_file,
         t.id not in songs,
         t.id,

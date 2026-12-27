@@ -527,3 +527,115 @@ async def test_wrong_lyrics_routes_bad_audio_to_wrong_file_and_verify_before_swa
         restored_tf = await s.scalar(select(TrackFile).where(TrackFile.track_id == tid, TrackFile.main.is_(True)))
         assert restored_tf is not None
         assert not library_abs(restored_tf.path).read_bytes().endswith(b"VERIFIED_PREVIEW_AUDIO")
+
+
+async def test_phase3_1_live_precision_refinements(env):
+    """Covers Phase 3.1 root-cause fixes found on the live library:
+    - folded Deluxe guest-duet bonus tracks never turn a studio LP into `is_compilation_or_mix_album`
+    - `_deluxe_pairs_confirmed` matches `(2022 Mix)` vs `- 2022 Mix` and studio vs `(2023 Remastered)` uniquely
+    - `is_sure_lyric_cross_version` confirms curated-lyric shorter remixes/covers with >=14-18 shared shingles
+    - `album_split_key` separates `(Slowed/Sped Up)` packs while `album_splits` merges >3-year reissue splits
+    - `artist_pair_signals` prunes proven solo namesakes even when `release_date` is missing (`is_solo=False`).
+    """
+    import uuid
+
+    from app import db
+    from app.catalog import edition_filters
+    from app.catalog.models import CatalogAlbum, CatalogTrack
+    from app.library import album_splits
+    from app.matching.search_keys import album_split_key
+    from app.models.artists import Artist, ArtistRef
+    from app.models.catalog import ArtistCatalogRelease, CatalogRelease, CatalogReleaseRef
+    from app.models.library import Album, Track
+    from app.tidy import edition_ties, scan_artists, scan_cross_versions
+
+    # 1. Studio LP with folded Deluxe guest-duet bonus tracks (`alternate_titles` expanded) is NOT a compilation
+    studio_with_deluxe = CatalogAlbum(
+        ref="sp:love-hyp", source="sp", id="love-hyp", title="Love & Hyperbole", artist="Alessia Cara",
+        record_type="album", alternate_titles=["Love & Hyperbole (Deluxe)"],
+        tracks=[
+            *[CatalogTrack(ref=f"sp:lh-{i}", source="sp", id=f"lh-{i}", title=f"Track {i}", artist="Alessia Cara",
+                           isrc=f"USUM724032{i:02d}") for i in range(1, 13)],
+            CatalogTrack(ref="sp:lh-d1", source="sp", id="lh-d1", title="Track 1 (with Julia Michaels)",
+                         artist="Alessia Cara", isrc="USUM72506912"),
+            CatalogTrack(ref="sp:lh-d2", source="sp", id="lh-d2", title="Track 2 (feat. Lucky Daye)",
+                         artist="Alessia Cara", isrc="USUM72506910"),
+            CatalogTrack(ref="sp:lh-d3", source="sp", id="lh-d3", title="Track 3 (feat. Tiny Habits)",
+                         artist="Alessia Cara", isrc="USUM72506913"),
+        ],
+    )
+    assert edition_filters.is_compilation_or_mix_album(studio_with_deluxe) is False
+
+    # 2. Deluxe confirmation across `(2022 Mix)` vs `- 2022 Mix` when bonus takes share the stem
+    base_lp = CatalogAlbum(
+        ref="am:rev22", source="am", id="rev22", title="Revolver (2022 Mix)", artist="The Beatles",
+        record_type="album",
+        tracks=[
+            CatalogTrack(ref="am:r1", source="am", id="r1", title="Taxman (2022 Mix)", artist="The Beatles", duration_s=158),
+            CatalogTrack(ref="am:r2", source="am", id="r2", title="Eleanor Rigby (2022 Mix)", artist="The Beatles", duration_s=126),
+        ],
+    )
+    super_dlx = CatalogAlbum(
+        ref="sp:revsd", source="sp", id="revsd", title="Revolver (Super Deluxe)", artist="The Beatles",
+        record_type="album",
+        tracks=[
+            CatalogTrack(ref="sp:s1", source="sp", id="s1", title="Taxman - 2022 Mix", artist="The Beatles", duration_s=158),
+            CatalogTrack(ref="sp:s2", source="sp", id="s2", title="Eleanor Rigby - 2022 Mix", artist="The Beatles", duration_s=126),
+            CatalogTrack(ref="sp:s3", source="sp", id="s3", title="Taxman (Take 11)", artist="The Beatles", duration_s=170),
+        ],
+    )
+    assert edition_ties.deluxe_confirmed(base_lp, super_dlx) is True
+
+    # 3. Curated-lyric shorter derivative remix (high containment 0.88, lower Jaccard 0.42, 20 shingles) -> sure=True
+    t_orig = Track(id=1, title="All The Things She Said", artist="t.A.T.u.", fingerprint="p31|1")
+    t_rmx = Track(id=2, title="all the things she said (jerk / hoodtrap)", artist="unforgiven", fingerprint="p31|2")
+    assert scan_cross_versions.is_sure_lyric_cross_version(
+        t_orig, t_rmx, "all the things she said",
+        cont=0.88, jac=0.42, tok_count=120, shingle_count=20, both_curated_lyrics=True,
+    ) is True
+
+    # 4. `(Slowed/Sped Up)` album split key stays separate; >3-year classic reissue split merges safely
+    assert album_split_key("Make You Whole", "Andronicus") != album_split_key("Make You Whole (Slowed/Sped Up)", "Andronicus")
+
+    tid_a = await _add(artist="Nirvana", title="Heart-Shaped Box", album="In Utero", track_no=3, duration_s=279)
+    tid_b1 = await _add(artist="Nirvana", title="Rape Me", album="In Utero", track_no=4, duration_s=169)
+    tid_b2 = await _add(artist="Nirvana", title="Dumb", album="In Utero", track_no=6, duration_s=150)
+
+    # 5. Proven solo namesakes without `release_date` (`is_solo=False`) are still detected via `album_json`
+    _ = await _add(artist="Rocket", title="Track One", duration_s=180)
+    _ = await _add(artist="ROCKET tmp", title="Track Two", duration_s=185)
+
+    async with db.session_scope() as s:
+        tr_a, tr_b1, tr_b2 = await s.get(Track, tid_a), await s.get(Track, tid_b1), await s.get(Track, tid_b2)
+        assert tr_a is not None and tr_b1 is not None and tr_b2 is not None
+        alb_93 = Album(uid=str(uuid.uuid4()), title="In Utero (20th Anniversary Deluxe Edition)", album_artist="Nirvana", year=1993)
+        alb_13 = Album(uid=str(uuid.uuid4()), title="In Utero", album_artist="Nirvana", year=2013, upc="602537502950")
+        s.add_all([alb_93, alb_13])
+        await s.flush()
+        tr_a.album_id, tr_b1.album_id, tr_b2.album_id = alb_93.id, alb_13.id, alb_13.id
+
+        r_lo = await s.scalar(select(Artist).where(Artist.name == "Rocket"))
+        r_hi = await s.scalar(select(Artist).where(Artist.name == "ROCKET tmp"))
+        assert r_lo is not None and r_hi is not None
+        r_hi.name = "ROCKET"
+        s.add_all([ArtistRef(ref="dz:r_lo", artist_id=r_lo.id), ArtistRef(ref="dz:r_hi", artist_id=r_hi.id)])
+        cr1, cr2 = CatalogRelease(), CatalogRelease()
+        s.add_all([cr1, cr2])
+        await s.flush()
+        s.add_all([
+            CatalogReleaseRef(ref="dz:rel_lo", release_id=cr1.id, album_json={"title": "404 Utopia", "artist": "Rocket", "artists": ["Rocket"]}),
+            CatalogReleaseRef(ref="dz:rel_hi", release_id=cr2.id, album_json={"title": "OMG SEASON", "artist": "ROCKET", "artists": ["ROCKET"]}),
+        ])
+        await s.flush()
+        s.add_all([
+            ArtistCatalogRelease(profile_ref="dz:r_lo", release_ref="dz:rel_lo"),
+            ArtistCatalogRelease(profile_ref="dz:r_hi", release_ref="dz:rel_hi"),
+        ])
+        await s.flush()
+        _, _, _, namesakes, _ = await scan_artists.artist_pair_signals(
+            s, {r_lo.id: r_lo, r_hi.id: r_hi}, {(r_lo.id, r_hi.id), (r_hi.id, r_lo.id)},
+        )
+        assert (min(r_lo.id, r_hi.id), max(r_lo.id, r_hi.id)) in namesakes
+
+    _, merged_reissue = await album_splits.reconcile_and_auto_merge(allow_auto_merge=True)
+    assert merged_reissue == 1

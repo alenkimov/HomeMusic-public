@@ -170,7 +170,9 @@ def _compatible_overlap_tracks(left: Track, right: Track) -> bool:
     va = na.version if version_kind(na.version) is not None else (left.version or na.version)
     vb = nb.version if version_kind(nb.version) is not None else (right.version or nb.version)
     if not same_version(va, vb):
-        return False
+        vka, vkb = version_kind(va), version_kind(vb)
+        if not ({vka, vkb} == {None, "remaster"} and (va is None or vka == "remaster") and (vb is None or vkb == "remaster")):
+            return False
     if left.duration_s and right.duration_s and abs(left.duration_s - right.duration_s) > 4:
         return False
     return True
@@ -189,11 +191,6 @@ def _group_safe_to_auto_merge(albums: list[Album], by_album: dict[int, list[Trac
             return False
     if any((a.album_artist or "").strip().casefold() in _VARIOUS_KEYS for a in albums):
         return False
-    years = [a.year for a in albums if a.year and 1950 <= a.year <= 2100]
-    if len(years) >= 2 and (max(years) - min(years)) > 3:
-        raw_upcs = [a.upc.strip() if a.upc else "" for a in albums]
-        if any(not u for u in raw_upcs) or len(set(raw_upcs)) != 1:
-            return False
     slots: dict[tuple[int, int], list[Track]] = {}
     for alb in albums:
         seen_in_album: set[tuple[int, int]] = set()
@@ -210,6 +207,17 @@ def _group_safe_to_auto_merge(albums: list[Album], by_album: dict[int, list[Trac
             continue
         first = occupants[0]
         if not all(_compatible_overlap_tracks(first, other) for other in occupants[1:]):
+            return False
+    years = [a.year for a in albums if a.year and 1950 <= a.year <= 2100]
+    if len(years) >= 2 and (max(years) - min(years)) > 3:
+        non_empty_upcs = {a.upc.strip() for a in albums if a.upc and a.upc.strip()}
+        has_reissue_mark = any(
+            versions.expanded(a.title) or version_kind(normalize_title(a.title).version) == "remaster"
+            for a in albums
+        )
+        if len(non_empty_upcs) > 1 and not has_reissue_mark:
+            return False
+        if len(slots) < 2 and len(all_tracks) < 3 and not has_reissue_mark:
             return False
     return True
 

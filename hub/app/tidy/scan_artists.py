@@ -16,7 +16,7 @@ from app.identity import names as identity_names
 from app.identity.recordings import ROUNDING_S
 from app.library import acoustic
 from app.library import artists as artists_
-from app.matching.normalize import clean_isrc, has_cyrillic
+from app.matching.normalize import clean_isrc, has_cyrillic, normalize_title
 from app.models.artists import (
     AlbumArtist,
     Artist,
@@ -202,18 +202,30 @@ async def artist_pair_signals(
         check_aids = list({i for pair in split_norm for i in pair})
         solo_by_artist_src: dict[int, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
         for start in range(0, len(check_aids), 500):
-            for aid, pref, tkey in (await s.execute(
-                select(ArtistRef.artist_id, ArtistRef.ref, CatalogReleaseRef.title_key)
+            for aid, pref, tkey, ajson in (await s.execute(
+                select(
+                    ArtistRef.artist_id,
+                    ArtistRef.ref,
+                    CatalogReleaseRef.title_key,
+                    CatalogReleaseRef.album_json,
+                )
                 .join(ArtistCatalogRelease, ArtistCatalogRelease.profile_ref == ArtistRef.ref)
                 .join(CatalogReleaseRef, CatalogReleaseRef.ref == ArtistCatalogRelease.release_ref)
-                .where(
-                    ArtistRef.artist_id.in_(check_aids[start : start + 500]),
-                    CatalogReleaseRef.is_solo.is_(True),
-                    CatalogReleaseRef.title_key.is_not(None),
-                )
+                .where(ArtistRef.artist_id.in_(check_aids[start : start + 500]))
             )).all():
-                if tkey:
-                    solo_by_artist_src[int(aid)][str(pref).partition(":")[0]].add(str(tkey))
+                if not isinstance(ajson, dict):
+                    continue
+                rel_artists = ajson.get("artists")
+                if isinstance(rel_artists, list) and len(rel_artists) > 1:
+                    continue
+                key_val = str(tkey or "").strip()
+                if not key_val:
+                    raw_title = ajson.get("title")
+                    if isinstance(raw_title, str) and raw_title.strip():
+                        nt_rel = normalize_title(raw_title)
+                        key_val = nt_rel.latin or nt_rel.text
+                if key_val:
+                    solo_by_artist_src[int(aid)][str(pref).partition(":")[0]].add(key_val)
         for lo, hi in split_norm:
             shared_srcs = set(solo_by_artist_src.get(lo, ())) & set(solo_by_artist_src.get(hi, ()))
             if shared_srcs and all(

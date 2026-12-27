@@ -18,7 +18,7 @@ from app.identity.recordings import ROUNDING_S, SAME_RECORDING_S, Recording
 from app.library import tracks
 from app.library.artists import NOBODY_KNOWN, reader_of
 from app.matching import versions
-from app.matching.normalize import clean_isrc, effective_explicit, same_version, to_latin, version_kind
+from app.matching.normalize import clean_isrc, effective_explicit, isrc_conflicts, same_version, to_latin, version_kind
 from app.models.base import utcnow
 from app.models.catalog import CatalogCache, CatalogRelease, CatalogReleaseRef, CatalogReleaseTrackLink
 from app.models.library import Track, TrackApart
@@ -432,11 +432,21 @@ async def attachment_evidence(s: AsyncSession, album: CatalogAlbum, rows: Sequen
             alternative_groups.append(group)
             continue
         prim = primary_groups.get(ident, [])
-        if (
-            primary_strong.get(ident, False)
-            and not any(clean_isrc(t.isrc) for t in alt.tracks or ())
-            and len(alt.tracks or ()) == len(prim)
-            and all(_name_version(at)[0] == _name_version(pt.track)[0] for at, pt in zip(alt.tracks or (), prim, strict=True))
+        alt_tracks = alt.tracks or ()
+        if not group and len(alt_tracks) == len(prim) and all(
+            not isrc_conflicts(at.isrc, pt.track.isrc)
+            and (
+                at.duration_s is None
+                or pt.track.duration_s is None
+                or abs(at.duration_s - pt.track.duration_s) <= 4
+            )
+            and (
+                ((code_a := clean_isrc(at.isrc)) is not None and code_a == clean_isrc(pt.track.isrc))
+                or _proved(pt)
+                or pt.label is not None
+                or primary_strong.get(ident, False)
+            )
+            for at, pt in zip(alt_tracks, prim, strict=True)
         ):
             continue
         return AttachmentEvidence()
