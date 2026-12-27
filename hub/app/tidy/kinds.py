@@ -583,7 +583,28 @@ def _current_import_match():
     ).exists()
 
 
-def visible_open():
+EXHAUSTED_CENSORED_CHECK_MIN = 6
+
+
+def exhausted_censored_audio():
+    """An open `censored_audio` proposal whose sources were already checked (>= 6 candidates or `no_clean_found=True`)
+    without finding any clean copy: hidden from the active manual queue into «Чистой версии не нашлось» and
+    re-checked automatically once every 30 days."""
+    p = TidyProposal
+    has_clean = p.show_json["clean_candidate"]["ref"].as_string().is_not(None)
+    exhausted = or_(
+        p.show_json["no_clean_found"].as_boolean().is_(True),
+        func.coalesce(p.show_json["checked_count"].as_integer(), 0) >= EXHAUSTED_CENSORED_CHECK_MIN,
+    )
+    return and_(
+        p.kind == "censored_audio",
+        p.user_id.is_(None),
+        ~has_clean,
+        exhausted,
+    )
+
+
+def visible_open(*, include_exhausted: bool = False):
     """Check current references for display. Background passes and decisions revalidate the evidence."""
     p = TidyProposal
     into = p.to_json["into"].as_integer()
@@ -631,7 +652,10 @@ def visible_open():
         (p.kind == "import_match", _current_import_match()),
         else_=True,
     )
-    return and_(p.state == "open", subject, counterpart, ~waiting_for_codes())
+    clauses = [p.state == "open", subject, counterpart, ~waiting_for_codes()]
+    if not include_exhausted:
+        clauses.append(~exhausted_censored_audio())
+    return and_(*clauses)
 
 
 def waiting_for_codes():

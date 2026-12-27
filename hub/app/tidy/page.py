@@ -84,6 +84,7 @@ async def overview(s: AsyncSession, user: User) -> TidyOverviewOut:
     state = "off" if not ai.available() else "ok" if spent < limit else "limit"
     reports_open = 0
     uploads_pending = 0
+    no_clean_audio = 0
     if has_perm(user, "manage_tidy"):
         reports_open = int((await s.scalar(
             select(func.count(TrackReport.id)).where(TrackReport.status == "open")
@@ -95,6 +96,13 @@ async def overview(s: AsyncSession, user: User) -> TidyOverviewOut:
                 func.concat("upload_review:", Track.id).not_in(reviewed_keys),
             )
         )) or 0)
+        no_clean_audio = int((await s.scalar(
+            select(func.count(TidyProposal.id)).where(
+                kinds.visible_open(include_exhausted=True),
+                kinds.exhausted_censored_audio(),
+                mine(user),
+            )
+        )) or 0)
     return TidyOverviewOut(
         checked_at=datetime.fromisoformat(status["checked_at"]) if status.get("checked_at") else None,
         running=is_running, can_scan=has_perm(user, "manage_tidy"),
@@ -103,6 +111,7 @@ async def overview(s: AsyncSession, user: User) -> TidyOverviewOut:
         reading_texts=len(await lyric_requests.waiting(s)),
         reports_open=reports_open,
         uploads_pending=uploads_pending,
+        no_clean_audio=no_clean_audio,
         ai=TidyAiOut(state=state, spent_usd=round(spent, 4), limit_usd=limit),
         sections=sections, total=sum(x.count for x in sections) + reports_open + uploads_pending,
         done_week=sum(x.count for x in done_areas), done_areas=done_areas)
@@ -234,16 +243,31 @@ async def album_evidence(s: AsyncSession, q: str) -> list[AlbumEvidenceOut]:
     return sorted(out, key=lambda a: (len(a.editions) == 1, a.title.casefold() != q.casefold(), a.id))
 
 
+NO_CLEAN_AUDIO_FIX = "no_clean_audio"
+
+
 async def proposals(s: AsyncSession, user: User, *, tab: Tab | None, fix: str | None, offset: int, limit: int,
                     focus: int | None) -> list[TidyProposalOut]:
     await ready(s, user)
     p = TidyProposal
     card = case((p.kind == "album_edition", -p.to_json["into"].as_integer()), else_=p.id)
-    q = select(p.id, p.sure, card.label("card")).where(kinds.visible_open(), mine(user))
-    if tab is not None:
-        q = q.where(kind_common.tab_column() == tab)
-    if fix is not None:
-        q = q.where(kind_common.fix_column() == fix)
+    if fix == NO_CLEAN_AUDIO_FIX:
+        q = select(p.id, p.sure, card.label("card")).where(
+            kinds.visible_open(include_exhausted=True),
+            kinds.exhausted_censored_audio(),
+            mine(user),
+        )
+    else:
+        q = select(p.id, p.sure, card.label("card")).where(
+            kinds.visible_open(include_exhausted=focus is not None),
+            mine(user),
+        )
+        if focus is not None:
+            q = q.where(or_(~kinds.exhausted_censored_audio(), p.id == focus))
+        if tab is not None:
+            q = q.where(kind_common.tab_column() == tab)
+        if fix is not None:
+            q = q.where(kind_common.fix_column() == fix)
     visible = q.cte("visible_tidy")
     highlighted = func.bool_or(visible.c.id == focus).label("highlighted")
     sure = func.bool_or(visible.c.sure).label("sure")

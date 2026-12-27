@@ -639,3 +639,110 @@ async def test_phase3_1_live_precision_refinements(env):
 
     _, merged_reissue = await album_splits.reconcile_and_auto_merge(allow_auto_merge=True)
     assert merged_reissue == 1
+
+
+async def test_exhausted_censored_audio_tab_and_monthly_recheck(env, monkeypatch, src_mp3):
+    """Exhausted `censored_audio` cards (`checked_count >= 6` or `no_clean_found=True` without `clean_candidate`)
+    move out of active `overview.total` into `overview.no_clean_audio` / `fix='no_clean_audio'`, `< 6`-candidate
+    exhausted searches stamp `no_clean_found=True` instead of looping, and 30-day stale rows re-enter `process_batch`."""
+    import shutil
+    from datetime import timedelta
+
+    from app import db, uncensor_audio
+    from app.library.layout import library_abs
+    from app.mixes import embedder
+    from app.models.accounts import User
+    from app.models.base import utcnow
+    from app.models.library import CandidateCheck, TrackFile
+    from app.models.tidy import TidyProposal
+    from app.tidy import kinds, page
+
+    t_exhausted = await _add(artist="Cleanless Artist", title="Radio Master Only", duration_s=180)
+    t_few_cands = await _add(artist="Rare Artist", title="Two Sources Only", duration_s=185)
+    t_has_low_clean = await _add(artist="Choice Artist", title="Has 96kbps Clean", duration_s=190)
+
+    async with db.session_scope() as s:
+        admin = await s.scalar(select(User).where(User.is_admin.is_(True)).limit(1))
+        assert admin is not None
+        f_ex = await s.scalar(select(TrackFile).where(TrackFile.track_id == t_exhausted, TrackFile.main.is_(True)))
+        f_few = await s.scalar(select(TrackFile).where(TrackFile.track_id == t_few_cands, TrackFile.main.is_(True)))
+        f_low = await s.scalar(select(TrackFile).where(TrackFile.track_id == t_has_low_clean, TrackFile.main.is_(True)))
+        assert f_ex is not None and f_few is not None and f_low is not None
+        few_abs = library_abs(f_few.path)
+        few_abs.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src_mp3, few_abs)
+
+        await kinds.offer(
+            s, kind="censored_audio", subject_type="track", subject_id=t_exhausted,
+            was={"file_uid": f_ex.uid}, to={"action": "replace"},
+            show={"file_uid": f_ex.uid, "checked_count": 6}, by="ai", sure=False,
+            why="В вокальной дорожке обнаружена цензура · проверено вариантов: 6, чистой пока нет",
+        )
+        await kinds.offer(
+            s, kind="censored_audio", subject_type="track", subject_id=t_few_cands,
+            was={"file_uid": f_few.uid}, to={"action": "replace"},
+            show={"file_uid": f_few.uid, "checked_count": 2}, by="ai", sure=False,
+            why="В вокальной дорожке обнаружена цензура · проверено вариантов: 2, чистой пока нет",
+        )
+        await kinds.offer(
+            s, kind="censored_audio", subject_type="track", subject_id=t_has_low_clean,
+            was={"file_uid": f_low.uid}, to={"action": "replace"},
+            show={
+                "file_uid": f_low.uid,
+                "checked_count": 7,
+                "clean_candidate": {"ref": "file:soundcloud:999", "provider": "soundcloud", "quality": "AAC 96 kbps"},
+            },
+            by="ai", sure=False,
+            why="В вокальной дорожке обнаружена цензура · найдена чистая версия (soundcloud, AAC 96 kbps)",
+        )
+        s.add_all([
+            CandidateCheck(track_id=t_few_cands, ref="file:ytdlp:1", provider="ytdlp", title="A", artist="B", verdict="censored"),
+            CandidateCheck(track_id=t_few_cands, ref="file:soundcloud:2", provider="soundcloud", title="A", artist="B", verdict="censored"),
+        ])
+        await s.flush()
+
+        ov_before = await page.overview(s, admin)
+        assert ov_before.no_clean_audio == 1
+        active_before = await page.proposals(s, admin, tab="tracks", fix="censored_audio", offset=0, limit=20, focus=None)
+        assert {p.subject_id for p in active_before} == {t_few_cands, t_has_low_clean}
+
+    # Simulate background pass where `t_few_cands` has 0 unchecked candidates left across all providers
+    class DummyClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_exc):
+            return None
+
+    async def empty_search(*_args, **_kwargs):
+        return []
+
+    monkeypatch.setattr(embedder, "configured", lambda: True)
+    monkeypatch.setattr(embedder, "EmbedderClient", DummyClient)
+    monkeypatch.setattr(uncensor_audio, "_search_candidates", empty_search)
+
+    await uncensor_audio.process_batch(limit=2)
+
+    async with db.session_scope() as s:
+        admin = await s.scalar(select(User).where(User.is_admin.is_(True)).limit(1))
+        assert admin is not None
+        ov_after = await page.overview(s, admin)
+        assert ov_after.no_clean_audio == 2
+        active_after = await page.proposals(s, admin, tab="tracks", fix="censored_audio", offset=0, limit=20, focus=None)
+        assert [p.subject_id for p in active_after] == [t_has_low_clean]
+        hidden_after = await page.proposals(s, admin, tab="tracks", fix="no_clean_audio", offset=0, limit=20, focus=None)
+        assert {p.subject_id for p in hidden_after} == {t_exhausted, t_few_cands}
+
+        # Age `t_few_cands` past 30 days -> monthly recheck expires its old non-clean CandidateChecks!
+        old_ts = utcnow() - timedelta(days=31)
+        p_few = await s.scalar(select(TidyProposal).where(TidyProposal.subject_id == t_few_cands))
+        assert p_few is not None and (p_few.show_json or {}).get("no_clean_found") is True
+        p_few.show_json = {**(p_few.show_json or {}), "exhausted_at": old_ts.isoformat()}
+        for chk in await s.scalars(select(CandidateCheck).where(CandidateCheck.track_id == t_few_cands)):
+            chk.checked_at = old_ts
+
+    await uncensor_audio.process_batch(limit=2)
+
+    async with db.session_scope() as s:
+        rem_checks = list(await s.scalars(select(CandidateCheck).where(CandidateCheck.track_id == t_few_cands)))
+        assert rem_checks == []

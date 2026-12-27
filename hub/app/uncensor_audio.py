@@ -19,10 +19,11 @@ import asyncio
 import contextlib
 import logging
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -47,12 +48,13 @@ from app.models.tidy import TidyProposal, TidyRun
 from app.providers.base import Candidate, TrackQuery, file_ref
 from app.providers.reuploads import order_reuploads
 from app.services import svc
-from app.tidy import autopilot, vocal_match
+from app.tidy import autopilot, kinds, vocal_match
 
 log = logging.getLogger(__name__)
 
 MAX_CANDIDATES_PER_TRACK = 6
 MAX_TRACKS_PER_BATCH = 2
+MONTHLY_RECHECK_DAYS = 30
 MIN_AUTO_BITRATE_RATIO = 0.55  # MP3-equivalent ratio (baseline capped at 320 -> accepts Opus >=122, AAC >=144, MP3 >=192)
 BASELINE_MAX_RANK = 320  # cap FLAC (rank=10000) baseline so a clean 320 MP3 / 128 Opus / 144 AAC can replace a censored FLAC
 RECONCILE_SKIP_COOLDOWN_S = 6 * 3600
@@ -341,6 +343,25 @@ async def check_track_proposal(
 
     candidates = await _search_candidates(snapshot_track, snapshot_file, already_refs, yandex_id=ym_id)
     if not candidates:
+        async with session_scope() as s:
+            live_prop = await s.get(TidyProposal, proposal_id)
+            if live_prop is not None and live_prop.state == "open":
+                has_clean = (await s.scalar(
+                    select(CandidateCheck.id)
+                    .where(CandidateCheck.track_id == snapshot_track.id, CandidateCheck.verdict == "clean")
+                    .limit(1)
+                )) is not None
+                if not has_clean:
+                    total_checked = len(already_refs)
+                    show = dict(live_prop.show_json or {})
+                    show["checked_count"] = total_checked
+                    show["no_clean_found"] = True
+                    show["exhausted_at"] = utcnow().isoformat()
+                    show.pop("clean_candidate", None)
+                    base_why = live_prop.why.split(" · проверено")[0].split(" · найдена")[0]
+                    live_prop.why = f"{base_why} · проверено вариантов: {total_checked}, чистой версии не нашлось"[:295]
+                    live_prop.show_json = show
+                    bus.broadcast("tidy", {"kind": "checked"})
         return 0, False
 
     staging_root = get_settings().staging_dir
@@ -464,6 +485,11 @@ async def check_track_proposal(
                 total_checked = int(await s.scalar(
                     select(func.count(CandidateCheck.id)).where(CandidateCheck.track_id == snapshot_track.id)
                 ) or 0)
+                has_cached_clean = clean_found is not None or (await s.scalar(
+                    select(CandidateCheck.id)
+                    .where(CandidateCheck.track_id == snapshot_track.id, CandidateCheck.verdict == "clean")
+                    .limit(1)
+                )) is not None
                 show = dict(live_prop.show_json or {})
                 show["checked_count"] = total_checked
                 if clean_found is not None:
@@ -474,11 +500,21 @@ async def check_track_proposal(
                         "provider": c_cand.provider,
                         "quality": fmt,
                     }
+                    show.pop("no_clean_found", None)
+                    show.pop("exhausted_at", None)
                     base_why = live_prop.why.split(" · проверено")[0].split(" · найдена")[0]
                     live_prop.why = f"{base_why} · найдена чистая версия ({c_cand.provider}, {fmt})"[:295]
                 else:
+                    exhausted_now = not has_cached_clean and (
+                        total_checked >= MAX_CANDIDATES_PER_TRACK or len(candidates) < MAX_CANDIDATES_PER_TRACK
+                    )
+                    if exhausted_now:
+                        show["no_clean_found"] = True
+                        show["exhausted_at"] = utcnow().isoformat()
+                        show.pop("clean_candidate", None)
                     base_why = live_prop.why.split(" · проверено")[0].split(" · найдена")[0]
-                    live_prop.why = f"{base_why} · проверено вариантов: {total_checked}, чистой пока нет"[:295]
+                    suffix = "чистой версии не нашлось" if exhausted_now else "чистой пока нет"
+                    live_prop.why = f"{base_why} · проверено вариантов: {total_checked}, {suffix}"[:295]
                 live_prop.show_json = show
         bus.broadcast("tidy", {"kind": "checked"})
 
@@ -639,23 +675,55 @@ async def process_batch(limit: int = MAX_TRACKS_PER_BATCH) -> int:
     async with session_scope() as s:
         if (await autopilot.trust(s)).of("censored_audio") == "off":
             return 0
-        # Pick open `censored_audio` proposals with fewest checked candidates so every track gets a fair pass.
+        # Pick non-exhausted open `censored_audio` proposals first; once idle, re-check exhausted ones older than 30 days.
         checked_sub = (
-            select(CandidateCheck.track_id, func.count(CandidateCheck.id).label("cnt"))
+            select(
+                CandidateCheck.track_id,
+                func.count(CandidateCheck.id).label("cnt"),
+                func.max(CandidateCheck.checked_at).label("last_at"),
+            )
             .group_by(CandidateCheck.track_id)
             .subquery()
         )
-        rows = (await s.execute(
+        rows = list((await s.execute(
             select(TidyProposal.id)
             .outerjoin(checked_sub, checked_sub.c.track_id == TidyProposal.subject_id)
             .where(
                 TidyProposal.kind == "censored_audio",
                 TidyProposal.state == "open",
+                ~kinds.exhausted_censored_audio(),
                 func.coalesce(checked_sub.c.cnt, 0) < MAX_CANDIDATES_PER_TRACK,
             )
             .order_by(func.coalesce(checked_sub.c.cnt, 0).asc(), TidyProposal.id.desc())
             .limit(limit)
-        )).scalars().all()
+        )).scalars().all())
+        if len(rows) < limit:
+            cutoff = utcnow() - timedelta(days=MONTHLY_RECHECK_DAYS)
+            exhausted_rows = (await s.execute(
+                select(TidyProposal.id, TidyProposal.subject_id, TidyProposal.show_json, checked_sub.c.last_at)
+                .outerjoin(checked_sub, checked_sub.c.track_id == TidyProposal.subject_id)
+                .where(TidyProposal.state == "open", kinds.exhausted_censored_audio())
+                .order_by(checked_sub.c.last_at.asc().nulls_first(), TidyProposal.id.asc())
+            )).all()
+            for pid, tid, sj, last_at in exhausted_rows:
+                if len(rows) >= limit:
+                    break
+                stamp: datetime | None = None
+                raw_ts = (sj or {}).get("exhausted_at") if isinstance(sj, dict) else None
+                if isinstance(raw_ts, str) and raw_ts:
+                    with contextlib.suppress(ValueError):
+                        stamp = datetime.fromisoformat(raw_ts)
+                if stamp is None:
+                    stamp = last_at
+                if stamp is not None and stamp <= cutoff:
+                    await s.execute(
+                        delete(CandidateCheck).where(
+                            CandidateCheck.track_id == int(tid),
+                            CandidateCheck.verdict != "clean",
+                            CandidateCheck.checked_at <= cutoff,
+                        )
+                    )
+                    rows.append(int(pid))
 
     total = 0
     async with embedder.EmbedderClient() as client:

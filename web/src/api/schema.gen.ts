@@ -18138,6 +18138,11 @@ export interface components {
              * @default 0
              */
             uploads_pending: number;
+            /**
+             * No Clean Audio
+             * @default 0
+             */
+            no_clean_audio: number;
         };
         /**
          * TidyProgressOut

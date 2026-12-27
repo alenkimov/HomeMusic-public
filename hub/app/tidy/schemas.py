@@ -90,6 +90,7 @@ class TidyOverviewOut(Schema):
     reading_texts: int = 0  # texts waiting to be laid against their other sources, in the background
     reports_open: int = 0  # open listener reports («Жалобы»)
     uploads_pending: int = 0  # sandboxed personal uploads awaiting review («Загрузки»)
+    no_clean_audio: int = 0  # exhausted censored_audio cards awaiting monthly recheck («Чистой версии не нашлось»)
 
 
 class TidyAreaOut(Schema):

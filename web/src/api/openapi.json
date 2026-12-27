@@ -51736,6 +51736,11 @@
       "type": "integer",
       "title": "Uploads Pending",
       "default": 0
+     },
+     "no_clean_audio": {
+      "type": "integer",
+      "title": "No Clean Audio",
+      "default": 0
      }
     },
     "type": "object",
@@ -51751,7 +51756,8 @@
      "progress",
      "reading_texts",
      "reports_open",
-     "uploads_pending"
+     "uploads_pending",
+     "no_clean_audio"
     ],
     "title": "TidyOverviewOut"
    },

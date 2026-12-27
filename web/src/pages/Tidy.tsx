@@ -26,7 +26,7 @@ const tabOf = (x: string | null): Tab | null =>
   x === 'reports' || x === 'uploads' ? x : x && (TABS as string[]).includes(x) ? x as TidyTab : x && WAS[x] ? WAS[x] : null;
 /** a tab of the page: what the questions are about, or every question at once */
 type Tab = TidyTab | 'all' | 'reports' | 'uploads';
-type View = 'decide' | 'waiting' | 'fixed';
+type View = 'decide' | 'no_clean' | 'waiting' | 'fixed';
 
 /** What a tab's questions are, in a line under its chips; what a chip's are, when one is picked. */
 const ABOUT: Record<TidyTab, string> = {
@@ -45,6 +45,7 @@ const FIX_ABOUT: Record<string, string> = {
   editions: 'Издания одного альбома, его синглы и релизы с ремиксами.',
   lines: 'Строки текста, которые не поются: ссылки, призывы подписаться, реклама, титры.',
   censored: 'Слова, скрытые цензурой: «б***ь», «[цензура]».',
+  no_clean_audio: 'Сервер уже проверил все доступные площадки и убедился, что студийной записи без цензуры в интернете нет (цензура вшита в единственный официальный мастер). Раз в месяц такие треки автоматически перепроверяются в фоне — при желании можно подобрать файл вручную или оставить текущую запись.',
 };
 
 /** The AI's month and the last look-through, in a line. */
@@ -126,7 +127,7 @@ export function TidyPage() {
   // come from a mark on a page (`lib/tidyMarks`): that proposal, lit, and the way back
   const focus = Number(route.query.get('p')) || null;
   const viewParam = route.query.get('view');
-  const view: View = viewParam === 'waiting' || viewParam === 'fixed' ? viewParam : 'decide';
+  const view: View = viewParam === 'no_clean' || viewParam === 'waiting' || viewParam === 'fixed' ? viewParam : 'decide';
   const setView = (value: View) => navigate(value === 'decide' ? '/tidy' : `/tidy?view=${value}`, { replace: true });
   const overview = useHubQuery({
     queryKey: qk.tidy.overview(),
@@ -185,6 +186,9 @@ export function TidyPage() {
           <div className="px-4 pt-4 lg:px-6">
             <Segmented<View> label="Состояние проверки" value={view} onChange={setView} options={[
               { value: 'decide', label: 'Нужно решение', count: o.total || null },
+              ...(((o.no_clean_audio ?? 0) > 0 || view === 'no_clean')
+                ? [{ value: 'no_clean' as View, label: 'Чистой версии не нашлось', count: o.no_clean_audio || null }]
+                : []),
               { value: 'waiting', label: 'Ждём данных' },
               { value: 'fixed', label: 'Исправлено' },
             ]} />
@@ -195,6 +199,17 @@ export function TidyPage() {
             )}
             <AudioIntelPanel onPick={(nextTab, nextFix) => pick(nextTab, nextFix)} />
           </div>
+          {view === 'no_clean' && (
+            <Proposals
+              key="no_clean_audio"
+              tab="tracks"
+              fix="no_clean_audio"
+              sure={0}
+              focus={focus}
+              checked={o.checked_at}
+              onChange={() => overview.reload(true)}
+            />
+          )}
           {view === 'waiting' && <WaitingForEvidence />}
           {view === 'fixed' && <TidyHistory applied />}
           {view === 'decide' && <>
