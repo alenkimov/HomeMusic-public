@@ -62,7 +62,7 @@ flowchart LR
 | Модель | Роль в `HomeMusic` | Типовые задачи |
 |---|---|---|
 | **`Helium`** (`Model="flash_lite"`, `Low/Medium` effort) | Первичный триаж и механическая разведка *(снижать с дефолтного `High` в UI!)* | Мультимодальный разбор `data/feedback/` (текст + скрины + видео), быстрый `grep` мест вызова, сверка лимита `< 800` строк, ссылок и логов. |
-| **`Neon`** (`Model="flash"`, `Medium` effort / режим `Orchestrator`) | Основная рабочая лошадка (`80%` кода) | Реализация фич и фиксов по ТЗ, React-компоненты `web/`, ручки `hub/app/api/`, сам ТГ-бот `scripts/feedback_bot.py`, тесты, проверка через `browser`, read-only скауты. |
+| **`Neon`** (`Model="flash"`, `Medium` effort / режим `Orchestrator`) | Основная рабочая лошадка (`80%` кода) | Реализация фич и фиксов по ТЗ, React-компоненты `web/`, ручки `hub/app/api/`, тесты, проверка через `browser`, read-only скауты (ТГ-приёмник вынесен во внешний сервис `feedback-hub`, пишущий в `data/feedback/`). |
 | **`Carbon High`** (`Model="pro"`, `High` effort) | Главный архитектор и Red-Team критик | Фильтр бэклога, аудио-стриминг (`X-Accel-Redirect` / транскодинг), OPFS и Service Worker офлайн-кэша, миграции БД и `LISTEN/NOTIFY`, склейка релизов/каталогов (`Tidy`), прокси/безопасность, сложный UX с нуля и финальное ревью. |
 
 ### Протокол исследования и финальный Red-Team (`Explore → Premortem → Kill-Check`)

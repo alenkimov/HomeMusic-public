@@ -108,9 +108,13 @@ audio is sent by **Caddy**, not by Python: the Hub checks who asks and answers w
 seek asks for. A browser that does not play a file's format gets a copy (`light.py`): Safari gets Opus put into MP4
 as it is (iOS 17+), else AAC — Safari is never trusted with Ogg.
 
-On the device, all offline audio and covers live in the site's own file system (OPFS, `lib/deviceFiles.ts`, written in a
-worker, `public/file-writer.js`) in compact `q=mobile` (`~160 kbps Opus`, or MP4-wrapped Opus / AAC on Safari; also used
-for live mobile/weak-network streaming) — never in iOS Cache Storage (`caches`), which failed with thousands of tracks:
+Ordinary web browsers act as a lightweight streaming player without gigabyte offline audio caching (`offlineSupported()`
+requires a native app wrapper). Full device offline storage runs in the three native apps in compact `q=mobile`
+(`~160 kbps Opus`, or MP4-wrapped Opus / AAC on Safari; also used for live mobile/weak-network streaming) — never in iOS
+Cache Storage (`caches`), which failed with thousands of tracks: **Android** stores files in WebView OPFS
+(`lib/deviceFiles.ts`, written in a worker via `public/file-writer.js`), **iPhone** uses native APFS
+(`NativeOfflineStore.swift` + `hmfile://`, bypassing WebKit's 15% cap), and **Windows** runs Tauri WebView2 with
+`--unlimited-storage` on an isolated persistent profile:
 - **Downloaded lists (`audio/`, `web/src/lib/offline.ts`):** «Любимое» and pinned playlists kept up to date as
   subscriptions, with covers and lazy IndexedDB lyrics (`lyrics` store).
 - **Heard cache (`heard/`, `web/src/lib/heard.ts`, `heardStore.ts`):** hot 1–2 track lookahead (`committed: false`) plus
@@ -119,7 +123,7 @@ for live mobile/weak-network streaming) — never in iOS Cache Storage (`caches`
   window (`⏮` cancels); already-committed tracks are never deleted by casual skips.
 - **Revolving Wave discoveries (`wave/`, `web/src/lib/offlineWave.ts`, `wave.ts`):** `1–500` user-configurable slots of
   genuinely uncached Wave picks (`exclude` covers `audio/` + `heard/`). Graduating a track (`>= 70%` / finish / ♥) moves
-  the OPFS copy straight into `heard/` with zero network transfer and frees its `N/N` slot for quiet background refill.
+  the stored copy straight into `heard/` with zero network transfer and frees its `N/N` slot for quiet background refill.
   Offline «Моя волна» mixes the entire device cache (`wave/` + `heard/` + `audio/`) and hands off seamlessly both ways
   (`Online ↔ Offline`) without interrupting active `<audio>` playback.
 

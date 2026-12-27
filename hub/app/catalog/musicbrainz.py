@@ -349,17 +349,18 @@ def map_release_album(rel: dict[str, Any], *, rg_id_override: str | None = None)
 
 
 class MusicBrainzClient:
-    """Async MusicBrainz catalog client; rate-limited to 1 req/s with 503 backoff and long-lived caching."""
+    """Async MusicBrainz catalog client; rate-limited to 0.9 req/s with 503 backoff and long-lived caching."""
 
     def __init__(self, cfg: CatalogCfg, client: httpx.AsyncClient | None = None):
         self.cfg = cfg
         self._own_client = client is None
         self._client = client or make_client(
-            headers={"User-Agent": cfg.musicbrainz_user_agent, "Accept": "application/json"}
+            headers={"User-Agent": cfg.musicbrainz_user_agent, "Accept": "application/json"},
+            http2=False,
         )
         if client is not None:
             self._client.headers["User-Agent"] = cfg.musicbrainz_user_agent
-        self._limiter = RateLimiter(1.0)
+        self._limiter = RateLimiter(0.9)
         self._down_until = 0.0
 
     async def aclose(self) -> None:

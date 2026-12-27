@@ -423,3 +423,31 @@ async def test_genres_enrich_prefers_listenbrainz_batch_over_musicbrainz(
             assert tr_row is not None and (tr_row.genre_sources or {}).get("musicbrainz") == ["post-punk", "russian rock"]
     finally:
         await db.dispose()
+
+
+@pytest.mark.asyncio
+async def test_routing_transport_forces_http1_for_musicbrainz(monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+
+    from app import outbound
+
+    proxy_url = "http://127.0.0.1:11080"
+    monkeypatch.setattr(outbound, "proxy_route", lambda service, cid=None: (None, proxy_url, "slot-1"))
+
+    async def fake_handle(self: httpx.AsyncHTTPTransport, request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"{}")
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", fake_handle)
+
+    transport = outbound.RoutingTransport(http2=True)
+    try:
+        async with httpx.AsyncClient(transport=transport) as client:
+            mb_resp = await client.get("https://musicbrainz.org/ws/2/artist?query=kino&fmt=json")
+            lb_resp = await client.get("https://api.listenbrainz.org/1/metadata/artist/")
+            assert mb_resp.status_code == 200 and lb_resp.status_code == 200
+            assert (proxy_url, False) in transport._by_proxy
+            assert (proxy_url, True) in transport._by_proxy
+            assert getattr(transport._by_proxy[(proxy_url, False)]._pool, "_http2", None) is False
+            assert getattr(transport._by_proxy[(proxy_url, True)]._pool, "_http2", None) is True
+    finally:
+        await transport.aclose()

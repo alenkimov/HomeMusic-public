@@ -120,6 +120,7 @@ _SERVICE_DOMAINS: dict[str, tuple[str, ...]] = {
 }
 EXCLUSIVE_DOMAINS: tuple[str, ...] = ("spclient.wg.spotify.com", "accounts.spotify.com")
 _IDEMPOTENT_METHODS = frozenset({"GET", "HEAD"})
+_HTTP1_SERVICES: frozenset[str] = frozenset({"musicbrainz"})
 
 
 def _ai_host() -> str:
@@ -556,12 +557,14 @@ class RoutingTransport(httpx.AsyncBaseTransport):
 
     def __init__(self, *, http2: bool = True, **kwargs: Any):
         self.http2, self.kwargs = http2, kwargs
-        self._by_proxy: dict[str | None, httpx.AsyncHTTPTransport] = {}
+        self._by_proxy: dict[tuple[str | None, bool], httpx.AsyncHTTPTransport] = {}
 
-    def _transport(self, url: str | None) -> httpx.AsyncHTTPTransport:
-        t = self._by_proxy.get(url)
+    def _transport(self, url: str | None, *, http2: bool | None = None) -> httpx.AsyncHTTPTransport:
+        use_h2 = self.http2 if http2 is None else http2
+        key = (url, use_h2)
+        t = self._by_proxy.get(key)
         if t is None:
-            t = self._by_proxy[url] = httpx.AsyncHTTPTransport(proxy=url, http2=self.http2, **self.kwargs)
+            t = self._by_proxy[key] = httpx.AsyncHTTPTransport(proxy=url, http2=use_h2, **self.kwargs)
         return t
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
@@ -569,6 +572,7 @@ class RoutingTransport(httpx.AsyncBaseTransport):
         if service is None:
             return await self._transport(None).handle_async_request(request)
         pid, url, slot_id = proxy_route(service)
+        use_h2 = self.http2 and service not in _HTTP1_SERVICES
         t0 = time.monotonic()
         common = {"service": service, "method": request.method, "host": request.url.host,
                   "path": clean_path(str(request.url)), "proxy_id": pid, "auth": _keyed(request.headers, str(request.url))}
@@ -577,12 +581,14 @@ class RoutingTransport(httpx.AsyncBaseTransport):
         can_retry = slot_id is not None and request.method.upper() in _IDEMPOTENT_METHODS
         try:
             try:
-                response = await self._transport(url).handle_async_request(request)
+                t = self._transport(url) if use_h2 == self.http2 else self._transport(url, http2=use_h2)
+                response = await t.handle_async_request(request)
             except (httpx.ProxyError, httpx.RemoteProtocolError, httpx.ReadError, httpx.WriteError,
                     httpx.ConnectError, ConnectionResetError):
                 if not can_retry:
                     raise
-                response = await self._transport(url).handle_async_request(request)
+                t = self._transport(url) if use_h2 == self.http2 else self._transport(url, http2=use_h2)
+                response = await t.handle_async_request(request)
         except (httpx.HTTPError, OSError, TimeoutError) as e:
             record(**common, elapsed_s=time.monotonic() - t0, error=f"{type(e).__name__}: {e}")
             raise
