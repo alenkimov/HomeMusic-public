@@ -1,6 +1,7 @@
 import { Link } from '../lib/router';
 import { useActiveDownloads } from '../lib/activeDownloads';
 import { primeMobileSearchFocus } from '../lib/mobileSearch';
+import { useOfflineBannerState } from '../lib/netNotice';
 import { useVersion } from '../lib/version';
 import { Icon, type IconName } from './Icon';
 import { cx } from './ui';
@@ -26,12 +27,16 @@ const shownTab = (t: Tab | null): Tab | null => (t && !TABS.some((x) => x.id ===
 export function TabBar({ active: routeTab, last }: { active: Tab | null; last: Partial<Record<Tab, string>> }) {
   const activeDownloads = useActiveDownloads();
   const fresh = useVersion().fresh; // a release not opened yet: a dot on «Меню»
+  const { showOffline } = useOfflineBannerState();
   const active = shownTab(routeTab);
 
   return (
     <nav className="pb-safe fixed inset-x-0 bottom-0 z-30" aria-label="Разделы">
       {/* no plate under the tabs: the page fades into the background behind them and the small player */}
-      <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 -z-10 h-[calc(var(--tabbar-h)+var(--player-h,0px)+env(safe-area-inset-bottom)+56px)] bg-gradient-to-t from-bg from-55% to-transparent" />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 bottom-0 -z-10 h-[calc(var(--tabbar-h)+var(--player-h,0px)+env(safe-area-inset-bottom)+72px)] bg-[linear-gradient(to_top,var(--color-bg)_0%,var(--color-bg)_38%,rgb(11_11_12/0.82)_58%,rgb(11_11_12/0.38)_80%,transparent_100%)]"
+      />
       <ul className="mx-auto flex max-w-(--app-w)">
         {TABS.map((t) => {
           const on = active === t.id;
@@ -53,15 +58,25 @@ export function TabBar({ active: routeTab, last }: { active: Tab | null; last: P
                 className={cx('relative flex h-(--tabbar-h) flex-col items-center justify-center gap-1 text-[11px] transition-[color,transform,opacity] duration-150 active:scale-95 active:opacity-80', on ? 'text-fg' : 'text-muted hover:text-fg')}
               >
                 <span className="relative">
-                  <Icon name={t.icon} size={24} stroke={on ? 2.4 : 2} />
+                  <Icon
+                    name={t.id === 'more' && showOffline ? 'wifiOff' : t.icon}
+                    size={24}
+                    stroke={on ? 2.4 : 2}
+                    className={t.id === 'more' && showOffline ? 'text-amber-400' : undefined}
+                  />
                   {t.id === 'more' && activeDownloads > 0 && (
                     <span className="absolute -right-2.5 -top-1.5 min-w-4 rounded-full bg-accent px-1 text-center text-[10px] font-bold leading-4 text-on-accent">
                       {activeDownloads > 99 ? '99+' : activeDownloads}
                     </span>
                   )}
-                  {t.id === 'more' && !activeDownloads && fresh && <span className="absolute -right-1 -top-0.5 size-2 rounded-full bg-accent" aria-label="Что нового" />}
+                  {t.id === 'more' && !activeDownloads && showOffline && (
+                    <span className="absolute -right-1 -top-0.5 size-2 rounded-full bg-amber-400" aria-label="Без сети" />
+                  )}
+                  {t.id === 'more' && !activeDownloads && !showOffline && fresh && (
+                    <span className="absolute -right-1 -top-0.5 size-2 rounded-full bg-accent" aria-label="Что нового" />
+                  )}
                 </span>
-                <span className={on ? 'font-semibold' : ''}>{t.label}</span>
+                <span className={cx(on && 'font-semibold', t.id === 'more' && showOffline && 'text-amber-400')}>{t.label}</span>
               </Link>
             </li>
           );

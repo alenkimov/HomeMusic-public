@@ -49,6 +49,7 @@ ALBUMS_PAGE = 100
 _SCRIPT_RE = re.compile(r'src="(/assets/index[^"]+\.js)"')
 _JWT_RE = re.compile(r"eyJ[A-Za-z0-9\-_]{20,}\.eyJ[A-Za-z0-9\-_]{20,}\.[A-Za-z0-9\-_]{20,}")
 _KIND_SUFFIX_RE = re.compile(r"\s+-\s+(Single|EP)$", re.IGNORECASE)
+_ALBUM_URL_RE = re.compile(r"/album/(?:[^/?#]+/)?(\d+)")
 _HEADERS = {
     "Origin": "https://music.apple.com",
     "Referer": "https://music.apple.com/",
@@ -168,6 +169,9 @@ def track_of(row: JsonMap, album: JsonMap | None = None) -> CatalogTrack | None:
         artist_ids = _rel_ids(album, "artists")
     album_ids = _rel_ids(row, "albums")
     album_id = str(album["id"]) if album is not None and album.get("id") else (album_ids[0] if album_ids else None)
+    if not album_id and isinstance(url := attrs.get("url"), str):
+        if m := _ALBUM_URL_RE.search(url):
+            album_id = m.group(1)
     al_attrs = _as_map((album or {}).get("attributes"))
     raw_al_title = str(al_attrs.get("name") or attrs.get("albumName") or "").strip()
     al_title = _clean_album_title(raw_al_title)[0] if raw_al_title else None

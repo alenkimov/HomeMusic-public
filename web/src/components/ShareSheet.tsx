@@ -75,6 +75,7 @@ function Body({ tracks }: { tracks: readonly ShareTrack[] }) {
           nd_song_id: one?.nd_song_id,
           ref: one?.ref,
           artist: one?.artist,
+          title: one?.title,
         },
         s,
       ),
@@ -260,7 +261,7 @@ function Body({ tracks }: { tracks: readonly ShareTrack[] }) {
         {one && (
           <>
             <div className={cx(label, 'mt-1 border-t border-line')}>Скопировать ссылку</div>
-            <div className="no-scrollbar flex gap-1 overflow-x-auto px-3 pb-2 pt-1">
+            <div className="no-scrollbar flex gap-1.5 overflow-x-auto px-4 pb-2 pt-1">
               {linkSlots.map((slot) => (
                 <ServiceLinkTile
                   key={slot.service}
@@ -317,35 +318,25 @@ export function ServiceLinkTile({
       aria-label={ready ? `Скопировать ссылку: ${full}` : loading ? `${full}: загружается` : `${full}: нет ссылки`}
       title={ready ? (copied ? 'Скопировано' : `Скопировать: ${full}`) : loading ? full : `Нет ссылки на ${full}`}
       className={cx(
-        'group flex w-[4.5rem] shrink-0 flex-col items-center rounded-xl px-1 py-2 text-center transition',
+        'group flex w-[4.9rem] shrink-0 flex-col items-center rounded-xl px-1 py-2 text-center transition',
         ready ? 'cursor-pointer hover:bg-fg/5 active:scale-95' : 'cursor-default',
       )}
     >
       <span
         className={cx(
           'flex h-11 w-11 items-center justify-center rounded-full transition-all duration-200',
-          copied
-            ? 'bg-accent/20 text-accent'
-            : ready
-              ? 'bg-raised group-hover:bg-hover'
-              : loading
-                ? 'bg-raised/60'
-                : 'bg-raised/35',
+          copied && 'bg-accent/20 text-accent ring-1 ring-accent/40',
         )}
       >
         {copied ? (
-          <Icon name="check" size={20} stroke={2.6} />
+          <Icon name="check" size={22} stroke={2.6} />
         ) : (
           <ServiceIcon
             service={service}
-            size={22}
+            size={38}
             className={cx(
               'block !align-baseline transition-all duration-200',
-              ready
-                ? service === 'homemusic' ? 'text-accent' : undefined
-                : loading
-                  ? 'opacity-35 grayscale'
-                  : 'opacity-20 grayscale',
+              ready ? 'opacity-100' : 'opacity-25 grayscale',
             )}
           />
         )}
@@ -369,14 +360,28 @@ export function ServiceLinkTile({
   );
 }
 
+/** Strip `@handle` mentions and punctuation/parentheses before extracting up to 2 avatar initials. */
+export function chatInitials(title: string): string {
+  const cleanTitle = title.replace(/@\S+/g, '').replace(/[^\p{L}\p{N}\s]+/gu, ' ').trim();
+  return cleanTitle.split(/\s+/).slice(0, 2).map((w) => Array.from(w)[0] ?? '').join('').toLocaleUpperCase('ru') || '?';
+}
+
 /** A chat of the bot: its picture (or its letters on a colour of its own), its name, what it is. */
 export function ChatTile({ chat, disabled, onClick }: { chat: TelegramChat; disabled?: boolean; onClick: () => void }) {
   const mine = chat.kind === 'private';
-  const letters = chat.title.replace(/@\S+/g, '').trim().split(/\s+/).slice(0, 2).map((w) => Array.from(w)[0] ?? '').join('').toLocaleUpperCase('ru') || '?';
+  const [failedPhotoUrl, setFailedPhotoUrl] = useState<string | null>(null);
+  const photoUrl = chat.photo ? `/api/telegram/chats/${chat.id}/photo?v=${encodeURIComponent(chat.photo)}` : null;
+  const showPhoto = Boolean(photoUrl && failedPhotoUrl !== photoUrl);
+  const letters = chatInitials(chat.title);
   return (
     <button type="button" disabled={disabled} onClick={onClick} title={`Отправить: ${chat.title}`} className="flex w-[4.75rem] shrink-0 flex-col items-center rounded-xl px-1 py-2 text-center transition hover:bg-fg/5 active:bg-fg/10 disabled:pointer-events-none disabled:opacity-40">
-      {chat.photo ? (
-        <img src={`/api/telegram/chats/${chat.id}/photo?v=${encodeURIComponent(chat.photo)}`} alt="" className="h-[52px] w-[52px] rounded-full bg-raised object-cover" />
+      {showPhoto && photoUrl ? (
+        <img
+          src={photoUrl}
+          alt=""
+          onError={() => setFailedPhotoUrl(photoUrl)}
+          className="h-[52px] w-[52px] rounded-full bg-raised object-cover"
+        />
       ) : (
         <span className="flex h-[52px] w-[52px] items-center justify-center rounded-full text-base font-semibold text-white" style={{ background: `hsl(${(chat.id * 67) % 360} 45% 42%)` }}>
           {letters}

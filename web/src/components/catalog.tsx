@@ -113,7 +113,7 @@ export function TrackRow({
   foundIn,
   releaseFeed = false,
 }: {
-  track: TrackOut & { nd_album_id?: string | null; nd_artist_id?: string | null; nd_artist_ids?: (string | null)[]; page_url?: string | null };
+  track: TrackOut & { library_album_id?: number | null; nd_album_id?: string | null; nd_artist_id?: string | null; nd_artist_ids?: (string | null)[]; page_url?: string | null };
   number?: number;
   showAlbum?: boolean;
   /** the «Дата добавления» column of a playlist (`added_at`) */
@@ -369,8 +369,15 @@ export function TrackRow({
       );
     };
     const rowNumber = number ?? index;
-    const albumTo = track.album_ref || track.release_id ? albumPath({ ref: track.album_ref ?? '', release_id: track.release_id })
-      : track.nd_album_id ? `/lib/album/${enc(track.nd_album_id)}` : null;
+    const albumTo = track.album_ref || track.release_id
+      ? albumPath({ ref: track.album_ref ?? '', release_id: track.release_id })
+      : track.library_album_id != null
+        ? albumPath({ ref: `lib:${track.library_album_id}` })
+        : track.nd_album_id
+          ? `/lib/album/${enc(track.nd_album_id)}`
+          : showAlbum && track.album_title
+            ? `/search?q=${encodeURIComponent(`${track.artist} ${track.album_title}`.trim())}`
+            : null;
     return (
       <div
         ref={rowRef}

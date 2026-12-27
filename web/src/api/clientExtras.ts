@@ -154,7 +154,7 @@ export const clientExtras = {
   trackAudience: (tracks: TrackAudienceRequest[], signal: AbortSignal) =>
     request<TrackAudience[]>('POST', '/api/links/track-audience', { json: { tracks }, signal }),
   shareFriends: (
-    q: { track_id?: number | null; nd_song_id?: string | null; ref?: string | null; artist?: string | null },
+    q: { track_id?: number | null; nd_song_id?: string | null; ref?: string | null; artist?: string | null; title?: string | null },
     signal?: AbortSignal,
   ) =>
     request<Answer<'/api/links/share-friends', 'get'>>(
@@ -164,6 +164,7 @@ export const clientExtras = {
         nd_song_id: q.nd_song_id ?? undefined,
         ref: q.ref ?? undefined,
         artist: q.artist ?? undefined,
+        title: q.title ?? undefined,
       }),
       { signal },
     ),

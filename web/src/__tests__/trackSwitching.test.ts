@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   reachable: true,
   recheckHub: vi.fn(() => Promise.resolve(true)),
   toast: vi.fn(),
+  pendingManualQueue: [] as Array<{ key: string; id?: number; track: { ref: string; title: string; artist: string; duration_s?: number } }>,
 }));
 
 vi.mock('../api/client', () => ({
@@ -48,9 +49,12 @@ vi.mock('../lib/reach', () => ({
 
 vi.mock('../lib/manualQueue', () => ({
   onManualQueueChange: () => () => {},
-  pendingManualQueue: () => [],
+  pendingManualQueue: () => mocks.pendingManualQueue,
   refreshManualQueue: () => Promise.resolve(),
-  removeManualQueue: () => Promise.resolve(0),
+  removeManualQueue: (keys: string[]) => {
+    mocks.pendingManualQueue = mocks.pendingManualQueue.filter((e) => !keys.includes(e.key));
+    return Promise.resolve(keys.length);
+  },
   restoreManualQueue: () => Promise.resolve(),
 }));
 
@@ -148,6 +152,8 @@ class FakeAudio extends EventTarget {
 
   load() {
     this.readyState = 0;
+    this.currentTime = 0;
+    this.ended = false;
   }
 
   pause() {
@@ -165,6 +171,7 @@ class FakeAudio extends EventTarget {
   emitReadyAndPlay() {
     this.readyState = 4; // HAVE_ENOUGH_DATA
     this.paused = false;
+    this.ended = false;
     this.dispatchEvent(new Event('playing'));
     this.dispatchEvent(new Event('canplay'));
   }
@@ -195,6 +202,7 @@ describe('track switching races, manual queue and pause during transition', () =
     mocks.recheckHub.mockReset();
     mocks.recheckHub.mockResolvedValue(true);
     mocks.toast.mockReset();
+    mocks.pendingManualQueue = [];
     mocks.listenApi.mockImplementation((ref: string) =>
       Promise.resolve({ kind: 'full', stream_url: `/api/listen/stream?ref=${ref}`, file_uid: `uid-${ref}` }),
     );
@@ -501,5 +509,139 @@ function asFakeAudio(el: HTMLAudioElement | null): FakeAudio {
     // If the fresh retry also fails with MEDIA_ERR_NETWORK, it stops cleanly without an infinite retry loop
     deckA.dispatchEvent(new Event('error'));
     expect(stateMod.getListenState().phase).toBe('error');
+  });
+
+  it('graduates confirmed manual queue tracks into session history so prev() and next() traverse [A, M1, M2, B]', async () => {
+    const trackA = makeTrack(1);
+    const trackB = makeTrack(2);
+    const m1 = makeTrack(101);
+    const m2 = makeTrack(102);
+
+    mocks.claimManual.mockResolvedValue({ ok: true });
+
+    listenMod.listen(trackA, [trackA, trackB], 'playlist', 'playlist');
+    const deckA = asFakeAudio(stateMod.rt.audio);
+    deckA.emitReadyAndPlay();
+    expect(stateMod.getListenState().track?.ref).toBe('dz:1');
+
+    const manualEntries = [
+      { key: 'm1', id: 101, track: m1 },
+      { key: 'm2', id: 102, track: m2 },
+    ];
+    mocks.pendingManualQueue = manualEntries;
+    stateMod.setState({ manualQueue: manualEntries });
+
+    // A finishes -> M1 opens, confirms, and graduates to queued: false
+    deckA.currentTime = deckA.duration;
+    deckA.ended = true;
+    deckA.dispatchEvent(new Event('ended'));
+    await vi.waitFor(() => expect(stateMod.getListenState().track?.ref).toBe('dz:101'));
+    expect(stateMod.getListenState().track?.queued).toBe(true);
+
+    // Simulate manualQueue removal as server confirms/refreshes
+    mocks.pendingManualQueue = [{ key: 'm2', id: 102, track: m2 }];
+    stateMod.setState({ manualQueue: [{ key: 'm2', id: 102, track: m2 }] });
+    asFakeAudio(stateMod.rt.audio).emitReadyAndPlay();
+    expect(stateMod.getListenState().track?.queued).toBe(false);
+    expect(stateMod.getListenState().queue.map((t) => t.ref)).toEqual(['dz:1', 'dz:101', 'dz:2']);
+
+    // M1 finishes -> M2 opens, confirms, and graduates
+    const deckM1 = asFakeAudio(stateMod.rt.audio);
+    deckM1.currentTime = deckM1.duration;
+    deckM1.ended = true;
+    deckM1.dispatchEvent(new Event('ended'));
+    await vi.waitFor(() => expect(stateMod.getListenState().track?.ref).toBe('dz:102'));
+    mocks.pendingManualQueue = [];
+    stateMod.setState({ manualQueue: [] });
+    asFakeAudio(stateMod.rt.audio).emitReadyAndPlay();
+    expect(stateMod.getListenState().track?.queued).toBe(false);
+    expect(stateMod.getListenState().queue.map((t) => t.ref)).toEqual(['dz:1', 'dz:101', 'dz:102', 'dz:2']);
+
+    // M2 finishes -> B plays at index 3
+    const deckM2 = asFakeAudio(stateMod.rt.audio);
+    deckM2.currentTime = deckM2.duration;
+    deckM2.ended = true;
+    deckM2.dispatchEvent(new Event('ended'));
+    await vi.waitFor(() => expect(stateMod.getListenState().track?.ref).toBe('dz:2'));
+    asFakeAudio(stateMod.rt.audio).emitReadyAndPlay();
+    expect(stateMod.getListenState().index).toBe(3);
+    expect(stateMod.getListenState().queue.map((t) => t.ref)).toEqual(['dz:1', 'dz:101', 'dz:102', 'dz:2']);
+
+    // Step backward: B -> M2 -> M1 -> A
+    listenMod.prev();
+    asFakeAudio(stateMod.rt.standby).emitReadyAndPlay();
+    expect(stateMod.getListenState().track?.ref).toBe('dz:102');
+
+    listenMod.prev();
+    asFakeAudio(stateMod.rt.standby).emitReadyAndPlay();
+    expect(stateMod.getListenState().track?.ref).toBe('dz:101');
+
+    listenMod.prev();
+    asFakeAudio(stateMod.rt.standby).emitReadyAndPlay();
+    expect(stateMod.getListenState().track?.ref).toBe('dz:1');
+
+    // Step forward: A -> M1 -> M2 -> B
+    listenMod.next();
+    asFakeAudio(stateMod.rt.standby).emitReadyAndPlay();
+    expect(stateMod.getListenState().track?.ref).toBe('dz:101');
+
+    listenMod.next();
+    asFakeAudio(stateMod.rt.standby).emitReadyAndPlay();
+    expect(stateMod.getListenState().track?.ref).toBe('dz:102');
+
+    listenMod.next();
+    asFakeAudio(stateMod.rt.standby).emitReadyAndPlay();
+    expect(stateMod.getListenState().track?.ref).toBe('dz:2');
+
+    // Toggling shuffle on and off with graduated manual tracks works without crashing or losing tracks
+    listenMod.cycleShuffle();
+    expect(stateMod.getListenState().shuffle).toBe(true);
+    expect(stateMod.getListenState().queue).toHaveLength(4);
+    listenMod.cycleShuffle();
+    expect(stateMod.getListenState().shuffle).toBe(false);
+    expect(stateMod.getListenState().queue.map((t) => t.ref)).toEqual(['dz:1', 'dz:101', 'dz:102', 'dz:2']);
+    expect(stateMod.getListenState().index).toBe(3);
+  });
+
+  it('keeps remaining manualQueue items when pressing prev() while a confirmed manual track is playing', async () => {
+    const trackA = makeTrack(1);
+    const trackB = makeTrack(2);
+    const m1 = makeTrack(101);
+    const m2 = makeTrack(102);
+
+    mocks.claimManual.mockResolvedValue({ ok: true });
+
+    listenMod.listen(trackA, [trackA, trackB], 'playlist', 'playlist');
+    const deckA = asFakeAudio(stateMod.rt.audio);
+    deckA.emitReadyAndPlay();
+
+    const manualEntries = [
+      { key: 'm1', id: 101, track: m1 },
+      { key: 'm2', id: 102, track: m2 },
+    ];
+    mocks.pendingManualQueue = manualEntries;
+    stateMod.setState({ manualQueue: manualEntries });
+
+    // Advance to M1 and confirm it
+    listenMod.next();
+    await vi.waitFor(() => expect(stateMod.getListenState().pending?.track.ref).toBe('dz:101'));
+    mocks.pendingManualQueue = [{ key: 'm2', id: 102, track: m2 }];
+    asFakeAudio(stateMod.rt.standby).emitReadyAndPlay();
+    expect(stateMod.getListenState().track?.ref).toBe('dz:101');
+    expect(stateMod.getListenState().manualQueue.map((e) => e.key)).toEqual(['m2']);
+
+    // Press Previous while M1 is playing -> steps back to A, M2 stays in manualQueue
+    listenMod.prev();
+    asFakeAudio(stateMod.rt.standby).emitReadyAndPlay();
+    expect(stateMod.getListenState().track?.ref).toBe('dz:1');
+    expect(stateMod.getListenState().manualQueue.map((e) => e.key)).toEqual(['m2']);
+    expect(stateMod.getListenState().queue.map((t) => t.ref)).toEqual(['dz:1', 'dz:101', 'dz:2']);
+
+    // When A finishes, M2 plays next (not lost)
+    const activeA = asFakeAudio(stateMod.rt.audio);
+    activeA.currentTime = activeA.duration;
+    activeA.ended = true;
+    activeA.dispatchEvent(new Event('ended'));
+    await vi.waitFor(() => expect(stateMod.getListenState().track?.ref).toBe('dz:102'));
   });
 });

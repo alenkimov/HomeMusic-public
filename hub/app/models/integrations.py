@@ -96,6 +96,9 @@ class TelegramAccount(Base):
     name: Mapped[str | None] = mapped_column(String(128))
     link_digest: Mapped[str | None] = mapped_column(String(64), unique=True)
     link_expires_at: Mapped[datetime | None] = mapped_column(DateTime)
+    photo: Mapped[bytes | None] = mapped_column(LargeBinary)
+    photo_key: Mapped[str | None] = mapped_column(String(64))
+    photo_checked_at: Mapped[datetime | None] = mapped_column(DateTime)
 
 
 class TelegramGroup(Base):

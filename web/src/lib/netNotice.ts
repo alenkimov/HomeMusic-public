@@ -64,6 +64,13 @@ export function getNetBannerState(): NetBannerState {
   return state;
 }
 
+export function getOfflineBannerState(): { showOffline: boolean; showBackOnline: boolean } {
+  return {
+    showOffline: state === 'offline',
+    showBackOnline: state === 'reconnected',
+  };
+}
+
 export function resetNetBannerForTests() {
   clearTimers();
   state = 'online';
@@ -80,6 +87,14 @@ export function useNetBannerState(): NetBannerState {
     () => state,
     () => 'online',
   );
+}
+
+export function useOfflineBannerState(): { showOffline: boolean; showBackOnline: boolean } {
+  const net = useNetBannerState();
+  return {
+    showOffline: net === 'offline',
+    showBackOnline: net === 'reconnected',
+  };
 }
 
 onHubReach(handleReachChange);

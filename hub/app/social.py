@@ -13,7 +13,7 @@ from PIL import Image, ImageOps
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import stats_sql
+from app import social_share, stats_sql
 from app.api.playback_devices import online_user_ids
 from app.listening_summary import listened_threshold_ms
 from app.models.accounts import User
@@ -689,7 +689,8 @@ async def share_friends_for_track(
     my_taste = snap.users.get(viewer.id)
     tid = track.id if track is not None else None
     track_aids: set[int] = set()
-    track_vibes: set[str] = set()
+    track_genres: set[str] = set()
+    track_moods: set[str] = set()
 
     if tid is not None:
         aids_rows = (await s.scalars(
@@ -705,11 +706,15 @@ async def share_friends_for_track(
             .where(TrackTag.track_id == tid, Tag.group.in_(("genre", "mood", "context")))
         )).all()
         for grp, tname in tag_rows:
-            track_vibes.add(f"{grp}:{tname.casefold()}")
-        if not any(vk.startswith("genre:") for vk in track_vibes) and track is not None and track.genre:
-            clean_genre = track.genre.strip().casefold()
-            if clean_genre:
-                track_vibes.add(f"genre:{clean_genre}")
+            vkey = f"{grp}:{tname.casefold()}"
+            if grp == "genre":
+                track_genres.add(vkey)
+            else:
+                track_moods.add(vkey)
+        if not track_genres and track is not None and track.genre:
+            fb_genres, fb_moods = social_share.map_track_genre_fallback(track.genre)
+            track_genres.update(fb_genres)
+            track_moods.update(fb_moods)
 
     if not track_aids:
         raw_artist = ((track.artist if track is not None else None) or artist_hint or "").strip()
@@ -744,27 +749,19 @@ async def share_friends_for_track(
             ))
             continue
 
-        max_aw = max(ut.artist_weights.values(), default=0.0)
-        artist_aff = (
-            max((ut.artist_weights.get(aid, 0.0) for aid in track_aids), default=0.0) / max_aw
-            if (track_aids and max_aw > 0.0)
-            else 0.0
-        )
-        max_vw = max(ut.vibe_weights.values(), default=0.0)
-        vibe_aff = (
-            min(1.0, sum(ut.vibe_weights.get(vk, 0.0) for vk in track_vibes) / (max_vw * max(1, len(track_vibes))))
-            if (track_vibes and max_vw > 0.0)
-            else 0.0
-        )
-        if artist_aff > 0.0:
-            fit = 0.62 * (artist_aff ** 0.55) + 0.20 * vibe_aff + 0.18 * ((compat_pct or 50) / 100.0)
-        elif vibe_aff >= 0.25 and (compat_pct or 0) >= 55:
-            fit = 0.55 * vibe_aff + 0.45 * ((compat_pct or 0) / 100.0)
-        else:
-            fit = 0.0
+        listens_artist = any(ut.artist_weights.get(aid, 0.0) > 0.0 for aid in track_aids)
+        if len(ut.track_weights) < 5 and not listens_artist:
+            continue
 
-        fit_pct = min(99, round(fit * 100))
-        if fit_pct >= 52:
+        fit_pct = social_share.score_may_like(
+            ut.artist_weights,
+            ut.vibe_weights,
+            track_aids=track_aids,
+            track_genres=track_genres,
+            track_moods=track_moods,
+            compat_pct=compat_pct,
+        )
+        if fit_pct >= 54:
             like_ranked.append((
                 fit_pct,
                 ShareFriendMatch(
@@ -772,7 +769,7 @@ async def share_friends_for_track(
                     username=u.nd_username,
                     avatar_url=avatar_url(u),
                     liked=False,
-                    match_pct=compat_pct if compat_pct is not None else fit_pct,
+                    match_pct=fit_pct,
                 ),
             ))
 

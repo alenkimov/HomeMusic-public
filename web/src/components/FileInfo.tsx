@@ -137,7 +137,7 @@ export function FileRow({ info: told, file, trackId, phase, error, waiting, loca
             )}
           </span>
         </div>
-        {onFind && <IconButton icon="search" label="Выбрать файл" onClick={onFind} className="-mr-2 shrink-0" />}
+        {onFind && <IconButton icon="search" label="Выбрать файл" onClick={onFind} className="-mr-2 shrink-0 text-muted hover:text-fg" />}
       </div>
     );
   }
@@ -177,7 +177,7 @@ export function FileRow({ info: told, file, trackId, phase, error, waiting, loca
       {journal
         ? <Link to={journal} className={row} title="Файлы трека: откуда каждый, какой играет">{body}</Link>
         : <div className={row}>{body}</div>}
-      {onFind && <IconButton icon="search" label={info.kind === 'library' ? 'Найти другой файл' : 'Выбрать файл'} onClick={onFind} className="-mr-1 shrink-0" />}
+      {onFind && <IconButton icon="search" label={info.kind === 'library' ? 'Найти другой файл' : 'Выбрать файл'} onClick={onFind} className="-mr-1 shrink-0 text-muted hover:text-fg" />}
     </div>
   );
 }

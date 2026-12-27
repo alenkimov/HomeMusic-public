@@ -92,7 +92,16 @@ export function confirmManualPlayback() {
   const { key, server } = rt.activeManual;
   if (server) rt.queueConfirmations.set(server.id, server.token);
   else void removeManualQueue([key]);
-  rt.persistListening(true);
+  const s = getListenState();
+  const current = s.queue[s.index];
+  if (current?.queued && current === s.track) {
+    // Graduate confirmed manual tracks into normal played session history while leaving unconfirmed splices marked queued.
+    const graduated: ListenTrack = { ...current, queued: false };
+    const queue = s.queue.map((entry, i) => (i === s.index ? graduated : entry));
+    setState({ queue, track: graduated });
+  } else {
+    rt.persistListening(true);
+  }
   flushQueueConfirmations();
 }
 

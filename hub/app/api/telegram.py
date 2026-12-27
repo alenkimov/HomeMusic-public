@@ -126,9 +126,22 @@ async def _chats_out(s: AsyncSession, user: User, *, refresh: bool = False) -> l
     account = await telegram_chats.account(s, user.id, bot) if bot else None
     if bot is None or account is None or account.telegram_id is None:
         return []
+    changed = await telegram_chats.ensure_account_photo(bot, account, refresh=refresh)
     rows = await telegram_chats.groups(s, bot, account.telegram_id, refresh=refresh)
-    return [TelegramChatOut(id=0, kind="private", title=account.name or "Мне"), *[
-        TelegramChatOut(id=c.id, kind=c.kind, title=c.title, photo=c.photo_key if c.photo else None) for c in rows]]
+    if changed and not refresh:
+        await s.commit()
+    return [
+        TelegramChatOut(
+            id=0,
+            kind="private",
+            title=account.name or "Мне",
+            photo=account.photo_key if account.photo else None,
+        ),
+        *[
+            TelegramChatOut(id=c.id, kind=c.kind, title=c.title, photo=c.photo_key if c.photo else None)
+            for c in rows
+        ],
+    ]
 
 
 async def _sync(bot: telegram.SharedBot) -> None:
@@ -217,6 +230,11 @@ async def refresh_chats(user: User = Depends(current_user), s: AsyncSession = De
 @router.get("/chats/{chat}/photo", response_class=Response)
 async def chat_photo(chat: int, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
     bot = await _required_bot()
+    if chat == 0:
+        acc = await telegram_chats.account(s, user.id, bot)
+        if acc is None or not acc.photo:
+            raise HTTPException(404, "У чата нет картинки")
+        return Response(acc.photo, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
     telegram_id = await _linked_id(s, user, bot)
     row = await _allowed_group(s, bot, chat, telegram_id)
     if not row.photo:

@@ -15367,6 +15367,23 @@
        ],
        "title": "Artist"
       }
+     },
+     {
+      "name": "title",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 300
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Title"
+      }
      }
     ],
     "responses": {

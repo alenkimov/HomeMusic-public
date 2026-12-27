@@ -54,6 +54,12 @@ def combined_track(group: list[CatalogTrack]) -> CatalogTrack:
     isrc = next((t.isrc for t in group if t.isrc and t.explicit is not False), None) or next(
         (t.isrc for t in group if t.isrc), None
     )
+    album_source = next((t for t in group if t.album_ref), None)
+    album_update = (
+        {"album_ref": album_source.album_ref, "album_title": head.album_title or album_source.album_title}
+        if head.album_ref is None and album_source is not None
+        else {}
+    )
     return head.model_copy(update={
         "title": title,
         "alternate_titles": names,
@@ -64,5 +70,6 @@ def combined_track(group: list[CatalogTrack]) -> CatalogTrack:
         "credits_complete": credits.credits_complete,
         "explicit": explicit,
         "isrc": isrc,
+        **album_update,
         **({"spotify_id": spotify.id, "spotify_plays": spotify.spotify_plays} if spotify else {}),
     })

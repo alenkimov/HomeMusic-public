@@ -369,7 +369,7 @@ function startNow(queue: readonly ListenTrack[], index: number, { auto = false, 
     releaseManualPlayback();
     rt.activeManual = claim;
   }
-  // A finished manual track has left the account's queue. Keep the automatic list in its own order.
+  // Drop unconfirmed manual-queue splices when moving elsewhere; confirmed manual tracks stay in the session queue.
   if (queue.some((entry, i) => entry.queued && i !== index)) {
     const from = index;
     index = queue.slice(0, from).filter((entry) => !entry.queued).length;

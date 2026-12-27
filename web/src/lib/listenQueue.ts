@@ -77,7 +77,8 @@ function applyActiveShuffle(mode: ShuffleMode) {
       queue = [...base.filter((t) => own.includes(t)), ...own.filter((t) => !base.includes(t))];
     }
     rt.unshuffled = null;
-    setState({ queue, index: Math.max(0, queue.findIndex((t) => t.ref === current.ref)) });
+    const nextIndex = queue.includes(current) ? queue.indexOf(current) : queue.findIndex((t) => t.ref === current.ref);
+    setState({ queue, index: Math.max(0, nextIndex) });
   }
   rt.prefetchNext();
 }

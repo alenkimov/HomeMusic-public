@@ -294,7 +294,9 @@ async def annotate_tracks(
                                  [r for t in tracks for r in (t.artist_ref, *(t.artist_refs or []))])
     credits = await artists.track_credits(s, by_id)
     release_by_ref, release_by_album = await registry.addresses(
-        s, (t.album_ref for t in tracks if t.album_ref), (r.album_id for r in rows if r.album_id)
+        s,
+        (*(t.album_ref for t in tracks if t.album_ref), *(ref for r in rows if (ref := (r.catalog or {}).get("album_ref")))),
+        (r.album_id for r in rows if r.album_id),
     )
     out: list[TrackOut] = []
     cover_pairs: list[tuple[TrackOut, Track]] = []
@@ -322,7 +324,13 @@ async def annotate_tracks(
                 cover_pairs.append((o, hit))
             artists.put_track_credits(o, hit, credits.get(hit.id, []))
             o.unknown = not hit.ref and not hit.path
-        o.release_id = release_by_ref.get(t.album_ref) or (release_by_album.get(hit.album_id) if hit else None)
+            if not o.album_ref:
+                o.album_ref = (hit.catalog or {}).get("album_ref") or (f"lib:{hit.album_id}" if hit.album_id is not None else None)
+                if hit.album_id is not None and not o.album_title and hit.album:
+                    o.album_title = hit.album
+        o.release_id = (release_by_ref.get(o.album_ref) if o.album_ref else None) or (
+            release_by_album.get(hit.album_id) if hit else None
+        )
         if hit is not None and hit.path is not None:
             o.owned = True
             o.nd_song_id = hit.nd_song_id

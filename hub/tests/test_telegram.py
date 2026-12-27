@@ -12,6 +12,7 @@ import httpx
 import pytest
 import respx
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, TelegramUnauthorizedError
+from aiogram.methods import GetUserProfilePhotos
 from aiogram.types import Update
 
 from tests.support import app_client, filed_track
@@ -63,10 +64,20 @@ class FakeBot:
     async def answer_callback_query(self, **kw):
         self.state.setdefault("callback_answers", []).append(kw)
 
+    async def get_user_profile_photos(self, user_id, **kw):
+        self._check()
+        self.state.setdefault("profile_photo_calls", []).append(user_id)
+        if err := self.state.get("profile_photo_error"):
+            raise err
+        return SimpleNamespace(photos=self.state.get("profile_photos", {}).get(user_id, []))
+
     async def get_chat(self, chat_id, **kw):
         if chat_id > 0:
             self.state.setdefault("profile_checks", []).append(chat_id)
-            return SimpleNamespace(username=self.state.get("usernames", {}).get(chat_id))
+            return SimpleNamespace(
+                username=self.state.get("usernames", {}).get(chat_id),
+                photo=self.state.get("profile_chat_photos", {}).get(chat_id),
+            )
         return self.state.get("chats", {}).get(chat_id, SimpleNamespace(title=None, photo=None))
 
     async def get_chat_member(self, chat_id, user_id):
@@ -602,3 +613,90 @@ async def test_deferred_telegram_send_delivers_once_downloaded(env):
     sent = state["sent"][0]
     assert (sent["chat_id"], sent["title"], sent["performer"]) == (42, "Пачка сигарет", "Кино")
     assert sent["caption"] == "От @alen"
+
+
+async def test_private_chat_avatar_fetched_cached_refreshed_and_served(env):
+    from datetime import timedelta
+
+    from app import telegram, telegram_chats
+    from app.db import session_scope
+    from app.models.base import utcnow
+    from app.models.integrations import TelegramAccount
+
+    c, state = env["client"], env["state"]
+    # Unlinked account -> 404 on /chats/0/photo
+    assert (await c.get("/api/telegram/chats/0/photo")).status_code == 404
+
+    await pair(c, state, 42, first_name="Алён", username="alen")
+    state["profile_photos"] = {
+        42: [[
+            SimpleNamespace(file_id="small_id", file_unique_id="uniq_small"),
+            SimpleNamespace(file_id="mid_id", file_unique_id="uniq_mid"),
+            SimpleNamespace(file_id="big_id", file_unique_id="uniq_big"),
+        ]],
+    }
+
+    # First GET /chats fetches, picks sizes[1], caches in DB, and returns photo key on id=0
+    chats = await c.get("/api/telegram/chats")
+    assert chats.status_code == 200, chats.text
+    assert chats.json() == [{"id": 0, "kind": "private", "title": "Алён @alen", "photo": "uniq_mid"}]
+    assert len(state["profile_photo_calls"]) == 1
+
+    photo_res = await c.get("/api/telegram/chats/0/photo")
+    assert photo_res.status_code == 200
+    assert photo_res.content == b"jpeg of mid_id"
+    assert photo_res.headers["content-type"] == "image/jpeg"
+    assert photo_res.headers["cache-control"] == "private, max-age=86400"
+
+    # Cached within 24h TTL: no new Telegram network call on GET /chats
+    chats_cached = await c.get("/api/telegram/chats")
+    assert chats_cached.status_code == 200
+    assert chats_cached.json()[0]["photo"] == "uniq_mid"
+    assert len(state["profile_photo_calls"]) == 1
+
+    # Transient Telegram error on refresh keeps previous cached photo intact
+    state["profile_photo_error"] = TelegramBadRequest(
+        method=GetUserProfilePhotos(user_id=42),
+        message="Temporary error",
+    )
+    refreshed_err = await c.post("/api/telegram/chats/refresh")
+    assert refreshed_err.status_code == 200
+    assert refreshed_err.json()[0]["photo"] == "uniq_mid"
+    assert (await c.get("/api/telegram/chats/0/photo")).content == b"jpeg of mid_id"
+    state.pop("profile_photo_error", None)
+
+    # Empty profile_photos falls back to get_chat(user_id).photo
+    state["profile_photos"] = {42: []}
+    state["profile_chat_photos"] = {42: SimpleNamespace(small_file_id="chat_sm", small_file_unique_id="uniq_chat")}
+    refreshed_fallback = await c.post("/api/telegram/chats/refresh")
+    assert refreshed_fallback.status_code == 200
+    assert refreshed_fallback.json()[0]["photo"] == "uniq_chat"
+    assert (await c.get("/api/telegram/chats/0/photo")).content == b"jpeg of chat_sm"
+
+    # Expire TTL and remove both photos -> clears cached photo
+    state["profile_chat_photos"] = {}
+    async with session_scope() as s:
+        acc = await s.get(TelegramAccount, 1)
+        assert acc is not None
+        acc.photo_checked_at = utcnow() - timedelta(hours=25)
+    chats_cleared = await c.get("/api/telegram/chats")
+    assert chats_cleared.json()[0]["photo"] is None
+    assert (await c.get("/api/telegram/chats/0/photo")).status_code == 404
+
+    # link_url clears photo columns when re-linking (e.g. bot_id mismatch)
+    async with session_scope() as s:
+        acc = await s.get(TelegramAccount, 1)
+        assert acc is not None
+        acc.photo = b"old"
+        acc.photo_key = "old_key"
+        acc.photo_checked_at = utcnow()
+        acc.bot_id = "other_bot"
+    async with session_scope() as s:
+        shared = await telegram.shared_bot()
+        assert shared is not None
+        url = await telegram_chats.link_url(s, 1, shared)
+        assert url is not None
+    async with session_scope() as s:
+        acc = await s.get(TelegramAccount, 1)
+        assert acc is not None
+        assert acc.photo is None and acc.photo_key is None and acc.photo_checked_at is None

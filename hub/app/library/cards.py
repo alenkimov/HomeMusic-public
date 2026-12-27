@@ -30,6 +30,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import playlists, relay
+from app.catalog import registry
 from app.catalog.models import CATALOGS
 from app.db import session_scope
 from app.errors import EXTERNAL_ERRORS
@@ -59,7 +60,8 @@ def track_without_file(t: Track, *, downloading: bool = False) -> NdSongOut:
     return NdSongOut(
         ref=ref, source=src if src in CATALOGS else "nd", id=ident, title=t.title, artist=t.artist,
         artists=c.get("artists") or [t.artist], artist_refs=c.get("artist_refs") or [], artist_ref=c.get("artist_ref"),
-        album_ref=c.get("album_ref"), album_title=t.album, album_artist=t.album_artist, duration_s=t.duration_s,
+        album_ref=c.get("album_ref") or (f"lib:{t.album_id}" if t.album_id is not None else None),
+        album_title=t.album, album_artist=t.album_artist, duration_s=t.duration_s,
         track_no=t.track_no, disc_no=t.disc_no, isrc=t.isrc, explicit=t.explicit, cover_url=c.get("cover_url"),
         cover_small_url=c.get("cover_small_url") or c.get("cover_url"), owned=False, library_track_id=t.id,
         spotify_id=c.get("spotify_id"), spotify_plays=c.get("spotify_plays"),
@@ -101,7 +103,10 @@ async def draw_songs(s: AsyncSession, songs: list[dict]) -> list[NdSongOut]:
         cat = (t.catalog or {}) if t is not None else {}
         out.append(NdSongOut(
             ref=ref, source=ref.split(":", 1)[0], id=ref.split(":", 1)[1], title=x.get("title") or "",
-            artist=artist, artists=names, album_title=x.get("album"), album_artist=x.get("displayAlbumArtist"),
+            artist=artist, artists=names,
+            album_ref=cat.get("album_ref") or (f"lib:{t.album_id}" if t is not None and t.album_id is not None else None),
+            album_title=x.get("album") or (t.album if t is not None else None),
+            album_artist=x.get("displayAlbumArtist") or (t.album_artist if t is not None else None),
             duration_s=x.get("duration"), track_no=x.get("track"), disc_no=x.get("discNumber"),
             isrc=(x.get("isrc") or [None])[0] if isinstance(x.get("isrc"), list) else x.get("isrc"),
             explicit=t.explicit if t is not None else None,
@@ -114,7 +119,8 @@ async def draw_songs(s: AsyncSession, songs: list[dict]) -> list[NdSongOut]:
         if t is not None:
             put_right(out[-1], t)  # Navidrome learns a new name at its next scan; the Hub knows it now
             if t.album_id is None:
-                out[-1].album_title = out[-1].album_artist = out[-1].nd_album_id = None
+                out[-1].album_title = out[-1].album_artist = out[-1].nd_album_id = out[-1].album_ref = None
+    await _with_album_links(s, [(song, rows.get(song.nd_song_id)) for song in out])
     await with_artist_links(s, [(song, rows.get(song.nd_song_id)) for song in out])
     await with_files(s, out)
     await with_cover_fallbacks(s, [(o, rows[o.nd_song_id]) for o in out if o.nd_song_id in rows])
@@ -154,6 +160,7 @@ async def draw(s: AsyncSession, rows: list[Track], *, songs: dict[str, dict] | N
     drawn = {x.nd_song_id: x for x in await draw_songs(s, known)}
     out = [drawn.get(t.nd_song_id) or (track_with_file(t) if t.path else track_without_file(t)) for t in rows]
     fallback = [(o, t) for o, t in zip(out, rows, strict=True) if t.nd_song_id not in drawn]
+    await _with_album_links(s, fallback)
     await with_artist_links(s, fallback)
     await with_files(s, out)
     await with_cover_fallbacks(s, fallback)
@@ -493,6 +500,21 @@ BIG_COVER = 1000
 
 def cover_url(cover_id: str | None, size: int = SMALL_COVER) -> str | None:
     return f"/api/nd/cover/{quote(cover_id, safe='')}?size={size}" if cover_id else None
+
+
+async def _with_album_links(s: AsyncSession, pairs: Iterable[tuple[NdSongOut, Track | None]]) -> None:
+    """Attach canonical `release_id` for library/catalog albums so track rows open `/album/:releaseId` directly."""
+    items = list(pairs)
+    refs = [out.album_ref for out, _ in items if out.album_ref]
+    album_ids = [track.album_id for _, track in items if track is not None and track.album_id is not None]
+    if not refs and not album_ids:
+        return
+    by_ref, by_album = await registry.addresses(s, refs, album_ids)
+    for out, track in items:
+        if out.release_id is None:
+            out.release_id = (by_ref.get(out.album_ref) if out.album_ref else None) or (
+                by_album.get(track.album_id) if track is not None and track.album_id is not None else None
+            )
 
 
 async def with_artist_links(s: AsyncSession, pairs: Iterable[tuple[NdSongOut, Track | None]]) -> None:

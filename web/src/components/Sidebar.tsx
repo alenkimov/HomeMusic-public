@@ -1,6 +1,7 @@
 import { CreatePlaylist, LibraryList } from './LibraryList';
 import { api } from '../api/client';
 import { useActiveDownloads } from '../lib/activeDownloads';
+import { useOfflineBannerState } from '../lib/netNotice';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
 import { Link, navigate, useRoute } from '../lib/router';
@@ -19,6 +20,7 @@ const NAV: Array<{ id: Tab; to: string; label: string; icon: IconName }> = [
 export function Sidebar({ active, last }: { active: Tab | null; last: Partial<Record<Tab, string>> }) {
   const route = useRoute();
   const activeDownloads = useActiveDownloads();
+  const { showOffline } = useOfflineBannerState();
   const activeListId = useListen((s) => (s.track ? s.listId : null));
   const activePage = useListen((s) => (s.track ? s.page : ''));
   const playingPhase = useListen((s) => s.phase === 'playing');
@@ -44,16 +46,22 @@ export function Sidebar({ active, last }: { active: Tab | null; last: Partial<Re
       <nav className="flex flex-col gap-0.5 rounded-lg bg-surface p-2 min-[1100px]:grid min-[1100px]:grid-cols-3 min-[1100px]:gap-1 min-[1100px]:p-1.5" aria-label="Разделы">
         {NAV.map((t) => {
           const on = shown === t.id;
+          const offlineMore = t.id === 'more' && showOffline;
           return (
             <Link
               key={t.id}
-              title={t.label}
-              aria-label={t.label}
+              title={offlineMore ? `${t.label} · без сети` : t.label}
+              aria-label={offlineMore ? `${t.label} · без сети` : t.label}
               to={on ? t.to : (last[t.id] ?? t.to)}
               aria-current={on ? 'page' : undefined}
               className={cx(navBtn, on ? 'bg-accent/15 text-accent' : 'text-muted hover:bg-fg/[0.06] hover:text-fg active:bg-fg/[0.11]')}
             >
-              <Icon name={t.icon} size={20} stroke={on ? 2.4 : 2} />
+              <Icon
+                name={offlineMore ? 'wifiOff' : t.icon}
+                size={20}
+                stroke={on ? 2.4 : 2}
+                className={offlineMore ? 'text-amber-400' : undefined}
+              />
               {t.id === 'more' && activeDownloads > 0 && (
                 <span className="absolute left-1/2 top-1 ml-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-bold leading-none text-on-accent ring-2 ring-bg">
                   {activeDownloads > 99 ? '99+' : activeDownloads}
@@ -104,6 +112,15 @@ export function Sidebar({ active, last }: { active: Tab | null; last: Partial<Re
         })}
         {sels.data && !sels.data.length && <p className="px-3 py-1 text-xs text-dim">Сохранённые фильтры по тегам появятся здесь</p>}
       </div>
+      {showOffline && (
+        <Link
+          to="/offline"
+          className="m-2 mt-0 flex items-center gap-2 rounded-lg border border-amber-400/25 bg-amber-400/10 px-3 py-2 text-xs font-medium text-amber-200 transition-colors hover:bg-amber-400/15"
+        >
+          <Icon name="wifiOff" size={15} className="shrink-0 text-amber-400" />
+          <span className="min-w-0 flex-1 truncate">Без сети · скачанное</span>
+        </Link>
+      )}
       </div>
     </aside>
   );

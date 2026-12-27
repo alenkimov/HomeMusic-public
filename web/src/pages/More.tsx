@@ -26,6 +26,7 @@ import {
   type CrossfadeSec,
 } from '../lib/playbackSettings';
 import { useActiveDownloads } from '../lib/activeDownloads';
+import { useOfflineBannerState } from '../lib/netNotice';
 import { Link, useRoute } from '../lib/router';
 import { openAndroidUpdate } from '../lib/androidUpdate';
 import { openWindowsUpdate } from '../lib/windowsUpdate';
@@ -61,6 +62,7 @@ export function MorePage() {
   const overview = !adminOpen && !settings && !importing;
   const [canInstall, setCanInstall] = useState(!!deferredInstall);
   const downloads = useActiveDownloads();
+  const { showOffline } = useOfflineBannerState();
   const canQuality = hasPerm(me, 'manage_files');
   const canTidy = hasPerm(me, 'manage_tidy');
   const canFiles = hasAnyPerm(me, 'manage_files', 'delete_files');
@@ -392,6 +394,17 @@ export function MorePage() {
   return (
     <div className="hm-collection pb-6 pt-safe">
       <h1 className="hm-page-title flex min-h-16 items-center @[44rem]:min-h-20">Меню</h1>
+      {showOffline && (
+        <Link
+          to="/offline"
+          role="status"
+          className="mb-4 flex items-center gap-3 rounded-xl border border-amber-400/25 bg-amber-400/10 px-3.5 py-2.5 text-sm text-amber-200 transition-colors hover:bg-amber-400/15"
+        >
+          <Icon name="wifiOff" size={18} className="shrink-0 text-amber-400" />
+          <span className="min-w-0 flex-1 truncate font-medium">Без сети · доступны скачанные треки</span>
+          <Icon name="chevron" size={16} className="shrink-0 text-amber-400/70" />
+        </Link>
+      )}
       <div className="grid items-start gap-(--section-gap) @[46rem]:grid-cols-2 @[46rem]:gap-x-10">
         <div className="min-w-0 space-y-5">
           <Group>

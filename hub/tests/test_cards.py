@@ -283,3 +283,71 @@ async def test_a_track_whose_album_has_no_picture_shows_the_catalogs(env):
         other = NdSongOut(ref="nd:2", source="nd", id="2", title="Y", artist="X", owned=True, cover_url="/api/nd/cover/mf-2")
         await with_cover_fallbacks(s, [(other, bare)])
         assert other.cover_url == "/api/nd/cover/mf-2"
+
+
+async def test_library_cards_and_annotate_tracks_populate_album_ref_and_release_id(env):
+    import uuid
+
+    from app.catalog.models import CatalogTrack
+    from app.library.owned import annotate_tracks
+    from app.models.catalog import CatalogRelease, CatalogReleaseRef
+    from app.models.library import Album
+
+    async with db.session_scope() as s:
+        alb = Album(uid=str(uuid.uuid4()), title="Midnight Album", album_artist="Artist")
+        s.add(alb)
+        await s.flush()
+        rel = CatalogRelease(album_id=alb.id)
+        s.add(rel)
+        await s.flush()
+        s.add(CatalogReleaseRef(ref=f"lib:{alb.id}", release_id=rel.id))
+        t_filed = filed_track(
+            path="midnight.mp3",
+            nd_song_id="nd-mid",
+            artist="Artist",
+            title="Midnight",
+            album="Midnight Album",
+            album_id=alb.id,
+            fingerprint="artist|midnight",
+        )
+        t_unfiled = Track(
+            artist="Artist",
+            title="Dawn",
+            album="Midnight Album",
+            album_id=alb.id,
+            ref="am:dawn1",
+            fingerprint="artist|dawn",
+            catalog={"artist": "Artist"},
+        )
+        s.add_all([t_filed, t_unfiled])
+        await s.flush()
+        alb_id, rel_id, f_id, u_id = alb.id, rel.id, t_filed.id, t_unfiled.id
+
+    async with db.session_scope() as s:
+        drawn_cards = await cards.read(s, [f_id, u_id])
+        assert drawn_cards[f_id]["album_ref"] == f"lib:{alb_id}"
+        assert drawn_cards[f_id]["release_id"] == rel_id
+        assert drawn_cards[u_id]["album_ref"] == f"lib:{alb_id}"
+        assert drawn_cards[u_id]["release_id"] == rel_id
+
+        # Navidrome song dict via draw_songs also populates album_ref + release_id
+        nd_rows = await cards.draw_songs(s, [{
+            "id": "nd-mid",
+            "title": "Midnight",
+            "artist": "Artist",
+            "album": "Midnight Album",
+            "albumId": "nd-alb-1",
+            "duration": 200,
+        }])
+        assert len(nd_rows) == 1
+        assert nd_rows[0].album_ref == f"lib:{alb_id}"
+        assert nd_rows[0].release_id == rel_id
+        assert nd_rows[0].nd_album_id == "nd-alb-1"
+
+        # Catalog search track matched to library track without catalog album_ref gets lib:<album_id> + release_id
+        cat = CatalogTrack(ref="am:dawn1", source="am", id="dawn1", title="Dawn", artist="Artist", album_ref=None)
+        annotated = await annotate_tracks(s, [cat])
+        assert len(annotated) == 1
+        assert annotated[0].album_ref == f"lib:{alb_id}"
+        assert annotated[0].album_title == "Midnight Album"
+        assert annotated[0].release_id == rel_id

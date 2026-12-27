@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import links, social
+from app import links, social, social_share
 from app.auth import current_user
 from app.catalog.models import CatalogNotFound, split_ref
 from app.catalog.spotify import ID as SPOTIFY_ID
@@ -89,12 +89,14 @@ async def share_friends(
     nd_song_id: str | None = Query(None, max_length=128),
     ref: str | None = Query(None, max_length=280),
     artist: str | None = Query(None, max_length=300),
+    title: str | None = Query(None, max_length=300),
     user: User = Depends(current_user),
     s: AsyncSession = Depends(get_session, scope="function"),
 ) -> ShareFriendsOut:
     """Friends on this Hub (`show_stats == True`) who already saved/heard the track or match its artist/vibe."""
-    track = await s.get(Track, track_id) if track_id else None
-    track = track or await track_of(s, nd_song_id=nd_song_id, ref=ref)
+    track = await social_share.resolve_share_track(
+        s, track_id=track_id, nd_song_id=nd_song_id, ref=ref, artist=artist, title=title,
+    )
     has_rows, like_rows = await social.share_friends_for_track(s, user, track=track, artist_hint=artist)
     return ShareFriendsOut(
         has_track=[

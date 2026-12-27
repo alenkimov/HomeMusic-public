@@ -170,3 +170,43 @@ async def test_apple_catalog_disables_http2_on_shared_client():
         assert client._transport.http2 is False
     finally:
         await cat.aclose()
+
+
+def test_apple_track_of_extracts_album_ref_from_url_when_relationships_omitted():
+    # Standard slug + album_id URL
+    t1 = track_of({
+        "id": "1440857790",
+        "attributes": {
+            "name": "October",
+            "artistName": "Antent",
+            "albumName": "Hope - EP",
+            "url": "https://music.apple.com/us/album/hope-ep/1440857781?i=1440857790",
+        },
+    })
+    assert t1 is not None
+    assert t1.album_ref == "am:1440857781"
+    assert t1.album_title == "Hope"
+
+    # Numeric-only /album/<id> URL without slug
+    t2 = track_of({
+        "id": "9990002",
+        "attributes": {
+            "name": "Track Two",
+            "artistName": "Artist",
+            "url": "https://music.apple.com/ru/album/9990001?i=9990002",
+        },
+    })
+    assert t2 is not None
+    assert t2.album_ref == "am:9990001"
+
+    # Non-album URL keeps album_ref=None
+    t3 = track_of({
+        "id": "555",
+        "attributes": {
+            "name": "Track Three",
+            "artistName": "Artist",
+            "url": "https://music.apple.com/us/song/555",
+        },
+    })
+    assert t3 is not None
+    assert t3.album_ref is None

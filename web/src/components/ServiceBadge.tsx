@@ -66,6 +66,7 @@ export function ServiceIcon({ service, size = 14, className }: { service: string
   const id = idOf(service);
   const box = ['inline-block shrink-0 align-[-0.15em]', className].filter(Boolean).join(' ');
   if (hasBrand(id)) return <BrandIcon service={id} size={size} className={box} />;
+  if (id === 'homemusic') return <img src="/icons/icon.svg" width={size} height={size} className={box} alt="" />;
   const initials = SERVICES[id]?.initials;
   if (initials) {
     return (

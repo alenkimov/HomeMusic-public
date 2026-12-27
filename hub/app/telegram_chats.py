@@ -57,8 +57,16 @@ async def account(s: AsyncSession, user_id: int, bot: telegram.SharedBot) -> Tel
 
 async def link_url(s: AsyncSession, user_id: int, bot: telegram.SharedBot) -> str | None:
     code = "hm_" + secrets.token_urlsafe(24)
-    attrs = dict(bot_id=bot.id, telegram_id=None, name=None, link_digest=_digest(code),
-                 link_expires_at=utcnow() + _LINK_TTL)
+    attrs = dict(
+        bot_id=bot.id,
+        telegram_id=None,
+        name=None,
+        link_digest=_digest(code),
+        link_expires_at=utcnow() + _LINK_TTL,
+        photo=None,
+        photo_key=None,
+        photo_checked_at=None,
+    )
     stmt = insert(TelegramAccount).values(user_id=user_id, **attrs).on_conflict_do_update(
         index_elements=[TelegramAccount.user_id], set_=attrs,
         where=(TelegramAccount.bot_id != bot.id) | TelegramAccount.telegram_id.is_(None),
@@ -130,6 +138,56 @@ async def can_send(bot: Bot, shared: telegram.SharedBot, group: TelegramGroup, t
         return _can_post(member, "channel")
     return _status(member) in ("creator", "administrator", "member") or (
         _status(member) == "restricted" and bool(member.is_member) and bool(member.can_send_audios))
+
+
+async def _download_tg_photo(bot: Bot, file_id: str) -> bytes:
+    buf = io.BytesIO()
+    await bot.download(file_id, destination=buf)
+    return buf.getvalue()
+
+
+async def ensure_account_photo(
+    shared: telegram.SharedBot,
+    account: TelegramAccount,
+    *,
+    refresh: bool = False,
+) -> bool:
+    """Fetch and cache the linked user's Telegram profile photo (at most once every 24h unless `refresh`)."""
+    if account.telegram_id is None:
+        return False
+    if (
+        not refresh
+        and account.photo_checked_at is not None
+        and (utcnow() - account.photo_checked_at) < timedelta(hours=24)
+    ):
+        return False
+    user_id = int(account.telegram_id)
+    try:
+        async with telegram.bot_of(shared.token, 10) as bot:
+            photos = await bot.get_user_profile_photos(user_id=user_id, limit=1)
+            photo_rows = photos.photos if photos and photos.photos else []
+            if photo_rows and photo_rows[0]:
+                sizes = photo_rows[0]
+                chosen = sizes[1] if len(sizes) > 1 else sizes[0]
+                key = str(chosen.file_unique_id)[:64]
+                if key != account.photo_key or account.photo is None:
+                    account.photo = await _download_tg_photo(bot, chosen.file_id)
+                    account.photo_key = key
+            else:
+                full = await bot.get_chat(chat_id=user_id)
+                if full.photo is not None:
+                    key = str(full.photo.small_file_unique_id)[:64]
+                    if key != account.photo_key or account.photo is None:
+                        account.photo = await _download_tg_photo(bot, full.photo.small_file_id)
+                        account.photo_key = key
+                else:
+                    account.photo = None
+                    account.photo_key = None
+    except (telegram.TelegramError, *_TG_ERRORS) as e:
+        log.debug("telegram_chats: avatar download failed for user %s: %r", account.user_id, e)
+        return False
+    account.photo_checked_at = utcnow()
+    return True
 
 
 async def groups(s: AsyncSession, shared: telegram.SharedBot, telegram_id: str, *, refresh: bool = False) -> list[TelegramGroup]:

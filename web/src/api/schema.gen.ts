@@ -30144,6 +30144,7 @@ export interface operations {
                 nd_song_id?: string | null;
                 ref?: string | null;
                 artist?: string | null;
+                title?: string | null;
             };
             header?: never;
             path?: never;

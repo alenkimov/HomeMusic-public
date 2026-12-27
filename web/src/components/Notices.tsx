@@ -1,6 +1,6 @@
 import { useRef, type ReactNode, type TouchEvent } from 'react';
 import { listenBusy, useListen } from '../lib/listenState';
-import { useNetBannerState } from '../lib/netNotice';
+import { useOfflineBannerState } from '../lib/netNotice';
 import { navigate } from '../lib/router';
 import { dismissToast, holdToast, useToasts, type Toast, type ToastBrand } from '../lib/ui';
 import { applyUpdateNow, dismissUpdate, useUpdateState } from '../lib/update';
@@ -57,37 +57,21 @@ function resolveVisual(toast: Toast): ToastVisual {
   return { icon: 'sparkle', tone: 'accent' };
 }
 
-function NetStatusChip() {
-  const net = useNetBannerState();
-  const playingLocal = useListen((s) => s.local && listenBusy());
-  if (net === 'online') return null;
+export { useOfflineBannerState } from '../lib/netNotice';
 
-  if (net === 'reconnected') {
-    return (
-      <div
-        role="status"
-        aria-live="polite"
-        className="hm-pill-enter pointer-events-auto inline-flex items-center gap-2 rounded-full border border-accent/30 bg-raised px-3 py-1.5 text-xs font-semibold text-fg shadow-xl"
-      >
-        <span className="size-2 rounded-full bg-accent" aria-hidden="true" />
-        <span>Снова в сети</span>
-      </div>
-    );
-  }
+function NetStatusChip() {
+  const { showBackOnline } = useOfflineBannerState();
+  if (!showBackOnline) return null;
 
   return (
-    <button
-      type="button"
+    <div
       role="status"
       aria-live="polite"
-      onClick={() => navigate('/offline')}
-      className="hm-pill-enter pointer-events-auto inline-flex max-w-[min(22rem,calc(100vw-1.5rem))] items-center gap-2 rounded-full border border-warn/30 bg-raised px-3 py-1.5 text-xs font-medium text-fg shadow-xl transition-transform duration-150 active:scale-95"
+      className="hm-pill-enter pointer-events-auto inline-flex items-center gap-2 rounded-full border border-accent/30 bg-raised px-3 py-1.5 text-xs font-semibold text-fg shadow-xl"
     >
-      <Icon name="wifiOff" size={14} className="shrink-0 text-warn" />
-      <span className="truncate">
-        {playingLocal ? 'Без сети · играет с устройства' : 'Без сети · доступно скачанное'}
-      </span>
-    </button>
+      <span className="size-2 rounded-full bg-accent" aria-hidden="true" />
+      <span>Снова в сети</span>
+    </div>
   );
 }
 

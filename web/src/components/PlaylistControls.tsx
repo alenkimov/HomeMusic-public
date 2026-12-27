@@ -443,10 +443,6 @@ export function PlaylistFilterBar({
           aria-label="Поиск и фильтры"
           className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--tabbar-h)+var(--player-h,0px)+env(safe-area-inset-bottom)+6px)] z-30"
         >
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 -bottom-2 -top-3 -z-10 bg-gradient-to-t from-bg/85 via-bg/40 to-transparent"
-          />
           <div className="pointer-events-auto no-scrollbar mx-auto flex max-w-(--app-w) items-center gap-2 overflow-x-auto px-3 py-1">
             {leadingPills}
             {matchingTags.map((item) => (
