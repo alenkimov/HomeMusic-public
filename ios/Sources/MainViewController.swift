@@ -168,13 +168,15 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
 
         let wv = WKWebView(frame: .zero, configuration: config)
         wv.translatesAutoresizingMaskIntoConstraints = false
-        wv.isOpaque = true
-        wv.backgroundColor = bgColor
+        // Transparent WebView layers over MainViewController's dark canvas allow UIKit's UIGlassEffect
+        // CABackdropLayer to refract and sample live web content instead of an opaque black backing plate.
+        wv.isOpaque = false
+        wv.backgroundColor = .clear
         if #available(iOS 15.0, *) {
             wv.underPageBackgroundColor = bgColor
         }
-        wv.scrollView.isOpaque = true
-        wv.scrollView.backgroundColor = bgColor
+        wv.scrollView.isOpaque = false
+        wv.scrollView.backgroundColor = .clear
         wv.scrollView.contentInsetAdjustmentBehavior = .never
         wv.scrollView.bounces = false
         wv.scrollView.showsVerticalScrollIndicator = false
@@ -774,6 +776,8 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
             let count = Self.asInt(body["count"])
             let closable = (body["closable"] as? Bool) ?? false
             let dockOffset = CGFloat(max(0.0, Self.asDouble(body["dockOffset"]) ?? 0.0))
+            let focus = (body["focus"] as? Bool) ?? false
+            let selectAll = (body["selectAll"] as? Bool) ?? true
             DispatchQueue.main.async { [weak self] in
                 guard let self = self else { return }
                 let nextConst = -(dockOffset + 6.0)
@@ -794,7 +798,9 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
                     placeholder: placeholder,
                     count: count,
                     closable: closable,
-                    dockOffset: dockOffset
+                    dockOffset: dockOffset,
+                    focus: focus,
+                    selectAll: selectAll
                 ))
             }
         case "searchBarFocus":

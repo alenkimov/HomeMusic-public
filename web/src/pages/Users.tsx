@@ -12,6 +12,7 @@ import { useDesktop } from '../lib/desktop';
 import { fmtDate, fmtUsd, fmtWhen, plural } from '../lib/format';
 import { imageUrl } from '../lib/img';
 import { setQuery as setUrlQuery } from '../lib/insights';
+import { primeMobileSearchFocus } from '../lib/mobileSearch';
 import { hasPerm, ROLE_LABELS, type UserRole } from '../lib/permissions';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
@@ -202,6 +203,7 @@ export function UsersPage({ defaultTab = 'all' }: { defaultTab?: UsersTab }) {
                 size={19}
                 label={tab === 'invites' ? 'Поиск приглашений' : 'Поиск людей'}
                 onClick={() => {
+                  primeMobileSearchFocus();
                   setMobileSearchOpen(true);
                   setMobileSearchSeq((n) => n + 1);
                 }}

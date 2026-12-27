@@ -1,5 +1,6 @@
 import { Link } from '../lib/router';
 import { useActiveDownloads } from '../lib/activeDownloads';
+import { primeMobileSearchFocus } from '../lib/mobileSearch';
 import { useVersion } from '../lib/version';
 import { Icon, type IconName } from './Icon';
 import { cx } from './ui';
@@ -34,14 +35,21 @@ export function TabBar({ active: routeTab, last }: { active: Tab | null; last: P
       <ul className="mx-auto flex max-w-(--app-w)">
         {TABS.map((t) => {
           const on = active === t.id;
+          const target = on ? t.to : (last[t.id] ?? t.to);
+          const opensSearchPage = t.id === 'search' && (target === '/search' || target.startsWith('/search?'));
           return (
             <li key={t.id} className="flex-1">
               <Link
-                to={on ? t.to : (last[t.id] ?? t.to)}
+                to={target}
                 aria-current={on ? 'page' : undefined}
-                // «Поиск» tapped again (the second tap of a double one): the field takes the cursor and the keyboard
-                // comes up. Said within the tap itself — a phone opens its keyboard only for a touch
-                onClick={t.id === 'search' && on ? () => window.dispatchEvent(new Event(FOCUS_SEARCH)) : undefined}
+                onClick={
+                  opensSearchPage
+                    ? () => {
+                        primeMobileSearchFocus();
+                        window.dispatchEvent(new Event(FOCUS_SEARCH));
+                      }
+                    : undefined
+                }
                 className={cx('relative flex h-(--tabbar-h) flex-col items-center justify-center gap-1 text-[11px] transition-[color,transform,opacity] duration-150 active:scale-95 active:opacity-80', on ? 'text-fg' : 'text-muted hover:text-fg')}
               >
                 <span className="relative">

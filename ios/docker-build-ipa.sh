@@ -82,6 +82,16 @@ cat > /tmp/ios-work/build/Info-xtool.plist <<EOF
 	<string>Dark</string>
 	<key>UIStatusBarStyle</key>
 	<string>UIStatusBarStyleLightContent</string>
+	<key>DTPlatformName</key>
+	<string>iphoneos</string>
+	<key>DTPlatformVersion</key>
+	<string>26.0</string>
+	<key>DTSDKName</key>
+	<string>iphoneos26.0</string>
+	<key>DTXcode</key>
+	<string>2600</string>
+	<key>UIDesignRequiresCompatibility</key>
+	<false/>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
@@ -120,5 +130,27 @@ EOF
 
 cd /tmp/ios-work
 xtool dev build -c release --ipa
+python3 - <<'PY'
+import struct, sys, zipfile
+
+ipa_path = "/tmp/ios-work/xtool/HomeMusic.ipa"
+with zipfile.ZipFile(ipa_path, "r") as zf:
+    binary = zf.read("Payload/HomeMusic.app/HomeMusic")
+
+_, _, _, _, ncmds, _, _, _ = struct.unpack_from("<IIIIIIII", binary, 0)
+off = 32
+sdk_major = 0
+for _ in range(ncmds):
+    cmd, cmdsize = struct.unpack_from("<II", binary, off)
+    if cmd == 0x32:
+        _, minos, sdk, _ = struct.unpack_from("<IIII", binary, off + 8)
+        sdk_major = sdk >> 16
+        print(f"Verified Mach-O LC_BUILD_VERSION: minos={minos>>16}.{(minos>>8)&0xff}.{minos&0xff} sdk={sdk>>16}.{(sdk>>8)&0xff}.{sdk&0xff}")
+    off += cmdsize
+
+if sdk_major < 26:
+    print(f"ERROR: Expected Mach-O sdk >= 26 for iOS 26 Liquid Glass, got {sdk_major}", file=sys.stderr)
+    sys.exit(1)
+PY
 cp -f /tmp/ios-work/xtool/HomeMusic.ipa /out/HomeMusic.ipa
 ls -lh /out/HomeMusic.ipa

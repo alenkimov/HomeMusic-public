@@ -1,4 +1,6 @@
 import { useEffect, useSyncExternalStore } from 'react';
+import { isDesktop } from './desktop';
+import { focusIosSearchBar, supportsIosNativeSearchBar } from './nativeIos';
 
 let count = 0;
 const listeners = new Set<() => void>();
@@ -143,4 +145,67 @@ export function useMobileKeyboardOpen(): boolean {
     () => kbOpen,
     () => false,
   );
+}
+
+let pendingMobileSearchFocus = false;
+let pendingFocusExpireTimer: number | undefined;
+let focusProxyEl: HTMLInputElement | null = null;
+let focusProxyTimer: number | undefined;
+
+export function releaseMobileSearchFocusProxy(): void {
+  if (focusProxyTimer !== undefined && typeof window !== 'undefined') {
+    window.clearTimeout(focusProxyTimer);
+    focusProxyTimer = undefined;
+  }
+  if (focusProxyEl) {
+    focusProxyEl.remove();
+    focusProxyEl = null;
+  }
+}
+
+/** Called synchronously inside any mobile search button/tab tap handler so the software keyboard opens in 1 tap —
+ * even when the destination `<MobileSearchDock>` mounts on the next React commit or after route navigation. */
+export function primeMobileSearchFocus(): void {
+  if (isDesktop()) return;
+  pendingMobileSearchFocus = true;
+  if (typeof window !== 'undefined') {
+    if (pendingFocusExpireTimer !== undefined) window.clearTimeout(pendingFocusExpireTimer);
+    pendingFocusExpireTimer = window.setTimeout(() => {
+      pendingFocusExpireTimer = undefined;
+      pendingMobileSearchFocus = false;
+    }, 1200);
+  }
+  if (supportsIosNativeSearchBar()) {
+    focusIosSearchBar(true);
+    return;
+  }
+  if (typeof document === 'undefined' || !document.body) return;
+  if (isTextEntryElement(document.activeElement)) return;
+  if (!focusProxyEl) {
+    const proxy = document.createElement('input');
+    proxy.type = 'search';
+    proxy.tabIndex = -1;
+    proxy.setAttribute('autocorrect', 'off');
+    proxy.setAttribute('autocapitalize', 'none');
+    proxy.spellcheck = false;
+    proxy.style.cssText =
+      'position:fixed;bottom:0;left:0;width:1px;height:1px;padding:0;border:0;margin:-1px;clip-path:inset(50%);overflow:hidden;white-space:nowrap;font-size:16px;opacity:0;pointer-events:none;';
+    document.body.appendChild(proxy);
+    focusProxyEl = proxy;
+  }
+  focusProxyEl.focus({ preventScroll: true });
+  if (typeof window !== 'undefined') {
+    if (focusProxyTimer !== undefined) window.clearTimeout(focusProxyTimer);
+    focusProxyTimer = window.setTimeout(releaseMobileSearchFocusProxy, 500);
+  }
+}
+
+export function consumeMobileSearchFocus(): boolean {
+  if (!pendingMobileSearchFocus) return false;
+  pendingMobileSearchFocus = false;
+  if (pendingFocusExpireTimer !== undefined && typeof window !== 'undefined') {
+    window.clearTimeout(pendingFocusExpireTimer);
+    pendingFocusExpireTimer = undefined;
+  }
+  return true;
 }

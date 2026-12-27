@@ -7,11 +7,14 @@ struct SearchBarSyncPayload {
     var count: Int?
     var closable: Bool
     var dockOffset: CGFloat
+    var focus: Bool = false
+    var selectAll: Bool = true
 }
 
 final class LiquidGlassSearchBar: UIView, UITextFieldDelegate {
     private let barHeight: CGFloat = 46.0
     private let accentColor = UIColor(red: 66.0 / 255.0, green: 214.0 / 255.0, blue: 117.0 / 255.0, alpha: 1.0)
+    private let keyboardMatchedGlassTint = UIColor(red: 58.0 / 255.0, green: 58.0 / 255.0, blue: 64.0 / 255.0, alpha: 0.34)
 
     private var containerEffectView: UIVisualEffectView!
     private var pillEffectView: UIVisualEffectView!
@@ -31,6 +34,7 @@ final class LiquidGlassSearchBar: UIView, UITextFieldDelegate {
     private var isClosable = false
     private var lastSentText = ""
     private var suppressEditingCallback = false
+    private var pendingFocusSelectAll: Bool?
 
     var onTextChange: ((String) -> Void)?
     var onSubmit: ((String) -> Void)?
@@ -51,43 +55,28 @@ final class LiquidGlassSearchBar: UIView, UITextFieldDelegate {
         setupHierarchy()
     }
 
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
     private func setupHierarchy() {
         translatesAutoresizingMaskIntoConstraints = false
         backgroundColor = .clear
+        // Keep alpha permanently at 1.0 so CABackdropLayer / UIGlassEffect never falls back to a flat black offscreen pass.
         isHidden = true
-        alpha = 0.0
+        alpha = 1.0
 
-        if #available(iOS 26.0, *) {
-            let groupEffect = UIGlassContainerEffect()
-            groupEffect.spacing = 10.0
-            containerEffectView = UIVisualEffectView(effect: groupEffect)
+        containerEffectView = UIVisualEffectView(effect: nil)
+        pillEffectView = UIVisualEffectView(effect: nil)
+        closeEffectView = UIVisualEffectView(effect: nil)
+        configureGlassMaterials()
 
-            let pillGlass = UIGlassEffect(style: .regular)
-            pillGlass.isInteractive = true
-            pillEffectView = UIVisualEffectView(effect: pillGlass)
-            pillEffectView.cornerConfiguration = .capsule()
-
-            let closeGlass = UIGlassEffect(style: .regular)
-            closeGlass.isInteractive = true
-            closeEffectView = UIVisualEffectView(effect: closeGlass)
-            closeEffectView.cornerConfiguration = .capsule()
-        } else {
-            containerEffectView = UIVisualEffectView(effect: nil)
-
-            pillEffectView = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterialDark))
-            pillEffectView.layer.cornerRadius = barHeight * 0.5
-            pillEffectView.layer.cornerCurve = .continuous
-            pillEffectView.clipsToBounds = true
-            pillEffectView.layer.borderWidth = 0.5
-            pillEffectView.layer.borderColor = UIColor(white: 1.0, alpha: 0.14).cgColor
-
-            closeEffectView = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterialDark))
-            closeEffectView.layer.cornerRadius = barHeight * 0.5
-            closeEffectView.layer.cornerCurve = .continuous
-            closeEffectView.clipsToBounds = true
-            closeEffectView.layer.borderWidth = 0.5
-            closeEffectView.layer.borderColor = UIColor(white: 1.0, alpha: 0.14).cgColor
-        }
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleReduceTransparencyChanged),
+            name: UIAccessibility.reduceTransparencyStatusDidChangeNotification,
+            object: nil
+        )
 
         overrideUserInterfaceStyle = .dark
         containerEffectView.translatesAutoresizingMaskIntoConstraints = false
@@ -195,13 +184,59 @@ final class LiquidGlassSearchBar: UIView, UITextFieldDelegate {
         ])
     }
 
+    private func configureGlassMaterials() {
+        if #available(iOS 26.0, *), !UIAccessibility.isReduceTransparencyEnabled {
+            let groupEffect = UIGlassContainerEffect()
+            groupEffect.spacing = 10.0
+            containerEffectView.effect = groupEffect
+
+            let pillGlass = UIGlassEffect(style: .regular)
+            pillGlass.isInteractive = true
+            pillGlass.tintColor = keyboardMatchedGlassTint
+            pillEffectView.effect = pillGlass
+            pillEffectView.clipsToBounds = false
+            pillEffectView.layer.cornerRadius = 0
+            pillEffectView.layer.borderWidth = 0
+            pillEffectView.cornerConfiguration = .capsule()
+
+            let closeGlass = UIGlassEffect(style: .regular)
+            closeGlass.isInteractive = true
+            closeGlass.tintColor = keyboardMatchedGlassTint
+            closeEffectView.effect = closeGlass
+            closeEffectView.clipsToBounds = false
+            closeEffectView.layer.cornerRadius = 0
+            closeEffectView.layer.borderWidth = 0
+            closeEffectView.cornerConfiguration = .capsule()
+        } else {
+            containerEffectView.effect = nil
+
+            pillEffectView.effect = UIBlurEffect(style: .systemChromeMaterialDark)
+            pillEffectView.layer.cornerRadius = barHeight * 0.5
+            pillEffectView.layer.cornerCurve = .continuous
+            pillEffectView.clipsToBounds = true
+            pillEffectView.layer.borderWidth = 0.5
+            pillEffectView.layer.borderColor = UIColor(white: 1.0, alpha: 0.18).cgColor
+
+            closeEffectView.effect = UIBlurEffect(style: .systemChromeMaterialDark)
+            closeEffectView.layer.cornerRadius = barHeight * 0.5
+            closeEffectView.layer.cornerCurve = .continuous
+            closeEffectView.clipsToBounds = true
+            closeEffectView.layer.borderWidth = 0.5
+            closeEffectView.layer.borderColor = UIColor(white: 1.0, alpha: 0.18).cgColor
+        }
+    }
+
+    @objc private func handleReduceTransparencyChanged() {
+        configureGlassMaterials()
+    }
+
     func applySync(_ payload: SearchBarSyncPayload) {
         isRequestedVisible = payload.visible
         isClosable = payload.closable
 
         textField.attributedPlaceholder = NSAttributedString(
             string: payload.placeholder,
-            attributes: [.foregroundColor: UIColor(white: 0.60, alpha: 1.0)]
+            attributes: [.foregroundColor: UIColor(white: 0.64, alpha: 1.0)]
         )
 
         let currentText = textField.text ?? ""
@@ -224,39 +259,39 @@ final class LiquidGlassSearchBar: UIView, UITextFieldDelegate {
             countLabel.isHidden = true
         }
 
-        updateCloseButtonVisibility(animated: !isHidden && payload.visible)
-
         if payload.visible {
-            if isHidden {
-                isHidden = false
-                UIView.animate(withDuration: 0.18, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
-                    self.alpha = 1.0
-                }
+            isHidden = false
+            alpha = 1.0
+            let queuedSelectAll = pendingFocusSelectAll
+            pendingFocusSelectAll = nil
+            if payload.focus || queuedSelectAll != nil {
+                let shouldSelect = payload.focus ? payload.selectAll : (queuedSelectAll ?? true)
+                focusFieldNow(selectAll: shouldSelect)
             } else {
-                alpha = 1.0
+                updateCloseButtonVisibility(animated: false)
             }
         } else {
+            pendingFocusSelectAll = nil
             if textField.isFirstResponder {
                 textField.resignFirstResponder()
             }
-            if !isHidden {
-                UIView.animate(withDuration: 0.15, delay: 0, options: [.curveEaseIn, .beginFromCurrentState]) {
-                    self.alpha = 0.0
-                } completion: { _ in
-                    if !self.isRequestedVisible {
-                        self.isHidden = true
-                    }
-                }
-            }
+            isHidden = true
         }
     }
 
     func focusField(selectAll: Bool) {
-        guard isRequestedVisible else { return }
+        guard isRequestedVisible else {
+            pendingFocusSelectAll = selectAll
+            return
+        }
+        focusFieldNow(selectAll: selectAll)
+    }
+
+    private func focusFieldNow(selectAll: Bool) {
         if isHidden {
             isHidden = false
-            alpha = 1.0
         }
+        alpha = 1.0
         if !textField.isFirstResponder {
             textField.becomeFirstResponder()
         }
@@ -277,34 +312,27 @@ final class LiquidGlassSearchBar: UIView, UITextFieldDelegate {
         let currentlyShowing = pillTrailingToCloseConstraint.isActive && !closeEffectView.isHidden
         guard shouldShowClose != currentlyShowing else { return }
 
-        let applyLayout = {
-            if shouldShowClose {
-                self.closeEffectView.isHidden = false
-                self.closeEffectView.alpha = 1.0
-                self.pillTrailingToEdgeConstraint.isActive = false
-                self.pillTrailingToCloseConstraint.isActive = true
-            } else {
-                self.closeEffectView.alpha = 0.0
-                self.pillTrailingToCloseConstraint.isActive = false
-                self.pillTrailingToEdgeConstraint.isActive = true
-            }
-            self.containerEffectView.contentView.layoutIfNeeded()
+        closeEffectView.alpha = 1.0
+        if shouldShowClose {
+            closeEffectView.isHidden = false
+            pillTrailingToEdgeConstraint.isActive = false
+            pillTrailingToCloseConstraint.isActive = true
+        } else {
+            pillTrailingToCloseConstraint.isActive = false
+            pillTrailingToEdgeConstraint.isActive = true
         }
 
         if animated {
-            if shouldShowClose {
-                closeEffectView.isHidden = false
-                closeEffectView.alpha = 0.0
-            }
             UIView.animate(withDuration: 0.22, delay: 0, usingSpringWithDamping: 0.86, initialSpringVelocity: 0.2, options: [.allowUserInteraction]) {
-                applyLayout()
+                self.containerEffectView.contentView.layoutIfNeeded()
             } completion: { _ in
-                if !shouldShowClose {
+                let stillShow = self.isClosable || self.textField.isFirstResponder
+                if !stillShow {
                     self.closeEffectView.isHidden = true
                 }
             }
         } else {
-            applyLayout()
+            containerEffectView.contentView.layoutIfNeeded()
             if !shouldShowClose {
                 closeEffectView.isHidden = true
             }

@@ -15,7 +15,15 @@ let package = Package(
     targets: [
         .target(
             name: "HomeMusic",
-            path: "Sources"
+            path: "Sources",
+            linkerSettings: [
+                .unsafeFlags([
+                    "-Xlinker", "-platform_version",
+                    "-Xlinker", "ios",
+                    "-Xlinker", "16.0.0",
+                    "-Xlinker", "26.0.0",
+                ]),
+            ]
         ),
     ],
     swiftLanguageModes: [.v5]

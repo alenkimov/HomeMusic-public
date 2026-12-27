@@ -4,6 +4,7 @@ import { TrackRow, playAll } from '../components/catalog';
 import { FloatingPanel, placeFloatingPanel, type FloatingPos } from '../components/FloatingPanel';
 import { albumListId } from '../lib/playbackModes';
 import { useDesktop } from '../lib/desktop';
+import { primeMobileSearchFocus } from '../lib/mobileSearch';
 import { Icon } from '../components/Icon';
 import { MobileSearchDock } from '../components/MobileSearchDock';
 import { Cover, Empty, ErrorState, IconButton, PageHeader, Segmented, SkeletonRows, cx } from '../components/ui';
@@ -54,6 +55,7 @@ export function SubscriptionsPage() {
         icon="search"
         label="Поиск по подпискам"
         onClick={() => {
+          primeMobileSearchFocus();
           setDirSearchOpen(true);
           setDirSearchSeq((n) => n + 1);
         }}
@@ -67,7 +69,7 @@ export function SubscriptionsPage() {
   if (!feed) return <>{header}{error ? <ErrorState text={error} onRetry={() => reload()} /> : <SkeletonRows n={6} />}</>;
   if (!feed.artists) return <>{header}
     <Empty icon="user" title="Пока нет подписок" text="Подпишитесь на исполнителя, чтобы видеть здесь его новые альбомы и синглы." />
-    <Link to="/search" className="mx-auto flex min-h-11 w-fit items-center font-medium text-accent">Найти исполнителя</Link>
+    <Link to="/search" onClick={() => primeMobileSearchFocus()} className="mx-auto flex min-h-11 w-fit items-center font-medium text-accent">Найти исполнителя</Link>
   </>;
   const artists = <FollowList artists={feed.following} selected={ref} pick={pick} directory={directory} mobileBottomSearch={directory && !desktop} externalQuery={directory && !desktop ? dirQ : undefined} onExternalQuery={directory && !desktop ? setDirQ : undefined} />;
   return (

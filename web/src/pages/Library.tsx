@@ -16,6 +16,7 @@ import { useDesktop } from '../lib/desktop';
 import { plural } from '../lib/format';
 import { useDebounced } from '../lib/hooks';
 import { useSavedListSearch } from '../lib/listSearchStore';
+import { primeMobileSearchFocus } from '../lib/mobileSearch';
 import { filteredListId } from '../lib/playbackModes';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
@@ -50,7 +51,15 @@ export function LibraryPage() {
       <PageBar className="flex min-h-16 items-center py-2 @[44rem]:min-h-20">
         <h1 className="hm-page-title flex-1">Библиотека</h1>
         <CreatePlaylist />
-        <IconButton icon="search" size={22} label="Поиск по библиотеке" onClick={() => navigate('/library/search')} />
+        <IconButton
+          icon="search"
+          size={22}
+          label="Поиск по библиотеке"
+          onClick={() => {
+            primeMobileSearchFocus();
+            navigate('/library/search');
+          }}
+        />
       </PageBar>
       <div className="flex flex-col gap-(--section-gap)">
         {!!albums.length && (

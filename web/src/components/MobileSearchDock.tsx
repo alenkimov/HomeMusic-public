@@ -3,13 +3,14 @@ import { createPortal } from 'react-dom';
 import { isCommittedEnter } from '../lib/keys';
 import { useListen } from '../lib/listenState';
 import {
+  consumeMobileSearchFocus,
+  releaseMobileSearchFocusProxy,
   setIosNativeSearchFocused,
   useClaimMobileSearch,
   useMobileKeyboardOpen,
 } from '../lib/mobileSearch';
 import {
   blurIosSearchBar,
-  focusIosSearchBar,
   isNativeIos,
   isTopIosSearchOwner,
   registerIosSearchOwner,
@@ -131,8 +132,8 @@ export function MobileSearchDock({
   const dockOffset = closable || kbOpen ? 0 : TABBAR_HEIGHT_PX + readCssPlayerHeight(hasMiniPlayer);
   const effectivelyVisible = open && !overlayBlocked;
 
-  // Register & sync with native Swift UIKit LiquidGlassSearchBar on iPhone
-  useEffect(() => {
+  // Register & sync synchronously in layout phase so 1-tap focus never races ahead of owner registration or visibility.
+  useLayoutEffect(() => {
     if (!nativeGlass) return;
     const unregister = registerIosSearchOwner(ownerId, {
       onInput: (text) => callbacksRef.current.onChange(text),
@@ -152,37 +153,40 @@ export function MobileSearchDock({
     };
   }, [nativeGlass, ownerId]);
 
-  useEffect(() => {
-    if (!nativeGlass) return;
-    if (!isTopIosSearchOwner(ownerId)) return;
-    syncIosSearchBar({
-      visible: effectivelyVisible,
-      text: value,
-      placeholder,
-      count,
-      closable,
-      dockOffset,
-    });
-  }, [nativeGlass, ownerId, effectivelyVisible, value, placeholder, count, closable, dockOffset]);
-
   const lastFocusedSeq = useRef(0);
   useLayoutEffect(() => {
-    if (!effectivelyVisible) return;
+    const primed = effectivelyVisible ? consumeMobileSearchFocus() : false;
     const shouldAuto = autoFocus && lastFocusedSeq.current === 0 && focusSeq === 0;
     const seqChanged = focusSeq > 0 && focusSeq !== lastFocusedSeq.current;
-    if (!shouldAuto && !seqChanged) return;
-    lastFocusedSeq.current = focusSeq > 0 ? focusSeq : -1;
+    const wantFocus = effectivelyVisible && (primed || shouldAuto || seqChanged);
 
     if (nativeGlass) {
-      if (isTopIosSearchOwner(ownerId)) focusIosSearchBar(true);
+      if (!isTopIosSearchOwner(ownerId)) return;
+      if (wantFocus) {
+        lastFocusedSeq.current = focusSeq > 0 ? focusSeq : -1;
+      }
+      syncIosSearchBar({
+        visible: effectivelyVisible,
+        text: value,
+        placeholder,
+        count,
+        closable,
+        dockOffset,
+        focus: wantFocus,
+        selectAll: true,
+      });
       return;
     }
+
+    if (!wantFocus) return;
+    lastFocusedSeq.current = focusSeq > 0 ? focusSeq : -1;
     const el = inputRef.current;
     if (el) {
       el.focus({ preventScroll: true });
       if (el.value) el.select();
     }
-  }, [effectivelyVisible, autoFocus, focusSeq, nativeGlass, ownerId]);
+    releaseMobileSearchFocusProxy();
+  }, [nativeGlass, ownerId, effectivelyVisible, value, placeholder, count, closable, dockOffset, autoFocus, focusSeq]);
 
   // Fold the software keyboard smoothly as soon as the user drags/scrolls results outside the dock.
   useEffect(() => {
@@ -254,9 +258,8 @@ export function MobileSearchDock({
         />
       )}
       <div className="pointer-events-auto mx-auto flex max-w-(--app-w) items-center gap-2">
-        <div
-          role="search"
-          className="flex min-h-11.5 min-w-0 flex-1 items-center gap-2 rounded-full border border-fg/14 bg-raised/92 pl-3.5 pr-1.5 shadow-[0_8px_28px_rgba(0,0,0,0.48)] backdrop-blur-2xl focus-within:border-fg/28"
+        <search
+          className="flex min-h-11.5 min-w-0 flex-1 items-center gap-2 rounded-full border border-white/16 bg-[#252529]/82 pl-3.5 pr-1.5 shadow-[0_8px_28px_rgba(0,0,0,0.46),inset_0_0.5px_0_rgba(255,255,255,0.18)] backdrop-blur-2xl backdrop-saturate-180 focus-within:border-white/26"
         >
           <Icon name="search" size={18} className="shrink-0 text-muted" />
           <input
@@ -298,7 +301,7 @@ export function MobileSearchDock({
               </span>
             </button>
           )}
-        </div>
+        </search>
 
         {showOuterClose && (
           <button
@@ -309,7 +312,7 @@ export function MobileSearchDock({
               inputRef.current?.blur();
               if (closable) onClose();
             }}
-            className="flex h-11.5 w-11.5 shrink-0 items-center justify-center rounded-full border border-fg/14 bg-raised/92 text-fg shadow-[0_8px_28px_rgba(0,0,0,0.48)] backdrop-blur-2xl transition-transform duration-150 active:scale-95"
+            className="flex h-11.5 w-11.5 shrink-0 items-center justify-center rounded-full border border-white/16 bg-[#252529]/82 text-fg shadow-[0_8px_28px_rgba(0,0,0,0.46),inset_0_0.5px_0_rgba(255,255,255,0.18)] backdrop-blur-2xl backdrop-saturate-180 transition-transform duration-150 active:scale-95"
           >
             <Icon name="x" size={19} />
           </button>

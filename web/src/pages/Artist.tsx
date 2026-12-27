@@ -34,6 +34,7 @@ import { isLiked, toggleLike, useLiked, useLikesKnown } from '../lib/stars';
 import { confirmDialog, toast } from '../lib/ui';
 import { playArtist, prefetchArtistTracks } from '../lib/artistShuffle';
 import { artistListId } from '../lib/playbackModes';
+import { primeMobileSearchFocus } from '../lib/mobileSearch';
 import { startWave } from '../lib/wave';
 
 function PopularTracks({ tracks }: { tracks: readonly TrackOut[] }) {
@@ -220,7 +221,10 @@ export function ArtistPage({ refId, initialPath }: { refId: string; initialPath?
             icon="search"
             size={20}
             label="Поиск по трекам и релизам исполнителя"
-            onClick={() => navigate(`${artistPath(artist)}/discography?view=tracks&search=1`)}
+            onClick={() => {
+              primeMobileSearchFocus();
+              navigate(`${artistPath(artist)}/discography?view=tracks&search=1`);
+            }}
             className="text-muted hover:text-fg"
           />
         }

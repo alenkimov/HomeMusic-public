@@ -2,9 +2,12 @@ import { useContext, useEffect, useState } from 'react';
 import { api } from '../api/client';
 import { ArtistFollowButton, ArtistMap, ArtistMapPanel, useArtistMap } from '../components/ArtistMap';
 import { Icon } from '../components/Icon';
+import { MobileSearchDock } from '../components/MobileSearchDock';
 import { ServiceText } from '../components/ServiceBadge';
 import { Cover, Empty, ErrorState, IconButton, PageHeader, SkeletonRows } from '../components/ui';
+import { useDesktop } from '../lib/desktop';
 import { useDebounced } from '../lib/hooks';
+import { primeMobileSearchFocus } from '../lib/mobileSearch';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
 import { isCommittedEnter } from '../lib/keys';
@@ -16,9 +19,11 @@ import { useSession } from '../lib/session';
  * page of the one in the middle, plays their popular tracks, follows them. The search at the top starts from anybody;
  * without an artist (`/map`) the page offers whom to start from — those this server listens to. */
 export function ArtistMapPage({ refId }: { refId?: string }) {
+  const desktop = useDesktop();
   const background = useContext(RouteBackground);
   const can = !!useSession().me.artist_map;
   const [searching, setSearching] = useState(false);
+  const [searchSeq, setSearchSeq] = useState(0);
   const [q, setQ] = useState('');
   const dq = useDebounced(q.trim(), 400);
   const choosing = searching || !refId; // whom to start from is being chosen
@@ -51,24 +56,58 @@ export function ArtistMapPage({ refId }: { refId?: string }) {
       <PageHeader
         title="Карта похожих"
         back="/more"
-        right={refId ? <IconButton icon={searching ? 'x' : 'search'} label={searching ? 'Закрыть поиск' : 'Найти исполнителя'} onClick={() => setSearching(!searching)} /> : undefined}
-        toolbar={choosing && (
-          <div className="relative px-4 pt-1">
-            <Icon name="search" size={20} className="pointer-events-none absolute left-7 top-1/2 mt-0.5 -translate-y-1/2 text-dim" />
-            <input
-              type="search"
-              enterKeyHint="search"
-              autoFocus={searching}
-              className="input h-12 rounded-full pl-11"
-              placeholder="С кого начать?"
-              aria-label="Найти исполнителя"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              onKeyDown={(e) => isCommittedEnter(e) && (e.target as HTMLInputElement).blur()}
+        right={
+          refId ? (
+            <IconButton
+              icon={searching ? 'x' : 'search'}
+              label={searching ? 'Закрыть поиск' : 'Найти исполнителя'}
+              onClick={() => {
+                if (!searching) {
+                  primeMobileSearchFocus();
+                  setSearchSeq((n) => n + 1);
+                }
+                setSearching(!searching);
+              }}
             />
-          </div>
-        )}
+          ) : undefined
+        }
+        toolbar={
+          choosing && desktop ? (
+            <div className="relative px-4 pt-1">
+              <Icon name="search" size={20} className="pointer-events-none absolute left-7 top-1/2 mt-0.5 -translate-y-1/2 text-dim" />
+              <input
+                type="search"
+                enterKeyHint="search"
+                autoFocus={searching}
+                className="input h-12 rounded-full pl-11"
+                placeholder="С кого начать?"
+                aria-label="Найти исполнителя"
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                onKeyDown={(e) => isCommittedEnter(e) && (e.target as HTMLInputElement).blur()}
+              />
+            </div>
+          ) : undefined
+        }
       />
+      {choosing && !desktop && (
+        <MobileSearchDock
+          open
+          value={q}
+          onChange={setQ}
+          focusSeq={searchSeq}
+          autoFocus
+          placeholder="С кого начать?"
+          onClose={
+            refId
+              ? () => {
+                  setSearching(false);
+                  setQ('');
+                }
+              : undefined
+          }
+        />
+      )}
       {choosing ? (
         <>
           {found.loading && !found.data ? (

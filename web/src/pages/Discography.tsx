@@ -8,7 +8,7 @@ import { serviceName } from '../components/ServiceBadge';
 import { partitionNamesakeClutter } from '../lib/namesakeClutter';
 import { SourceStatuses } from '../components/SourceStatuses';
 import { ListBar } from '../components/ListBar';
-import { useSearchField } from '../components/ListSearch';
+import { SearchDockContext, useSearchField } from '../components/ListSearch';
 import { Button, Checkbox, Empty, ErrorState, Loading, PageHeader, Segmented, Spinner, cx } from '../components/ui';
 import { useHubEvent } from '../lib/events';
 import { fmtWhen, plural, tracksWord } from '../lib/format';
@@ -83,10 +83,11 @@ export function DiscographyPage({ refId }: { refId: string }) {
   const route = useRoute();
   // which of the two the page shows is in its address: «Дискография» opens the releases, «Все треки» the tracks
   const view: View = route.query.get('view') === 'tracks' ? 'tracks' : 'releases';
+  const asked = route.query.get('search') === '1';
   const [kind, setKind] = useState<Kind>('all');
   const [order, setOrder] = useState<Order>('popular');
   const [shown, setShown] = useState(STEP);
-  const sf = useSearchField('Трек или релиз');
+  const sf = useSearchField('Трек или релиз', undefined, asked);
   // «это другой исполнитель»: the releases being picked as a namesake's (null: not picking)
   const [picked, setPicked] = useState<ReadonlySet<string> | null>(null);
   const [showSuspect, setShowSuspect] = useState(false);
@@ -128,11 +129,10 @@ export function DiscographyPage({ refId }: { refId: string }) {
   const at = (v: View) => `${back}/discography${v === 'tracks' ? '?view=tracks' : ''}`;
   useCanonicalPath(`/artist/${enc(refId)}/discography`, d?.artist.hub_artist_id ? `${back}/discography` : undefined);
   // asked for from the artist's page by its search: the field is open at once
-  const asked = route.query.get('search') === '1';
   useEffect(() => {
-    if (asked && d) sf.show();
+    if (asked && !sf.open) sf.show();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [asked, !!d]);
+  }, [asked]);
 
   const { main: mainAlbums, suspect: suspectAlbums, noisyServices } = useMemo(
     () => partitionNamesakeClutter(d?.albums ?? [], d?.artist.name ?? ''),
@@ -189,6 +189,7 @@ export function DiscographyPage({ refId }: { refId: string }) {
       {res.loading
         ? <Loading text="Собираю дискографию…" />
         : <ErrorState text={res.error ?? 'Не удалось получить дискографию'} onRetry={() => res.reload()} />}
+      {sf.alone && <SearchDockContext.Provider value={true}>{sf.field(null)}</SearchDockContext.Provider>}
     </>
   );
 

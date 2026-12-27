@@ -224,12 +224,17 @@ export function registerIosSearchOwner(id: symbol, cb: IosSearchCallbacks): () =
     const idx = searchOwners.findIndex((o) => o.id === id);
     if (idx >= 0) searchOwners.splice(idx, 1);
     if (searchOwners.length === 0) {
-      postIosCommand('searchBarSync', {
-        visible: false,
-        text: '',
-        placeholder: 'Поиск',
-        closable: false,
-        dockOffset: 0,
+      queueMicrotask(() => {
+        if (searchOwners.length === 0) {
+          postIosCommand('searchBarSync', {
+            visible: false,
+            text: '',
+            placeholder: 'Поиск',
+            closable: false,
+            dockOffset: 0,
+            focus: false,
+          });
+        }
       });
     }
   };
@@ -246,6 +251,8 @@ export function syncIosSearchBar(params: {
   count?: number | null;
   closable: boolean;
   dockOffset: number;
+  focus?: boolean;
+  selectAll?: boolean;
 }): void {
   postIosCommand('searchBarSync', {
     visible: params.visible,
@@ -254,6 +261,8 @@ export function syncIosSearchBar(params: {
     count: typeof params.count === 'number' ? params.count : null,
     closable: params.closable,
     dockOffset: params.dockOffset,
+    focus: Boolean(params.focus),
+    selectAll: params.selectAll ?? true,
   });
 }
 

@@ -78,6 +78,8 @@ describe('native iOS LiquidGlassSearchBar bridge & mobile search focus sync', ()
       count: 13,
       closable: false,
       dockOffset: 118,
+      focus: true,
+      selectAll: true,
     });
     expect(postMessage).toHaveBeenCalledWith({
       cmd: 'searchBarSync',
@@ -87,6 +89,8 @@ describe('native iOS LiquidGlassSearchBar bridge & mobile search focus sync', ()
       count: 13,
       closable: false,
       dockOffset: 118,
+      focus: true,
+      selectAll: true,
     });
 
     focusIosSearchBar(true);
@@ -111,6 +115,7 @@ describe('native iOS LiquidGlassSearchBar bridge & mobile search focus sync', ()
     expect(closedA).toBe(1);
 
     offA();
+    await Promise.resolve();
     expect(postMessage).toHaveBeenLastCalledWith({
       cmd: 'searchBarSync',
       visible: false,
@@ -118,6 +123,50 @@ describe('native iOS LiquidGlassSearchBar bridge & mobile search focus sync', ()
       placeholder: 'Поиск',
       closable: false,
       dockOffset: 0,
+      focus: false,
     });
+  });
+
+  it('coalesces same-tick search owner replacement without dropping native focus and primes 1-tap focus', async () => {
+    const postMessage = vi.fn();
+    vi.stubGlobal('window', {
+      HomeMusicIOS: {
+        versionName: '2026.12.79',
+        versionCode: 20261279,
+        serverUrl: 'https://music.example.test',
+        nativeSearchBar: true,
+      },
+      webkit: {
+        messageHandlers: {
+          homemusic: { postMessage },
+        },
+      },
+      matchMedia: () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      setTimeout,
+      clearTimeout,
+    });
+
+    const { registerIosSearchOwner } = await import('../lib/nativeIos');
+    const { consumeMobileSearchFocus, primeMobileSearchFocus } = await import('../lib/mobileSearch');
+
+    expect(consumeMobileSearchFocus()).toBe(false);
+    primeMobileSearchFocus();
+    expect(postMessage).toHaveBeenCalledWith({ cmd: 'searchBarFocus', selectAll: true });
+    expect(consumeMobileSearchFocus()).toBe(true);
+    expect(consumeMobileSearchFocus()).toBe(false);
+
+    postMessage.mockClear();
+    const nop = { onInput: () => {}, onSubmit: () => {}, onClose: () => {}, onFocus: () => {} };
+    const offFirst = registerIosSearchOwner(Symbol('loading-dock'), nop);
+    offFirst();
+    const offSecond = registerIosSearchOwner(Symbol('loaded-dock'), nop);
+    await Promise.resolve();
+    expect(postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ cmd: 'searchBarSync', visible: false }));
+
+    offSecond();
+    await Promise.resolve();
+    expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ cmd: 'searchBarSync', visible: false }));
   });
 });

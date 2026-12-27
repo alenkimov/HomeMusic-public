@@ -4,6 +4,7 @@ import type { TrackOut } from '../api/types';
 import { useDesktop } from '../lib/desktop';
 import { isCommittedEnter } from '../lib/keys';
 import { getSavedListSearch, setSavedListSearch } from '../lib/listSearchStore';
+import { primeMobileSearchFocus } from '../lib/mobileSearch';
 import { useRoute } from '../lib/router';
 import { getTrackIndex, normalizeSearchText, searchTrackIndex } from '../lib/trackSearch';
 import { Icon } from './Icon';
@@ -80,9 +81,8 @@ function SearchFieldView({
   }
 
   return (
-    <div
+    <search
       className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-xl bg-fg/10 pl-3 pr-1"
-      role="search"
     >
       <Icon name="search" size={18} className="shrink-0 text-muted" />
       <input
@@ -115,7 +115,7 @@ function SearchFieldView({
       >
         <Icon name="x" size={16} />
       </button>
-    </div>
+    </search>
   );
 }
 
@@ -123,22 +123,22 @@ function SearchFieldView({
  * own find, which sees only the rows on the page) opens it in the bar itself; Esc closes it and clears it. What is
  * searched, and how, is the page's: a list of tracks looks through its own rows (`useListSearch`), «История» asks the
  * Hub. `field(count)`: the field, with how many were found. */
-export function useSearchField(placeholder: string, persistKey?: string): { q: string; open: boolean; alone: boolean; show: () => void; close: () => void; field: (count?: number | null) => ReactNode } {
+export function useSearchField(placeholder: string, persistKey?: string, initialOpen = false): { q: string; open: boolean; alone: boolean; show: () => void; close: () => void; field: (count?: number | null) => ReactNode } {
   const desktop = useDesktop();
   const route = useRoute();
   const storageKey = persistKey ?? route.path;
   const [trackedKey, setTrackedKey] = useState(storageKey);
-  const [open, setOpen] = useState(() => Boolean(getSavedListSearch(storageKey)));
+  const [open, setOpen] = useState(() => initialOpen || Boolean(getSavedListSearch(storageKey)));
   const [q, setQState] = useState(() => getSavedListSearch(storageKey));
-  const [focusSeq, setFocusSeq] = useState(0);
+  const [focusSeq, setFocusSeq] = useState(() => (initialOpen ? 1 : 0));
   const input = useRef<HTMLInputElement>(null);
 
   if (trackedKey !== storageKey) {
     setTrackedKey(storageKey);
     const restored = getSavedListSearch(storageKey);
     setQState(restored);
-    setOpen(Boolean(restored));
-    setFocusSeq(0);
+    setOpen(initialOpen || Boolean(restored));
+    setFocusSeq(initialOpen ? 1 : 0);
   }
 
   const setQ = (next: string) => {
@@ -147,7 +147,10 @@ export function useSearchField(placeholder: string, persistKey?: string): { q: s
   };
 
   const show = () => {
-    if (!desktop) window.scrollTo(0, 0); // what is found starts right under the bar
+    if (!desktop) {
+      primeMobileSearchFocus();
+      window.scrollTo(0, 0); // what is found starts right under the bar
+    }
     setOpen(true);
     setFocusSeq((n) => n + 1);
     if (input.current) {
