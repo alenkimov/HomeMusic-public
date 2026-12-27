@@ -86,6 +86,8 @@ def missing_of(shape: ServiceShape | None, now: datetime) -> list[str]:
     answers, age = checks.MISSING_AFTER
     out = []
     for path, (last, seen_then) in (shape.paths or {}).items():
+        if shape.check == "itunes.editions" and not (path == "[].rows" or path.startswith(("[].rows.", "[].rows[]"))):
+            continue
         try:
             when = datetime.fromisoformat(last)
         except (TypeError, ValueError) as e:

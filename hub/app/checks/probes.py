@@ -28,8 +28,8 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app import checks
 from app.ai import llm
+from app.catalog import itunes
 from app.catalog.cache import fresh
-from app.catalog.itunes import BASE
 from app.catalog.models import CatalogNotFound
 from app.config import get_settings
 from app.db import session_scope
@@ -66,6 +66,7 @@ LYRICS_SOURCES = (
 LYRICS_SPARE = ("Queen", "Bohemian Rhapsody", "A Night at the Opera", 355)  # artist, title, album, seconds
 LYRICS_SPARE_ISRC = "GBUM71029604"
 LYRICS_SPARE_SPOTIFY = "4u7EnebtmKWzUH433cf5Qv"
+KARALYR_SPARE = ("Ana Kokic", "Svejedno", None, 198)  # Karalyr is a small community DB; probe a known track
 
 
 class Recorder:
@@ -214,6 +215,10 @@ def _catalog(service: str) -> Callable[[Recorder], Awaitable[None]]:
         _reference.setdefault("album", t.album_title)
         _reference.setdefault("duration_s", t.duration_s)
         _reference.setdefault("isrc", getattr(t, "isrc", None))
+        if service == "spotify":
+            _reference.setdefault("spotify_id", t.id)
+        elif service == "yandex":
+            _reference.setdefault("yandex_id", t.id)
         steps: list[tuple[str, str | None, Callable[[str], Awaitable[Any]]]] = [
             (f"{service}.album", t.album_ref or fallback_album, lambda ref: svc.album(ref)),
             (f"{service}.track", t.ref, lambda ref: svc.track(ref)),
@@ -257,8 +262,15 @@ async def _lastfm(rec: Recorder) -> None:
 async def _lyrics(rec: Recorder) -> None:
     # a source that has not got the Russian song may have the English one: either says it works
     songs = [
-        providers.Query(artist=REF_ARTIST, title=REF_TITLE, album=_reference.get("album"),
-                        duration_s=_reference.get("duration_s"), isrc=_reference.get("isrc")),
+        providers.Query(
+            artist=REF_ARTIST,
+            title=REF_TITLE,
+            album=_reference.get("album"),
+            duration_s=_reference.get("duration_s"),
+            isrc=_reference.get("isrc"),
+            spotify_id=_reference.get("spotify_id"),
+            yandex_id=_reference.get("yandex_id"),
+        ),
         providers.Query(*LYRICS_SPARE, isrc=LYRICS_SPARE_ISRC, spotify_id=LYRICS_SPARE_SPOTIFY),
     ]
     for source in LYRICS_SOURCES:
@@ -267,7 +279,8 @@ async def _lyrics(rec: Recorder) -> None:
             continue
         t0 = time.monotonic()
         found, error = None, None
-        for q in songs:
+        candidates = [*songs, providers.Query(*KARALYR_SPARE)] if source == "karalyr" else songs
+        for q in candidates:
             try:
                 found = await providers.PROVIDERS[source](q)
             except _PROBE_ERRORS as e:
@@ -285,18 +298,11 @@ async def _lyrics(rec: Recorder) -> None:
 async def _itunes(rec: Recorder) -> None:
     t0 = time.monotonic()
     try:
-        async with make_client(timeout=15) as c:
-            r = await c.get(f"{BASE}/search", params={"country": "US", "term": f"{LYRICS_SPARE[0]} {LYRICS_SPARE[2]}",
-                                                      "entity": "album", "limit": 5})
-            r.raise_for_status()
-            albums = r.json().get("results") or []
-            if not albums:
-                await rec("itunes.editions", False, f"альбом «{LYRICS_SPARE[2]}» не нашёлся", t0)
-                return
-            r = await c.get(f"{BASE}/lookup", params={"country": "US", "id": albums[0]["collectionId"], "entity": "song"})
-            r.raise_for_status()
-            songs = [x for x in r.json().get("results") or [] if x.get("wrapperType") == "track"]
-        checks.observe("itunes.editions", albums[:5])
+        editions = await itunes.editions(LYRICS_SPARE[0], LYRICS_SPARE[2], 12)
+        if not editions:
+            await rec("itunes.editions", False, f"альбом «{LYRICS_SPARE[2]}» не нашёлся", t0)
+            return
+        songs = [x for ed in editions for x in ed.get("rows") or [] if x.get("wrapperType") == "track"]
         await rec("itunes.editions", bool(songs), f"треков в альбоме: {len(songs)}" if songs else "альбом без треков", t0)
     except _PROBE_ERRORS as e:
         await rec("itunes.editions", False, checks.error_words(e), t0)

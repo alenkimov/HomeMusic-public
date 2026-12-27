@@ -234,3 +234,38 @@ def test_shape_observation_filters_mixed_search_variants():
     assert checks.should_observe_cache_key("sp:search:track:5:кино") is False
     assert checks.should_observe_cache_key("am:search:artists,albums,songs:10:кино") is True
     assert checks.should_observe_cache_key("am:search:songs:5:кино") is False
+
+
+def test_itunes_editions_ignores_legacy_non_rows_shape():
+    from app.api.checks import missing_of
+    from app.models.outbound import ServiceShape
+
+    now = datetime(2026, 12, 27, 12)
+    old, recent = (now - timedelta(days=2)).isoformat(), (now - timedelta(hours=1)).isoformat()
+    shape = ServiceShape(check="itunes.editions", seen=100, paths={
+        "[].amgArtistId": [old, 10],
+        "[].upc": [old, 10],
+        "[].rows": [recent, 100],
+        "[].rows[].trackName": [recent, 100],
+        "[].rows[].collectionId": [old, 60],
+    })
+    assert missing_of(shape, now) == ["[].rows[].collectionId"]
+
+
+@pytest.mark.asyncio
+async def test_watched_skips_failure_note_on_track_unavailable(env):
+    from app import checks
+    from app.providers.base import TrackUnavailableError
+    from tests.support import cand
+
+    class _DrmSource(_Source):
+        name = "soundcloud"
+
+        async def fetch(self, c, dest_dir, on_progress=None):
+            raise TrackUnavailableError("ERROR: [soundcloud] 1: This video is DRM protected")
+
+    source = checks.watch(_DrmSource())
+    with pytest.raises(TrackUnavailableError):
+        await source.fetch(cand("1", "https://soundcloud.com/a/b"), "/tmp")
+    await checks.flush()
+    assert [r for r in await _rows() if r.check == "soundcloud.file"] == []

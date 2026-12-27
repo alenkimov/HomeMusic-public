@@ -593,6 +593,154 @@ async def test_sources_that_know_a_recording_by_its_isrc():
         assert await providers.from_lyricsplus(Query(artist="Queen", title="Bohemian Rhapsody")) is None
         mock.get(providers.LYRICSPLUS_URL).mock(return_value=httpx.Response(404, json={"error": {}}))
         assert await providers.from_lyricsplus(q) is None
+        mock.get(providers.LYRICSPLUS_URL).mock(return_value=httpx.Response(400, json={"error": "bad"}))
+        assert await providers.from_lyricsplus(q) is None
+        mock.get(providers.LYRICSPLUS_URL).mock(return_value=httpx.Response(204))
+        assert await providers.from_lyricsplus(q) is None
+        # primary 500 falls back to secondary mirror (and handles 404 there cleanly)
+        mock.get(providers.LYRICSPLUS_URLS[0]).mock(return_value=httpx.Response(500))
+        mock.get(providers.LYRICSPLUS_URLS[1]).mock(return_value=httpx.Response(404))
+        assert await providers.from_lyricsplus(q) is None
+
+
+async def test_musixmatch_android_api_and_token_refresh(monkeypatch):
+    from app.lyrics import sources_extra
+    from app.lyrics.base import Query
+
+    monkeypatch.setattr(sources_extra, "_mxm_anon_token", None)
+    monkeypatch.setattr(sources_extra, "_mxm_anon_at", 0.0)
+    tokens = iter(["expired_tok", "fresh_tok"])
+    with respx.mock(assert_all_called=False) as mock:
+        tok_route = mock.get("https://apic.musixmatch.com/ws/1.1/token.get").mock(
+            side_effect=lambda _req: httpx.Response(200, json={"message": {"body": {"user_token": next(tokens)}}})
+        )
+
+        def macro_reply(req: httpx.Request) -> httpx.Response:
+            assert req.url.params.get("app_id") == "android-player-v1.0"
+            if req.url.params.get("usertoken") == "expired_tok":
+                return httpx.Response(200, json={"message": {"header": {"status_code": 401, "hint": "renew"}, "body": {}}})
+            return httpx.Response(200, json={
+                "message": {
+                    "header": {"status_code": 200},
+                    "body": {
+                        "macro_calls": {
+                            "matcher.track.get": {"message": {"body": {"track": {
+                                "track_name": "Bohemian Rhapsody",
+                                "artist_name": "Queen",
+                                "track_length": 355,
+                                "has_richsync": 1,
+                                "commontrack_id": 132596578,
+                            }}}},
+                        }
+                    },
+                }
+            })
+
+        mock.get("https://apic.musixmatch.com/ws/1.1/macro.subtitles.get").mock(side_effect=macro_reply)
+        mock.get("https://apic.musixmatch.com/ws/1.1/track.richsync.get").mock(
+            return_value=httpx.Response(200, json={
+                "message": {
+                    "body": {
+                        "richsync": {
+                            "richsync_body": '[{"ts": 0.02, "te": 2.5, "x": "Is this", "l": [{"c": "Is", "o": 0.0}, {"c": " ", "o": 0.3}, {"c": "this", "o": 0.4}]}]'
+                        }
+                    }
+                }
+            })
+        )
+        found = await sources_extra.from_musixmatch(Query(artist="Queen", title="Bohemian Rhapsody", duration_s=355))
+        assert tok_route.call_count == 2
+        assert found is not None and found.source == "musixmatch" and found.kind == "word"
+        assert found.lines[0]["text"] == "Is this"
+
+
+async def test_qqmusic_shc_search_and_musicu_lyric_fallback():
+    from app.lyrics import sources_extra
+    from app.lyrics.base import Query
+
+    with respx.mock(assert_all_called=True) as mock:
+        mock.get("https://shc.y.qq.com/soso/fcgi-bin/client_search_cp").mock(return_value=httpx.Response(200, json={
+            "data": {"song": {"list": [{"songmid": "0045tAZt4NjeBS", "songname": "Группа крови", "singer": [{"name": "Кино"}], "interval": 284}]}}
+        }))
+        mock.get("https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg").mock(
+            return_value=httpx.Response(200, json={"retcode": 1101})
+        )
+        import base64
+        encoded = base64.b64encode("[00:00.00]Группа крови - Кино\n[00:45.52]Тёплое место".encode()).decode()
+        mock.post("https://u.y.qq.com/cgi-bin/musicu.fcg").mock(
+            return_value=httpx.Response(200, json={"req": {"code": 0, "data": {"lyric": encoded}}})
+        )
+        found = await sources_extra.from_qqmusic(Query(artist="Кино", title="Группа крови", duration_s=284))
+        assert found is not None and found.source == "qqmusic" and found.kind == "synced"
+        assert found.lines == [{"t": 45520, "text": "Тёплое место"}]
+
+
+async def test_spotify_lyrics_prefers_warm_catalog_search_before_session(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.catalog.models import CatalogTrack, SearchResults
+    from app.lyrics import sources_extra
+    from app.lyrics.base import Query
+
+    async def fake_cred() -> str:
+        return "secret"
+
+    async def fake_catalog_search(q: str, *, kinds: tuple[str, ...] = ("track",), limit: int = 6) -> SearchResults:
+        return SearchResults(tracks=[
+            CatalogTrack(ref="sp:4iRg9tHDgmRPvv56IC46Pl", source="sp", id="4iRg9tHDgmRPvv56IC46Pl",
+                         title="Группа крови", artist="Кино", artists=["Кино"], duration_s=284)
+        ])
+
+    async def fail_session_search(*args, **kwargs):
+        raise AssertionError("spotify_session.search_tracks should not be called when catalog search succeeds")
+
+    async def fake_track_lyrics(secret: str, track_id: str) -> dict:
+        assert secret == "secret" and track_id == "4iRg9tHDgmRPvv56IC46Pl"
+        return {"lyrics": {"syncType": "LINE_SYNCED", "lines": [{"startTimeMs": "1000", "words": "Тёплое место"}]}}
+
+    monkeypatch.setattr(sources_extra, "spotify_credential", fake_cred)
+    monkeypatch.setattr(sources_extra.services, "svc", SimpleNamespace(spotify=SimpleNamespace(search=fake_catalog_search)))
+    monkeypatch.setattr(sources_extra.spotify_session, "search_tracks", fail_session_search)
+    monkeypatch.setattr(sources_extra.spotify_session, "track_lyrics", fake_track_lyrics)
+
+    found = await sources_extra.from_spotify(Query(artist="Кино", title="Группа крови", duration_s=284))
+    assert found is not None and found.source == "spotify" and found.kind == "synced"
+
+
+async def test_karalyr_omits_album_and_validates_same_song():
+    from app.lyrics import sources_extra
+    from app.lyrics.base import Query
+
+    with respx.mock(assert_all_called=True) as mock:
+        route = mock.get("https://karalyr.com/api/get").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "artistName": "Ana Kokic",
+                    "trackName": "Svejedno",
+                    "duration": 197.621,
+                    "syncedLyrics": "[00:01.00]<00:01.00>Hello <00:02.00>world",
+                },
+            )
+        )
+        found = await sources_extra.from_karalyr(
+            Query(artist="Ana Kokic", title="Svejedno", album="Some Edition", duration_s=198)
+        )
+        assert dict(route.calls.last.request.url.params) == {"artist_name": "Ana Kokic", "track_name": "Svejedno"}
+        assert found is not None and found.source == "karalyr" and found.kind == "word"
+
+        mock.get("https://karalyr.com/api/get").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "artistName": "Wrong Artist",
+                    "trackName": "Other Song",
+                    "duration": 120.0,
+                    "syncedLyrics": "[00:01.00]Wrong",
+                },
+            )
+        )
+        assert await sources_extra.from_karalyr(Query(artist="Ana Kokic", title="Svejedno", duration_s=198)) is None
 
 
 def test_how_a_text_is_read():

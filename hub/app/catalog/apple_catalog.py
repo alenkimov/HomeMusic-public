@@ -244,7 +244,7 @@ class AppleMusicCatalog:
 
     def _http(self) -> httpx.AsyncClient:
         if self._client is None or self._client.is_closed:
-            self._client = make_client(timeout=15)
+            self._client = make_client(timeout=15, http2=False)
             self._owns_client = True
         return self._client
 

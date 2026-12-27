@@ -42,6 +42,7 @@ from app.db import session_scope
 from app.errors import EXTERNAL_ERRORS
 from app.models.base import utcnow
 from app.models.outbound import ServiceCheck, ServiceShape
+from app.providers.base import TrackUnavailableError
 
 log = logging.getLogger(__name__)
 
@@ -335,6 +336,8 @@ class Watched:
         t0 = time.monotonic()
         try:
             path = await self.inner.fetch(c, dest_dir, *args, **kwargs)
+        except TrackUnavailableError:
+            raise
         except (*EXTERNAL_ERRORS, RuntimeError, ValueError) as e:
             note(f"{self._prefix}.file", False, error_words(e), _ms(t0))
             raise
@@ -345,6 +348,8 @@ class Watched:
         t0 = time.monotonic()
         try:
             source = await self.inner.stream(c)
+        except TrackUnavailableError:
+            raise
         except (*EXTERNAL_ERRORS, RuntimeError, ValueError) as e:
             note(f"{self._prefix}.file", False, error_words(e), _ms(t0))
             raise

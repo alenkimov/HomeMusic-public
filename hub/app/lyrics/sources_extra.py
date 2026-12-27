@@ -20,11 +20,12 @@ from rapidfuzz import fuzz
 from selectolax.lexbor import LexborHTMLParser
 from sqlalchemy import select
 
-from app import integrations
+from app import integrations, services
 from app.catalog import spotify_session, yandex
 from app.catalog.ym import YandexError
 from app.config import get_settings
 from app.db import session_scope
+from app.errors import EXTERNAL_ERRORS
 from app.identity.recordings import ROUNDING_S, SAME_RECORDING_S, Recording, compare
 from app.lyrics import parse
 from app.lyrics.base import UA, Found, Query, make_found
@@ -47,6 +48,8 @@ _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _MULTI_BLANK_RE = re.compile(r"\n{3,}")
 _QQ_CREDIT_PREFIX = re.compile(r"^\s*.+\s+-\s+.+$")
 
+_MXM_BASE = "https://apic.musixmatch.com/ws/1.1"
+_MXM_APP_ID = "android-player-v1.0"
 _mxm_anon_token: str | None = None
 _mxm_anon_at: float = 0.0
 _MXM_TOKEN_TTL_S = 1800.0
@@ -189,16 +192,32 @@ async def from_spotify(q: Query) -> Found | None:
         query_text = " ".join(f"{q.artist} {q.title}".split())
         if not query_text:
             return None
-        hits = await spotify_session.search_tracks(secret, query_text, limit=6)
-        for h in hits:
-            sid = h.get("spotify_id") or h.get("id")
-            if not sid:
-                continue
-            dur_ms = int(h["duration_s"] * 1000) if h.get("duration_s") else None
-            artists = h.get("artists") or ([h["artist"]] if h.get("artist") else [])
-            if _same_song(q, h.get("title") or "", artists, dur_ms):
-                track_id = str(sid)
-                break
+        searched_catalog = False
+        if services.svc.spotify is not None:
+            try:
+                res = await services.svc.spotify.search(query_text, kinds=("track",), limit=6)
+                searched_catalog = True
+                for t in res.tracks:
+                    if not t.id:
+                        continue
+                    dur_ms = t.duration_s * 1000 if t.duration_s else None
+                    artists = t.artists or ([t.artist] if t.artist else [])
+                    if _same_song(q, t.title, artists, dur_ms):
+                        track_id = t.id
+                        break
+            except (*EXTERNAL_ERRORS, RuntimeError, ValueError, TypeError, KeyError) as e:
+                log.debug("lyrics: spotify catalog search failed, falling back to session: %r", e)
+        if not track_id and not searched_catalog:
+            hits = await spotify_session.search_tracks(secret, query_text, limit=6)
+            for h in hits:
+                sid = h.get("spotify_id") or h.get("id")
+                if not sid:
+                    continue
+                dur_ms = int(h["duration_s"] * 1000) if h.get("duration_s") else None
+                artists = h.get("artists") or ([h["artist"]] if h.get("artist") else [])
+                if _same_song(q, h.get("title") or "", artists, dur_ms):
+                    track_id = str(sid)
+                    break
         if not track_id:
             return None
     payload = await spotify_session.track_lyrics(secret, track_id)
@@ -213,17 +232,25 @@ async def from_spotify(q: Query) -> Found | None:
 
 async def from_karalyr(q: Query) -> Found | None:
     """Karalyr open karaoke database (LRCLIB-compatible API returning word-synced Enhanced LRC)."""
-    params: dict[str, str | int] = {"artist_name": q.artist, "track_name": q.title}
-    if q.album:
-        params["album_name"] = q.album
-    if q.duration_s:
-        params["duration"] = q.duration_s
-    async with make_client(headers={"User-Agent": UA}, timeout=15) as c:
+    if q.artist and q.title:
+        params: dict[str, str | int] = {"artist_name": q.artist, "track_name": q.title}
+    elif q.spotify_id:
+        params = {"spotify_id": q.spotify_id}
+    else:
+        return None
+    async with make_client(headers={"User-Agent": UA}, timeout=8, http2=False) as c:
         r = await c.get("https://karalyr.com/api/get", params=params)
     if r.status_code == 404:
         return None
     r.raise_for_status()
     d = r.json() or {}
+    track_name = d.get("trackName") or d.get("track_name") or d.get("name")
+    artist_name = d.get("artistName") or d.get("artist_name")
+    if track_name or artist_name:
+        dur = d.get("duration")
+        dur_ms = int(float(dur) * 1000) if isinstance(dur, (int, float)) and dur > 0 else None
+        if not _same_song(q, str(track_name or q.title), [str(artist_name or q.artist)], dur_ms):
+            return None
     if d.get("instrumental"):
         return Found("karalyr", instrumental=True)
     if synced := d.get("syncedLyrics"):
@@ -250,7 +277,7 @@ async def from_kugou(q: Query) -> Found | None:
     params: dict[str, str | int] = {"ver": 1, "man": "yes", "client": "mobi", "keyword": keyword}
     if q.duration_s:
         params["duration"] = q.duration_s * 1000
-    async with make_client(headers={"User-Agent": UA}, timeout=15, http2=False) as c:
+    async with make_client(headers={"User-Agent": UA}, timeout=8, http2=False) as c:
         r = await c.get("https://krcs.kugou.com/search", params=params)
         r.raise_for_status()
         candidates = (r.json() or {}).get("candidates") or []
@@ -293,7 +320,7 @@ async def from_qqmusic(q: Query) -> Found | None:
     headers = {"Referer": "https://y.qq.com/", "Accept": "application/json"}
     async with make_client(headers=headers, timeout=15, http2=False) as c:
         r = await c.get(
-            "https://c.y.qq.com/soso/fcgi-bin/client_search_cp",
+            "https://shc.y.qq.com/soso/fcgi-bin/client_search_cp",
             params={"w": f"{q.artist} {q.title}", "format": "json", "n": 8, "p": 1},
         )
         r.raise_for_status()
@@ -314,12 +341,34 @@ async def from_qqmusic(q: Query) -> Found | None:
                 break
         if not mid:
             return None
+        raw_lrc = ""
         r2 = await c.get(
             "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg",
             params={"songmid": mid, "format": "json", "nobase64": 1},
         )
-        r2.raise_for_status()
-        raw_lrc = html.unescape(str((r2.json() or {}).get("lyric") or "")).strip()
+        if r2.status_code == 200:
+            d2 = r2.json() or {}
+            if d2.get("retcode", 0) == 0:
+                raw_lrc = html.unescape(str(d2.get("lyric") or "")).strip()
+        if not raw_lrc:
+            r3 = await c.post(
+                "https://u.y.qq.com/cgi-bin/musicu.fcg",
+                json={
+                    "comm": {"ct": 24, "cv": 0},
+                    "req": {
+                        "module": "music.musichallSong.PlayLyricInfo",
+                        "method": "GetPlayLyricInfo",
+                        "param": {"songMID": mid},
+                    },
+                },
+            )
+            r3.raise_for_status()
+            encoded = (((r3.json() or {}).get("req") or {}).get("data") or {}).get("lyric") or ""
+            if isinstance(encoded, str) and encoded:
+                try:
+                    raw_lrc = html.unescape(base64.b64decode(encoded).decode("utf-8", errors="replace")).strip()
+                except ValueError as e:
+                    log.debug("lyrics: qqmusic base64 decode failed: %r", e)
     if not raw_lrc:
         return None
     lines = parse.parse_lrc(raw_lrc)
@@ -331,18 +380,21 @@ async def from_qqmusic(q: Query) -> Found | None:
 # --- Musixmatch ---------------------------------------------------------------------------------------
 
 
-async def _musixmatch_token(c: httpx.AsyncClient) -> str | None:
+async def _musixmatch_token(c: httpx.AsyncClient, *, force_refresh: bool = False) -> str | None:
     global _mxm_anon_token, _mxm_anon_at
     configured = get_settings().musixmatch_token.strip()
     if configured:
         return configured
+    if force_refresh:
+        _mxm_anon_token = None
+        _mxm_anon_at = 0.0
     now = time.monotonic()
     if _mxm_anon_token and now - _mxm_anon_at < _MXM_TOKEN_TTL_S:
         return _mxm_anon_token
     guid = str(uuid.uuid4())
     r = await c.get(
-        "https://apic-desktop.musixmatch.com/ws/1.1/token.get",
-        params={"app_id": "web-desktop-app-v1.0", "t": int(time.time() * 1000)},
+        f"{_MXM_BASE}/token.get",
+        params={"app_id": _MXM_APP_ID, "t": int(time.time() * 1000)},
         headers={"Cookie": f"x-mxm-token-guid={guid}"},
     )
     if r.status_code != 200:
@@ -356,66 +408,79 @@ async def _musixmatch_token(c: httpx.AsyncClient) -> str | None:
 
 async def from_musixmatch(q: Query) -> Found | None:
     """Musixmatch word-synced (richsync) + line-synced (subtitles) + plain lyrics."""
+    global _mxm_anon_token, _mxm_anon_at
     headers = {"User-Agent": BROWSER_HEADERS["User-Agent"], "Accept": "application/json"}
     async with make_client(headers=headers, timeout=15, http2=False) as c:
-        token = await _musixmatch_token(c)
-        if not token:
-            return None
-        params: dict[str, str | int] = {
-            "format": "json",
-            "namespace": "lyrics_richsynched",
-            "subtitle_format": "lrc",
-            "app_id": "web-desktop-app-v1.0",
-            "usertoken": token,
-            "q_artist": q.artist,
-            "q_track": q.title,
-        }
-        if q.album:
-            params["q_album"] = q.album
-        if q.duration_s:
-            params["q_duration"] = q.duration_s
-        if q.isrc:
-            params["track_isrc"] = q.isrc.upper()
-        r = await c.get("https://apic-desktop.musixmatch.com/ws/1.1/macro.subtitles.get", params=params)
-        if r.status_code != 200:
-            return None
-        calls = (((r.json() or {}).get("message") or {}).get("body") or {}).get("macro_calls") or {}
-        track_body = (((calls.get("matcher.track.get") or {}).get("message") or {}).get("body") or {}).get("track") or {}
-        if track_body:
-            if track_body.get("instrumental"):
-                return Found("musixmatch", instrumental=True)
-            dur = track_body.get("track_length")
-            dur_ms = int(dur * 1000) if isinstance(dur, (int, float)) and dur > 0 else None
-            if not _same_song(q, str(track_body.get("track_name") or ""), [str(track_body.get("artist_name") or "")], dur_ms):
+        for attempt in range(2):
+            token = await _musixmatch_token(c, force_refresh=attempt > 0)
+            if not token:
                 return None
-            # Try word-level richsync if the track has it
-            if track_body.get("has_richsync") and track_body.get("commontrack_id"):
-                rr = await c.get(
-                    "https://apic-desktop.musixmatch.com/ws/1.1/track.richsync.get",
-                    params={
-                        "format": "json",
-                        "app_id": "web-desktop-app-v1.0",
-                        "usertoken": token,
-                        "commontrack_id": track_body["commontrack_id"],
-                    },
-                )
-                if rr.status_code == 200:
-                    rb = ((((rr.json() or {}).get("message") or {}).get("body") or {}).get("richsync") or {}).get("richsync_body")
-                    if rb and (lines := parse.parse_musixmatch_richsync(rb)):
-                        return make_found("musixmatch", lines=lines)
+            params: dict[str, str | int] = {
+                "format": "json",
+                "namespace": "lyrics_richsynched",
+                "subtitle_format": "lrc",
+                "app_id": _MXM_APP_ID,
+                "usertoken": token,
+                "q_artist": q.artist,
+                "q_track": q.title,
+            }
+            if q.album:
+                params["q_album"] = q.album
+            if q.duration_s:
+                params["q_duration"] = q.duration_s
+            if q.isrc:
+                params["track_isrc"] = q.isrc.upper()
+            r = await c.get(f"{_MXM_BASE}/macro.subtitles.get", params=params)
+            if r.status_code in (401, 403):
+                _mxm_anon_token, _mxm_anon_at = None, 0.0
+                continue
+            if r.status_code != 200:
+                return None
+            msg = (r.json() or {}).get("message") or {}
+            header_status = (msg.get("header") or {}).get("status_code")
+            if header_status in (401, 403):
+                _mxm_anon_token, _mxm_anon_at = None, 0.0
+                continue
+            if header_status not in (None, 200):
+                return None
+            calls = ((msg.get("body") or {}).get("macro_calls")) or {}
+            track_body = (((calls.get("matcher.track.get") or {}).get("message") or {}).get("body") or {}).get("track") or {}
+            if track_body:
+                if track_body.get("instrumental"):
+                    return Found("musixmatch", instrumental=True)
+                dur = track_body.get("track_length")
+                dur_ms = int(dur * 1000) if isinstance(dur, (int, float)) and dur > 0 else None
+                if not _same_song(q, str(track_body.get("track_name") or ""), [str(track_body.get("artist_name") or "")], dur_ms):
+                    return None
+                # Try word-level richsync if the track has it
+                if track_body.get("has_richsync") and track_body.get("commontrack_id"):
+                    rr = await c.get(
+                        f"{_MXM_BASE}/track.richsync.get",
+                        params={
+                            "format": "json",
+                            "app_id": _MXM_APP_ID,
+                            "usertoken": token,
+                            "commontrack_id": track_body["commontrack_id"],
+                        },
+                    )
+                    if rr.status_code == 200:
+                        rb = ((((rr.json() or {}).get("message") or {}).get("body") or {}).get("richsync") or {}).get("richsync_body")
+                        if rb and (lines := parse.parse_musixmatch_richsync(rb)):
+                            return make_found("musixmatch", lines=lines)
 
-        sub_body = ((((calls.get("track.subtitles.get") or {}).get("message") or {}).get("body") or {}).get("subtitle_list") or [])
-        if sub_body and isinstance(sub_body[0], dict):
-            sub_txt = ((sub_body[0].get("subtitle") or {}).get("subtitle_body") or "").strip()
-            if sub_txt and (lines := parse.parse_lrc(sub_txt)):
-                return make_found("musixmatch", lines=lines)
+            sub_body = ((((calls.get("track.subtitles.get") or {}).get("message") or {}).get("body") or {}).get("subtitle_list") or [])
+            if sub_body and isinstance(sub_body[0], dict):
+                sub_txt = ((sub_body[0].get("subtitle") or {}).get("subtitle_body") or "").strip()
+                if sub_txt and (lines := parse.parse_lrc(sub_txt)):
+                    return make_found("musixmatch", lines=lines)
 
-        lyr_body = (((calls.get("track.lyrics.get") or {}).get("message") or {}).get("body") or {}).get("lyrics") or {}
-        plain = str(lyr_body.get("lyrics_body") or "").strip()
-        if plain:
-            # Strip Musixmatch free-tier disclaimer footer if present
-            plain = plain.split("******* This Lyrics is NOT", 1)[0].strip()
-            return make_found("musixmatch", plain=plain)
+            lyr_body = (((calls.get("track.lyrics.get") or {}).get("message") or {}).get("body") or {}).get("lyrics") or {}
+            plain = str(lyr_body.get("lyrics_body") or "").strip()
+            if plain:
+                # Strip Musixmatch free-tier disclaimer footer if present
+                plain = plain.split("******* This Lyrics is NOT", 1)[0].strip()
+                return make_found("musixmatch", plain=plain)
+            return None
     return None
 
 

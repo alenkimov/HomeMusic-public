@@ -77,3 +77,26 @@ async def test_http_error_raises(mb: MusicBrainzClient, respx_mock: respx.Router
     respx_mock.get(f"{BASE_URL}/artist").respond(400, json={"error": "bad query"})
     with pytest.raises(MusicBrainzError):
         await mb.search_artists("Кино")
+
+
+async def test_transport_error_retries_without_tripping_cooldown(
+    mb: MusicBrainzClient,
+    respx_mock: respx.Router,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from app.catalog import musicbrainz as mb_mod
+
+    async def no_sleep(_seconds: float) -> None:
+        return None
+
+    monkeypatch.setattr(mb_mod.asyncio, "sleep", no_sleep)
+    route = respx_mock.get(f"{BASE_URL}/recording").mock(
+        side_effect=[
+            httpx.ConnectError("keep-alive reset"),
+            httpx.Response(200, json=load("recording_kino")),
+        ]
+    )
+    tracks = await mb.search_recordings("Кино", "Группа крови")
+    assert route.call_count == 2
+    assert len(tracks) == 5
+    assert mb._down_until == 0.0

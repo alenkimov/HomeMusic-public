@@ -12,7 +12,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from collections.abc import Callable, Coroutine
 from datetime import UTC, date, datetime
+from pathlib import Path
 from typing import Any
 
 from app.config import YtdlpCfg
@@ -25,7 +27,7 @@ from app.matching.normalize import (
     uncensored_marker,
 )
 from app.matching.score import artist_sim
-from app.providers.base import Candidate, ProviderError, StreamSource, TrackQuery
+from app.providers.base import Candidate, ProgressCb, ProviderError, StreamSource, TrackQuery, TrackUnavailableError
 from app.providers.ytdlp import YoutubeAccess, YtdlpProvider
 from app.providers.ytdlp_results import (
     _TOPIC_SUFFIX,
@@ -179,6 +181,20 @@ def sc_entry_to_candidate(e: dict) -> Candidate | None:
     )
 
 
+def _is_soundcloud_preview(info: dict, c: Candidate | None = None) -> bool:
+    formats = info.get("formats") or []
+    if formats and all("preview" in str(f.get("format_id") or "").lower() for f in formats):
+        return True
+    dur = info.get("duration")
+    return bool(
+        c is not None
+        and c.duration_s
+        and c.duration_s > 40
+        and isinstance(dur, (int, float))
+        and 0 < dur <= 32
+    )
+
+
 class SoundcloudProvider(YtdlpProvider):
     """SoundCloud through yt-dlp (its public web client id, no account). Audio is HLS AAC 160 kbps: no `stream`
     (the Hub proxies plain HTTP audio); listening plays a copy the Hub downloads first (`app.listen`)."""
@@ -209,6 +225,9 @@ class SoundcloudProvider(YtdlpProvider):
             return c
         info = await self._run(self._extract, c.page_url, check_formats=False)
         abrs = [f.get("abr") for f in info.get("formats") or [] if f.get("abr")]
+        extra = {**c.extra, "isrc": info.get("isrc") or c.extra.get("isrc")}
+        if _is_soundcloud_preview(info, c):
+            extra["preview_only"] = True
         return c.model_copy(update={
             "enriched": True,
             "provider_id": str(info.get("id") or c.provider_id),
@@ -216,8 +235,20 @@ class SoundcloudProvider(YtdlpProvider):
             "bitrate_kbps": round(max(abrs)) if abrs else c.bitrate_kbps,
             "upload_date": _parse_upload_date(info.get("upload_date")) or c.upload_date,
             "cover_url": info.get("thumbnail") or c.cover_url,
-            "extra": {**c.extra, "isrc": info.get("isrc") or c.extra.get("isrc")},
+            "extra": extra,
         })
+
+    def _check_extracted_info(self, info: dict, c: Candidate) -> None:
+        if _is_soundcloud_preview(info, c):
+            raise TrackUnavailableError(f"SoundCloud: доступен только 30-секундный фрагмент для {c.provider_id}")
+
+    async def fetch(
+        self, c: Candidate, dest_dir: Path,
+        on_progress: ProgressCb | Callable[[float], Coroutine[None, None, None]] | None = None,
+    ) -> Path:
+        if c.extra.get("preview_only"):
+            raise TrackUnavailableError(f"SoundCloud: доступен только 30-секундный фрагмент для {c.provider_id}")
+        return await super().fetch(c, dest_dir, on_progress=on_progress)
 
     def media_url(self, c: Candidate) -> str:
         return c.page_url

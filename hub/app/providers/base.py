@@ -74,6 +74,10 @@ class ProviderUnavailable(ProviderError):
     """No healthy domain / service unreachable."""
 
 
+class TrackUnavailableError(ProviderError):
+    """Individual track is DRM-protected, preview-only, or removed (not a provider-wide outage)."""
+
+
 ProgressCb = Callable[[float], None]
 
 

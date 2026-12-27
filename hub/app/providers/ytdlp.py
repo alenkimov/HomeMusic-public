@@ -33,7 +33,7 @@ from app import outbound
 from app.config import YtdlpCfg
 from app.errors import EXTERNAL_ERRORS
 from app.net import PrioritySemaphore, make_client
-from app.providers.base import Candidate, ProgressCb, ProviderError, StreamSource, TrackQuery
+from app.providers.base import Candidate, ProgressCb, ProviderError, StreamSource, TrackQuery, TrackUnavailableError
 from app.providers.ytdlp_media import (
     MEDIA_HOST_SUFFIX,
     ad_wait_s,
@@ -110,6 +110,10 @@ RATE_MESSAGE = "YouTube временно ограничил запросы. По
 
 class _YoutubeRefusal(ProviderError):
     """A session/IP refusal, rather than an unavailable individual video."""
+
+
+def _is_drm_error(msg: str) -> bool:
+    return "drm protected" in msg.lower()
 
 
 def _refusal_message(msg: str) -> str | None:
@@ -310,6 +314,8 @@ class YtdlpProvider:
                 if self._youtube and (message := _refusal_message(msg)):
                     self._youtube.block(message, revision)
                     raise _YoutubeRefusal(message) from None
+                if _is_drm_error(msg):
+                    raise TrackUnavailableError(msg) from e
                 if not self._js and ("challenge" in msg.lower() or "format is not available" in msg):
                     msg += " (no JS runtime found: install Deno 2.3+ or Node 22+)"
                 raise ProviderError(msg) from e
@@ -481,6 +487,9 @@ class YtdlpProvider:
         """The page yt-dlp downloads the candidate from."""
         return WATCH_URL.format(id=c.provider_id)
 
+    def _check_extracted_info(self, info: dict, c: Candidate) -> None:
+        """Hook for subclasses to reject individual DRM/preview-only tracks before downloading."""
+
     async def fetch(
         self, c: Candidate, dest_dir: Path,
         on_progress: ProgressCb | Callable[[float], Coroutine[None, None, None]] | None = None,
@@ -531,6 +540,7 @@ class YtdlpProvider:
                 for again in (False, True):
                     info = ydl.extract_info(self.media_url(c), download=False, process=False)
                     info = on_answering_servers(info, avoid_hosts=avoid)
+                    self._check_extracted_info(info, c)
                     try:
                         info = ydl.process_ie_result(info, download=True)
                         break

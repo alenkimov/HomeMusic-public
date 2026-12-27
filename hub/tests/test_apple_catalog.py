@@ -161,3 +161,12 @@ async def test_external_profiles_verifies_ytm_and_soundcloud_against_known_title
     assert by_svc["ytm"].url == "https://music.youtube.com/channel/UC_TAK_REAL"
     assert by_svc["soundcloud"].url == "https://soundcloud.com/tak-real"
     assert by_svc["soundcloud"].followers == 5000
+
+
+async def test_apple_catalog_disables_http2_on_shared_client():
+    cat = AppleMusicCatalog()
+    client = cat._http()
+    try:
+        assert client._transport.http2 is False
+    finally:
+        await cat.aclose()

@@ -17,6 +17,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.parse import quote
 
+import httpx
 import yaml
 from rapidfuzz import fuzz
 
@@ -157,7 +158,7 @@ async def from_lrcred(q: Query) -> Found | None:
 
 LYRICSPLUS_URLS = (
     "https://lyricsplus.binimum.org/v2/lyrics/get",
-    "https://lyricsplus.prjktla.my.id/v2/lyrics/get",
+    "https://lyricsplus.prjktla.workers.dev/v2/lyrics/get",
 )
 LYRICSPLUS_URL = LYRICSPLUS_URLS[0]
 
@@ -173,12 +174,13 @@ async def from_lyricsplus(q: Query) -> Found | None:
         if q.album:
             params["album"] = q.album
     r = None
-    async with make_client(headers={"User-Agent": UA}, timeout=20) as c:
+    mirror_timeout = httpx.Timeout(6.5, connect=4.0)
+    async with make_client(headers={"User-Agent": UA}, timeout=6.5) as c:
         last_err: Exception | None = None
         for url in LYRICSPLUS_URLS:
             try:
-                cand = await c.get(url, params=params)
-                if cand.status_code in (200, 404):
+                cand = await c.get(url, params=params, timeout=mirror_timeout)
+                if cand.status_code in (200, 400, 404, 204):
                     r = cand
                     break
                 if cand.status_code >= 500:
@@ -194,7 +196,7 @@ async def from_lyricsplus(q: Query) -> Found | None:
             if last_err is not None:
                 raise last_err
             return None
-    if r.status_code == 404:
+    if r.status_code in (400, 404, 204):
         return None
     r.raise_for_status()
     d = r.json() or {}

@@ -382,6 +382,9 @@ class MusicBrainzClient:
                     retry_statuses=_MB_RETRY,
                 )
             except (httpx.TransportError, httpx.TimeoutException) as e:
+                if attempt < 2:
+                    await asyncio.sleep(2.0 * (attempt + 1))
+                    continue
                 self._down_until = time.monotonic() + DOWN_COOLDOWN_S
                 log.warning("musicbrainz: %s failed (%s) — pausing MB calls for %.0fs", path, type(e).__name__, DOWN_COOLDOWN_S)
                 raise MusicBrainzError(f"MB {path} -> {type(e).__name__}") from e

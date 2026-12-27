@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from app.config import YtdlpCfg
-from app.providers.base import Candidate, ProviderError, TrackQuery
+from app.providers.base import Candidate, ProviderError, TrackQuery, TrackUnavailableError
 from app.providers.reuploads import (
     SoundcloudProvider,
     YtReuploadProvider,
@@ -154,3 +154,34 @@ async def test_soundcloud_has_no_listening_stream():
     assert p.streams is False  # listening downloads the file first (app.listen)
     with pytest.raises(ProviderError):
         await p.stream(c)
+
+
+async def test_soundcloud_drm_and_preview_raise_track_unavailable(monkeypatch, tmp_path):
+    from yt_dlp.utils import DownloadError
+
+    p = SoundcloudProvider(YtdlpCfg())
+    c = Candidate(provider="soundcloud", provider_id="859142203", artist="Кино", title="Группа крови",
+                  duration_s=284, page_url="https://soundcloud.com/a/b")
+
+    def drm_extract(url: str, **opts: Any) -> dict:
+        raise DownloadError("ERROR: [soundcloud] 859142203: This video is DRM protected")
+
+    monkeypatch.setattr(p, "_extract", drm_extract)
+    with pytest.raises(TrackUnavailableError):
+        await p.enrich(c)
+
+    def preview_extract(url: str, **opts: Any) -> dict:
+        return {
+            "id": "859142203",
+            "duration": 30.0,
+            "formats": [{"format_id": "hls_mp3_0_0_preview", "abr": 128}],
+        }
+
+    monkeypatch.setattr(p, "_extract", preview_extract)
+    enriched = await p.enrich(c)
+    assert enriched.extra.get("preview_only") is True
+    with pytest.raises(TrackUnavailableError):
+        await p.fetch(enriched, tmp_path)
+
+    with pytest.raises(TrackUnavailableError):
+        p._check_extracted_info({"duration": 30.0, "formats": [{"format_id": "http_mp3_0_0_preview"}]}, c)
