@@ -1,0 +1,351 @@
+import { useSyncExternalStore } from 'react';
+import { api } from '../api/client';
+import type { ListenOut } from '../api/types';
+import { filePickerTarget, openFindFile } from '../lib/findFile';
+import { fmtNum } from '../lib/format';
+import { imageUrl } from '../lib/img';
+import { artistTo, creditedOf, isUpload, type ListenTrack } from '../lib/listenTrack';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
+import { albumPath, enc, Link } from '../lib/router';
+import { copyImage, copyText } from '../lib/share';
+import { openTagsSheet, tagKey, tagLabel, useTrackTags, type Tag } from '../lib/tags';
+import { toast } from '../lib/ui';
+import { ArtistRow } from './Artist';
+import { ContextMenu, menuPressProps, useContextMenu } from './ContextMenu';
+import { AlbumMenu, CreditedArtistMenu, NdAlbumMenu } from './EntityMenus';
+import { FileRow } from './FileInfo';
+import { Icon } from './Icon';
+import { LikeButton } from './LikeButton';
+import { ServiceBadge } from './ServiceBadge';
+import { Cover, cx } from './ui';
+import { OtherVersions } from './Versions';
+
+export type PlayerCardStyle = 'solid' | 'liquid' | 'smoked' | 'unified';
+
+export const PLAYER_CARD_STYLES: readonly PlayerCardStyle[] = ['solid', 'liquid', 'smoked', 'unified'];
+
+const PLAYER_CARD_STYLE_KEY = 'hm-player-card-style';
+const styleEvents = new EventTarget();
+
+export function readPlayerCardStyle(): PlayerCardStyle {
+  try {
+    const raw = localStorage.getItem(PLAYER_CARD_STYLE_KEY);
+    return PLAYER_CARD_STYLES.find((s) => s === raw) ?? 'solid';
+  } catch {
+    /* Storage is optional. */
+    return 'solid';
+  }
+}
+
+export function setPlayerCardStyle(style: PlayerCardStyle): void {
+  try {
+    localStorage.setItem(PLAYER_CARD_STYLE_KEY, style);
+  } catch {
+    /* Storage is optional. */
+  }
+  styleEvents.dispatchEvent(new Event('change'));
+}
+
+export function usePlayerCardStyle(): PlayerCardStyle {
+  return useSyncExternalStore(
+    (cb) => {
+      styleEvents.addEventListener('change', cb);
+      return () => styleEvents.removeEventListener('change', cb);
+    },
+    readPlayerCardStyle,
+    () => 'solid',
+  );
+}
+
+const CARD_SURFACE: Record<Exclude<PlayerCardStyle, 'unified'>, string> = {
+  solid: 'rounded-2xl bg-surface',
+  liquid: 'rounded-2xl hm-player-card-liquid',
+  smoked: 'rounded-2xl hm-player-card-smoked',
+};
+
+const TAGS_INTERACTIVE_STYLE: Record<PlayerCardStyle, string> = {
+  solid: 'hover:bg-hover',
+  liquid: 'transition-colors hover:bg-white/[0.10] active:bg-white/[0.14]',
+  smoked: 'transition-colors hover:bg-[#1c1c24]/70 active:bg-[#22222c]/80',
+  unified: 'transition-colors hover:bg-white/[0.06] active:bg-white/[0.10]',
+};
+
+/** Bottom details section of the full player: credited artists, album, playing file, tags, Spotify plays, and other versions. */
+export function PlayerDetails({
+  track,
+  info,
+  phase,
+  error,
+  waiting,
+  local,
+}: {
+  track: ListenTrack;
+  info: ListenOut | null | undefined;
+  phase: string;
+  error: string | null;
+  waiting: boolean;
+  local: boolean;
+}) {
+  const cardStyle = usePlayerCardStyle();
+  const libraryId = info?.track_id ?? track.library_track_id;
+  const { tags: trackTags } = useTrackTags(libraryId);
+  const versionTrackId = info?.track_id ?? track.library_track_id;
+  const versionSongId = versionTrackId == null ? (info?.nd_song_id ?? track.nd_song_id) : null;
+
+  const blocks = (
+    <>
+      <Credits track={track} info={info} phase={phase} error={error} waiting={waiting} local={local} cardStyle={cardStyle} />
+      <PlayerTags tags={trackTags} tagsKey={tagKey({ library_track_id: libraryId })} title={track.title} cardStyle={cardStyle} />
+      {!isUpload(track) && (
+        <SpotifyTrackPlays key={track.ref} track={track} songId={info?.nd_song_id || track.nd_song_id} cardStyle={cardStyle} />
+      )}
+      {!isUpload(track) && (versionTrackId != null || versionSongId) && (
+        <OtherVersions
+          key={versionTrackId ?? versionSongId}
+          trackId={versionTrackId}
+          songId={versionSongId}
+          embedded={cardStyle === 'unified'}
+          cardClass={cardStyle === 'unified' ? undefined : CARD_SURFACE[cardStyle]}
+        />
+      )}
+    </>
+  );
+
+  if (cardStyle === 'unified') {
+    return (
+      <div className="hm-player-card-unified mx-4 mt-5 overflow-hidden rounded-[20px] [&>*+*]:border-t [&>*+*]:border-white/[0.07]">
+        {blocks}
+      </div>
+    );
+  }
+  return blocks;
+}
+
+const GENRES_SHOWN = 8;
+
+/** The track's genres and the listener's own tags, under the credits (its language is not said: «Без слов» is the
+ * domra on top). A tap: the tags of the track, to change. */
+function PlayerTags({
+  tags,
+  tagsKey,
+  title,
+  cardStyle,
+}: {
+  tags: Tag[];
+  tagsKey: string | null;
+  title: string;
+  cardStyle: PlayerCardStyle;
+}) {
+  // the own tags first, then auto genres/contexts/moods — the most of the library's first
+  const auto = tags.filter((t) => t.group === 'genre' || t.group === 'context' || t.group === 'mood').sort((a, b) => b.count - a.count);
+  const all = [...tags.filter((t) => t.group === 'own'), ...auto];
+  if (!all.length) return null;
+  const shown = all.slice(0, GENRES_SHOWN);
+  const chips = shown.map((t) => (
+    <span key={t.id} className={cx('rounded-full px-3 py-1 text-[13px]', t.group === 'own' ? 'bg-accent/15 text-accent' : 'bg-fg/10')}>{tagLabel(t)}</span>
+  ));
+  if (all.length > shown.length) chips.push(<span key="more" className="px-1 py-1 text-[13px] text-muted">ещё {all.length - shown.length}</span>);
+  const body = <><Icon name="tag" size={18} className="mt-1 shrink-0 text-muted" /><span className="flex min-w-0 flex-wrap gap-1.5">{chips}</span></>;
+  const shell = cardStyle === 'unified' ? 'px-4 py-3' : cx('mx-4 mt-3 px-4 py-3', CARD_SURFACE[cardStyle]);
+  return tagsKey ? (
+    <button
+      type="button"
+      onClick={() => openTagsSheet([tagsKey], title)}
+      aria-label="Теги трека"
+      className={cx('flex items-start gap-3 text-left', cardStyle === 'unified' ? 'w-full' : 'w-[calc(100%-2rem)]', shell, TAGS_INTERACTIVE_STYLE[cardStyle])}
+    >
+      {body}
+    </button>
+  ) : (
+    <section aria-label="Теги трека" className={cx('flex items-start gap-3', shell)}>{body}</section>
+  );
+}
+
+function SpotifyTrackPlays({
+  track,
+  songId,
+  cardStyle,
+}: {
+  track: ListenTrack;
+  songId?: string | null;
+  cardStyle: PlayerCardStyle;
+}) {
+  const fetched = useHubQuery({
+    queryKey: qk.system.player('spotify-track', `${track.ref}:${songId ?? ''}`),
+    queryFn: (signal) => api.spotifyTrack({ nd_song_id: songId, ref: track.ref }, signal),
+    enabled: track.spotify_plays == null,
+  });
+  const count = track.spotify_plays ?? fetched.data?.spotify_plays;
+  if (count == null) return null;
+  return (
+    <div className={cardStyle === 'unified' ? 'px-4 py-3' : cx('mx-4 mt-3 px-4 py-3', CARD_SURFACE[cardStyle])}>
+      <ServiceBadge service="spotify" label={`${fmtNum(count)} прослушиваний в Spotify`} size={16} />
+    </div>
+  );
+}
+
+/** Who is credited, the album, and the file with its current state (loading, error, or quality note). */
+function Credits({
+  track,
+  info,
+  phase,
+  error,
+  waiting,
+  local,
+  cardStyle,
+}: {
+  track: ListenTrack;
+  info: ListenOut | null | undefined;
+  phase: string;
+  error: string | null;
+  waiting: boolean;
+  local: boolean;
+  cardStyle: PlayerCardStyle;
+}) {
+  const people = creditedOf(track);
+  const albumMenu = useContextMenu();
+  const albumTo = track.album_ref || track.release_id ? albumPath({ ref: track.album_ref ?? '', release_id: track.release_id })
+    : track.nd_album_id ? `/lib/album/${enc(track.nd_album_id)}` : null;
+  const album = track.album ? (
+    <>
+      <Cover src={track.cover_small_url ?? track.cover_url} size={48} alt="" icon="disc" />
+      <span className="min-w-0 flex-1">
+        <span className={cx('block truncate text-[15px] font-medium', albumTo && 'group-hover/album:underline')}>{track.album}</span>
+        <span className="block truncate text-[13px] text-muted">{['Альбом', track.year].filter(Boolean).join(' · ')}</span>
+      </span>
+    </>
+  ) : null;
+  const albumRow = 'group/album flex min-w-0 flex-1 items-center gap-3 py-2';
+  // another file for the track: the library's, put in place of its own; else the first one for it
+  const libraryId = info?.track_id ?? track.library_track_id;
+  const target = isUpload(track) ? null
+    : info?.kind === 'library' && libraryId != null
+      ? { library_track_id: libraryId, title: track.title, artist: track.artist, has_file: true }
+      : filePickerTarget({ ...track, library_track_id: libraryId });
+  const findFile = target ? () => openFindFile(target) : undefined;
+  const albumCover = track.cover_url ?? track.cover_small_url;
+  const albumRefId = track.release_id ? String(track.release_id) : track.album_ref ?? undefined;
+  const albumNdId = track.nd_album_id ?? undefined;
+  const albumLike = track.album && (albumRefId || albumNdId) ? (
+    <LikeButton
+      targetType="album"
+      refId={albumRefId}
+      ndId={albumNdId}
+      title={track.album}
+      data={{ title: track.album, artist: track.artist, cover_url: albumCover }}
+      className="-mr-1 shrink-0"
+    />
+  ) : null;
+  return (
+    <section
+      aria-label="Исполнители, альбом и файл"
+      className={cardStyle === 'unified' ? 'px-4 py-1.5' : cx('mx-4 mt-5 px-4 py-1.5', CARD_SURFACE[cardStyle])}
+    >
+      <ul>
+        {people.map((a, i) => <li key={`${a.ref ?? a.name}:${i}`}><Credit a={a} /></li>)}
+      </ul>
+      {album && (
+        <div
+          {...menuPressProps(albumMenu.openAt)}
+          className="-mx-2.5 flex min-h-16 select-none items-center gap-3 rounded-xl px-2.5 transition-colors duration-150 hover:bg-fg/[0.06] active:bg-fg/[0.11] [-webkit-touch-callout:none]"
+        >
+          {albumTo
+            ? <Link to={albumTo} className={albumRow}>{album}</Link>
+            : <div className={albumRow}>{album}</div>}
+          {albumLike}
+        </div>
+      )}
+      {albumMenu.shown && track.album && (
+        track.album_ref || track.release_id ? (
+          <AlbumMenu
+            album={{
+              ref: track.album_ref ?? '',
+              release_id: track.release_id ?? null,
+              title: track.album,
+              artist: track.artist,
+              artist_ref: track.artist_ref ?? null,
+              hub_artist_id: track.hub_artist_id ?? null,
+              cover_url: track.cover_url ?? null,
+              cover_small_url: track.cover_small_url ?? null,
+            }}
+            at={albumMenu.at}
+            onClose={albumMenu.close}
+          />
+        ) : track.nd_album_id ? (
+          <NdAlbumMenu
+            album={{
+              id: track.nd_album_id,
+              title: track.album,
+              artist: track.artist,
+              artist_id: track.nd_artist_id ?? null,
+              cover_url: albumCover ?? null,
+            }}
+            at={albumMenu.at}
+            onClose={albumMenu.close}
+          />
+        ) : (
+          <ContextMenu
+            at={albumMenu.at}
+            head={{ title: track.album, sub: track.artist, cover: <Cover src={albumCover ?? null} size={44} icon="disc" /> }}
+            onClose={albumMenu.close}
+            entries={[
+              { icon: 'copy', label: 'Скопировать название', onSelect: () => void copyText(track.album!).then((ok) => ok && toast('Название скопировано', 'success')) },
+              albumCover && {
+                icon: 'image',
+                label: 'Скопировать обложку',
+                onSelect: () => {
+                  const url = imageUrl(albumCover);
+                  if (url) void copyImage(url).then((r) => r && toast(r === 'image' ? 'Обложка скопирована' : 'Ссылка на обложку скопирована', 'success'));
+                },
+              },
+            ]}
+          />
+        )
+      )}
+      <FileRow info={info} file={track.file} trackId={libraryId} phase={phase} error={error} waiting={waiting} local={local} onFind={findFile} />
+    </section>
+  );
+}
+
+/** One credited artist: their photo, their page, their ♥. Known by the catalog's record of them; else by the Hub's
+ * own (`id`); else by the name alone — any of its spellings the Hub keeps («Михаил Круг» of the artist kept as
+ * «Mikhail Krug»), else the catalog's artist of that very name — as the link of a bare name finds them. */
+function Credit({ a }: { a: { name: string; ref?: string | null; nd?: string | null; id?: number | null } }) {
+  const menu = useContextMenu();
+  const known = a.ref ?? (a.id ? String(a.id) : undefined);
+  const named = useHubQuery({
+    queryKey: qk.system.player('artist-named', a.name),
+    queryFn: (signal) => api.artistNamed(a.name, signal),
+    enabled: !known && !!a.name.trim(),
+    keep: `credit:${a.name}`,
+    staleTime: 5 * 60_000,
+  });
+  const who = known ?? named.data?.ref ?? undefined;
+  const photo = useHubQuery({
+    queryKey: qk.catalog.artistPhoto(who ?? ''),
+    queryFn: (signal) => api.catalogArtistPhoto(who!, signal),
+    enabled: !!who,
+    staleTime: 5 * 60_000,
+  });
+  // a catalog's record is followed by its ♥; the Hub's own number is no such record
+  const followed = a.ref ?? (who && !/^\d+$/.test(who) ? who : undefined);
+  return (
+    <div {...menuPressProps(menu.openAt)}>
+      <ArtistRow
+        artist={{ name: a.name, to: artistTo(a.ref || a.id ? a : who ? { ...a, ref: who } : a) }}
+        picture={<Cover src={photo.data?.url} size={48} round alt="" icon="user" />}
+        actions={followed && <LikeButton targetType="artist" refId={followed} title={a.name} data={{ name: a.name }} className="-mr-1" />}
+        className="-mx-2.5 !px-2.5 rounded-xl"
+      />
+      {menu.shown && (
+        <CreditedArtistMenu
+          artist={{ ...a, ref: followed ?? a.ref }}
+          picture={photo.data?.url}
+          at={menu.at}
+          onClose={menu.close}
+        />
+      )}
+    </div>
+  );
+}

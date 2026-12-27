@@ -267,6 +267,25 @@ html[data-ios-glass-search='1'] {
   .pt-bar-safe {
     padding-top: var(--hm-bar-top);
   }
+  .hm-player-card-liquid,
+  .hm-player-card-unified {
+    background: rgb(255 255 255 / 0.065);
+    -webkit-backdrop-filter: blur(28px) saturate(185%);
+    backdrop-filter: blur(28px) saturate(185%);
+    border: 1px solid rgb(255 255 255 / 0.11);
+    box-shadow:
+      inset 0 0.5px 0 rgb(255 255 255 / 0.24),
+      0 12px 32px rgb(0 0 0 / 0.34);
+  }
+  .hm-player-card-smoked {
+    background: rgb(16 16 20 / 0.58);
+    -webkit-backdrop-filter: blur(24px) saturate(150%);
+    backdrop-filter: blur(24px) saturate(150%);
+    border: 1px solid rgb(255 255 255 / 0.08);
+    box-shadow:
+      inset 0 0.5px 0 rgb(255 255 255 / 0.12),
+      0 10px 26px rgb(0 0 0 / 0.36);
+  }
 }
 
 @keyframes hm-fade-up {

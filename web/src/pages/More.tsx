@@ -18,6 +18,7 @@ import { Icon, type IconName } from '../components/Icon';
 import { IconButton, PageHeader, Badge, Segmented, cx } from '../components/ui';
 import { setDockLyricEnabled, useDockLyricEnabled } from '../components/SeekLine';
 import { setForYouStyle, useForYouStyle, type ForYouStyle } from '../components/ForYouTiles';
+import { setPlayerCardStyle, usePlayerCardStyle, type PlayerCardStyle } from '../components/PlayerDetails';
 import { activeEqLabel, openEqualizer, useEqualizer } from '../lib/equalizer';
 import {
   CROSSFADE_STEPS,
@@ -53,6 +54,7 @@ export function MorePage() {
   const { me, logout } = useSession();
   const dockLyric = useDockLyricEnabled();
   const forYouStyle = useForYouStyle();
+  const playerCardStyle = usePlayerCardStyle();
   const playback = usePlaybackSettings();
   const eq = useEqualizer();
   const section = useRoute().query.get('section');
@@ -198,6 +200,30 @@ export function MorePage() {
                   { value: 'sleeves', label: 'Обложки' },
                 ]}
               />
+            </li>
+            <li className="px-2 py-2.5 text-[15px]">
+              <div className="flex items-center gap-3">
+                <span className="grid size-6 shrink-0 place-items-center text-muted">
+                  <Icon name="disc" size={17} />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate">Фон карточек в плеере</span>
+                  <span className="block text-xs text-muted">Блоки исполнителей, альбома, файла и тегов под обложкой</span>
+                </span>
+              </div>
+              <div className="pl-9 pt-2">
+                <Segmented<PlayerCardStyle>
+                  label="Фон карточек в плеере"
+                  value={playerCardStyle}
+                  onChange={setPlayerCardStyle}
+                  options={[
+                    { value: 'solid', label: 'Глухой' },
+                    { value: 'liquid', label: 'iOS Liquid Glass' },
+                    { value: 'smoked', label: 'Тёмное стекло' },
+                    { value: 'unified', label: 'Единая панель' },
+                  ]}
+                />
+              </div>
             </li>
             <li>
               <button

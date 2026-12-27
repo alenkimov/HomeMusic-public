@@ -53,7 +53,17 @@ function playVersion(v: VersionOut, ref: string) {
 }
 
 /** The versions linked to the recording playing now. A known id lets the player look them up without registering a catalog track. */
-export function OtherVersions({ trackId, songId }: { trackId?: number | null; songId?: string | null }) {
+export function OtherVersions({
+  trackId,
+  songId,
+  embedded = false,
+  cardClass,
+}: {
+  trackId?: number | null;
+  songId?: string | null;
+  embedded?: boolean;
+  cardClass?: string;
+}) {
   const { data } = useHubQuery({
     queryKey: qk.catalog.versions(`${trackId ?? ''}:${songId ?? ''}`),
     queryFn: (signal) => api.versions(trackId != null ? { track_id: trackId } : { nd_song_id: songId ?? undefined }, signal),
@@ -63,7 +73,10 @@ export function OtherVersions({ trackId, songId }: { trackId?: number | null; so
   if (!versions?.length) return null;
 
   return (
-    <section aria-label="Другие версии" className="mx-4 mt-3 rounded-2xl bg-surface px-4 pb-1.5 pt-3">
+    <section
+      aria-label="Другие версии"
+      className={embedded ? 'px-4 pb-1.5 pt-3' : cx('mx-4 mt-3 px-4 pb-1.5 pt-3', cardClass ?? 'rounded-2xl bg-surface')}
+    >
       <h2 className="pb-1 text-base font-bold">Другие версии</h2>
       <ul>
         {versions.map((v) => {
