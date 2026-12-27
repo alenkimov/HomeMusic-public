@@ -85,10 +85,20 @@ def infer_knn_microgenres(
             normed[tid] = nv
 
     artist_refs: dict[int, dict[str, list[int]]] = defaultdict(lambda: defaultdict(list))
+    genre_totals: dict[str, int] = defaultdict(int)
     for tid, genres in confirmed_by_track.items():
-        if tid in normed and genres and (aid := primary_artist.get(tid)) is not None:
+        if tid in normed and genres:
             for genre in genres:
-                artist_refs[aid][genre].append(tid)
+                genre_totals[genre] += 1
+            if (aid := primary_artist.get(tid)) is not None:
+                for genre in genres:
+                    artist_refs[aid][genre].append(tid)
+
+    confirmed_vecs: list[tuple[int, list[float]]] = [
+        (tid, normed[tid])
+        for tid, genres in confirmed_by_track.items()
+        if tid in normed and any(genre_totals[g] >= TOP_K_MIN_VOTES for g in genres)
+    ]
 
     sumprod = math.sumprod
     nlargest = heapq.nlargest
@@ -110,19 +120,22 @@ def infer_knn_microgenres(
                     predicted.add(genre)
 
         # Rule B: global top-5 neighbors across ALL embedded tracks, >= 3 votes and max cosine >= 0.88.
-        top_neighbors = nlargest(
-            TOP_K, ((sumprod(vec_c, vec_o), other_tid) for other_tid, vec_o in all_items if other_tid != cid)
-        )
-        vote_counts: dict[str, int] = defaultdict(int)
-        max_cos: dict[str, float] = {}
-        for cos, other_tid in top_neighbors:
-            for genre in confirmed_by_track.get(other_tid, ()):
-                vote_counts[genre] += 1
-                if cos > max_cos.get(genre, -1.0):
-                    max_cos[genre] = cos
-        for genre, cnt in vote_counts.items():
-            if cnt >= TOP_K_MIN_VOTES and max_cos.get(genre, -1.0) >= TOP_K_MIN_COS:
-                predicted.add(genre)
+        if confirmed_vecs and any(
+            rtid != cid and sumprod(vec_c, rvec) >= TOP_K_MIN_COS for rtid, rvec in confirmed_vecs
+        ):
+            top_neighbors = nlargest(
+                TOP_K, ((sumprod(vec_c, vec_o), other_tid) for other_tid, vec_o in all_items if other_tid != cid)
+            )
+            vote_counts: dict[str, int] = defaultdict(int)
+            max_cos: dict[str, float] = {}
+            for cos, other_tid in top_neighbors:
+                for genre in confirmed_by_track.get(other_tid, ()):
+                    vote_counts[genre] += 1
+                    if cos > max_cos.get(genre, -1.0):
+                        max_cos[genre] = cos
+            for genre, cnt in vote_counts.items():
+                if cnt >= TOP_K_MIN_VOTES and max_cos.get(genre, -1.0) >= TOP_K_MIN_COS:
+                    predicted.add(genre)
 
         if predicted:
             results[cid] = sorted(predicted)

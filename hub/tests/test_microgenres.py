@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import heapq
 import math
+import random
+from collections import defaultdict
 from datetime import timedelta
 
 import pytest
@@ -150,6 +153,88 @@ def test_infer_knn_microgenres_rules_a_and_b() -> None:
     primary = {1: 10, 2: 10, 3: 10, 4: 10, 10: 99, 11: 98, 12: 97, 13: 20}
     got = microgenre_knn.infer_knn_microgenres(vectors, confirmed, primary, [3, 4, 13, 26])
     assert got == {3: ["Мейдкор"], 13: ["Брейккор"]}
+
+
+def test_infer_knn_microgenres_prefilter_matches_brute_force() -> None:
+    rng = random.Random(42)
+
+    def rand_vec(base: list[float], jitter: float) -> list[float]:
+        return [b + rng.uniform(-jitter, jitter) for b in base]
+
+    # Build 60 dim-16 vectors around 3 tight clusters + distractors so Rule A, Rule B, and crowd-outs all occur.
+    centers = [
+        [1.0 if i == 0 else 0.0 for i in range(16)],
+        [1.0 if i == 1 else 0.0 for i in range(16)],
+        [1.0 if i == 2 else 0.0 for i in range(16)],
+    ]
+    all_vectors: dict[int, list[float]] = {}
+    confirmed_by_track: dict[int, set[str]] = {}
+    primary_artist: dict[int, int] = {}
+
+    # 20 confirmed tracks across 4 micro-genres (including one with only 2 confirmed tracks < TOP_K_MIN_VOTES)
+    for tid in range(1, 21):
+        c_idx = (tid - 1) % 3
+        all_vectors[tid] = rand_vec(centers[c_idx], 0.12 if tid <= 15 else 0.35)
+        primary_artist[tid] = (tid - 1) % 5 + 1
+        if tid <= 6:
+            confirmed_by_track[tid] = {"Мейдкор"}
+        elif tid <= 12:
+            confirmed_by_track[tid] = {"Брейккор", "IDM"}
+        elif tid <= 18:
+            confirmed_by_track[tid] = {"Витч-хаус"}
+        else:
+            confirmed_by_track[tid] = {"Дарксинт"}  # only 2 confirmed tracks total
+
+    # 15 unconfirmed distractors + 25 candidates across clusters and noise
+    for tid in range(21, 36):
+        all_vectors[tid] = rand_vec(centers[tid % 3], 0.08)
+        primary_artist[tid] = 100 + tid
+    candidate_ids = list(range(36, 61))
+    for tid in candidate_ids:
+        base = centers[tid % 3] if tid < 52 else [rng.uniform(-1.0, 1.0) for _ in range(16)]
+        all_vectors[tid] = rand_vec(base, 0.15 if tid < 48 else 0.45)
+        primary_artist[tid] = (tid % 7) + 1
+
+    # Reference brute-force implementation without pre-filter
+    def norm(v: list[float]) -> list[float]:
+        s = math.sqrt(math.sumprod(v, v))
+        return [x / s for x in v]
+
+    normed = {tid: norm(v) for tid, v in all_vectors.items()}
+    brute: dict[int, list[str]] = {}
+    for cid in candidate_ids:
+        vc = normed[cid]
+        pred: set[str] = set()
+        aid = primary_artist.get(cid)
+        if aid is not None:
+            for genre in {g for gs in confirmed_by_track.values() for g in gs}:
+                refs = [
+                    tid for tid, gs in confirmed_by_track.items()
+                    if genre in gs and primary_artist.get(tid) == aid and tid != cid
+                ]
+                if len(refs) >= microgenre_knn.MIN_ARTIST_REFS and max(
+                    math.sumprod(vc, normed[r]) for r in refs
+                ) >= microgenre_knn.ARTIST_MIN_COS:
+                    pred.add(genre)
+        top5 = heapq.nlargest(
+            microgenre_knn.TOP_K,
+            ((math.sumprod(vc, vo), otid) for otid, vo in normed.items() if otid != cid),
+        )
+        votes: dict[str, int] = defaultdict(int)
+        mcos: dict[str, float] = {}
+        for cos, otid in top5:
+            for g in confirmed_by_track.get(otid, ()):
+                votes[g] += 1
+                mcos[g] = max(mcos.get(g, -1.0), cos)
+        for g, cnt in votes.items():
+            if cnt >= microgenre_knn.TOP_K_MIN_VOTES and mcos[g] >= microgenre_knn.TOP_K_MIN_COS:
+                pred.add(g)
+        if pred:
+            brute[cid] = sorted(pred)
+
+    got_fast = microgenre_knn.infer_knn_microgenres(all_vectors, confirmed_by_track, primary_artist, candidate_ids)
+    assert got_fast == brute
+    assert len(got_fast) > 0
 
 
 @pytest.mark.asyncio
