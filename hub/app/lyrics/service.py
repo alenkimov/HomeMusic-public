@@ -200,12 +200,8 @@ async def find(s: AsyncSession, track: Track, sources: list[str], *, refresh: bo
 
 RANK = {"plain": 1, "synced": 2, "word": 3}
 AT_BEST = {
-    "fkcensor": "synced",
     "yandex": "synced",
-    "spotify": "synced",
-    "qqmusic": "synced",
     "genius": "plain",
-    "ovh": "plain",
 }  # the best kind of text a source ever has, where that is not «timed by the word»
 
 
@@ -242,7 +238,7 @@ async def _probe_multi_v2(
 
     # If all collected timed sources carried `****` censor masks, explicitly probe an uncensored text source
     if found_variants and not has_uncensored:
-        for clean_src in ("genius", "fkcensor", "lrclib", "ovh"):
+        for clean_src in ("genius", "lrclib"):
             if clean_src in sources and clean_src not in asked:
                 rd = await read_source(s, track, q, clean_src, refresh=refresh)
                 if rd.variant is not None:
@@ -474,9 +470,9 @@ class SourceResult:
 
 async def source_key(s: AsyncSession, track: Track, query: Query, source: str) -> str:
     identity: list[Any] = [query.artist, query.title, query.album, query.duration_s, query.isrc, query.version, query.explicit]
-    if source in ("spotify", "spicylyrics"):
+    if source == "spicylyrics":
         identity.append(query.spotify_id)
-    elif source in ("yandex", "fkcensor"):
+    elif source == "yandex":
         identity.append(query.yandex_id)
     return archive.digest_of(identity)
 

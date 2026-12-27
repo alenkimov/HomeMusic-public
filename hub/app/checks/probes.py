@@ -60,13 +60,12 @@ FIRST_BYTES = 512 * 1024
 ENOUGH_BYTES = 64 * 1024
 REF_ARTIST, REF_TITLE = "Кино", "Группа крови"
 LYRICS_SOURCES = (
-    "spicylyrics", "lrclib", "lrcred", "lyricsplus", "karalyr", "yandex", "spotify",
-    "kugou", "netease", "qqmusic", "musixmatch", "genius", "ovh",
+    "spicylyrics", "lrclib", "lrcred", "lyricsplus", "yandex",
+    "kugou", "netease", "musixmatch", "genius",
 )
 LYRICS_SPARE = ("Queen", "Bohemian Rhapsody", "A Night at the Opera", 355)  # artist, title, album, seconds
 LYRICS_SPARE_ISRC = "GBUM71029604"
 LYRICS_SPARE_SPOTIFY = "4u7EnebtmKWzUH433cf5Qv"
-KARALYR_SPARE = ("Ana Kokic", "Svejedno", None, 198)  # Karalyr is a small community DB; probe a known track
 
 
 class Recorder:
@@ -279,8 +278,7 @@ async def _lyrics(rec: Recorder) -> None:
             continue
         t0 = time.monotonic()
         found, error = None, None
-        candidates = [*songs, providers.Query(*KARALYR_SPARE)] if source == "karalyr" else songs
-        for q in candidates:
+        for q in songs:
             try:
                 found = await providers.PROVIDERS[source](q)
             except _PROBE_ERRORS as e:

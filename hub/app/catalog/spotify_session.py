@@ -105,13 +105,6 @@ async def recording_isrcs(secret: str, ids: list[str]) -> dict[str, str]:
     return (await _run("recording_isrcs", {"secret": secret, "ids": ids}))["isrcs"]
 
 
-async def track_lyrics(secret: str, track_id: str) -> dict[str, object] | None:
-    if not re.fullmatch(_ID, track_id):
-        raise ValueError("Invalid Spotify track ID")
-    res = (await _run("lyrics", {"secret": secret, "track_id": track_id}, seconds=15)).get("lyrics")
-    return res if isinstance(res, dict) else None
-
-
 async def _run(operation: str, payload: dict[str, Any], *, seconds: int = 25) -> dict[str, Any]:
     # Librespot manages its own sockets and threads. A timed-out request needs to release them all.
     # The session is another process: its web requests go through the proxy set for Spotify or the account
@@ -300,20 +293,6 @@ def _perform(session: Session, operation: str, payload: dict[str, Any]) -> dict[
             if len(codes) == 1:
                 isrcs[ident] = codes.pop()
         return {"isrcs": isrcs}
-    if operation == "lyrics":
-        ident = payload["track_id"]
-        if not re.fullmatch(_ID, ident):
-            raise SessionError()
-        resp = api.send(
-            "GET",
-            f"/color-lyrics/v2/track/{ident}?format=json&vocalRemoval=false&market=from_token",
-            CaseInsensitiveDict({"Accept": "application/json", "app-platform": "WebPlayer"}),
-            None,
-        )
-        if resp.status_code == 404:
-            return {"lyrics": None}
-        resp.raise_for_status()
-        return {"lyrics": resp.json()}
     if operation == "search":
         query = quote(payload["query"], safe="")
         rows = _context(api, f"spotify:search:{query}")[:payload["limit"]]

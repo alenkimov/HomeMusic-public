@@ -68,8 +68,8 @@ SERVICES: dict[str, str] = {
     "musicbrainz": "MusicBrainz", "lastfm": "Last.fm", "listenbrainz": "ListenBrainz",
     # the lyrics sources, each a service of its own: one of them away is not «the lyrics» away
     "spicylyrics": "Spicy Lyrics", "lrclib": "LRCLIB", "lrcred": "lrc.red", "lyricsplus": "LyricsPlus",
-    "karalyr": "Karalyr", "kugou": "Kugou", "netease": "NetEase", "qqmusic": "QQ Music",
-    "musixmatch": "Musixmatch", "genius": "Genius", "ovh": "lyrics.ovh",
+    "kugou": "Kugou", "netease": "NetEase",
+    "musixmatch": "Musixmatch", "genius": "Genius",
     "llm": "ИИ Хаба",
 }
 
@@ -108,15 +108,11 @@ CHECKS: tuple[Check, ...] = (
     Check("lyrics.lrclib", "lrclib", "Текст песни"),
     Check("lyrics.lrcred", "lrcred", "Текст песни"),
     Check("lyrics.lyricsplus", "lyricsplus", "Текст песни"),
-    Check("lyrics.karalyr", "karalyr", "Текст песни"),
     Check("lyrics.yandex", "yandex", "Текст песни"),
-    Check("lyrics.spotify", "spotify", "Текст песни"),
     Check("lyrics.kugou", "kugou", "Текст песни"),
     Check("lyrics.netease", "netease", "Текст песни"),
-    Check("lyrics.qqmusic", "qqmusic", "Текст песни"),
     Check("lyrics.musixmatch", "musixmatch", "Текст песни"),
     Check("lyrics.genius", "genius", "Текст песни"),
-    Check("lyrics.ovh", "ovh", "Текст песни"),
     Check("llm.api", "llm", "Модель отвечает"),
 )
 BY_KEY = {c.key: c for c in CHECKS}

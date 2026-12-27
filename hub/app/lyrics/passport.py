@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import accounts
 from app.library.files import main_of
 from app.lyrics import archive, clean, judge, translate, translations, uncensor
-from app.lyrics.providers import ORDER, TITLES
+from app.lyrics.providers import LEGACY_TITLES, ORDER, TITLES
 from app.models.library import LibraryEvent, Track, TrackAudioAnalysis
 from app.models.lyrics import (
     Lyrics,
@@ -25,6 +25,7 @@ from app.models.lyrics import (
 )
 
 StepTone = Literal["clean", "changed", "warn", "muted"]
+ALL_TITLES = {**TITLES, **LEGACY_TITLES}
 
 
 @dataclass(frozen=True)
@@ -91,7 +92,7 @@ def source_title_of(source: str | None) -> str:
         return "ИИ MMS_FA · по вокалу"
     if source == "instrumental":
         return "Инструментал"
-    return TITLES.get(source or "", "Сохранённый текст")
+    return ALL_TITLES.get(source or "", "Сохранённый текст")
 
 
 def _plural_ru(n: int, one: str, few: str, many: str) -> str:
@@ -107,9 +108,9 @@ def _plural_ru(n: int, one: str, few: str, many: str) -> str:
 
 
 def _order_sources(raw_sources: list[str], primary: str | None) -> list[SourceRef]:
-    valid = [src for src in dict.fromkeys(raw_sources) if src in TITLES]
+    valid = [src for src in dict.fromkeys(raw_sources) if src in ALL_TITLES]
     valid.sort(key=lambda src: (0 if src == primary else 1, ORDER.index(src) if src in ORDER else 999))
-    return [SourceRef(id=src, title=TITLES[src]) for src in valid]
+    return [SourceRef(id=src, title=ALL_TITLES[src]) for src in valid]
 
 
 async def text_sources_of(s: AsyncSession, row: Lyrics | None) -> list[SourceRef]:
@@ -122,8 +123,8 @@ async def text_sources_of(s: AsyncSession, row: Lyrics | None) -> list[SourceRef
             ordered = _order_sources(list(lt.sources), row.source)
             if ordered:
                 return ordered
-    if row.source in TITLES:
-        return [SourceRef(id=row.source, title=TITLES[row.source])]
+    if row.source in ALL_TITLES:
+        return [SourceRef(id=row.source, title=ALL_TITLES[row.source])]
     return []
 
 
@@ -146,7 +147,7 @@ def _collect_uncensor_diffs(
         if uncensor.has_censor_masks(cleaned.lines_text):
             if uncensor.cluster_similarity(cleaned.lines_text, final_lines) >= 88.0:
                 masked_variants.append((v, cleaned.lines_text))
-        elif v.source in TITLES and v.source not in clean_donor_sources:
+        elif v.source in ALL_TITLES and v.source not in clean_donor_sources:
             if uncensor.cluster_similarity(cleaned.lines_text, final_lines) >= 88.0:
                 clean_donor_sources.append(v.source)
 
@@ -205,7 +206,7 @@ async def build_passport(s: AsyncSession, track: Track, *, lang: str = "ru") -> 
     line_count = len(final_lines)
     is_manual = bool((row and (row.source == archive.MANUAL_SOURCE or row.text_pinned)) or (active_lt and active_lt.is_manual))
     text_sources = await text_sources_of(s, row)
-    checked_set = {r.source for r in reads if r.source in TITLES} | {v.source for v in variants if v.source in TITLES}
+    checked_set = {r.source for r in reads if r.source in ALL_TITLES} | {v.source for v in variants if v.source in ALL_TITLES}
     checked_count = max(len(checked_set), len(text_sources))
     rejected_clusters = max(0, len(all_texts) - (1 if active_lt else 0))
 

@@ -17,16 +17,12 @@ const HINTS: Record<string, { text: string; tag: string; warn?: boolean }> = {
   spicylyrics: { text: 'Послоговые тексты с дуэтами и бэк-вокалом (SPICY_LYRICS_API_KEY в .env)', tag: 'Developer API' },
   lrcred: { text: 'Apple Music TTML по ISRC: слоги, дуэты (лево/право) и бэк-вокал', tag: 'по слогам' },
   lyricsplus: { text: 'Послоговые тексты, дуэты и бэк-вокал из открытого зеркала YouLy+', tag: 'по слогам' },
-  karalyr: { text: 'Открытая караоке-база (LRCLIB-совместимая, только пословные тексты)', tag: 'открытая база' },
   yandex: { text: 'Построчные тексты Яндекс Музыки (база Musixmatch) через подключённый Плюс', tag: 'аккаунт Яндекса' },
-  spotify: { text: 'Официальные построчные тексты через подключённый аккаунт Spotify', tag: 'аккаунт Spotify' },
   lrclib: { text: 'Построчные и частично пословные тексты, без ключа', tag: 'открытая база' },
   kugou: { text: 'Пословные «караоке»-тексты (KRC), огромная база мировых и азиатских хитов', tag: 'по словам', warn: true },
   netease: { text: 'Сильная база азиатской и мировой музыки, есть пословные «караоке» (YRC)', tag: 'по словам', warn: true },
-  qqmusic: { text: 'Построчные тексты QQ Music, без ключа', tag: 'неофициальный API', warn: true },
   musixmatch: { text: 'Пословные и построчные тексты (авто-токен или MUSIXMATCH_TOKEN в .env)', tag: 'неофициальный API', warn: true },
   genius: { text: 'Обычный текст без таймингов — лучший для русского, андерграунда и нецензурных версий; GPU подтянет караоке', tag: 'без таймингов' },
-  ovh: { text: 'Только обычный текст без таймингов — последний запасной', tag: 'открытый' },
 };
 
 export function LyricsSettingsPage() {

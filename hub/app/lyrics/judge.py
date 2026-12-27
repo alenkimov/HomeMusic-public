@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.lyrics import archive, clean, parse
 from app.lyrics import vocal_math as vocal_match
-from app.lyrics.providers import ORDER
+from app.lyrics.providers import LEGACY_TITLES, ORDER
 from app.lyrics.timing_eval import (
     HEALTHY_MAX_OFFSET_MS,
     HEALTHY_SYNCED_MAX_IQR_MS,
@@ -65,7 +65,7 @@ __all__ = [
     "sync_track_layers",
 ]
 
-EXTERNAL_SOURCES = frozenset(ORDER)
+EXTERNAL_SOURCES = frozenset(ORDER) | frozenset(LEGACY_TITLES)
 
 
 @dataclass(frozen=True)
@@ -158,7 +158,7 @@ def _score_timing(timing: LyricTiming) -> float:
     base = 2.0 if is_word else 1.0
     if timing.has_duet_bg:
         base += 0.22
-    if is_word and timing.source in ("lrcred", "lyricsplus", "spicylyrics", "karalyr"):
+    if is_word and timing.source in ("lrcred", "lyricsplus", "spicylyrics"):
         base += 0.02
     if has_censor_masks([str(ln.get("text") or "") for ln in timing.lines_json]):
         base -= 0.35

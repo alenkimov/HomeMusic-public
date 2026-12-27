@@ -481,9 +481,9 @@ async def test_decoupled_judge_and_shadow_lab_stand(lab_env):
             aligner_ver=1,
         ))
 
-    # Karalyr provides word-level timing (with censor mask), Genius provides uncensored plain text + watermark
-    answers["karalyr"] = Found(
-        source="karalyr",
+    # lrc.red provides word-level timing (with censor mask), Genius provides uncensored plain text + watermark
+    answers["lrcred"] = Found(
+        source="lrcred",
         lines=[
             {
                 "t": 16000,
@@ -576,7 +576,7 @@ async def test_decoupled_judge_and_shadow_lab_stand(lab_env):
     assert item["before_kind"] == "synced"
     assert item["after_kind"] == "word"
     assert "Synced by @spam_channel" in item["stripped_ads"]
-    assert set(item["after_text_sources"]) >= {"lyricsplus", "karalyr", "genius"}
+    assert set(item["after_text_sources"]) >= {"lyricsplus", "lrcred", "genius"}
     assert item["after_lines"][1]["text"] == "И блин ветер дует нам в лицо"
     assert item["after_lines"][1]["words"][1]["text"] == "блин "
     assert item["applied"] is False
@@ -606,7 +606,7 @@ async def test_decoupled_judge_and_shadow_lab_stand(lab_env):
     assert skipped_item["applied"] is False
     assert len(skipped_item["timings"]) == 2
 
-    # Switch timing layer on Stand and verify preview switches before returning back to karalyr
+    # Switch timing layer on Stand and verify preview switches before returning back to lrcred
     alt_tm = next(t for t in skipped_item["timings"] if not t["selected"])
     win_tm = next(t for t in skipped_item["timings"] if t["selected"])
     picked_res = await client.post("/api/lyrics/lab/pick-timing", json={"track_id": tid, "timing_id": alt_tm["timing_id"]})
@@ -647,7 +647,7 @@ async def test_auto_v2_conveyor_order_probes_past_empty_and_feeds_clean_uncensor
     answers: dict[str, object] = lab_env["answers"]
     answers.clear()
 
-    # First 5 sources in ORDER return None; yandex (#6), lrclib (#8, censored), and genius (#13, uncensored) answer!
+    # First 3 sources in ORDER return None; yandex (#4), lrclib (#5, censored), and genius (#9, uncensored) answer!
     answers["yandex"] = Found(
         source="yandex",
         lines=[
@@ -730,9 +730,9 @@ async def test_reset_purges_intro_skit_corrupted_mms_fa_and_queues_realign(lab_e
         "Работаю много не на заводе деньги идут",
         "Больше больше больше денег я сделал за год",
     ]
-    spotify_timed = [{"t": 29_570 + i * 3800, "text": txt} for i, txt in enumerate(chorus_lines)]
-    answers["spotify"] = Found(source="spotify", lines=spotify_timed, plain=None)
-    answers["lrclib"] = Found(source="lrclib", lines=spotify_timed, plain=None)
+    yandex_timed = [{"t": 29_570 + i * 3800, "text": txt} for i, txt in enumerate(chorus_lines)]
+    answers["yandex"] = Found(source="yandex", lines=yandex_timed, plain=None)
+    answers["lrclib"] = Found(source="lrclib", lines=yandex_timed, plain=None)
 
     tid = await _add_track("LIL KRYSTALLL", "Патек", song_id="nd-patek-skit")
     async with session_scope() as s:
@@ -778,9 +778,9 @@ async def test_reset_purges_intro_skit_corrupted_mms_fa_and_queues_realign(lab_e
             for i, txt in enumerate(chorus_lines)
         ]
         await archive.keep(s, tid, "aligned", "word", broken_mms, "\n".join(chorus_lines))
-        # Vocal Judge must detect the 18-second 5-line section jump against verified Spotify/LRCLIB peers!
+        # Vocal Judge must detect the 18-second 5-line section jump against verified Yandex/LRCLIB peers!
         sel = await judge.judge_track(s, tid, file_uid=tf.uid)
-        assert sel.source in ("spotify", "lrclib")
+        assert sel.source in ("yandex", "lrclib")
         assert sel.lines_json is not None and int(sel.lines_json[0]["t"]) >= 29_000
 
     # Clicking «Пересобрать автоэталон» (`POST /api/lyrics/reset`) purges stale `aligned` rows & enqueues `lyrics_vocal_align`

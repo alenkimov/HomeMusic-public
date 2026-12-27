@@ -408,25 +408,6 @@ class FkCensorIndex:
 fkcensor_index = FkCensorIndex()
 
 
-async def fetch_fkcensor_lyrics(
-    ym_id: str | None,
-    *,
-    artist: str | None = None,
-    title: str | None = None,
-) -> str | None:
-    """Fetch raw uncensored `.lrc` text by Yandex ID or `(artist, title)` if present in FkCensorData."""
-    url = await fkcensor_index.get_lyrics_url(ym_id, artist=artist, title=title)
-    if not url:
-        return None
-    async with make_client(headers={"User-Agent": UA}, timeout=20) as client:
-        resp = await client.get(url)
-        if resp.status_code == 404:
-            return None
-        resp.raise_for_status()
-        text = resp.text.strip()
-        return text or None
-
-
 class FkCensorProvider:
     """Download/stream provider backed by `FkCensorData` uncensored audio replacements."""
 

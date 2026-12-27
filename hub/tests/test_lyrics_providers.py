@@ -156,7 +156,7 @@ def test_parse_lyricsplus_duet_and_background():
     assert lines[1]["bg"] == [{"t": 5500, "end": 7000, "text": "(echo)", "words": [{"t": 5500, "end": 7000, "text": "(echo)"}]}]
 
 
-def test_parse_krc_and_spotify_and_richsync():
+def test_parse_krc_and_richsync():
     krc = "\n".join([
         "[0,90]<0,30,0>Song - Artist",
         "[90,90]<0,40,0>Lyrics by：Someone",
@@ -170,19 +170,6 @@ def test_parse_krc_and_spotify_and_richsync():
         {"t": 706, "end": 991, "text": "this"},
         {"t": 991, "end": 1346, "text": "real"},
     ]
-
-    sp_lines, sp_plain = parse.parse_spotify({
-        "lyrics": {
-            "syncType": "LINE_SYNCED",
-            "lines": [
-                {"startTimeMs": "1200", "words": "Hello"},
-                {"startTimeMs": "2500", "words": "♪"},
-                {"startTimeMs": "4000", "words": "World"},
-            ],
-        }
-    })
-    assert sp_plain is None
-    assert sp_lines == [{"t": 1200, "text": "Hello"}, {"t": 4000, "text": "World"}]
 
     mxm = parse.parse_musixmatch_richsync([
         {"ts": 1.0, "te": 3.0, "x": "One two", "l": [{"c": "One", "o": 0.0}, {"c": " ", "o": 0.5}, {"c": "two", "o": 0.6}]}
@@ -203,7 +190,44 @@ def test_genius_html_cleaning_and_provider_registry():
     </div>
     """
     assert sources_extra._clean_genius_html(html_doc) == "Тёплое место\nЗвёздная пыль"
-    assert set(providers.ORDER) == set(providers.TITLES) == set(providers.PROVIDERS)
+    expected_sources = [
+        "spicylyrics", "lrcred", "lyricsplus", "yandex",
+        "lrclib", "kugou", "netease", "musixmatch", "genius",
+    ]
+    assert providers.ORDER == expected_sources
+    assert list(providers.PROVIDERS) == expected_sources
+    assert list(providers.TITLES) == expected_sources
+    assert set(providers.LEGACY_TITLES) == {"karalyr", "fkcensor", "spotify", "qqmusic", "ovh"}
+
+
+def test_clean_settings_drops_retired_sources_and_legacy_labels_remain_safe():
+    from app.api.lyrics import _source_title
+    from app.lyrics import lab_candidates, passport, service
+
+    cleaned = service._clean({
+        "sources": [
+            {"id": "karalyr", "on": True},
+            {"id": "yandex", "on": False},
+            {"id": "spotify", "on": True},
+            {"id": "fkcensor", "on": True},
+            {"id": "qqmusic", "on": False},
+            {"id": "ovh", "on": True},
+            {"id": "genius", "on": False},
+        ],
+        "retry_days": 7,
+        "on_add": True,
+    })
+    assert [x["id"] for x in cleaned["sources"]] == [
+        "yandex", "genius", "spicylyrics", "lrcred", "lyricsplus", "lrclib", "kugou", "netease", "musixmatch",
+    ]
+    by_id = {x["id"]: x["on"] for x in cleaned["sources"]}
+    assert by_id["yandex"] is False and by_id["genius"] is False and by_id["lrclib"] is True
+
+    for src, title in providers.LEGACY_TITLES.items():
+        assert _source_title(src) == title
+        assert passport.source_title_of(src) == title
+        assert lab_candidates.source_label(src) == title
+    assert [r.id for r in passport._order_sources(["spotify", "yandex", "ovh"], "spotify")] == ["spotify", "yandex", "ovh"]
 
 
 def test_load_lyricsfile_preserves_yaml_boolean_and_null_words():

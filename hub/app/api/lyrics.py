@@ -28,7 +28,7 @@ from app.lyrics import (
     translate,
     translations,
 )
-from app.lyrics.providers import TITLES
+from app.lyrics.providers import LEGACY_TITLES, TITLES
 from app.lyrics.reading import Reading
 from app.mixes import embedder
 from app.models.accounts import User
@@ -222,7 +222,7 @@ def _source_title(source: str | None) -> str:
         return "Распознано по аудио"
     if source == "aligned":
         return "Синхронизировано по аудио"
-    return TITLES.get(source or "", "Сохранённый текст")
+    return TITLES.get(source or "") or LEGACY_TITLES.get(source or "") or "Сохранённый текст"
 
 
 @router.get("/variants", response_model=list[VariantOut])

@@ -18,7 +18,6 @@ from app.lyrics.parse_rich import (
     parse_krc,
     parse_musixmatch_richsync,
     parse_spicy,
-    parse_spotify,
     parse_ttml,
 )
 from app.models.lyrics import LyricsKind
@@ -36,7 +35,6 @@ __all__ = [
     "parse_lyricsplus",
     "parse_musixmatch_richsync",
     "parse_spicy",
-    "parse_spotify",
     "parse_ttml",
     "parse_yrc",
     "plain_of",

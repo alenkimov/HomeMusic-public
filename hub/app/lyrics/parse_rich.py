@@ -353,41 +353,6 @@ def parse_spicy(payload: object) -> tuple[list[Line] | None, str | None]:
     return _normalize_opposite(out) or None, None
 
 
-def parse_spotify(payload: object) -> tuple[list[Line] | None, str | None]:
-    """Parse Spotify `color-lyrics/v2/track/{id}` JSON into `(lines, plain)`."""
-    if not isinstance(payload, dict):
-        return None, None
-    inner = payload.get("lyrics")
-    lyrics = inner if isinstance(inner, dict) else payload
-    raw_lines = lyrics.get("lines")
-    if not isinstance(raw_lines, list) or not raw_lines:
-        return None, None
-    sync_type = str(lyrics.get("syncType") or "").upper()
-
-    if sync_type == "UNSYNCED":
-        plain = "\n".join(str(x.get("words") or "").strip() for x in raw_lines if isinstance(x, dict)).strip()
-        return None, plain or None
-
-    out: list[Line] = []
-    for item in raw_lines:
-        if not isinstance(item, dict):
-            continue
-        text = str(item.get("words") or "").strip()
-        if not text or text == "♪":
-            continue
-        raw_t = item.get("startTimeMs")
-        if raw_t is None or not str(raw_t).isdigit():
-            continue
-        t = int(raw_t)
-        line: Line = {"t": t, "text": text}
-        raw_e = item.get("endTimeMs")
-        if raw_e is not None and str(raw_e).isdigit() and int(raw_e) > t:
-            line["end"] = int(raw_e)
-        out.append(line)
-    out.sort(key=lambda x: x["t"] if isinstance(x["t"], int) else 0)
-    return out or None, None
-
-
 def parse_krc(text: str) -> list[Line]:
     """Parse decoded Kugou KRC (`[line_start,line_dur]<word_off,word_dur,0>word…`) into word-synced lines."""
     out: list[Line] = []

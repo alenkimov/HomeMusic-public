@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import vocal
 from app.lyrics import archive, clean
-from app.lyrics.providers import TITLES
+from app.lyrics.providers import LEGACY_TITLES, TITLES
 from app.lyrics.timing_eval import norm_word
 from app.lyrics.uncensor import has_censor_masks
 from app.models.library import Track, TrackAudioAnalysis, TrackFile
@@ -29,10 +29,8 @@ BUCKET_TITLES: dict[str, str] = {
 FAST_LAB_SOURCES: tuple[str, ...] = (
     "lrcred",
     "lyricsplus",
-    "karalyr",
     "lrclib",
     "yandex",
-    "spotify",
     "netease",
     "genius",
 )
@@ -49,7 +47,7 @@ def source_label(src: str | None) -> str:
         return "Вручную"
     if src == archive.HUB_SOURCE:
         return "Эталон Хаба"
-    return TITLES.get(src, src)
+    return TITLES.get(src) or LEGACY_TITLES.get(src, src)
 
 
 def _artist_key(artist: str) -> str:

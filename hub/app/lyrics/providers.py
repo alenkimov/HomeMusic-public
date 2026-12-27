@@ -4,8 +4,7 @@
 - `lrcred`  — lrc.red: word-synced texts found by the recording's ISRC, no key;
 - `lyricsplus` — LyricsPlus (a public instance of the open YouLy+ backend): word-synced texts by ISRC or by the
   names; what it serves is gathered from music services, and the instance is somebody's own — it may go away;
-- `netease` — NetEase Cloud Music, strong on Asian music; its API is not an official one and may change;
-- `ovh`     — lyrics.ovh, plain text only: the last resort.
+- `netease` — NetEase Cloud Music, strong on Asian music; its API is not an official one and may change.
 
 Each is asked in the order of the settings (`service.py`); a provider that fails is skipped, never fatal.
 """
@@ -35,21 +34,23 @@ TITLES = {
     "spicylyrics": "Spicy Lyrics",
     "lrcred": "lrc.red",
     "lyricsplus": "LyricsPlus",
-    "karalyr": "Karalyr",
-    "fkcensor": "FkCensorData",
     "yandex": "Яндекс Музыка",
-    "spotify": "Spotify",
     "lrclib": "LRCLIB",
     "kugou": "Kugou",
     "netease": "NetEase",
-    "qqmusic": "QQ Music",
     "musixmatch": "Musixmatch",
     "genius": "Genius",
+}
+LEGACY_TITLES = {
+    "karalyr": "Karalyr",
+    "fkcensor": "FkCensorData",
+    "spotify": "Spotify",
+    "qqmusic": "QQ Music",
     "ovh": "lyrics.ovh",
 }
 ORDER = [
-    "spicylyrics", "lrcred", "lyricsplus", "karalyr", "fkcensor", "yandex", "spotify",
-    "lrclib", "kugou", "netease", "qqmusic", "musixmatch", "genius", "ovh",
+    "spicylyrics", "lrcred", "lyricsplus", "yandex",
+    "lrclib", "kugou", "netease", "musixmatch", "genius",
 ]
 
 
@@ -261,53 +262,14 @@ async def from_netease(q: Query) -> Found | None:
     return _found("netease", plain=text)
 
 
-# --- FkCensorData -------------------------------------------------------------------------------------
-
-
-async def from_fkcensor(q: Query) -> Found | None:
-    if not q.yandex_id and not (q.artist and q.title):
-        return None
-    from app.providers.fkcensor import fetch_fkcensor_lyrics
-
-    raw = await fetch_fkcensor_lyrics(q.yandex_id, artist=q.artist, title=q.title)
-    if not raw:
-        return None
-    lines = parse.parse_lrc(raw)
-    if lines:
-        return _found("fkcensor", lines=lines)
-    return _found("fkcensor", plain=raw)
-
-
-# --- lyrics.ovh ---------------------------------------------------------------------------------------
-
-
-async def from_ovh(q: Query) -> Found | None:
-    if q.versioned():
-        return None
-    async with make_client(headers={"User-Agent": UA}, timeout=20) as c:
-        r = await c.get(f"https://api.lyrics.ovh/v1/{quote(q.artist, safe='')}/{quote(q.title, safe='')}")
-    if r.status_code != 200:
-        return None
-    text = str((r.json() or {}).get("lyrics") or "").replace("\r\n", "\n").strip()
-    # the service heads some texts with «Paroles de la chanson … par …»
-    if text.lower().startswith("paroles de la chanson"):
-        text = text.split("\n", 1)[1].strip() if "\n" in text else ""
-    return _found("ovh", plain=text)
-
-
 PROVIDERS: dict[str, Callable[[Query], Awaitable[Found | None]]] = {
     "spicylyrics": sources_extra.from_spicylyrics,
     "lrcred": from_lrcred,
     "lyricsplus": from_lyricsplus,
-    "karalyr": sources_extra.from_karalyr,
-    "fkcensor": from_fkcensor,
     "yandex": sources_extra.from_yandex,
-    "spotify": sources_extra.from_spotify,
     "lrclib": from_lrclib,
     "kugou": sources_extra.from_kugou,
     "netease": from_netease,
-    "qqmusic": sources_extra.from_qqmusic,
     "musixmatch": sources_extra.from_musixmatch,
     "genius": sources_extra.from_genius,
-    "ovh": from_ovh,
 }

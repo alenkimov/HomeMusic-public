@@ -10,8 +10,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from app.config import MatchingCfg
-from app.lyrics import providers as lyrics_providers
-from app.lyrics.base import Query as LyricsQuery
 from app.matching.select import trusted_original
 from app.providers.base import TrackQuery
 from app.providers.fkcensor import (
@@ -21,7 +19,6 @@ from app.providers.fkcensor import (
     parse_list_v2,
 )
 from app.services import Services
-
 
 SAMPLE_LIST_V2 = {
     "sources": [
@@ -151,18 +148,6 @@ async def test_provider_search_trusted_original(tmp_path: Path):
     assert by_name[0].provider_id == "600000001000001"
     # Duration mismatch (>12s) rejects false positive
     assert await provider.search(TrackQuery(artist="Валентин Стрыкало", title="Отель Кооператор", duration_s=100)) == []
-
-
-@pytest.mark.asyncio
-async def test_lyrics_provider_parses_lrc():
-    lrc_text = "[00:01.00]Первая строка\n[00:05.50]Вторая строка\n"
-    with patch("app.providers.fkcensor.fetch_fkcensor_lyrics", AsyncMock(return_value=lrc_text)):
-        found = await lyrics_providers.from_fkcensor(LyricsQuery(artist="Artist", title="Song", yandex_id="1001"))
-    assert found is not None
-    assert found.source == "fkcensor"
-    assert found.kind == "synced"
-    assert len(found.lines) == 2
-    assert found.lines[0]["text"] == "Первая строка"
 
 
 def test_services_provider_order_prepends_fkcensor_for_yandex_id_or_russian():

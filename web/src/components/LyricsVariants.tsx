@@ -20,21 +20,16 @@ const SOURCE_HINT: Record<string, string> = {
   lrclib: 'lrclib.net',
   lrcred: 'lrc.red — TTML с дуэтами и бэк-вокалом по ISRC',
   lyricsplus: 'lyricsplus — Apple Music TTML, дуэты и бэк-вокал',
-  karalyr: 'karalyr.com — открытая база караоке по словам',
-  fkcensor: 'FkCensorData — база текстов без цензуры',
   yandex: 'Яндекс Музыка — построчные тексты',
-  spotify: 'Spotify — официальные построчные тексты',
   kugou: 'Kugou — пословное караоке (KRC)',
   netease: 'music.163.com — пословное караоке (YRC)',
-  qqmusic: 'y.qq.com — построчные тексты',
   musixmatch: 'Musixmatch — пословные и построчные тексты',
   genius: 'genius.com — полный текст без цензуры',
-  ovh: 'api.lyrics.ovh',
 };
 
 const secs = (n: number) => `${n.toFixed(1).replace('.', ',')} с`;
 
-/** Admin live 14-source diagnostic probe and saved variants picker, rendered inline inside the «Правка» tab. */
+/** Admin live 9-source diagnostic probe and saved variants picker, rendered inline inside the «Правка» tab. */
 export function LyricsDiagnosticsPanel({
   trackId,
   current,

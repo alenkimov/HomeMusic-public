@@ -109,13 +109,13 @@ async def test_sources_in_order_then_the_database(env):
     assert (await c.get("/api/lyrics", params={"ref": "dz:404"})).json()["track_id"] is None  # nobody knows the song
 
     # a plain text is passed over while a later source has a timed one; a failing source is skipped
-    answers.update(lrclib=RuntimeError("down"), netease=Found("netease", lines=[{"t": 1000, "text": "строка"}]),
-                   ovh=Found("ovh", plain="просто текст"))
+    answers.update(yandex=Found("yandex", plain="просто текст"), lrclib=RuntimeError("down"),
+                   netease=Found("netease", lines=[{"t": 1000, "text": "строка"}]))
     r = (await c.get("/api/lyrics", params={"nd_song_id": "nd1"})).json()
     assert (r["track_id"], r["kind"], r["source"], r["source_title"]) == (track_id, "synced", "netease", "NetEase")
-    # the sources that may have the words timed are still asked; one that only has synced/plain texts after netease is skipped
+    # the sources that may have the words timed are still asked; one that only has plain text after netease is skipped
     assert r["lines"] == [{"t": 1000, "text": "строка", "end": None, "words": None, "opposite": False, "bg": None}]
-    assert "ovh" not in calls and "genius" not in calls and "qqmusic" not in calls and "netease" in calls
+    assert "yandex" in calls and "netease" in calls and "genius" not in calls
 
     calls.clear()
     assert (await c.get("/api/lyrics", params={"nd_song_id": "nd1"})).json()["kind"] == "synced"
@@ -143,25 +143,26 @@ async def test_not_found_is_remembered_and_a_choice_is_kept(env):
     calls.clear()
     assert (await c.get("/api/lyrics", params={"nd_song_id": "nd1"})).json()["kind"] == "none" and calls == []
 
-    answers.update(lrclib=Found("lrclib", lines=[{"t": 0, "text": "a"}]), ovh=Found("ovh", plain="b\nc"))
+    answers.update(lrclib=Found("lrclib", lines=[{"t": 0, "text": "a"}]), genius=Found("genius", plain="b\nc"))
     assert (await c.get("/api/lyrics/candidates", params={"track_id": track_id})).json() == []
-    for source in ("lrclib", "ovh"):
+    for source in ("lrclib", "genius"):
         await c.get("/api/lyrics/probe", params={"track_id": track_id, "source": source, "refresh": True})
     found = (await c.get("/api/lyrics/candidates", params={"track_id": track_id})).json()
-    assert [(x["source"], x["kind"], x["preview"]) for x in found] == [("lrclib", "synced", "a"), ("ovh", "plain", "b\nc")]
+    assert [(x["source"], x["kind"], x["preview"]) for x in found] == [("lrclib", "synced", "a"), ("genius", "plain", "b\nc")]
 
     # «Другой вариант» asks each source on its own: what it has, or that it failed, and how long it took
     assert [x["id"] for x in (await c.get("/api/lyrics/sources")).json()] == ORDER
-    r = (await c.get("/api/lyrics/probe", params={"track_id": track_id, "source": "ovh"})).json()
-    assert (r["status"], r["kind"], r["preview"], r["source_title"]) == ("found", "plain", "b\nc", "lyrics.ovh") and r["seconds"] >= 0
+    r = (await c.get("/api/lyrics/probe", params={"track_id": track_id, "source": "genius"})).json()
+    assert (r["status"], r["kind"], r["preview"], r["source_title"]) == ("found", "plain", "b\nc", "Genius") and r["seconds"] >= 0
     assert (await c.get("/api/lyrics/probe", params={"track_id": track_id, "source": "netease"})).json()["status"] == "none"
     answers["netease"] = RuntimeError("down")
     assert (await c.get("/api/lyrics/probe", params={"track_id": track_id, "source": "netease", "refresh": True})).json()["status"] == "error"
     answers.pop("netease")
     assert (await c.get("/api/lyrics/probe", params={"track_id": track_id, "source": "bogus"})).status_code == 400
+    assert (await c.get("/api/lyrics/probe", params={"track_id": track_id, "source": "ovh"})).status_code == 400
 
-    r = (await c.post("/api/lyrics/choose", json={"track_id": track_id, "source": "ovh"})).json()
-    assert (r["kind"], r["source"], r["plain"], r["pinned"]) == ("plain", "ovh", "b\nc", True)
+    r = (await c.post("/api/lyrics/choose", json={"track_id": track_id, "source": "genius"})).json()
+    assert (r["kind"], r["source"], r["plain"], r["pinned"]) == ("plain", "genius", "b\nc", True)
     assert (await c.post("/api/lyrics/choose", json={"track_id": track_id, "source": "netease"})).status_code == 404
     r = (await c.post("/api/lyrics/choose", json={"track_id": track_id, "source": None})).json()
     assert (r["kind"], r["pinned"]) == ("none", True)  # «no lyrics for this track» stays
@@ -244,19 +245,22 @@ async def test_settings_order_and_the_background_scan(env):
     assert [x["id"] for x in r["sources"]] == ORDER and r["on_add"] and r["retry_days"] == 7
     assert r["stats"] == {"total": 2, "word": 0, "synced": 0, "plain": 0, "none": 0, "unchecked": 2}
 
-    r = (await c.put("/api/lyrics/settings", json={"sources": [{"id": "ovh", "on": True}, {"id": "lrclib", "on": False},
-                                                              {"id": "bogus", "on": True}], "retry_days": 30, "on_add": False})).json()
-    expected = [("ovh", True), ("lrclib", False)] + [(s, True) for s in ORDER if s not in ("ovh", "lrclib")]
+    r = (await c.put("/api/lyrics/settings", json={"sources": [
+        {"id": "genius", "on": True}, {"id": "lrclib", "on": False},
+        {"id": "karalyr", "on": True}, {"id": "fkcensor", "on": True}, {"id": "spotify", "on": True},
+        {"id": "qqmusic", "on": True}, {"id": "ovh", "on": True}, {"id": "bogus", "on": True},
+    ], "retry_days": 30, "on_add": False})).json()
+    expected = [("genius", True), ("lrclib", False)] + [(s, True) for s in ORDER if s not in ("genius", "lrclib")]
     assert [(x["id"], x["on"]) for x in r["sources"]] == expected
     assert r["retry_days"] == 30 and r["on_add"] is False
 
-    answers["ovh"] = Found("ovh", plain="text")
+    answers["genius"] = Found("genius", plain="text")
     assert (await c.post("/api/lyrics/scan")).status_code == 200  # the admin's own scan runs with `on_add` off
     async with session_scope() as s:
         job = (await s.execute(select(Job).where(Job.kind == "lyrics_scan"))).scalar_one()
         job.status = "running"
     await run_job(job)
-    assert "lrclib" not in calls and calls.count("ovh") == 2  # a source switched off is not asked
+    assert "lrclib" not in calls and calls.count("genius") == 2  # a source switched off is not asked
     assert (await c.get("/api/lyrics/settings")).json()["stats"] == {"total": 2, "word": 0, "synced": 0, "plain": 2, "none": 0, "unchecked": 0}
 
 
@@ -343,8 +347,8 @@ async def test_a_translation_is_made_once_kept_per_language_and_corrected_by_han
 
     # another text for the track: its translation is made again
     version["n"] = 0
-    answers["ovh"] = Found("ovh", plain="one\ntwo")
-    await c.post("/api/lyrics/choose", json={"track_id": track_id, "source": "ovh"})
+    answers["genius"] = Found("genius", plain="one\ntwo")
+    await c.post("/api/lyrics/choose", json={"track_id": track_id, "source": "genius"})
     r = (await c.get("/api/lyrics/translation", params={"track_id": track_id, "lang": "ru"})).json()
     assert (r["lines"], r["edited"]) == (["ru:one", "ru:two"], [])
 
@@ -488,7 +492,7 @@ async def test_no_words_by_source_and_lyrics_choice(env):
     answers["lrclib"] = Found("lrclib", instrumental=True)
     await c.get("/api/lyrics", params={"nd_song_id": "nd2"})
     assert (await state())["nd2"] == ["Без слов"]
-    answers["ovh"] = Found("ovh", plain="and you know that I love you\n" * 6)
+    answers["genius"] = Found("genius", plain="and you know that I love you\n" * 6)
     await c.post("/api/lyrics/reset", json={"track_id": b})
     assert (await state())["nd2"] == ["Английский"]
 
@@ -652,95 +656,6 @@ async def test_musixmatch_android_api_and_token_refresh(monkeypatch):
         assert tok_route.call_count == 2
         assert found is not None and found.source == "musixmatch" and found.kind == "word"
         assert found.lines[0]["text"] == "Is this"
-
-
-async def test_qqmusic_shc_search_and_musicu_lyric_fallback():
-    from app.lyrics import sources_extra
-    from app.lyrics.base import Query
-
-    with respx.mock(assert_all_called=True) as mock:
-        mock.get("https://shc.y.qq.com/soso/fcgi-bin/client_search_cp").mock(return_value=httpx.Response(200, json={
-            "data": {"song": {"list": [{"songmid": "0045tAZt4NjeBS", "songname": "Группа крови", "singer": [{"name": "Кино"}], "interval": 284}]}}
-        }))
-        mock.get("https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg").mock(
-            return_value=httpx.Response(200, json={"retcode": 1101})
-        )
-        import base64
-        encoded = base64.b64encode("[00:00.00]Группа крови - Кино\n[00:45.52]Тёплое место".encode()).decode()
-        mock.post("https://u.y.qq.com/cgi-bin/musicu.fcg").mock(
-            return_value=httpx.Response(200, json={"req": {"code": 0, "data": {"lyric": encoded}}})
-        )
-        found = await sources_extra.from_qqmusic(Query(artist="Кино", title="Группа крови", duration_s=284))
-        assert found is not None and found.source == "qqmusic" and found.kind == "synced"
-        assert found.lines == [{"t": 45520, "text": "Тёплое место"}]
-
-
-async def test_spotify_lyrics_prefers_warm_catalog_search_before_session(monkeypatch):
-    from types import SimpleNamespace
-
-    from app.catalog.models import CatalogTrack, SearchResults
-    from app.lyrics import sources_extra
-    from app.lyrics.base import Query
-
-    async def fake_cred() -> str:
-        return "secret"
-
-    async def fake_catalog_search(q: str, *, kinds: tuple[str, ...] = ("track",), limit: int = 6) -> SearchResults:
-        return SearchResults(tracks=[
-            CatalogTrack(ref="sp:4iRg9tHDgmRPvv56IC46Pl", source="sp", id="4iRg9tHDgmRPvv56IC46Pl",
-                         title="Группа крови", artist="Кино", artists=["Кино"], duration_s=284)
-        ])
-
-    async def fail_session_search(*args, **kwargs):
-        raise AssertionError("spotify_session.search_tracks should not be called when catalog search succeeds")
-
-    async def fake_track_lyrics(secret: str, track_id: str) -> dict:
-        assert secret == "secret" and track_id == "4iRg9tHDgmRPvv56IC46Pl"
-        return {"lyrics": {"syncType": "LINE_SYNCED", "lines": [{"startTimeMs": "1000", "words": "Тёплое место"}]}}
-
-    monkeypatch.setattr(sources_extra, "spotify_credential", fake_cred)
-    monkeypatch.setattr(sources_extra.services, "svc", SimpleNamespace(spotify=SimpleNamespace(search=fake_catalog_search)))
-    monkeypatch.setattr(sources_extra.spotify_session, "search_tracks", fail_session_search)
-    monkeypatch.setattr(sources_extra.spotify_session, "track_lyrics", fake_track_lyrics)
-
-    found = await sources_extra.from_spotify(Query(artist="Кино", title="Группа крови", duration_s=284))
-    assert found is not None and found.source == "spotify" and found.kind == "synced"
-
-
-async def test_karalyr_omits_album_and_validates_same_song():
-    from app.lyrics import sources_extra
-    from app.lyrics.base import Query
-
-    with respx.mock(assert_all_called=True) as mock:
-        route = mock.get("https://karalyr.com/api/get").mock(
-            return_value=httpx.Response(
-                200,
-                json={
-                    "artistName": "Ana Kokic",
-                    "trackName": "Svejedno",
-                    "duration": 197.621,
-                    "syncedLyrics": "[00:01.00]<00:01.00>Hello <00:02.00>world",
-                },
-            )
-        )
-        found = await sources_extra.from_karalyr(
-            Query(artist="Ana Kokic", title="Svejedno", album="Some Edition", duration_s=198)
-        )
-        assert dict(route.calls.last.request.url.params) == {"artist_name": "Ana Kokic", "track_name": "Svejedno"}
-        assert found is not None and found.source == "karalyr" and found.kind == "word"
-
-        mock.get("https://karalyr.com/api/get").mock(
-            return_value=httpx.Response(
-                200,
-                json={
-                    "artistName": "Wrong Artist",
-                    "trackName": "Other Song",
-                    "duration": 120.0,
-                    "syncedLyrics": "[00:01.00]Wrong",
-                },
-            )
-        )
-        assert await sources_extra.from_karalyr(Query(artist="Ana Kokic", title="Svejedno", duration_s=198)) is None
 
 
 def test_how_a_text_is_read():

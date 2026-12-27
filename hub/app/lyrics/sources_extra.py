@@ -1,4 +1,4 @@
-"""Additional lyrics providers: Yandex Music, Spicy Lyrics, Spotify, Karalyr, Kugou, QQ Music, Musixmatch, Genius.
+"""Additional lyrics providers: Yandex Music, Spicy Lyrics, Kugou, Musixmatch, Genius.
 
 Split out of `app.lyrics.providers` so each module stays compact and easy to audit.
 Every provider takes a `Query` and returns `Found | None`, never raising for ordinary misses or missing optional keys.
@@ -18,19 +18,14 @@ from urllib.parse import quote
 import httpx
 from rapidfuzz import fuzz
 from selectolax.lexbor import LexborHTMLParser
-from sqlalchemy import select
 
-from app import integrations, services
-from app.catalog import spotify_session, yandex
+from app.catalog import yandex
 from app.catalog.ym import YandexError
 from app.config import get_settings
-from app.db import session_scope
-from app.errors import EXTERNAL_ERRORS
 from app.identity.recordings import ROUNDING_S, SAME_RECORDING_S, Recording, compare
 from app.lyrics import parse
 from app.lyrics.base import UA, Found, Query, make_found
 from app.matching.normalize import normalize_artist
-from app.models.integrations import IntegrationConnection as Conn
 from app.net import make_client
 from app.providers.yandex import plus_token
 
@@ -46,7 +41,6 @@ _UNICODE_SPACES = re.compile(r"[\u00a0\u2000-\u200b\u202f\u205f\u3000]")
 _GENIUS_SECTION_RE = re.compile(r"^\s*\[[^\]]{1,80}\]\s*$")
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _MULTI_BLANK_RE = re.compile(r"\n{3,}")
-_QQ_CREDIT_PREFIX = re.compile(r"^\s*.+\s+-\s+.+$")
 
 _MXM_BASE = "https://apic.musixmatch.com/ws/1.1"
 _MXM_APP_ID = "android-player-v1.0"
@@ -77,20 +71,6 @@ def _same_song(q: Query, name: str, artists: list[str], duration_ms: int | None)
         and abs(duration_ms / 1000 - q.duration_s) <= ROUNDING_S
         and fuzz.ratio(q.title.casefold(), (name or "").casefold()) >= 95
     )
-
-
-async def spotify_credential() -> str | None:
-    """Any connected Spotify session credential: a shared one first, else the newest retained one."""
-    async with session_scope() as s:
-        rows = list(await s.scalars(
-            select(Conn).where(
-                Conn.provider == "spotify", Conn.state == "connected", Conn.retained.is_(True),
-            ).order_by(Conn.shared.desc(), Conn.connected_at.desc(), Conn.id.desc())
-        ))
-        for row in rows:
-            if secret := await integrations.credential(s, row.id):
-                return secret
-    return None
 
 
 # --- Yandex Music -------------------------------------------------------------------------------------
@@ -179,87 +159,6 @@ async def from_spicylyrics(q: Query) -> Found | None:
     return make_found("spicylyrics", lines=lines, plain=plain)
 
 
-# --- Spotify color-lyrics -----------------------------------------------------------------------------
-
-
-async def from_spotify(q: Query) -> Found | None:
-    """Spotify official `color-lyrics` via a connected Spotify account in «Интеграции»."""
-    secret = await spotify_credential()
-    if not secret:
-        return None
-    track_id = q.spotify_id
-    if not track_id:
-        query_text = " ".join(f"{q.artist} {q.title}".split())
-        if not query_text:
-            return None
-        searched_catalog = False
-        if services.svc.spotify is not None:
-            try:
-                res = await services.svc.spotify.search(query_text, kinds=("track",), limit=6)
-                searched_catalog = True
-                for t in res.tracks:
-                    if not t.id:
-                        continue
-                    dur_ms = t.duration_s * 1000 if t.duration_s else None
-                    artists = t.artists or ([t.artist] if t.artist else [])
-                    if _same_song(q, t.title, artists, dur_ms):
-                        track_id = t.id
-                        break
-            except (*EXTERNAL_ERRORS, RuntimeError, ValueError, TypeError, KeyError) as e:
-                log.debug("lyrics: spotify catalog search failed, falling back to session: %r", e)
-        if not track_id and not searched_catalog:
-            hits = await spotify_session.search_tracks(secret, query_text, limit=6)
-            for h in hits:
-                sid = h.get("spotify_id") or h.get("id")
-                if not sid:
-                    continue
-                dur_ms = int(h["duration_s"] * 1000) if h.get("duration_s") else None
-                artists = h.get("artists") or ([h["artist"]] if h.get("artist") else [])
-                if _same_song(q, h.get("title") or "", artists, dur_ms):
-                    track_id = str(sid)
-                    break
-        if not track_id:
-            return None
-    payload = await spotify_session.track_lyrics(secret, track_id)
-    if not payload:
-        return None
-    lines, plain = parse.parse_spotify(payload)
-    return make_found("spotify", lines=lines, plain=plain)
-
-
-# --- Karalyr ------------------------------------------------------------------------------------------
-
-
-async def from_karalyr(q: Query) -> Found | None:
-    """Karalyr open karaoke database (LRCLIB-compatible API returning word-synced Enhanced LRC)."""
-    if q.artist and q.title:
-        params: dict[str, str | int] = {"artist_name": q.artist, "track_name": q.title}
-    elif q.spotify_id:
-        params = {"spotify_id": q.spotify_id}
-    else:
-        return None
-    async with make_client(headers={"User-Agent": UA}, timeout=8, http2=False) as c:
-        r = await c.get("https://karalyr.com/api/get", params=params)
-    if r.status_code == 404:
-        return None
-    r.raise_for_status()
-    d = r.json() or {}
-    track_name = d.get("trackName") or d.get("track_name") or d.get("name")
-    artist_name = d.get("artistName") or d.get("artist_name")
-    if track_name or artist_name:
-        dur = d.get("duration")
-        dur_ms = int(float(dur) * 1000) if isinstance(dur, (int, float)) and dur > 0 else None
-        if not _same_song(q, str(track_name or q.title), [str(artist_name or q.artist)], dur_ms):
-            return None
-    if d.get("instrumental"):
-        return Found("karalyr", instrumental=True)
-    if synced := d.get("syncedLyrics"):
-        lines = parse.parse_lrc(str(synced))
-        if lines:
-            return make_found("karalyr", lines=lines)
-    return make_found("karalyr", plain=d.get("plainLyrics"))
-
-
 # --- Kugou (KRC word-synced karaoke) ------------------------------------------------------------------
 
 
@@ -310,71 +209,6 @@ async def from_kugou(q: Query) -> Found | None:
         return None
     lines = parse.parse_krc(decoded)
     return make_found("kugou", lines=lines)
-
-
-# --- QQ Music -----------------------------------------------------------------------------------------
-
-
-async def from_qqmusic(q: Query) -> Found | None:
-    """QQ Music synced LRC lyrics (no key)."""
-    headers = {"Referer": "https://y.qq.com/", "Accept": "application/json"}
-    async with make_client(headers=headers, timeout=15, http2=False) as c:
-        r = await c.get(
-            "https://shc.y.qq.com/soso/fcgi-bin/client_search_cp",
-            params={"w": f"{q.artist} {q.title}", "format": "json", "n": 8, "p": 1},
-        )
-        r.raise_for_status()
-        songs = (((r.json() or {}).get("data") or {}).get("song") or {}).get("list") or []
-        mid = None
-        for song in songs:
-            if not isinstance(song, dict):
-                continue
-            cand_mid = song.get("songmid") or song.get("mid")
-            if not cand_mid:
-                continue
-            artists = [str(s.get("name") or "") for s in song.get("singer") or [] if isinstance(s, dict) and s.get("name")]
-            interval = song.get("interval")
-            dur_ms = int(interval * 1000) if isinstance(interval, (int, float)) and interval > 0 else None
-            title = str(song.get("songname") or song.get("name") or "")
-            if _same_song(q, title, artists, dur_ms):
-                mid = str(cand_mid)
-                break
-        if not mid:
-            return None
-        raw_lrc = ""
-        r2 = await c.get(
-            "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg",
-            params={"songmid": mid, "format": "json", "nobase64": 1},
-        )
-        if r2.status_code == 200:
-            d2 = r2.json() or {}
-            if d2.get("retcode", 0) == 0:
-                raw_lrc = html.unescape(str(d2.get("lyric") or "")).strip()
-        if not raw_lrc:
-            r3 = await c.post(
-                "https://u.y.qq.com/cgi-bin/musicu.fcg",
-                json={
-                    "comm": {"ct": 24, "cv": 0},
-                    "req": {
-                        "module": "music.musichallSong.PlayLyricInfo",
-                        "method": "GetPlayLyricInfo",
-                        "param": {"songMID": mid},
-                    },
-                },
-            )
-            r3.raise_for_status()
-            encoded = (((r3.json() or {}).get("req") or {}).get("data") or {}).get("lyric") or ""
-            if isinstance(encoded, str) and encoded:
-                try:
-                    raw_lrc = html.unescape(base64.b64decode(encoded).decode("utf-8", errors="replace")).strip()
-                except ValueError as e:
-                    log.debug("lyrics: qqmusic base64 decode failed: %r", e)
-    if not raw_lrc:
-        return None
-    lines = parse.parse_lrc(raw_lrc)
-    if lines and lines[0]["t"] == 0 and _QQ_CREDIT_PREFIX.match(lines[0]["text"]):
-        lines = parse.drop_credits(lines[1:])
-    return make_found("qqmusic", lines=lines) if lines else make_found("qqmusic", plain=raw_lrc)
 
 
 # --- Musixmatch ---------------------------------------------------------------------------------------
@@ -579,6 +413,4 @@ async def source_unavailability() -> dict[str, str]:
         reasons["spicylyrics"] = "нужен ключ SPICY_LYRICS_API_KEY"
     if await plus_token() is None:
         reasons["yandex"] = "нет аккаунта Яндекса с Плюсом"
-    if await spotify_credential() is None:
-        reasons["spotify"] = "нет подключённого аккаунта Spotify"
     return reasons
