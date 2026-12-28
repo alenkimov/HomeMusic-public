@@ -575,6 +575,7 @@ export interface HubEventMap {
   jam_sync: { room: JamRoom };
   jam_update: { room: JamRoom | null; code?: string };
   shuffle_mode: { list_key: string; mode: ShuffleMode };
+  appearance: Record<string, never>;
   ping: Record<string, never>;
   /** «Наведение порядка» looked through the library, or somebody answered it: its counts are new */
   tidy: { kind: 'checked' | 'decided' | 'answered' };

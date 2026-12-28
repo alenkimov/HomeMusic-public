@@ -49,6 +49,9 @@ export function startQuerySync(): () => void {
   const offSearchHistory = hubEvents.on('search_history', () => {
     void queryClient.invalidateQueries({ queryKey: qk.search.history() });
   });
+  const offAppearance = hubEvents.on('appearance', () => {
+    void queryClient.invalidateQueries({ queryKey: ['appearance'] });
+  });
   const offReconnect = hubEvents.on('reconnect', () => {
     void queryClient.invalidateQueries({ queryKey: ['library'], type: 'inactive', refetchType: 'none' });
     void queryClient.invalidateQueries({ type: 'active' });
@@ -59,6 +62,7 @@ export function startQuerySync(): () => void {
     offImport();
     offTidy();
     offSearchHistory();
+    offAppearance();
     offReconnect();
   };
 }

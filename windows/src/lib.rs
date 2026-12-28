@@ -359,7 +359,10 @@ struct RpcRequest {
     position_ms: Option<u64>,
     duration_ms: Option<u64>,
     key: Option<String>,
+    png16: Option<String>,
+    png24: Option<String>,
     png32: Option<String>,
+    png48: Option<String>,
     png64: Option<String>,
     png256: Option<String>,
 }
@@ -379,7 +382,10 @@ impl Default for RpcRequest {
             position_ms: None,
             duration_ms: None,
             key: None,
+            png16: None,
+            png24: None,
             png32: None,
+            png48: None,
             png64: None,
             png256: None,
         }
@@ -624,7 +630,18 @@ fn handle_rpc(app: &AppHandle, state: &Arc<PlayerState>, req: RpcRequest) -> Val
             let Some(p256) = req.png256.as_deref() else {
                 return json!({ "ok": false, "error": "Не передана иконка 256x256" });
             };
-            match app_icon::apply_app_icon(app, req.key.as_deref(), p32, p64, p256) {
+            match app_icon::apply_app_icon(
+                app,
+                req.key.as_deref(),
+                app_icon::IconFrames {
+                    png16: req.png16.as_deref(),
+                    png24: req.png24.as_deref(),
+                    png32: p32,
+                    png48: req.png48.as_deref(),
+                    png64: p64,
+                    png256: p256,
+                },
+            ) {
                 Ok(()) => json!({ "ok": true }),
                 Err(err) => json!({ "ok": false, "error": err }),
             }
@@ -946,6 +963,7 @@ fn build_main_window(app: &tauri::App, state: &Arc<PlayerState>) -> tauri::Resul
     if let Some(icon) = app_icon::load_saved_window_icon().or_else(|| app.default_window_icon().cloned()) {
         let _ = win.set_icon(icon);
     }
+    app_icon::restore_saved_win32_hicons(&win);
     restore_window_bounds(&win, &cfg);
 
     let app_tb = app.handle().clone();

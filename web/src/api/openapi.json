@@ -236,15 +236,15 @@
     "tags": [
      "auth"
     ],
-    "summary": "Appearance",
-    "operationId": "appearance_api_auth_appearance_get",
+    "summary": "Get Appearance",
+    "operationId": "get_appearance_api_auth_appearance_get",
     "responses": {
      "200": {
       "description": "Successful Response",
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/Appearance-Output"
+         "$ref": "#/components/schemas/AppearanceOut"
         }
        }
       }
@@ -261,7 +261,7 @@
      "content": {
       "application/json": {
        "schema": {
-        "$ref": "#/components/schemas/Appearance-Input"
+        "$ref": "#/components/schemas/AppearanceUpdateIn"
        }
       }
      },
@@ -273,7 +273,90 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/Appearance-Output"
+         "$ref": "#/components/schemas/AppearanceOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/auth/appearance/icons": {
+   "post": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "Upload Appearance Icon",
+    "operationId": "upload_appearance_icon_api_auth_appearance_icons_post",
+    "requestBody": {
+     "content": {
+      "multipart/form-data": {
+       "schema": {
+        "$ref": "#/components/schemas/Body_upload_appearance_icon_api_auth_appearance_icons_post"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AppearanceOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/auth/appearance/icons/{icon_id}": {
+   "delete": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "Delete Appearance Icon",
+    "operationId": "delete_appearance_icon_api_auth_appearance_icons__icon_id__delete",
+    "parameters": [
+     {
+      "name": "icon_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Icon Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AppearanceOut"
         }
        }
       }
@@ -16272,6 +16355,23 @@
        "default": 5,
        "title": "Limit"
       }
+     },
+     {
+      "name": "user_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer",
+         "minimum": 1
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "User Id"
+      }
      }
     ],
     "responses": {
@@ -16281,6 +16381,84 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/StatsOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/stats/listening": {
+   "get": {
+    "tags": [
+     "stats"
+    ],
+    "summary": "Listening Details",
+    "operationId": "listening_details_api_stats_listening_get",
+    "parameters": [
+     {
+      "name": "period",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "week",
+        "month",
+        "halfyear",
+        "year",
+        "all"
+       ],
+       "type": "string",
+       "default": "month",
+       "title": "Period"
+      }
+     },
+     {
+      "name": "tz",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 64,
+       "default": "UTC",
+       "title": "Tz"
+      }
+     },
+     {
+      "name": "user_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer",
+         "minimum": 1
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "User Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/InsightsListeningOut"
         }
        }
       }
@@ -22973,46 +23151,85 @@
     ],
     "title": "Answer"
    },
-   "Appearance-Input": {
+   "AppearanceOut": {
     "properties": {
      "accent": {
       "type": "string",
-      "enum": [
-       "green",
-       "blue",
-       "orange",
-       "lavender",
-       "pink",
-       "mono"
-      ],
       "title": "Accent",
       "default": "green"
-     }
-    },
-    "type": "object",
-    "title": "Appearance"
-   },
-   "Appearance-Output": {
-    "properties": {
-     "accent": {
+     },
+     "custom_accents": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Custom Accents",
+      "default": []
+     },
+     "icon": {
       "type": "string",
-      "enum": [
-       "green",
-       "blue",
-       "orange",
-       "lavender",
-       "pink",
-       "mono"
-      ],
-      "title": "Accent",
-      "default": "green"
+      "title": "Icon",
+      "default": "plectrum"
+     },
+     "custom_icons": {
+      "items": {
+       "$ref": "#/components/schemas/CustomAppIconOut"
+      },
+      "type": "array",
+      "title": "Custom Icons",
+      "default": []
      }
     },
     "type": "object",
     "required": [
-     "accent"
+     "accent",
+     "custom_accents",
+     "icon",
+     "custom_icons"
     ],
-    "title": "Appearance"
+    "title": "AppearanceOut"
+   },
+   "AppearanceUpdateIn": {
+    "properties": {
+     "accent": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Accent"
+     },
+     "custom_accents": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Custom Accents"
+     },
+     "icon": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Icon"
+     }
+    },
+    "type": "object",
+    "title": "AppearanceUpdateIn"
    },
    "AppendIn": {
     "properties": {
@@ -25031,6 +25248,30 @@
     ],
     "title": "Body_upload_api_uploads_post"
    },
+   "Body_upload_appearance_icon_api_auth_appearance_icons_post": {
+    "properties": {
+     "file": {
+      "type": "string",
+      "contentMediaType": "application/octet-stream",
+      "title": "File"
+     },
+     "label": {
+      "type": "string",
+      "title": "Label",
+      "default": ""
+     },
+     "tint": {
+      "type": "boolean",
+      "title": "Tint",
+      "default": false
+     }
+    },
+    "type": "object",
+    "required": [
+     "file"
+    ],
+    "title": "Body_upload_appearance_icon_api_auth_appearance_icons_post"
+   },
    "Body_upload_avatar_api_profile_avatar_put": {
     "properties": {
      "file": {
@@ -26859,6 +27100,35 @@
      "id"
     ],
     "title": "Credit"
+   },
+   "CustomAppIconOut": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "label": {
+      "type": "string",
+      "title": "Label"
+     },
+     "tint": {
+      "type": "boolean",
+      "title": "Tint",
+      "default": false
+     },
+     "data_url": {
+      "type": "string",
+      "title": "Data Url"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "label",
+     "tint",
+     "data_url"
+    ],
+    "title": "CustomAppIconOut"
    },
    "DeviceStateIn": {
     "properties": {

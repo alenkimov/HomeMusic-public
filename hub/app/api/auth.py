@@ -1,10 +1,13 @@
-from typing import Literal
+import asyncio
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
+from PIL import Image
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import accounts, auth, avatars, guard, links, mailer, passkeys
+from app import accounts, appearance, auth, avatars, events, guard, links, mailer, passkeys
 from app.api.schemas.auth import (
+    AppearanceOut,
+    AppearanceUpdateIn,
     AuthOptionsOut,
     EmailCodeIn,
     EmailCodeOut,
@@ -27,7 +30,6 @@ from app.config import get_settings
 from app.db import get_session
 from app.models.accounts import User, UserPasskey
 from app.permissions import effective_permissions, effective_role
-from app.schema import Schema
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -107,23 +109,74 @@ async def me(
     return await me_out(user, s)
 
 
-class Appearance(Schema):
-    accent: Literal["green", "blue", "orange", "lavender", "pink", "mono"] = "green"
+@router.get("/appearance", response_model=AppearanceOut)
+async def get_appearance(
+    user: User = Depends(auth.current_user),
+    s: AsyncSession = Depends(get_session, scope="function"),
+) -> AppearanceOut:
+    return AppearanceOut.model_validate(await appearance.load_appearance(s, user.id))
 
 
-@router.get("/appearance")
-async def appearance(user: User = Depends(auth.current_user),
-                     s: AsyncSession = Depends(get_session, scope="function")) -> Appearance:
-    val = await accounts.get_appearance(s, user.id)
-    return Appearance.model_validate(val) if val else Appearance()
-
-
-@router.put("/appearance")
-async def set_appearance(body: Appearance, user: User = Depends(auth.current_user),
-                         s: AsyncSession = Depends(get_session, scope="function")) -> Appearance:
-    await accounts.set_appearance(s, user.id, body.model_dump())
+@router.put("/appearance", response_model=AppearanceOut)
+async def set_appearance(
+    body: AppearanceUpdateIn,
+    user: User = Depends(auth.current_user),
+    s: AsyncSession = Depends(get_session, scope="function"),
+) -> AppearanceOut:
+    try:
+        updated = await appearance.update_appearance(
+            s,
+            user.id,
+            accent=body.accent,
+            custom_accents=body.custom_accents,
+            icon=body.icon,
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
     await s.commit()
-    return body
+    events.bus.publish(user.id, "appearance", {})
+    return AppearanceOut.model_validate(updated)
+
+
+@router.post("/appearance/icons", response_model=AppearanceOut)
+async def upload_appearance_icon(
+    file: UploadFile = File(...),
+    label: str = Form(""),
+    tint: bool = Form(False),
+    user: User = Depends(auth.current_user),
+    s: AsyncSession = Depends(get_session, scope="function"),
+) -> AppearanceOut:
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(400, "Файл иконки пустой")
+    if len(raw) > appearance.ICON_UPLOAD_MAX_BYTES:
+        raise HTTPException(413, "Файл иконки слишком большой (максимум 5 МБ)")
+    try:
+        data_url = await asyncio.to_thread(appearance.prepare_custom_icon_data_url, raw)
+    except ValueError as e:
+        msg = str(e) if str(e).startswith("Размер иконки") else "Не удалось прочитать изображение — нужен PNG, JPEG или WebP"
+        raise HTTPException(400, msg) from e
+    except (OSError, Image.DecompressionBombError) as e:
+        raise HTTPException(400, "Не удалось прочитать изображение — нужен PNG, JPEG или WebP") from e
+    try:
+        updated = await appearance.add_custom_icon(s, user.id, label=label, tint=tint, data_url=data_url)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    await s.commit()
+    events.bus.publish(user.id, "appearance", {})
+    return AppearanceOut.model_validate(updated)
+
+
+@router.delete("/appearance/icons/{icon_id}", response_model=AppearanceOut)
+async def delete_appearance_icon(
+    icon_id: str,
+    user: User = Depends(auth.current_user),
+    s: AsyncSession = Depends(get_session, scope="function"),
+) -> AppearanceOut:
+    updated = await appearance.delete_custom_icon(s, user.id, icon_id)
+    await s.commit()
+    events.bus.publish(user.id, "appearance", {})
+    return AppearanceOut.model_validate(updated)
 
 
 def _passkey_out(pk: UserPasskey) -> PasskeyOut:

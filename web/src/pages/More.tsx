@@ -183,7 +183,7 @@ export function MorePage() {
         ) : <>
           <PasskeysCard />
           <AccentPicker id={me.id} />
-          <AppIconPicker />
+          <AppIconPicker id={me.id} />
           <Group title="Интерфейс">
             <li className="flex flex-wrap items-center gap-3 px-2 py-2.5 text-[15px]">
               <span className="grid size-6 shrink-0 place-items-center text-muted">

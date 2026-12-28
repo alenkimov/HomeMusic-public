@@ -8,10 +8,12 @@ const storage = vi.hoisted(() => {
     removeItem: (k: string) => { data.delete(k); },
     clear: () => { data.clear(); },
   };
-  const iconLink = { href: '/icons/icon.svg' };
+  const iconLink: { href: string; type: string } = { href: '/icons/icon.svg', type: 'image/svg+xml' };
   vi.stubGlobal('localStorage', stub);
   vi.stubGlobal('document', {
     querySelector: vi.fn((selector: string) => (selector === 'link[rel="icon"]' ? iconLink : null)),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
   });
   return { data, stub, iconLink };
 });
@@ -47,6 +49,7 @@ vi.mock('react', async () => {
 import {
   APP_ICONS,
   DEFAULT_APP_ICON,
+  buildDesktopIconSvgDataUri,
   buildFaviconSvgDataUri,
   getAppIcon,
   getAppIconSpec,
@@ -56,18 +59,27 @@ import {
   useAppIcon,
   useFaviconSync,
 } from '../lib/appIcon';
+import {
+  contrastOnAccent,
+  normalizeHex,
+  resolveAccentHex,
+  sanitizeAppearance,
+} from '../lib/appearance';
 
 const defaultDocument = {
   querySelector: vi.fn((selector: string) => (selector === 'link[rel="icon"]' ? storage.iconLink : null)),
+  addEventListener: vi.fn(),
+  removeEventListener: vi.fn(),
 };
 
-describe('appIcon store and favicon', () => {
+describe('appIcon store, appearance helpers, and frameless favicon', () => {
   beforeEach(() => {
     hookNotifications = 0;
     lastServerSnapshot = undefined;
     lastEffectCleanup = undefined;
     storage.data.clear();
     storage.iconLink.href = '/icons/icon.svg';
+    storage.iconLink.type = 'image/svg+xml';
     resetWindowsIconSyncForTests();
     vi.stubGlobal('localStorage', storage.stub);
     vi.stubGlobal('document', defaultDocument);
@@ -81,6 +93,33 @@ describe('appIcon store and favicon', () => {
     vi.restoreAllMocks();
     vi.stubGlobal('localStorage', storage.stub);
     vi.stubGlobal('document', defaultDocument);
+  });
+
+  it('computes contrastOnAccent, normalizeHex, resolveAccentHex, and sanitizeAppearance', () => {
+    expect(contrastOnAccent('#42d675')).toBe('#000000');
+    expect(contrastOnAccent('#1e1b4b')).toBe('#ffffff');
+    expect(normalizeHex('#ABC')).toBe('#aabbcc');
+    expect(normalizeHex('  #1E1B4B ')).toBe('#1e1b4b');
+    expect(normalizeHex('not-hex')).toBeNull();
+
+    expect(resolveAccentHex('lavender')).toBe('#af91f5');
+    expect(resolveAccentHex('#ff3366')).toBe('#ff3366');
+    expect(resolveAccentHex('#0af')).toBe('#00aaff');
+    expect(resolveAccentHex('broken')).toBe('#42d675');
+
+    expect(
+      sanitizeAppearance({
+        accent: '#0AF',
+        custom_accents: ['#0af', '#00aaff', '#123456', 'bad'],
+        icon: 'custom:missing',
+        custom_icons: [{ id: 'c1', label: 'My Icon', tint: true, data_url: 'data:image/png;base64,AAA' }],
+      }),
+    ).toEqual({
+      accent: '#00aaff',
+      custom_accents: ['#00aaff', '#123456'],
+      icon: 'plectrum',
+      custom_icons: [{ id: 'c1', label: 'My Icon', tint: true, data_url: 'data:image/png;base64,AAA' }],
+    });
   });
 
   it('defaults to plectrum when unset, invalid, or storage throws', () => {
@@ -126,24 +165,35 @@ describe('appIcon store and favicon', () => {
     }
   });
 
-  it('encodes selected mark path and accent hex on #131316 in buildFaviconSvgDataUri', () => {
-    const spiritSpec = getAppIconSpec('spirit');
+  it('builds frameless 512x512 desktop icon SVG without #131316 box', () => {
+    const plectrumUri = buildFaviconSvgDataUri('plectrum', '#42d675');
+    expect(plectrumUri).toBe(buildDesktopIconSvgDataUri('plectrum', '#42d675'));
+    expect(plectrumUri.startsWith('data:image/svg+xml,')).toBe(true);
+    const decodedPlectrum = decodeURIComponent(plectrumUri.slice('data:image/svg+xml,'.length));
+    expect(decodedPlectrum).toContain('width="512" height="512" viewBox="0 0 256 256"');
+    expect(decodedPlectrum).not.toContain('#131316');
+    expect(decodedPlectrum).not.toContain('<rect');
+    expect(decodedPlectrum).toContain('transform="translate(128,128) scale(1.09) translate(-134,-128)"');
+    expect(decodedPlectrum).toContain('fill="#42d675"');
+    expect(decodedPlectrum).toContain('fill="#121214"');
+
+    const darkPlectrum = decodeURIComponent(
+      buildDesktopIconSvgDataUri('plectrum', '#1e1b4b').slice('data:image/svg+xml,'.length),
+    );
+    expect(darkPlectrum).toContain('fill="#1e1b4b"');
+    expect(darkPlectrum).toContain('fill="#f2f2f2"');
+
     const spiritUri = buildFaviconSvgDataUri('spirit', '#42d675');
-    expect(spiritUri.startsWith('data:image/svg+xml,')).toBe(true);
     const decodedSpirit = decodeURIComponent(spiritUri.slice('data:image/svg+xml,'.length));
-    expect(decodedSpirit).toContain('fill="#131316"');
-    expect(decodedSpirit).toContain('stroke="#42d675"');
-    expect(decodedSpirit).toContain('stroke-opacity="0.24"');
-    expect(decodedSpirit).toContain('stroke-width="6"');
-    expect(decodedSpirit).toContain('<g transform="translate(38.4,38.4) scale(0.70)">');
-    expect(decodedSpirit).toContain(`fill="#42d675"`);
-    expect(decodedSpirit).toContain('fill-rule="evenodd"');
-    expect(decodedSpirit).toContain(spiritSpec.path);
+    expect(decodedSpirit).not.toContain('#131316');
+    expect(decodedSpirit).toContain('transform="translate(128,128) scale(1.12) translate(-128,-134)"');
+    expect(decodedSpirit).toContain('fill="#42d675"');
+    expect(decodedSpirit).toContain('fill="#121214"');
 
     const crystalSpec = getAppIconSpec('crystal');
     const crystalUri = buildFaviconSvgDataUri('crystal', '#65aeff');
     const decodedCrystal = decodeURIComponent(crystalUri.slice('data:image/svg+xml,'.length));
-    expect(decodedCrystal).toContain('stroke="#65aeff"');
+    expect(decodedCrystal).toContain('transform="translate(128,128) scale(1.08) translate(-128,-128)"');
     expect(decodedCrystal).toContain('fill="#65aeff"');
     expect(decodedCrystal).not.toContain('fill-rule="evenodd"');
     expect(decodedCrystal).toContain(crystalSpec.path);
@@ -152,6 +202,7 @@ describe('appIcon store and favicon', () => {
   it('syncs link[rel="icon"] href via useFaviconSync', () => {
     setAppIcon('overlap');
     useFaviconSync('#af91f5');
+    expect(storage.iconLink.type).toBe('image/svg+xml');
     expect(storage.iconLink.href).toBe(buildFaviconSvgDataUri('overlap', '#af91f5'));
   });
 
@@ -194,7 +245,7 @@ describe('appIcon store and favicon', () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  it('rasterizes 32/64/256 PNGs for native Windows bridge, deduplicates keys, and drops stale async loads', async () => {
+  it('rasterizes 6-frame mipmap pyramid for native Windows bridge, deduplicates keys, and drops stale async loads', async () => {
     const send = vi.fn(async () => ({ ok: true }));
     vi.stubGlobal('window', {
       HomeMusicWindows: {
@@ -205,21 +256,36 @@ describe('appIcon store and favicon', () => {
       },
     });
 
-    const drawnSizes: number[] = [];
-    const canvas = {
-      width: 0,
-      height: 0,
-      getContext: () => ({
-        clearRect: vi.fn(),
-        drawImage: vi.fn((_img: unknown, _x: number, _y: number, w: number) => {
-          drawnSizes.push(w);
-        }),
-      }),
-      toDataURL: () => `data:image/png;base64,PNG_${canvas.width}`,
-    };
+    const createdSizes: number[] = [];
     vi.stubGlobal('document', {
       querySelector: vi.fn((selector: string) => (selector === 'link[rel="icon"]' ? storage.iconLink : null)),
-      createElement: vi.fn(() => canvas),
+      createElement: vi.fn(() => {
+        const mockCanvas = {
+          width: 0,
+          height: 0,
+          getContext: () => ({
+            imageSmoothingEnabled: false,
+            imageSmoothingQuality: 'low',
+            globalCompositeOperation: 'source-over',
+            fillStyle: '',
+            clearRect: vi.fn(),
+            drawImage: vi.fn((_img: unknown, _x: number, _y: number, w: number) => {
+              createdSizes.push(w);
+            }),
+            fillRect: vi.fn(),
+            save: vi.fn(),
+            restore: vi.fn(),
+            beginPath: vi.fn(),
+            moveTo: vi.fn(),
+            lineTo: vi.fn(),
+            quadraticCurveTo: vi.fn(),
+            closePath: vi.fn(),
+            clip: vi.fn(),
+          }),
+          toDataURL: () => `data:image/png;base64,PNG_${mockCanvas.width}`,
+        };
+        return mockCanvas;
+      }),
     });
 
     const pendingImages: Array<{ onload: (() => void) | null; onerror: ((err: unknown) => void) | null }> = [];
@@ -245,22 +311,41 @@ describe('appIcon store and favicon', () => {
     expect(send).toHaveBeenCalledTimes(1);
     expect(send).toHaveBeenCalledWith('setAppIcon', {
       key: 'crystal-65aeff',
+      png16: 'PNG_16',
+      png24: 'PNG_24',
       png32: 'PNG_32',
+      png48: 'PNG_48',
       png64: 'PNG_64',
       png256: 'PNG_256',
     });
-    expect(drawnSizes).toEqual([32, 64, 256]);
+    expect(createdSizes).toEqual([512, 256, 128, 64, 32, 16, 48, 24]);
 
     // Same key with uppercase hex should deduplicate and skip.
     await syncNativeWindowsIcon('crystal', '#65AEFF');
     expect(send).toHaveBeenCalledTimes(1);
 
+    // Custom icon sends 6-frame mipmap with unique hashed key.
+    const customSync = syncNativeWindowsIcon('custom:c1', '#65aeff', {
+      id: 'c1',
+      label: 'Custom',
+      tint: true,
+      data_url: 'data:image/png;base64,CUSTOM',
+    });
+    pendingImages[2].onload?.();
+    await customSync;
+    expect(send).toHaveBeenCalledTimes(2);
+    const secondCall = send.mock.calls[1] as unknown as [string, Record<string, string>];
+    expect(secondCall[0]).toBe('setAppIcon');
+    expect(secondCall[1].key.startsWith('custom-c1-t-65aeff-')).toBe(true);
+    expect(secondCall[1].png16).toBe('PNG_16');
+    expect(secondCall[1].png256).toBe('PNG_256');
+
     // Image error logs to console.debug and does not invoke bridge.
     const debugSpy = vi.spyOn(console, 'debug').mockImplementation(() => {});
     const errored = syncNativeWindowsIcon('resonance', '#ff5b5b');
-    pendingImages[2].onerror?.('decode failed');
+    pendingImages[3].onerror?.('decode failed');
     await errored;
     expect(debugSpy).toHaveBeenCalledTimes(1);
-    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledTimes(2);
   });
 });

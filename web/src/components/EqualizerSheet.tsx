@@ -186,7 +186,7 @@ export function EqualizerSheet() {
             <path
               d={curvePath}
               fill="none"
-              stroke="var(--accent, #1ed760)"
+              stroke="var(--color-accent)"
               strokeWidth="2.5"
               strokeOpacity={eq.enabled ? 0.55 : 0.25}
               strokeLinecap="round"
@@ -251,7 +251,7 @@ export function EqualizerSheet() {
             step={0.5}
             value={eq.preamp}
             onChange={(e) => setEqPreamp(Number(e.target.value))}
-            className="h-1.5 flex-1 cursor-pointer accent-[var(--accent)]"
+            className="h-1.5 flex-1 cursor-pointer accent-[var(--color-accent)]"
           />
           <span className="w-12 shrink-0 text-right text-xs tabular-nums text-muted">
             {fmtDb(eq.preamp)} дБ

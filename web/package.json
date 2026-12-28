@@ -20,6 +20,7 @@
     "@tanstack/virtual-core": "^3.19.17",
     "idb": "^8.0.4",
     "react": "19.3.0",
+    "react-colorful": "^5.9.0",
     "react-dom": "19.3.0"
   },
   "devDependencies": {

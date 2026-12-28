@@ -529,7 +529,7 @@ export function App() {
   // whom the user does not listen to: the player needs it from the start, to go past their tracks
   const uid = me?.id;
   const accent = useAccent(uid);
-  useFaviconSync(accentHex(accent));
+  useFaviconSync(accentHex(accent), uid);
   useEffect(() => uid != null ? watchManualQueue() : undefined, [uid]);
   // the kept lists, as subscriptions: brought up to date when the app opens for the account
   useEffect(() => { if (uid != null) void initOffline().then(() => syncKept()); }, [uid]);

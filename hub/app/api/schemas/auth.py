@@ -205,3 +205,23 @@ class IosHandoffOut(Schema):
 
 class IosExchangeIn(Schema):
     code: Annotated[str, StringConstraints(strip_whitespace=True, min_length=8, max_length=128)]
+
+
+class CustomAppIconOut(Schema):
+    id: str
+    label: str
+    tint: bool = False
+    data_url: str
+
+
+class AppearanceOut(Schema):
+    accent: str = "green"
+    custom_accents: list[str] = []
+    icon: str = "plectrum"
+    custom_icons: list[CustomAppIconOut] = []
+
+
+class AppearanceUpdateIn(Schema):
+    accent: str | None = None
+    custom_accents: list[str] | None = None
+    icon: str | None = None

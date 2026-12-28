@@ -130,12 +130,46 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Appearance */
-        get: operations["appearance_api_auth_appearance_get"];
+        /** Get Appearance */
+        get: operations["get_appearance_api_auth_appearance_get"];
         /** Set Appearance */
         put: operations["set_appearance_api_auth_appearance_put"];
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/appearance/icons": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Upload Appearance Icon */
+        post: operations["upload_appearance_icon_api_auth_appearance_icons_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/appearance/icons/{icon_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Appearance Icon */
+        delete: operations["delete_appearance_icon_api_auth_appearance_icons__icon_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -5650,6 +5684,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/stats/listening": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Listening Details */
+        get: operations["listening_details_api_stats_listening_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/stats/counts": {
         parameters: {
             query?: never;
@@ -8317,23 +8368,37 @@ export interface components {
              */
             status: "completed" | "cancelled";
         };
-        /** Appearance */
-        "Appearance-Input": {
+        /** AppearanceOut */
+        AppearanceOut: {
             /**
              * Accent
              * @default green
-             * @enum {string}
              */
-            accent?: "green" | "blue" | "orange" | "lavender" | "pink" | "mono";
+            accent: string;
+            /**
+             * Custom Accents
+             * @default []
+             */
+            custom_accents: string[];
+            /**
+             * Icon
+             * @default plectrum
+             */
+            icon: string;
+            /**
+             * Custom Icons
+             * @default []
+             */
+            custom_icons: components["schemas"]["CustomAppIconOut"][];
         };
-        /** Appearance */
-        "Appearance-Output": {
-            /**
-             * Accent
-             * @default green
-             * @enum {string}
-             */
-            accent: "green" | "blue" | "orange" | "lavender" | "pink" | "mono";
+        /** AppearanceUpdateIn */
+        AppearanceUpdateIn: {
+            /** Accent */
+            accent?: string | null;
+            /** Custom Accents */
+            custom_accents?: string[] | null;
+            /** Icon */
+            icon?: string | null;
         };
         /** AppendIn */
         AppendIn: {
@@ -9102,6 +9167,21 @@ export interface components {
             /** Files */
             files: string[];
         };
+        /** Body_upload_appearance_icon_api_auth_appearance_icons_post */
+        Body_upload_appearance_icon_api_auth_appearance_icons_post: {
+            /** File */
+            file: string;
+            /**
+             * Label
+             * @default
+             */
+            label?: string;
+            /**
+             * Tint
+             * @default false
+             */
+            tint?: boolean;
+        };
         /** Body_upload_avatar_api_profile_avatar_put */
         Body_upload_avatar_api_profile_avatar_put: {
             /** File */
@@ -9744,6 +9824,20 @@ export interface components {
             nd: string | null;
             /** Id */
             id: number | null;
+        };
+        /** CustomAppIconOut */
+        CustomAppIconOut: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /**
+             * Tint
+             * @default false
+             */
+            tint: boolean;
+            /** Data Url */
+            data_url: string;
         };
         /** DeviceStateIn */
         DeviceStateIn: {
@@ -20224,7 +20318,7 @@ export interface operations {
             };
         };
     };
-    appearance_api_auth_appearance_get: {
+    get_appearance_api_auth_appearance_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -20239,7 +20333,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Appearance-Output"];
+                    "application/json": components["schemas"]["AppearanceOut"];
                 };
             };
         };
@@ -20253,7 +20347,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Appearance-Input"];
+                "application/json": components["schemas"]["AppearanceUpdateIn"];
             };
         };
         responses: {
@@ -20263,7 +20357,71 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Appearance-Output"];
+                    "application/json": components["schemas"]["AppearanceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upload_appearance_icon_api_auth_appearance_icons_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_upload_appearance_icon_api_auth_appearance_icons_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppearanceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_appearance_icon_api_auth_appearance_icons__icon_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                icon_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppearanceOut"];
                 };
             };
             /** @description Validation Error */
@@ -30645,6 +30803,7 @@ export interface operations {
                 by?: string;
                 tz?: string;
                 limit?: number;
+                user_id?: number | null;
             };
             header?: never;
             path?: never;
@@ -30659,6 +30818,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StatsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listening_details_api_stats_listening_get: {
+        parameters: {
+            query?: {
+                period?: "week" | "month" | "halfyear" | "year" | "all";
+                tz?: string;
+                user_id?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InsightsListeningOut"];
                 };
             };
             /** @description Validation Error */
