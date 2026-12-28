@@ -92,7 +92,7 @@ function Invoke-Docker([string[]]$DockerArgs) {
         $envPrefix = if ($envParts.Count) { ($envParts -join ' ') + ' ' } else { '' }
         if ($isComposeBuild) {
             # Сборка из временной копии в нативном WSL /tmp (ext4), чтобы Docker не сканировал /mnt/c через 9P (readdirent: cannot allocate memory)
-            $cmd = 'set -e; bdir=$(mktemp -d /tmp/homemusic-build.XXXXXX); trap ''rm -rf "$bdir"'' EXIT; mkdir -p /tmp/homemusic-anon-docker; cd ''' + $script:WslRoot + ''' && git archive HEAD | tar -x -C "$bdir"; cp -f .env "$bdir/.env" 2>/dev/null || true; cd "$bdir" && ' + $envPrefix + 'docker ' + $escaped
+            $cmd = 'set -e; bdir=$(mktemp -d /tmp/homemusic-build.XXXXXX); trap ''rm -rf $bdir'' EXIT; mkdir -p /tmp/homemusic-anon-docker; cd ''' + $script:WslRoot + ''' && git archive HEAD | tar -x -C $bdir; cp -f .env $bdir/.env 2>/dev/null || true; cd $bdir && ' + $envPrefix + 'docker ' + $escaped
             & wsl -d Ubuntu -- bash -lc $cmd
         } else {
             & wsl -d Ubuntu -- bash -lc "cd '$($script:WslRoot)' && ${envPrefix}docker $escaped"
