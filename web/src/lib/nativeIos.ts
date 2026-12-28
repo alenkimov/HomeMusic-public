@@ -82,11 +82,24 @@ export function openIosServerPrompt(): void {
   postIosCommand('changeServer');
 }
 
-export function iosNativeVersionCode(): number {
-  const bridge = getNativeIos();
-  if (!bridge) return 0;
-  const code = bridge.getVersionCode?.() ?? bridge.versionCode;
-  return typeof code === 'number' && Number.isFinite(code) ? code : 0;
+export function versionCodeFromName(name: string | null | undefined): number {
+  const match = (name ?? '').trim().match(/^(\d{4})\.(\d{1,2})\.(\d+)/);
+  if (!match) return 0;
+  return Number(match[1]) * 10000 + Number(match[2]) * 100 + Number(match[3]);
+}
+
+export function iosNativeVersionName(bridge?: HomeMusicIosBridge | null): string {
+  const b = bridge === undefined ? getNativeIos() : bridge;
+  return (b?.getVersionName?.() ?? b?.versionName ?? '').trim();
+}
+
+export function iosNativeVersionCode(bridge?: HomeMusicIosBridge | null): number {
+  const b = bridge === undefined ? getNativeIos() : bridge;
+  if (!b) return 0;
+  const rawCode = b.getVersionCode?.() ?? b.versionCode;
+  const numCode = typeof rawCode === 'number' && Number.isFinite(rawCode) ? rawCode : 0;
+  const derivedCode = versionCodeFromName(iosNativeVersionName(b));
+  return Math.max(numCode, derivedCode);
 }
 
 export function supportsIosWebAuth(): boolean {

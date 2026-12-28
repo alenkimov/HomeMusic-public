@@ -31,11 +31,11 @@ import { useActiveDownloads } from '../lib/activeDownloads';
 import { useOfflineBannerState } from '../lib/netNotice';
 import { Link, useRoute } from '../lib/router';
 import { openAndroidUpdate } from '../lib/androidUpdate';
-import { openIosUpdate } from '../lib/iosUpdate';
+import { isIosUpdateAvailable, openIosUpdate } from '../lib/iosUpdate';
 import { openWindowsUpdate } from '../lib/windowsUpdate';
 import { IOS, IOS_BROWSER } from '../lib/listenState';
 import { getNativeAndroid, isAndroidBrowser } from '../lib/nativeAndroid';
-import { getNativeIos, openIosServerPrompt } from '../lib/nativeIos';
+import { getNativeIos, iosNativeVersionName, openIosServerPrompt } from '../lib/nativeIos';
 import { getNativeWindows, isWindowsBrowser, openWindowsServerPrompt } from '../lib/nativeWindows';
 import { WEB_VERSION, useVersion } from '../lib/version';
 import { confirmDialog } from '../lib/ui';
@@ -119,16 +119,13 @@ export function MorePage() {
   }).data;
   const nativeVersionCode = nativeApp?.getVersionCode() ?? 0;
   const nativeVersionName = nativeApp?.getVersionName() ?? '';
-  const iosVersionCode = nativeIos?.getVersionCode?.() ?? nativeIos?.versionCode ?? 0;
-  const iosVersionName = nativeIos?.getVersionName?.() ?? nativeIos?.versionName ?? '';
+  const iosVersionName = iosNativeVersionName(nativeIos);
   const winVersionCode = nativeWin?.getVersionCode?.() ?? nativeWin?.versionCode ?? 0;
   const winVersionName = nativeWin?.getVersionName?.() ?? nativeWin?.versionName ?? '';
   const androidHasUpdate = Boolean(
     nativeApp && androidLatest?.available && androidLatest.version_code > nativeVersionCode,
   );
-  const iosHasUpdate = Boolean(
-    nativeIos && iosLatest?.available && (iosLatest.version_code ?? 0) > iosVersionCode,
-  );
+  const iosHasUpdate = isIosUpdateAvailable(nativeIos, iosLatest);
   const winHasUpdate = Boolean(
     nativeWin && windowsLatest?.available && (windowsLatest.version_code ?? 0) > winVersionCode,
   );

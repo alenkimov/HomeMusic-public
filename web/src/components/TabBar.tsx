@@ -3,6 +3,7 @@ import { Link } from '../lib/router';
 import { useActiveDownloads } from '../lib/activeDownloads';
 import { primeMobileSearchFocus } from '../lib/mobileSearch';
 import { getNativeAndroid } from '../lib/nativeAndroid';
+import { isIosUpdateAvailable } from '../lib/iosUpdate';
 import { getNativeIos } from '../lib/nativeIos';
 import { useOfflineBannerState } from '../lib/netNotice';
 import { useHubQuery } from '../lib/query';
@@ -48,10 +49,9 @@ export function TabBar({ active: routeTab, last }: { active: Tab | null; last: P
     keep: 'menu:ios',
   }).data;
   const androidCode = nativeAndroid?.getVersionCode() ?? 0;
-  const iosCode = nativeIos?.getVersionCode?.() ?? nativeIos?.versionCode ?? 0;
   const hasAppUpdate = Boolean(
     (nativeAndroid && androidLatest?.available && androidLatest.version_code > androidCode)
-    || (nativeIos && iosLatest?.available && iosLatest.version_code > iosCode),
+    || isIosUpdateAvailable(nativeIos, iosLatest),
   );
   const active = shownTab(routeTab);
 

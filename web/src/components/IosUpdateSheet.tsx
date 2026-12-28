@@ -5,11 +5,17 @@ import { useBackDismiss } from '../lib/backDismiss';
 import {
   closeIosUpdate,
   dismissIosUpdate,
+  isIosUpdateAvailable,
   resolveIosIpaUrl,
   skipIosUpdate,
   useIosUpdateState,
 } from '../lib/iosUpdate';
-import { getNativeIos, type HomeMusicIosBridge } from '../lib/nativeIos';
+import {
+  getNativeIos,
+  iosNativeVersionCode,
+  iosNativeVersionName,
+  type HomeMusicIosBridge,
+} from '../lib/nativeIos';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
 import { copyText } from '../lib/share';
@@ -34,10 +40,10 @@ function IosUpdateSheetInner({ nativeIos }: { nativeIos: HomeMusicIosBridge }) {
   }).data;
   const { data: versionData } = useVersion();
 
-  const currentCode = nativeIos.getVersionCode?.() ?? nativeIos.versionCode ?? 0;
-  const currentName = nativeIos.getVersionName?.() ?? nativeIos.versionName ?? '';
+  const currentCode = iosNativeVersionCode(nativeIos);
+  const currentName = iosNativeVersionName(nativeIos);
   const latestCode = latest?.version_code ?? 0;
-  const hasUpdate = Boolean(latest?.available && latestCode > currentCode);
+  const hasUpdate = isIosUpdateAvailable(nativeIos, latest);
   const autoOpen = hasUpdate && dismissedCode !== latestCode && skippedCode !== latestCode;
   const open = Boolean(latest?.available) && (manualOpen || autoOpen);
 

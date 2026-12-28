@@ -11,7 +11,32 @@ enum AppConfig {
     static var versionCode: Int {
         let raw = (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? "1"
+        if let parsed = Int(raw), parsed > 1 {
+            return parsed
+        }
+        if let derived = versionCode(fromName: versionName) {
+            return derived
+        }
         return Int(raw) ?? 1
+    }
+
+    private static func versionCode(fromName name: String) -> Int? {
+        let parts = name
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(separator: ".", omittingEmptySubsequences: false)
+        let isAsciiDigit: (Character) -> Bool = { $0 >= "0" && $0 <= "9" }
+        guard parts.count >= 3,
+              parts[0].count == 4, parts[0].allSatisfy(isAsciiDigit),
+              (1...2).contains(parts[1].count), parts[1].allSatisfy(isAsciiDigit),
+              let year = Int(parts[0]),
+              let month = Int(parts[1]) else {
+            return nil
+        }
+        let patchDigits = String(parts[2].prefix(while: isAsciiDigit))
+        guard !patchDigits.isEmpty, let patch = Int(patchDigits) else {
+            return nil
+        }
+        return year * 10000 + month * 100 + patch
     }
 
     static var bakedServerURL: String {
