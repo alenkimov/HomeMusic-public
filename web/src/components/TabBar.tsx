@@ -62,7 +62,7 @@ export function TabBar({ active: routeTab, last }: { active: Tab | null; last: P
                     name={t.id === 'more' && showOffline ? 'wifiOff' : t.icon}
                     size={24}
                     stroke={on ? 2.4 : 2}
-                    className={t.id === 'more' && showOffline ? 'text-amber-400' : undefined}
+                    className={t.id === 'more' && showOffline ? 'text-info' : undefined}
                   />
                   {t.id === 'more' && activeDownloads > 0 && (
                     <span className="absolute -right-2.5 -top-1.5 min-w-4 rounded-full bg-accent px-1 text-center text-[10px] font-bold leading-4 text-on-accent">
@@ -70,13 +70,13 @@ export function TabBar({ active: routeTab, last }: { active: Tab | null; last: P
                     </span>
                   )}
                   {t.id === 'more' && !activeDownloads && showOffline && (
-                    <span className="absolute -right-1 -top-0.5 size-2 rounded-full bg-amber-400" aria-label="Без сети" />
+                    <span className="absolute -right-1 -top-0.5 size-2 rounded-full bg-info" aria-label="Без сети" />
                   )}
                   {t.id === 'more' && !activeDownloads && !showOffline && fresh && (
                     <span className="absolute -right-1 -top-0.5 size-2 rounded-full bg-accent" aria-label="Что нового" />
                   )}
                 </span>
-                <span className={cx(on && 'font-semibold', t.id === 'more' && showOffline && 'text-amber-400')}>{t.label}</span>
+                <span className={cx(on && 'font-semibold', t.id === 'more' && showOffline && 'text-info')}>{t.label}</span>
               </Link>
             </li>
           );

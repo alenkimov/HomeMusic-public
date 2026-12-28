@@ -25,7 +25,7 @@ export function NoticeLine({ place, className, children }: { place: Place; class
 interface ToastVisual {
   icon: IconName;
   brand?: ToastBrand;
-  tone: 'accent' | 'warn' | 'danger' | 'brand';
+  tone: 'accent' | 'info' | 'warn' | 'danger' | 'brand';
 }
 
 function resolveVisual(toast: Toast): ToastVisual {
@@ -37,12 +37,12 @@ function resolveVisual(toast: Toast): ToastVisual {
   }
   if (toast.kind === 'error') return { icon: toast.icon ?? 'alert', tone: 'danger' };
   if (toast.icon) {
-    const warnIcon = toast.icon === 'ban' || toast.icon === 'wifiOff';
-    return { icon: toast.icon, tone: warnIcon ? 'warn' : 'accent' };
+    if (toast.icon === 'wifiOff') return { icon: toast.icon, tone: 'info' };
+    return { icon: toast.icon, tone: toast.icon === 'ban' ? 'warn' : 'accent' };
   }
   const t = toast.text;
   if (/скрыт|не нравится|не будет попадать|больше не рекомендуется/i.test(t)) return { icon: 'ban', tone: 'warn' };
-  if (/без сети|нет связи|трека нет на устройстве|трека нет на телефоне/i.test(t)) return { icon: 'wifiOff', tone: 'warn' };
+  if (/без сети|нет связи|трека нет на устройстве|трека нет на телефоне/i.test(t)) return { icon: 'wifiOff', tone: 'info' };
   if (/корзин|удален|удалён|убран/i.test(t)) return { icon: 'trash', tone: 'accent' };
   if (/следующим/i.test(t)) return { icon: 'queueNext', tone: 'accent' };
   if (/очеред/i.test(t)) return { icon: 'queue', tone: 'accent' };
@@ -191,9 +191,11 @@ function ToastCapsule({ toast }: { toast: Toast }) {
     ? 'bg-danger/15 text-danger'
     : visual.tone === 'warn'
       ? 'bg-warn/15 text-warn'
-      : visual.tone === 'brand'
-        ? 'bg-fg/[0.07]'
-        : 'bg-accent/15 text-accent';
+      : visual.tone === 'info'
+        ? 'bg-info/15 text-info'
+        : visual.tone === 'brand'
+          ? 'bg-fg/[0.07]'
+          : 'bg-accent/15 text-accent';
 
   const onTouchStart = (e: TouchEvent<HTMLDivElement>) => {
     const t = e.touches[0];

@@ -424,11 +424,11 @@ export function MorePage() {
         <Link
           to="/offline"
           role="status"
-          className="mb-4 flex items-center gap-3 rounded-xl border border-amber-400/25 bg-amber-400/10 px-3.5 py-2.5 text-sm text-amber-200 transition-colors hover:bg-amber-400/15"
+          className="mb-4 flex items-center gap-3 rounded-xl border border-info/25 bg-info/10 px-3.5 py-2.5 text-sm text-fg transition-colors hover:bg-info/15 active:bg-info/20"
         >
-          <Icon name="wifiOff" size={18} className="shrink-0 text-amber-400" />
+          <Icon name="wifiOff" size={18} className="shrink-0 text-info" />
           <span className="min-w-0 flex-1 truncate font-medium">Без сети · доступны скачанные треки</span>
-          <Icon name="chevron" size={16} className="shrink-0 text-amber-400/70" />
+          <Icon name="chevron" size={16} className="shrink-0 text-info/75" />
         </Link>
       )}
       <div className="grid items-start gap-(--section-gap) @[46rem]:grid-cols-2 @[46rem]:gap-x-10">
