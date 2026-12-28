@@ -38,7 +38,7 @@ const LANG_FALLBACK = [
 
 const READING_NAME: Record<string, string> = { ja: 'японском', zh: 'китайском', ko: 'корейском' };
 
-/** Quiet left-hand footer pill showing overlapping icons of all consensus text providers + karaoke tier. */
+/** Quiet left-hand footer pill showing icons of all consensus text providers + karaoke tier. */
 export function LyricsConsensusBadge({
   data,
   onClick,
@@ -68,14 +68,9 @@ export function LyricsConsensusBadge({
       className="inline-flex min-h-9 max-w-full items-center gap-2 rounded-full px-3 py-1.5 text-xs text-muted transition-colors hover:bg-fg/10 hover:text-fg"
     >
       {visible.length > 0 && (
-        <span className="flex shrink-0 items-center -space-x-1.5" aria-hidden="true">
+        <span className="flex shrink-0 items-center gap-1.5" aria-hidden="true">
           {visible.map((s) => (
-            <span
-              key={s.id}
-              className="flex h-5 w-5 items-center justify-center rounded-full bg-raised ring-2 ring-bg"
-            >
-              <ServiceIcon service={s.id} size={12} />
-            </span>
+            <ServiceIcon key={s.id} service={s.id} size={15} className="block !align-baseline" />
           ))}
         </span>
       )}
