@@ -72,24 +72,61 @@ def _net() -> _LoopNet:
     return net
 
 
+_PLACEHOLDER_URL_MARKERS = (
+    "/images/artist//",
+    "/images/cover//",
+    "d41d8cd98f00b204e9800998ecf8427e",
+    "2a96cbd8b46e442fc41c2b86b821562f",
+)
+
+# Default silhouettes served by Deezer (56/250/500/1000 px artist & cover) and Last.fm (34s/64s/174s/300x300).
+_PLACEHOLDER_MD5S = frozenset({
+    "58ad0e23e9b114f84a417c1d727bc3c2",
+    "b372fc4d25d7d1e5a51d27deaad15786",
+    "c9d19c4bba2c1605876c762729974916",
+    "cf0b6a5247e606f67470140451774cb5",
+    "bf00c726b970af40267bbd58a6db7229",
+    "82c878e25f2f70f32c9c4176f3afeb83",
+    "49f43c59b4b479c3a477dc7a1fec2bc9",
+    "7b6c4073e2b00ce7606c3c217f70e46d",
+    "0f7e14c93f0e151120e9fbb81dec6046",
+    "e023df3a6bb6d551c2afec11e0d67082",
+    "dc6e57f5ee534878e81a97cd408c3025",
+    "c903567bed54233fdd17377cdef3a344",
+})
+
+
+def is_placeholder_url(url: str | None) -> bool:
+    return not url or any(marker in url for marker in _PLACEHOLDER_URL_MARKERS)
+
+
+def is_placeholder_bytes(data: bytes | bytearray) -> bool:
+    return hashlib.md5(data).hexdigest() in _PLACEHOLDER_MD5S
+
+
 def kept_path(url: str) -> Path:
     return get_settings().staging_dir / "covers" / f"{hashlib.md5(url.encode()).hexdigest()}.img"
 
 
-async def _read(p: Path, max_bytes: int | None) -> bytes | None:
-    if max_bytes is not None and (await asyncio.to_thread(p.stat)).st_size > max_bytes:
+async def _read_valid_cached(url: str, kept: Path) -> bytes | None:
+    if not await asyncio.to_thread(kept.is_file):
         return None
-    return await asyncio.to_thread(p.read_bytes)
+    disk_bytes = await asyncio.to_thread(kept.read_bytes)
+    if is_placeholder_bytes(disk_bytes):
+        await asyncio.to_thread(kept.unlink, True)
+        log.info("evicted cached placeholder cover: %s", url)
+        return None
+    return disk_bytes
 
 
 async def fetch_cover(url: str | None, *, max_bytes: int | None = None) -> bytes | None:
     """The picture at `url`: from the disk if it was ever got, else from its CDN (then kept). None: not given just
     now, or larger than `max_bytes`."""
-    if not url:
+    if not url or is_placeholder_url(url):
         return None
     kept = kept_path(url)
-    if await asyncio.to_thread(kept.is_file):
-        return await _read(kept, max_bytes)
+    if (disk_bytes := await _read_valid_cached(url, kept)) is not None:
+        return None if (max_bytes is not None and len(disk_bytes) > max_bytes) else disk_bytes
     # the same picture asked for by several at once (a list's rows): one request
     if (coming := _coming.get(url)) is None:
         coming = _coming[url] = asyncio.ensure_future(_download(url, kept))
@@ -106,8 +143,8 @@ async def _download(url: str, kept: Path) -> bytes | None:
     if named:
         tries = list(dict.fromkeys(url.replace(named, h) for h in (*_DZ_HOSTS[1:], _DZ_HOSTS[0])))
         async with net.dz_sem:
-            if await asyncio.to_thread(kept.is_file):
-                return await _read(kept, None)
+            if (disk_bytes := await _read_valid_cached(url, kept)) is not None:
+                return disk_bytes
             for u in tries:
                 await net.dz_limiter.wait()
                 if (image := await _get(net.client, u, kept)) is not None:
@@ -132,6 +169,9 @@ async def _get(client: httpx.AsyncClient, u: str, kept: Path) -> bytes | None:
                     return None
     except httpx.HTTPError as e:
         log.warning("cover download failed %s: %r", u, e)
+        return None
+    if is_placeholder_bytes(image):
+        log.info("rejected upstream placeholder cover: %s", u)
         return None
     await asyncio.to_thread(_keep, kept, image)
     return bytes(image)

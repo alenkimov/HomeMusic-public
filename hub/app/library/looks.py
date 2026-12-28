@@ -30,11 +30,10 @@ from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import audit
+from app import audit, covers
 from app.catalog import banners
 from app.catalog.banners import WIDTH
 from app.catalog.models import CatalogArtist, CatalogNotFound, split_ref
-from app.covers import fetch_cover
 from app.errors import EXTERNAL_ERRORS
 from app.library import artists
 from app.models.artists import AlbumArtist, Artist, ArtistLook, ArtistName, ArtistRef, TrackArtist
@@ -47,8 +46,44 @@ log = logging.getLogger(__name__)
 
 PHOTO_PX = 640  # a round photo is small wherever it is shown
 FOUND_FOR_S = 3600  # a wide picture found for a spelling is kept in memory this long, for the window that offers it
+PHOTO_SOURCE_RANK: dict[str, int] = {"sp": 0, "am": 1, "ym": 2, "dz": 3}
 
 _found: dict[tuple[int, str], tuple[float, bytes | None]] = {}
+
+
+def rank_photo_refs(refs: Iterable[str]) -> list[str]:
+    return sorted(refs, key=lambda r: PHOTO_SOURCE_RANK.get(r.partition(":")[0], 4))
+
+
+def _usable_photo(url: str | None) -> str | None:
+    return url if url and not covers.is_placeholder_url(url) else None
+
+
+def _photo_pair(a: CatalogArtist | None) -> tuple[str, str] | None:
+    if a is None:
+        return None
+    large = _usable_photo(a.picture_url)
+    small = _usable_photo(a.picture_small_url)
+    if large and small:
+        return large, small
+    if one := large or small:
+        return one, one
+    return None
+
+
+async def _kept_artist_cards(s: AsyncSession, artist_id: int) -> dict[str, CatalogArtist]:
+    rows = (
+        await s.execute(
+            select(ArtistRef.ref, ArtistRef.page_json["artist"])
+            .where(ArtistRef.artist_id == artist_id)
+            .order_by(ArtistRef.tied_at, ArtistRef.ref)
+        )
+    ).all()
+    cards: dict[str, CatalogArtist] = {}
+    for ref, artist_json in rows:
+        if (c := kept_card(artist_json)) is not None:
+            cards[ref] = c
+    return cards
 
 
 async def of(s: AsyncSession, artist_id: int) -> ArtistLook | None:
@@ -72,6 +107,8 @@ async def profile_card(ref: str | None) -> CatalogArtist | None:
             return await svc.deezer.get_artist(id_)
         if src == "sp" and svc.spotify is not None:
             return (await svc.spotify.artist_page(id_)).artist
+        if src in ("ym", "am"):
+            return (await svc.artist_page(ref)).artist
         return None
     except (CatalogNotFound, *EXTERNAL_ERRORS, ValueError) as e:
         log.debug("profile_card %s unavailable: %r", ref, e)
@@ -114,8 +151,17 @@ async def photo(s: AsyncSession, artist: Artist, look: ArtistLook | None = None,
 
 async def _photo(s: AsyncSession, artist: Artist, look: ArtistLook | None, *, chosen_only: bool,
                  cached_profiles: Mapping[str, CatalogArtist] | None) -> tuple[str, str] | None:
+    local_cards: dict[str, CatalogArtist] | None = None
+
     async def card(ref: str) -> CatalogArtist | None:
-        return await profile_card(ref) if cached_profiles is None else cached_profiles.get(ref)
+        nonlocal local_cards
+        if cached_profiles is not None:
+            return cached_profiles.get(ref)
+        if local_cards is None:
+            local_cards = await _kept_artist_cards(s, artist.id)
+        if (c := local_cards.get(ref)) is not None and _photo_pair(c) is not None:
+            return c
+        return await profile_card(ref)
 
     choice = look.photo_choice if look else None
     if choice == "own" and look is not None and look.photo_key:
@@ -126,16 +172,14 @@ async def _photo(s: AsyncSession, artist: Artist, look: ArtistLook | None, *, ch
         if url:
             return url, url
     if choice and choice.startswith("profile:"):
-        a = await card(choice.partition(":")[2])
-        if a is not None and (a.picture_url or a.picture_small_url):
-            return a.picture_url or a.picture_small_url, a.picture_small_url or a.picture_url
+        if pair := _photo_pair(await card(choice.partition(":")[2])):
+            return pair
     if chosen_only:
         return None
     refs = await artists.profiles(s, artist.id) if cached_profiles is None else cached_profiles
-    for ref in refs:
-        a = await card(ref)
-        if a is not None and (a.picture_url or a.picture_small_url):
-            return a.picture_url or a.picture_small_url, a.picture_small_url or a.picture_url
+    for ref in rank_photo_refs(refs):
+        if pair := _photo_pair(await card(ref)):
+            return pair
     url = await _album_cover(s, artist.id)
     return (url, url) if url else None
 
@@ -232,12 +276,21 @@ async def found_banner(s: AsyncSession, artist: Artist, name: str) -> bytes | No
 async def options(s: AsyncSession, artist: Artist) -> dict[str, Any]:
     """What the window offers: every photo and every wide picture the artist may be shown with, and which is chosen."""
     look = await of(s, artist.id)
+    refs = await artists.profiles(s, artist.id)
+    local_cards = await _kept_artist_cards(s, artist.id)
+    source_notes = {"dz": "Deezer", "sp": "Spotify", "ym": "Яндекс Музыка", "am": "Apple Music"}
     photos: list[dict[str, Any]] = []
-    for i, ref in enumerate(await artists.profiles(s, artist.id)):
-        a = await profile_card(ref)
-        if a is not None and (a.picture_url or a.picture_small_url):
-            photos.append({"choice": f"profile:{ref}", "label": f"профиль {i + 1}", "note": {"dz": "Deezer", "sp": "Spotify"}.get(a.source, "каталог"),
-                           "url": a.picture_small_url or a.picture_url})
+    for i, ref in enumerate(rank_photo_refs(refs)):
+        a = local_cards.get(ref)
+        if a is None or _photo_pair(a) is None:
+            a = await profile_card(ref)
+        if a is not None and (pair := _photo_pair(a)):
+            photos.append({
+                "choice": f"profile:{ref}",
+                "label": f"профиль {i + 1}",
+                "note": source_notes.get(a.source, "каталог"),
+                "url": pair[1],
+            })
     album = await _album_cover(s, artist.id)
     if album:
         photos.append({"choice": "album", "label": "обложка альбома", "note": "из библиотеки", "url": album})
@@ -302,7 +355,7 @@ async def choose_banner(s: AsyncSession, user_id: int | None, artist: Artist, ch
     if choice and choice.startswith("profile:"):
         ref = choice.partition(":")[2]
         a = await profile_card(ref) if ref.startswith("sp:") and ref in await artists.profiles(s, artist.id) else None
-        if a is None or not a.banner_url or not (spotify_banner := await fetch_cover(a.banner_url, max_bytes=8_000_000)):
+        if a is None or not a.banner_url or not (spotify_banner := await covers.fetch_cover(a.banner_url, max_bytes=8_000_000)):
             raise ValueError("Обложка Spotify недоступна")
     look = await _row(s, artist)
     was = look.banner_choice
