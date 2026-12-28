@@ -151,7 +151,46 @@ function CustomAccentBody({
   );
 }
 
-function CustomAccentDialog({
+export function useAccentActions(uid?: number) {
+  const appearance = useAppearance(uid);
+  const [busy, setBusy] = useState(false);
+
+  const run = async (fn: () => Promise<unknown>): Promise<boolean> => {
+    setBusy(true);
+    try {
+      await fn();
+      return true;
+    } catch (err) {
+      toastError(err);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return {
+    appearance,
+    busy,
+    applyAccent: (accent: string) => run(() => putAppearance({ accent }, uid)),
+    saveCustomAccent: (hex: string) =>
+      run(() =>
+        putAppearance(
+          {
+            accent: hex,
+            custom_accents: dedupeCustomAccents([hex, ...appearance.custom_accents]).slice(0, MAX_CUSTOM_ACCENTS),
+          },
+          uid,
+        ),
+      ),
+    removeCustomAccent: (hex: string) => {
+      const nextCustom = appearance.custom_accents.filter((c) => c !== hex);
+      const nextAccent = normalizeHex(appearance.accent) === hex ? 'green' : appearance.accent;
+      return run(() => putAppearance({ accent: nextAccent, custom_accents: nextCustom }, uid));
+    },
+  };
+}
+
+export function CustomAccentDialog({
   open,
   sessionKey,
   onClose,
@@ -233,52 +272,15 @@ function CustomAccentDialog({
 }
 
 export function AccentPicker({ id }: { id: number }) {
-  const appearance = useAppearance(id);
+  const { appearance, busy, applyAccent, saveCustomAccent, removeCustomAccent } = useAccentActions(id);
   const current = appearance.accent;
   const currentHex = accentHex(current);
   const customAccents = appearance.custom_accents;
-  const [busy, setBusy] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [dialogSession, setDialogSession] = useState(0);
 
-  const applyAccent = async (accent: string, nextCustom?: string[]) => {
-    setBusy(true);
-    try {
-      await putAppearance(
-        nextCustom ? { accent, custom_accents: nextCustom } : { accent },
-        id,
-      );
-    } catch (err) {
-      toastError(err);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const removeCustomAccent = async (hex: string) => {
-    const nextCustom = customAccents.filter((c) => c !== hex);
-    const nextAccent = normalizeHex(current) === hex ? 'green' : current;
-    setBusy(true);
-    try {
-      await putAppearance({ accent: nextAccent, custom_accents: nextCustom }, id);
-    } catch (err) {
-      toastError(err);
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const handleSaveCustom = async (hex: string) => {
-    const nextCustom = dedupeCustomAccents([hex, ...customAccents]).slice(0, MAX_CUSTOM_ACCENTS);
-    setBusy(true);
-    try {
-      await putAppearance({ accent: hex, custom_accents: nextCustom }, id);
-      setDialogOpen(false);
-    } catch (err) {
-      toastError(err);
-    } finally {
-      setBusy(false);
-    }
+    if (await saveCustomAccent(hex)) setDialogOpen(false);
   };
 
   return (
@@ -372,8 +374,7 @@ export function AccentPicker({ id }: { id: number }) {
         busy={busy}
         onSave={handleSaveCustom}
         onRemove={async (hex) => {
-          await removeCustomAccent(hex);
-          setDialogOpen(false);
+          if (await removeCustomAccent(hex)) setDialogOpen(false);
         }}
       />
     </fieldset>

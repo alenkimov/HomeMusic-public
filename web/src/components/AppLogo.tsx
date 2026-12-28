@@ -447,7 +447,7 @@ function CustomIconForm({
   );
 }
 
-function CustomIconDialog({
+export function CustomIconDialog({
   open,
   sessionKey,
   onClose,

@@ -6,6 +6,7 @@
  * helper is a safe no-op.
  */
 
+import { putAppearance } from './appearance';
 import { isNativeIos, postIosCommand } from './nativeIos';
 import { isNativeWindows, postWindowsCommand } from './nativeWindows';
 
@@ -270,6 +271,22 @@ export function initNativeAndroidBridge(callbacks: NativeAppCallbacks) {
       case 'checkUpdate':
         appCallbacks?.onCheckUpdate?.();
         break;
+      case 'setIcon':
+        if (arg) void putAppearance({ icon: arg }).catch((err: unknown) => console.debug('tray setIcon failed', err));
+        break;
+      case 'setAccent':
+        if (arg) void putAppearance({ accent: arg }).catch((err: unknown) => console.debug('tray setAccent failed', err));
+        break;
+      case 'openCustomIconDialog': {
+        const notPrevented = window.dispatchEvent(new CustomEvent('hm:open-custom-icon', { cancelable: true }));
+        if (notPrevented) appCallbacks?.onOpenRoute('/more?section=settings');
+        break;
+      }
+      case 'openCustomAccentDialog': {
+        const notPrevented = window.dispatchEvent(new CustomEvent('hm:open-custom-accent', { cancelable: true }));
+        if (notPrevented) appCallbacks?.onOpenRoute('/more?section=settings');
+        break;
+      }
     }
   };
 }

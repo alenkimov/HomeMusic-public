@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::http::{header, Method, Response, StatusCode};
-use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_opener::OpenerExt;
@@ -663,6 +663,171 @@ fn is_download_installer_path(path: &str) -> bool {
     )
 }
 
+fn build_appearance_submenus(app: &AppHandle) -> tauri::Result<(Submenu<tauri::Wry>, Submenu<tauri::Wry>)> {
+    let icon_plectrum = MenuItem::with_id(app, "icon:plectrum", "Медиатор", true, None::<&str>)?;
+    let icon_resonance = MenuItem::with_id(app, "icon:resonance", "Резонанс", true, None::<&str>)?;
+    let icon_crystal = MenuItem::with_id(app, "icon:crystal", "Кристалл", true, None::<&str>)?;
+    let icon_overlap = MenuItem::with_id(app, "icon:overlap", "Созвучие", true, None::<&str>)?;
+    let icon_spirit = MenuItem::with_id(app, "icon:spirit", "Аудио-кот", true, None::<&str>)?;
+    let icon_sep = PredefinedMenuItem::separator(app)?;
+    let icon_custom = MenuItem::with_id(app, "icon_custom", "Своя иконка…", true, None::<&str>)?;
+    let icon_submenu = Submenu::with_items(
+        app,
+        "Иконка приложения",
+        true,
+        &[
+            &icon_plectrum,
+            &icon_resonance,
+            &icon_crystal,
+            &icon_overlap,
+            &icon_spirit,
+            &icon_sep,
+            &icon_custom,
+        ],
+    )?;
+
+    let accent_green = MenuItem::with_id(app, "accent:green", "Зелёный", true, None::<&str>)?;
+    let accent_blue = MenuItem::with_id(app, "accent:blue", "Голубой", true, None::<&str>)?;
+    let accent_orange = MenuItem::with_id(app, "accent:orange", "Мандарин", true, None::<&str>)?;
+    let accent_lavender = MenuItem::with_id(app, "accent:lavender", "Лаванда", true, None::<&str>)?;
+    let accent_pink = MenuItem::with_id(app, "accent:pink", "Розовый", true, None::<&str>)?;
+    let accent_mono = MenuItem::with_id(app, "accent:mono", "Монохром", true, None::<&str>)?;
+    let accent_sep = PredefinedMenuItem::separator(app)?;
+    let accent_custom = MenuItem::with_id(app, "accent_custom", "Свой цвет…", true, None::<&str>)?;
+    let accent_submenu = Submenu::with_items(
+        app,
+        "Цвет оформления",
+        true,
+        &[
+            &accent_green,
+            &accent_blue,
+            &accent_orange,
+            &accent_lavender,
+            &accent_pink,
+            &accent_mono,
+            &accent_sep,
+            &accent_custom,
+        ],
+    )?;
+
+    Ok((icon_submenu, accent_submenu))
+}
+
+fn handle_tray_appearance_event(app: &AppHandle, state: &PlayerState, id: &str) -> bool {
+    if let Some(icon_id) = id.strip_prefix("icon:") {
+        if let Some(win) = app.get_webview_window("main") {
+            dispatch_js_action(&win, "setIcon", Some(icon_id));
+        }
+        return true;
+    }
+    if let Some(accent_id) = id.strip_prefix("accent:") {
+        if let Some(win) = app.get_webview_window("main") {
+            dispatch_js_action(&win, "setAccent", Some(accent_id));
+        }
+        return true;
+    }
+    if id == "icon_custom" {
+        show_and_focus_main(app, state);
+        if let Some(win) = app.get_webview_window("main") {
+            dispatch_js_action(&win, "openCustomIconDialog", None);
+        }
+        return true;
+    }
+    if id == "accent_custom" {
+        show_and_focus_main(app, state);
+        if let Some(win) = app.get_webview_window("main") {
+            dispatch_js_action(&win, "openCustomAccentDialog", None);
+        }
+        return true;
+    }
+    false
+}
+
+fn handle_tray_menu_event(app: &AppHandle, state: &PlayerState, id: &str) {
+    match id {
+        "open" => show_and_focus_main(app, state),
+        "play_pause" => {
+            if let Some(win) = app.get_webview_window("main") {
+                let playing = state.playback.lock().map(|p| p.playing).unwrap_or(false);
+                dispatch_js_action(&win, if playing { "pause" } else { "play" }, None);
+            }
+        }
+        "next" => {
+            if let Some(win) = app.get_webview_window("main") {
+                dispatch_js_action(&win, "next", None);
+            }
+        }
+        "prev" => {
+            if let Some(win) = app.get_webview_window("main") {
+                dispatch_js_action(&win, "prev", None);
+            }
+        }
+        "like" => {
+            if let Some(win) = app.get_webview_window("main") {
+                dispatch_js_action(&win, "toggleLike", None);
+            }
+        }
+        "close_to_tray" => {
+            let checked = state
+                .tray_items
+                .lock()
+                .ok()
+                .and_then(|g| g.as_ref().and_then(|h| h.close_to_tray.is_checked().ok()))
+                .unwrap_or(true);
+            if let Ok(mut cfg) = state.config.lock() {
+                cfg.close_to_tray = checked;
+                cfg.save();
+            }
+        }
+        "discord_rpc" => {
+            let checked = state
+                .tray_items
+                .lock()
+                .ok()
+                .and_then(|g| g.as_ref().and_then(|h| h.discord_rpc.is_checked().ok()))
+                .unwrap_or(true);
+            if let Ok(mut cfg) = state.config.lock() {
+                cfg.discord_rpc_enabled = checked;
+                cfg.save();
+            }
+            if let Ok(snap) = state.playback.lock() {
+                sync_discord_state(state, &snap);
+            }
+        }
+        "server" => {
+            show_and_focus_main(app, state);
+            if let Some(win) = app.get_webview_window("main") {
+                if let Ok(url) = tauri::Url::parse("https://tauri.localhost/index.html") {
+                    let _ = win.navigate(url);
+                }
+            }
+        }
+        "check_update" => {
+            show_and_focus_main(app, state);
+            if let Some(win) = app.get_webview_window("main") {
+                dispatch_js_action(&win, "checkUpdate", None);
+            }
+        }
+        "reload" => {
+            show_and_focus_main(app, state);
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.eval("window.location.reload();");
+            }
+        }
+        "quit" => {
+            state.quitting.store(true, Ordering::SeqCst);
+            if let Ok(mut rpc) = state.discord.lock() {
+                rpc.clear();
+            }
+            if let Some(win) = app.get_webview_window("main") {
+                persist_window_geometry(&win, state);
+            }
+            app.exit(0);
+        }
+        _ => {}
+    }
+}
+
 fn build_tray(app: &AppHandle, state: &Arc<PlayerState>) -> tauri::Result<()> {
     let (close_checked, discord_checked) = state
         .config
@@ -678,6 +843,7 @@ fn build_tray(app: &AppHandle, state: &Arc<PlayerState>) -> tauri::Result<()> {
     let prev_track = MenuItem::with_id(app, "prev", "Предыдущий трек", false, None::<&str>)?;
     let like_toggle = MenuItem::with_id(app, "like", "Добавить в «Любимое»", false, None::<&str>)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
+    let (icon_submenu, accent_submenu) = build_appearance_submenus(app)?;
     let close_to_tray = CheckMenuItem::with_id(
         app,
         "close_to_tray",
@@ -711,6 +877,8 @@ fn build_tray(app: &AppHandle, state: &Arc<PlayerState>) -> tauri::Result<()> {
             &prev_track,
             &like_toggle,
             &sep2,
+            &icon_submenu,
+            &accent_submenu,
             &close_to_tray,
             &discord_rpc,
             &change_srv,
@@ -739,91 +907,11 @@ fn build_tray(app: &AppHandle, state: &Arc<PlayerState>) -> tauri::Result<()> {
         .tooltip("HomeMusic")
         .menu(&menu)
         .show_menu_on_left_click(false)
-        .on_menu_event(move |app, event| match event.id.as_ref() {
-            "open" => show_and_focus_main(app, &state_for_menu),
-            "play_pause" => {
-                if let Some(win) = app.get_webview_window("main") {
-                    let playing = state_for_menu
-                        .playback
-                        .lock()
-                        .map(|p| p.playing)
-                        .unwrap_or(false);
-                    dispatch_js_action(&win, if playing { "pause" } else { "play" }, None);
-                }
+        .on_menu_event(move |app, event| {
+            if handle_tray_appearance_event(app, &state_for_menu, event.id.as_ref()) {
+                return;
             }
-            "next" => {
-                if let Some(win) = app.get_webview_window("main") {
-                    dispatch_js_action(&win, "next", None);
-                }
-            }
-            "prev" => {
-                if let Some(win) = app.get_webview_window("main") {
-                    dispatch_js_action(&win, "prev", None);
-                }
-            }
-            "like" => {
-                if let Some(win) = app.get_webview_window("main") {
-                    dispatch_js_action(&win, "toggleLike", None);
-                }
-            }
-            "close_to_tray" => {
-                let checked = state_for_menu
-                    .tray_items
-                    .lock()
-                    .ok()
-                    .and_then(|g| g.as_ref().and_then(|h| h.close_to_tray.is_checked().ok()))
-                    .unwrap_or(true);
-                if let Ok(mut cfg) = state_for_menu.config.lock() {
-                    cfg.close_to_tray = checked;
-                    cfg.save();
-                }
-            }
-            "discord_rpc" => {
-                let checked = state_for_menu
-                    .tray_items
-                    .lock()
-                    .ok()
-                    .and_then(|g| g.as_ref().and_then(|h| h.discord_rpc.is_checked().ok()))
-                    .unwrap_or(true);
-                if let Ok(mut cfg) = state_for_menu.config.lock() {
-                    cfg.discord_rpc_enabled = checked;
-                    cfg.save();
-                }
-                if let Ok(snap) = state_for_menu.playback.lock() {
-                    sync_discord_state(&state_for_menu, &snap);
-                }
-            }
-            "server" => {
-                show_and_focus_main(app, &state_for_menu);
-                if let Some(win) = app.get_webview_window("main") {
-                    if let Ok(url) = tauri::Url::parse("https://tauri.localhost/index.html") {
-                        let _ = win.navigate(url);
-                    }
-                }
-            }
-            "check_update" => {
-                show_and_focus_main(app, &state_for_menu);
-                if let Some(win) = app.get_webview_window("main") {
-                    dispatch_js_action(&win, "checkUpdate", None);
-                }
-            }
-            "reload" => {
-                show_and_focus_main(app, &state_for_menu);
-                if let Some(win) = app.get_webview_window("main") {
-                    let _ = win.eval("window.location.reload();");
-                }
-            }
-            "quit" => {
-                state_for_menu.quitting.store(true, Ordering::SeqCst);
-                if let Ok(mut rpc) = state_for_menu.discord.lock() {
-                    rpc.clear();
-                }
-                if let Some(win) = app.get_webview_window("main") {
-                    persist_window_geometry(&win, &state_for_menu);
-                }
-                app.exit(0);
-            }
-            _ => {}
+            handle_tray_menu_event(app, &state_for_menu, event.id.as_ref());
         })
         .on_tray_icon_event(move |tray, event| {
             if let TrayIconEvent::Click {

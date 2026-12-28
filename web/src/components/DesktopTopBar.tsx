@@ -23,9 +23,9 @@ import { useSession } from '../lib/session';
 import { spotifyURL } from '../lib/spotify';
 import { confirmDialog } from '../lib/ui';
 import { useVersion } from '../lib/version';
-import { AppLogoMark } from './AppLogo';
 import { FloatingPanel, placeFloatingPanel, type FloatingPos } from './FloatingPanel';
 import { Icon, type IconName } from './Icon';
+import { LogoAppearanceMenu } from './LogoAppearanceMenu';
 import { SearchPill } from './SearchPill';
 import { FOCUS_SEARCH } from './TabBar';
 import { cx } from './ui';
@@ -138,10 +138,7 @@ function TopBarLeft({ nativeWin }: { nativeWin: boolean }) {
   const navBtn = 'flex size-8 items-center justify-center rounded-full bg-[#1f1f1f] text-fg transition-colors hover:bg-[#2a2a2a] disabled:pointer-events-none disabled:opacity-35';
   return (
     <div className="flex items-center gap-1.5 justify-self-start">
-      <Link to="/home" aria-label="HomeMusic — на главную" title="HomeMusic" className="flex h-9 items-center gap-2 rounded-full px-1.5 text-fg transition-opacity hover:opacity-90">
-        <AppLogoMark size={26} />
-        {!nativeWin && <span className="hidden text-[15px] font-bold tracking-tight xl:inline">HomeMusic</span>}
-      </Link>
+      <LogoAppearanceMenu nativeWin={nativeWin} />
       {nativeWin && (
         <div className="flex items-center gap-1">
           <button type="button" aria-label="Назад" title="Назад" disabled={!nav.canBack} onClick={nav.back} className={navBtn}>
