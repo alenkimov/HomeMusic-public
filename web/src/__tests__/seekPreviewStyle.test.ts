@@ -73,7 +73,10 @@ describe('seek preview style store', () => {
     vi.stubGlobal('localStorage', storage.stub);
   });
 
-  it('defaults to tape when unset, invalid, or storage throws', () => {
+  it('defaults to tape when unset, legacy instant, invalid, or storage throws', () => {
+    expect(readSeekPreviewStyle()).toBe('tape');
+
+    localStorage.setItem('hm-seek-preview-style', 'instant');
     expect(readSeekPreviewStyle()).toBe('tape');
 
     localStorage.setItem('hm-seek-preview-style', 'bogus');
@@ -95,7 +98,7 @@ describe('seek preview style store', () => {
   });
 
   it('persists all styles and notifies subscribers reactively', () => {
-    expect(SEEK_PREVIEW_STYLES).toEqual(['tape', 'drum', 'instant']);
+    expect(SEEK_PREVIEW_STYLES).toEqual(['tape', 'drum']);
     expect(useSeekPreviewStyle()).toBe('tape');
     expect(lastServerSnapshot?.()).toBe('tape');
 

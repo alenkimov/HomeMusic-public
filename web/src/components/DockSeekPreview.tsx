@@ -5,7 +5,7 @@ import { groupWords } from './LyricsKaraoke';
 import { Icon } from './Icon';
 import { cx } from './ui';
 
-export const SEEK_PREVIEW_STYLES = ['tape', 'drum', 'instant'] as const;
+export const SEEK_PREVIEW_STYLES = ['tape', 'drum'] as const;
 
 export type SeekPreviewStyle = (typeof SEEK_PREVIEW_STYLES)[number];
 
@@ -578,12 +578,12 @@ export function DockSeekLyric({
 }) {
   const storedStyle = useSeekPreviewStyle();
   const reducedMotion = useReducedMotion();
-  const style: SeekPreviewStyle = reducedMotion ? 'instant' : (styleOverride ?? storedStyle);
   const ms = aim * 1000 - offsetMs;
 
-  if (style === 'tape') return <DockSeekTapeView aim={aim} lines={lines} ms={ms} />;
+  if (reducedMotion) return <DockSeekInstantView aim={aim} lines={lines} ms={ms} />;
+  const style: SeekPreviewStyle = styleOverride ?? storedStyle;
   if (style === 'drum') return <DockSeekDrumView aim={aim} lines={lines} ms={ms} />;
-  return <DockSeekInstantView aim={aim} lines={lines} ms={ms} />;
+  return <DockSeekTapeView aim={aim} lines={lines} ms={ms} />;
 }
 
 const DEMO_DURATION = 98;
@@ -625,7 +625,6 @@ const DEMO_LINES: readonly LyricsLine[] = buildTimedDemoLines([
 const SEEK_PREVIEW_OPTIONS: ReadonlyArray<{ value: SeekPreviewStyle; label: string; subtitle: string }> = [
   { value: 'tape', label: 'Длинная лента', subtitle: 'Плавная лента слов с магнитной остановкой' },
   { value: 'drum', label: 'Барабан ↑↓', subtitle: 'Строки перещёлкиваются вверх и вниз' },
-  { value: 'instant', label: 'Мгновенно', subtitle: 'Чёткая подмена строки без движения' },
 ];
 
 const TAPE_MASK_STYLE = {
@@ -670,27 +669,15 @@ function SeekPreviewMiniCard({ styleId }: { styleId: SeekPreviewStyle }) {
       </div>
     );
   }
-  if (styleId === 'drum') {
-    return (
-      <div className="flex h-20 w-full items-center justify-between gap-2 rounded-xl bg-[#070708] px-3">
-        <span className="shrink-0 font-mono text-[10px] tabular-nums text-muted">0:47 ·</span>
-        <div className="flex min-w-0 flex-1 flex-col items-center justify-center leading-tight" style={DRUM_MASK_STYLE}>
-          <span className="truncate text-[10px] text-fg/30">Ищет оправдания…</span>
-          <span className="truncate text-[11.5px] font-bold text-fg">Ярко вспыхнул свет</span>
-          <span className="truncate text-[10px] text-fg/30">Тёплый винил хранит…</span>
-        </div>
-        <span className="shrink-0 text-[10px] font-semibold text-muted">↑↓</span>
-      </div>
-    );
-  }
   return (
-    <div className="flex h-20 w-full items-center justify-center gap-1.5 rounded-xl bg-[#070708] px-3">
+    <div className="flex h-20 w-full items-center justify-between gap-2 rounded-xl bg-[#070708] px-3">
       <span className="shrink-0 font-mono text-[10px] tabular-nums text-muted">0:47 ·</span>
-      <span className="truncate text-[11.5px] font-medium">
-        <span className="text-fg/45">Ярко </span>
-        <span className="font-semibold text-fg">вспыхнул</span>
-        <span className="text-fg/45"> свет</span>
-      </span>
+      <div className="flex min-w-0 flex-1 flex-col items-center justify-center leading-tight" style={DRUM_MASK_STYLE}>
+        <span className="truncate text-[10px] text-fg/30">Ищет оправдания…</span>
+        <span className="truncate text-[11.5px] font-bold text-fg">Ярко вспыхнул свет</span>
+        <span className="truncate text-[10px] text-fg/30">Тёплый винил хранит…</span>
+      </div>
+      <span className="shrink-0 text-[10px] font-semibold text-muted">↑↓</span>
     </div>
   );
 }
@@ -842,7 +829,7 @@ export function SeekPreviewStyleSection() {
       <div
         role="radiogroup"
         aria-label="Подсказка текста при перемотке"
-        className="grid grid-cols-1 gap-2.5 sm:grid-cols-3"
+        className="grid grid-cols-1 gap-2.5 sm:grid-cols-2"
       >
         {SEEK_PREVIEW_OPTIONS.map((opt) => {
           const active = value === opt.value;
