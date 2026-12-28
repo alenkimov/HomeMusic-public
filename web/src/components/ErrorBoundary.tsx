@@ -1,5 +1,6 @@
 import { Component, lazy, type ComponentType, type ErrorInfo, type ReactNode } from 'react';
 import { report } from '../lib/ui';
+import { AppLogoTile } from './AppLogo';
 
 const CHUNK_ERR = /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|Unable to preload CSS|ChunkLoadError/i;
 const RELOAD_KEY = 'hm:chunk-reload';
@@ -167,7 +168,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
     if (reloading) {
       return (
         <div className="flex min-h-dvh flex-col items-center justify-center gap-3 p-6 text-center">
-          <img src="/icons/icon.svg" alt="" width={56} height={56} className="rounded-2xl opacity-60" />
+          <AppLogoTile size={56} className="opacity-75" />
           <div className="text-sm text-muted">Обновляем приложение…</div>
         </div>
       );
@@ -176,7 +177,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
     if (offlineChunk) {
       return (
         <div className="flex min-h-[70dvh] flex-col items-center justify-center gap-3 p-6 text-center">
-          <img src="/icons/icon.svg" alt="" width={52} height={52} className="rounded-2xl opacity-65" />
+          <AppLogoTile size={52} className="opacity-75" />
           <div className="text-base font-semibold">Нет подключения к интернету</div>
           <p className="max-w-xs text-sm text-muted">
             Этот экран ещё не сохранён на устройстве — он откроется автоматически, когда появится связь.
@@ -202,7 +203,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
     }
     return (
       <div className="flex min-h-dvh flex-col items-center justify-center gap-4 p-6 text-center">
-        <img src="/icons/icon.svg" alt="" width={56} height={56} className="rounded-2xl opacity-60" />
+        <AppLogoTile size={56} className="opacity-75" />
         <div className="text-base font-semibold">Что-то сломалось</div>
         <pre className="max-w-full overflow-auto whitespace-pre-wrap break-words text-xs opacity-60">{error.message || String(error)}</pre>
         <div className="flex flex-wrap justify-center gap-3">

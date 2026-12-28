@@ -23,6 +23,7 @@ import { useSession } from '../lib/session';
 import { spotifyURL } from '../lib/spotify';
 import { confirmDialog } from '../lib/ui';
 import { useVersion } from '../lib/version';
+import { AppLogoMark } from './AppLogo';
 import { FloatingPanel, placeFloatingPanel, type FloatingPos } from './FloatingPanel';
 import { Icon, type IconName } from './Icon';
 import { SearchPill } from './SearchPill';
@@ -112,7 +113,7 @@ function TopBarLeft({ nativeWin }: { nativeWin: boolean }) {
   return (
     <div className="flex items-center gap-1.5 justify-self-start">
       <Link to="/home" aria-label="HomeMusic — на главную" title="HomeMusic" className="flex h-9 items-center gap-2 rounded-full px-1.5 text-fg transition-opacity hover:opacity-90">
-        <img src="/icons/icon.svg" alt="" width={28} height={28} className="rounded-lg" />
+        <AppLogoMark size={26} />
         {!nativeWin && <span className="hidden text-[15px] font-bold tracking-tight xl:inline">HomeMusic</span>}
       </Link>
       {nativeWin && (

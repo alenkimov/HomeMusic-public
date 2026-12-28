@@ -2,30 +2,16 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
-    android:viewportWidth="1024"
-    android:viewportHeight="1024">
+    android:viewportWidth="256"
+    android:viewportHeight="256">
     <group
-        android:pivotX="512"
-        android:pivotY="512"
-        android:scaleX="0.72"
-        android:scaleY="0.72">
-        <path
-            android:pathData="M512,177.21 A334.79,334.79 0 1,1 511.99,177.21 Z"
-            android:strokeWidth="48"
-            android:strokeColor="#FFFFFF"
-            android:strokeLineCap="round" />
-        <path
-            android:pathData="M717.94,557.66 A210.94,210.94 0 0,1 568.37,715.27"
-            android:strokeWidth="26"
-            android:strokeColor="#FFFFFF"
-            android:strokeLineCap="round" />
-        <path
-            android:pathData="M306.06,466.34 A210.94,210.94 0 0,1 455.63,308.73"
-            android:strokeWidth="26"
-            android:strokeColor="#FFFFFF"
-            android:strokeLineCap="round" />
+        android:pivotX="128"
+        android:pivotY="128"
+        android:scaleX="0.58"
+        android:scaleY="0.58">
         <path
             android:fillColor="#FFFFFF"
-            android:pathData="M440,400 L440,624 L636,512 Z" />
+            android:fillType="evenOdd"
+            android:pathData="M 240 128 C 240 154, 168 224, 98 224 C 50 224, 28 186, 28 128 C 28 70, 50 32, 98 32 C 168 32, 240 102, 240 128 Z M 74 94 A 14 14 0 0 1 102 94 L 102 162 A 14 14 0 0 1 74 162 Z M 126 115 A 14 14 0 0 1 154 115 L 154 141 A 14 14 0 0 1 126 141 Z" />
     </group>
 </vector>

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { providerLabel } from '../lib/format';
+import { AppLogoTile } from './AppLogo';
 import { BrandIcon, hasBrand } from './BrandIcon';
 import { Icon } from './Icon';
 
@@ -66,7 +67,7 @@ export function ServiceIcon({ service, size = 14, className }: { service: string
   const id = idOf(service);
   const box = ['inline-block shrink-0 align-[-0.15em]', className].filter(Boolean).join(' ');
   if (hasBrand(id)) return <BrandIcon service={id} size={size} className={box} />;
-  if (id === 'homemusic') return <img src="/icons/icon.svg" width={size} height={size} className={box} alt="" />;
+  if (id === 'homemusic') return <AppLogoTile size={size} className={box} />;
   const initials = SERVICES[id]?.initials;
   if (initials) {
     return (

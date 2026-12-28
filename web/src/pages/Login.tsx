@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, errorMessage } from '../api/client';
 import type { MeOut } from '../api/types';
 import { Icon } from '../components/Icon';
+import { AppLogoTile } from '../components/AppLogo';
 import { Button, Field, Notice } from '../components/ui';
 import { cancelIosWebAuth, isNativeIos, startIosWebAuth, supportsIosWebAuth } from '../lib/nativeIos';
 import { humanizePasskeyError, isPasskeySupported, loginWithPasskey, startConditionalPasskeyLogin } from '../lib/passkeys';
@@ -199,7 +200,7 @@ export function LoginPage({ onLogin }: { onLogin: (me: MeOut) => void }) {
     <div className="pt-safe flex min-h-dvh flex-col justify-center bg-bg px-6 pb-safe">
       <div className="mx-auto w-full max-w-sm py-8">
         <div className="mb-7 grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-1">
-          <img src="/icons/icon.svg" alt="" width={56} height={56} className="row-span-2 rounded-xl" />
+          <AppLogoTile size={56} className="row-span-2" />
           <h1 className="text-2xl font-bold tracking-tight">HomeMusic</h1>
           <p className="text-sm text-muted">{SUBTITLE[mode]}</p>
         </div>

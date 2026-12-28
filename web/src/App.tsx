@@ -1,6 +1,8 @@
 import './components/shell.css';
 import './components/collection.css';
-import { useAccent } from './components/Accent';
+import { accentHex, useAccent } from './components/Accent';
+import { AppLogoTile } from './components/AppLogo';
+import { useFaviconSync } from './lib/appIcon';
 import { PageScrollbar } from './components/PageScrollbar';
 import { startupStep } from './lib/startup';
 import { useVersionLabelsSync } from './lib/versionLabels';
@@ -526,7 +528,8 @@ export function App() {
   }, []);
   // whom the user does not listen to: the player needs it from the start, to go past their tracks
   const uid = me?.id;
-  useAccent(uid);
+  const accent = useAccent(uid);
+  useFaviconSync(accentHex(accent));
   useEffect(() => uid != null ? watchManualQueue() : undefined, [uid]);
   // the kept lists, as subscriptions: brought up to date when the app opens for the account
   useEffect(() => { if (uid != null) void initOffline().then(() => syncKept()); }, [uid]);
@@ -604,7 +607,7 @@ export function App() {
           <ErrorState text={`Не удалось связаться с сервером. ${bootError}`} onRetry={boot} />
         ) : (
           <>
-            <img src="/icons/icon.svg" alt="" width={72} height={72} className="rounded-2xl" />
+            <AppLogoTile size={72} />
             <Spinner className="text-accent" />
           </>
         )}

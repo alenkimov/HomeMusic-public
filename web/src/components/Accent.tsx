@@ -7,7 +7,10 @@ const colors = {
   green: ['Зелёный', '#42d675'], blue: ['Голубой', '#65aeff'], orange: ['Мандарин', '#ff914d'],
   lavender: ['Лаванда', '#af91f5'], pink: ['Розовый', '#f782ab'], mono: ['Монохром', '#f2f2f2'],
 };
-type Accent = keyof typeof colors;
+export type Accent = keyof typeof colors;
+export function accentHex(accent: Accent): string {
+  return colors[accent]?.[1] ?? colors.green[1];
+}
 const path = '/api/auth/appearance';
 const key = (id?: number) => ['appearance', id] as const;
 
@@ -19,7 +22,7 @@ export function useAccent(id?: number) {
   const accent = data?.accent ?? 'green';
   useLayoutEffect(() => {
     const root = document.documentElement;
-    for (const token of ['--color-accent', '--color-accent-strong']) root.style.setProperty(token, colors[accent]?.[1] ?? colors.green[1]);
+    for (const token of ['--color-accent', '--color-accent-strong']) root.style.setProperty(token, accentHex(accent));
   }, [accent]);
   return accent;
 }

@@ -1,4 +1,5 @@
 import { AccentPicker } from '../components/Accent';
+import { AppIconPicker } from '../components/AppLogo';
 import { BackgroundPolicyCard } from '../components/BackgroundPolicyCard';
 import { NowPlayingCard } from '../components/NowPlayingCard';
 import { PasskeysCard } from '../components/PasskeysCard';
@@ -182,6 +183,7 @@ export function MorePage() {
         ) : <>
           <PasskeysCard />
           <AccentPicker id={me.id} />
+          <AppIconPicker />
           <Group title="Интерфейс">
             <li className="flex flex-wrap items-center gap-3 px-2 py-2.5 text-[15px]">
               <span className="grid size-6 shrink-0 place-items-center text-muted">
