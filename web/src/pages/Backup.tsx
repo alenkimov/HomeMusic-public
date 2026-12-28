@@ -266,8 +266,11 @@ export function BackupPage() {
 
               <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t border-line/60 pt-3 text-xs text-muted">
                 <div className="flex flex-wrap items-center gap-x-5 gap-y-1 tabular-nums">
-                  <span className="whitespace-nowrap">
-                    Копий: <strong className="text-fg">{toNbsp(fmtNum(b.copies.length))}</strong> (7 дневных + 4 недельных)
+                  <span>
+                    <span className="whitespace-nowrap">
+                      Копий: <strong className="text-fg">{toNbsp(fmtNum(b.copies.length))}</strong>
+                    </span>{' '}
+                    (7&#160;дн. + 4&#160;нед. на сервере{b.connected ? ' · последняя проверенная на Диске' : ''})
                   </span>
                   <span className="whitespace-nowrap">
                     Файлы и обложки: <strong className="text-fg">{toNbsp(fmtNum(b.files_count))}</strong>

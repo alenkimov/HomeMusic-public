@@ -295,22 +295,80 @@ async def test_connected_the_database_manifest_and_own_files_go_to_drive_and_ver
 
 
 async def test_old_copies_go_by_the_rule(gdrive, env):
-    """BK-07: GFS retention keeps 7 daily + 4 weekly dumps and prunes stale manifests alongside dumps."""
+    """BK-07: Drive keeps only the 1 latest verified dump while local disk keeps 7 daily + 4 weekly GFS snapshots."""
+    from app.backup import service
+    from app.config import get_settings
+    from app.db import session_scope
+
     c = env["client"]
     await _connect(c, gdrive)
     await drain_jobs()
     db = gdrive.folder_id("database")
+    hub_dir = get_settings().backups_dir / "hub"
+    today = date.today()
     for i in range(1, 40):
-        d_iso = (date.today() - timedelta(days=i)).isoformat()
+        d_iso = (today - timedelta(days=i)).isoformat()
         gdrive.add(f"hub-{d_iso}.dump", db, b"old-dump")
         gdrive.add(f"manifest-{d_iso}.json", db, b"{}")
+        (hub_dir / f"hub-{d_iso}.dump").write_bytes(b"old-local-dump")
+        (hub_dir / f"manifest-{d_iso}.json").write_text("{}", encoding="utf-8")
+
     await c.post("/api/backup/run")
     await drain_jobs()
+
+    today_iso = today.isoformat()
+    assert gdrive.children(db) == [f"hub-{today_iso}.dump", f"manifest-{today_iso}.json"]
+    async with session_scope() as s:
+        st = await service.load_state(s)
+    assert [copy.day for copy in st.copies] == [today_iso]
+
+    expected_days = sorted(d.isoformat() for d in service.keep([today - timedelta(days=i) for i in range(40)]))
+    assert len(expected_days) == 11
+    local_dumps = sorted(p.name for p in hub_dir.glob("hub-*.dump"))
+    local_manifests = sorted(p.name for p in hub_dir.glob("manifest-*.json"))
+    assert local_dumps == [f"hub-{d}.dump" for d in expected_days]
+    assert local_manifests == [f"manifest-{d}.json" for d in expected_days]
+
+
+async def test_failed_remote_verification_preserves_previous_drive_dump(gdrive, env, monkeypatch):
+    """BK-07 safety: failing remote verification leaves previous verified Drive dump intact."""
+    from app.backup import drive, service, verify
+    from app.db import session_scope
+
+    c = env["client"]
+    await _connect(c, gdrive)
+    await drain_jobs()
+
+    db = gdrive.folder_id("database")
+    today = date.today().isoformat()
+    yesterday = (date.today() - timedelta(days=1)).isoformat()
+    gdrive.add(f"hub-{yesterday}.dump", db, b"prev-good-dump")
+    gdrive.add(f"manifest-{yesterday}.json", db, b"{}")
+
+    real_upload = drive.Drive.upload
+
+    async def _corrupt_dump_upload(self: drive.Drive, src: Path, name: str, parent_id: str) -> drive.DriveFile:
+        up = await real_upload(self, src, name, parent_id)
+        if name == f"hub-{today}.dump":
+            raw = gdrive.files[up.id]["data"]
+            assert isinstance(raw, bytes)
+            gdrive.files[up.id]["data"] = bytes([raw[0] ^ 0xFF]) + raw[1:]
+        return up
+
+    monkeypatch.setattr(drive.Drive, "upload", _corrupt_dump_upload)
+
+    with pytest.raises(verify.BackupVerifyError):
+        await service.run(dump=True)
+
     children = gdrive.children(db)
-    dumps = [x for x in children if x.endswith(".dump")]
-    manifests = [x for x in children if x.endswith(".json")]
-    assert len(dumps) == 11
-    assert len(manifests) == 11
+    assert f"hub-{yesterday}.dump" in children
+    assert f"manifest-{yesterday}.json" in children
+    assert gdrive.named(f"hub-{yesterday}.dump")[0]["data"] == b"prev-good-dump"
+
+    async with session_scope() as s:
+        st = await service.load_state(s)
+    assert st.verify_ok is False
+    assert st.error is not None and "SHA-256" in st.error
 
 
 async def test_a_revoked_access_is_said_and_not_retried(gdrive, env):

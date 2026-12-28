@@ -32,7 +32,6 @@ JOB = "backup_drive"
 ROOT = "HomeMusic backups"
 DB_FOLDER, FILES_FOLDER = "database", "files"
 KEEP_DAILY, KEEP_WEEKLY = 7, 4
-KEEP_BACKUPS = 7
 KEEP_PRE_RESTORE = 5
 STALE_AFTER = timedelta(hours=48)
 NOT_KEPT = manifest.NOT_KEPT
@@ -281,7 +280,7 @@ async def request(s: AsyncSession, *, dump: bool = False) -> bool:
 
 
 def keep(days: list[date]) -> set[date]:
-    """GFS cloud retention: newest 7 daily snapshots + earliest snapshot of each of the 4 preceding ISO weeks."""
+    """GFS local retention: newest 7 daily snapshots + earliest snapshot of each of the 4 preceding ISO weeks."""
     days = sorted(set(days), reverse=True)
     daily = days[:KEEP_DAILY]
     first: dict[tuple[int, int], date] = {}
@@ -329,21 +328,27 @@ def _run_pg_dump(dest: Path, *, snapshot_id: str | None = None) -> Path:
 
 
 def _prune_local_snapshots(dest_dir: Path) -> None:
-    scheduled: list[tuple[str, Path]] = []
+    scheduled: list[tuple[date, str, Path]] = []
     pre_restores: list[tuple[str, Path]] = []
     for p in sorted(dest_dir.glob("hub-*.dump")):
         parsed = manifest.parse_dump_filename(p.name)
         if parsed is None:
             continue
-        sid, _day, kind = parsed
+        sid, day, kind = parsed
         if kind == "pre_restore":
             pre_restores.append((sid, p))
         else:
-            scheduled.append((sid, p))
+            scheduled.append((date.fromisoformat(day), sid, p))
 
-    for sid, old in sorted(scheduled, key=lambda x: x[0])[:-KEEP_BACKUPS]:
-        old.unlink(missing_ok=True)
-        (dest_dir / manifest.manifest_filename(sid)).unlink(missing_ok=True)
+    kept_days = keep([d for d, _sid, _p in scheduled])
+    for d, sid, old in scheduled:
+        if d not in kept_days:
+            old.unlink(missing_ok=True)
+            (dest_dir / manifest.manifest_filename(sid)).unlink(missing_ok=True)
+
+    for p in sorted(dest_dir.glob("manifest-*.json")):
+        if (m_day := manifest.parse_manifest_day(p.name)) is not None and m_day not in kept_days:
+            p.unlink(missing_ok=True)
 
     for sid, old in sorted(pre_restores, key=lambda x: x[0])[:-KEEP_PRE_RESTORE]:
         old.unlink(missing_ok=True)
@@ -537,6 +542,95 @@ async def _record_error(error: str) -> None:
         await save_state(s, st)
 
 
+async def _sync_drive_files(d: drive.Drive, s: AsyncSession, files_folder: str) -> tuple[int, int]:
+    wanted = await manifest.collect_wanted_files(s)
+    have = {b.key: b for b in (await s.execute(select(BackupFile))).scalars()}
+    for key, (p, _rel, stamp) in wanted.items():
+        old = have.get(key)
+        if old is not None and old.stamp == stamp:
+            if old.gone_at is not None:
+                old.gone_at = None
+            continue
+        up = await d.upload(p, key.replace(":", "-") + p.suffix, files_folder)
+        if old is not None:
+            await d.delete(old.drive_id)
+        await s.execute(
+            insert(BackupFile)
+            .values(
+                key=key,
+                drive_id=up.id,
+                size=up.size,
+                stamp=stamp,
+                uploaded_at=utcnow(),
+                gone_at=None,
+            )
+            .on_conflict_do_update(
+                index_elements=[BackupFile.key],
+                set_={
+                    "drive_id": up.id,
+                    "size": up.size,
+                    "stamp": stamp,
+                    "uploaded_at": utcnow(),
+                    "gone_at": None,
+                },
+            )
+        )
+        await s.commit()
+
+    now = utcnow()
+    await s.execute(
+        update(BackupFile)
+        .where(BackupFile.key.not_in(list(wanted) or [""]), BackupFile.gone_at.is_(None))
+        .values(gone_at=now)
+    )
+    keep_for = timedelta(days=get_settings().cfg.library.trash_days)
+    for b in (await s.execute(select(BackupFile).where(BackupFile.gone_at < now - keep_for))).scalars().all():
+        await d.delete(b.drive_id)
+        await s.delete(b)
+
+    stored = await s.scalar(select(func.coalesce(func.sum(BackupFile.size), 0)))
+    files_total = await s.scalar(select(func.count()).select_from(BackupFile))
+    return int(files_total or 0), int(stored or 0)
+
+
+async def _prune_older_remote_dumps(
+    d: drive.Drive,
+    db_folder: str,
+    *,
+    keep_dump_id: str,
+    keep_mf_id: str,
+) -> list[drive.DriveFile]:
+    db_items = await d.list(db_folder)
+    for f in db_items:
+        if f.id != keep_dump_id and f.id != keep_mf_id and (
+            _dump_day(f.name) is not None or manifest.parse_manifest_day(f.name) is not None
+        ):
+            await d.delete(f.id)
+    return await d.list(db_folder)
+
+
+def _build_remote_copies(
+    items: Sequence[drive.DriveFile],
+    *,
+    current_day: str,
+    current_sha256: str,
+) -> list[RemoteCopyMeta]:
+    copies: list[RemoteCopyMeta] = []
+    for f in items:
+        if (d_item := _dump_day(f.name)) is not None:
+            iso_day = d_item.isoformat()
+            copies.append(
+                RemoteCopyMeta(
+                    day=iso_day,
+                    size=f.size,
+                    sha256=current_sha256 if iso_day == current_day else None,
+                    created_at=f.created or None,
+                )
+            )
+    copies.sort(key=lambda c: c.day, reverse=True)
+    return copies
+
+
 async def run(*, dump: bool = False) -> BackupState:
     """Create/refresh today's snapshot + manifest, sync to Google Drive if connected, and run BK-03 verification."""
     async with session_scope() as s:
@@ -579,15 +673,10 @@ async def run(*, dump: bool = False) -> BackupState:
             sent_dump = await d.upload(path, dump_name, db_folder)
             sent_mf = await d.upload(mf_path, mf_name, db_folder)
 
+            # Remove only same-day duplicates before remote verification; older dumps stay intact until it passes.
             db_items = await d.list(db_folder)
             for f in db_items:
                 if (f.name == dump_name and f.id != sent_dump.id) or (f.name == mf_name and f.id != sent_mf.id):
-                    await d.delete(f.id)
-
-            kept_days = keep([d_item for f in db_items if (d_item := _dump_day(f.name)) is not None])
-            for f in db_items:
-                f_day = _dump_day(f.name) or manifest.parse_manifest_day(f.name)
-                if f_day is not None and f_day not in kept_days:
                     await d.delete(f.id)
 
             tops = await d.list(root)
@@ -603,51 +692,7 @@ async def run(*, dump: bool = False) -> BackupState:
                     if f.name == "config.yaml" and f.id != new_cfg.id:
                         await d.delete(f.id)
 
-            wanted = await manifest.collect_wanted_files(s)
-            have = {b.key: b for b in (await s.execute(select(BackupFile))).scalars()}
-            for key, (p, _rel, stamp) in wanted.items():
-                old = have.get(key)
-                if old is not None and old.stamp == stamp:
-                    if old.gone_at is not None:
-                        old.gone_at = None
-                    continue
-                up = await d.upload(p, key.replace(":", "-") + p.suffix, files_folder)
-                if old is not None:
-                    await d.delete(old.drive_id)
-                await s.execute(
-                    insert(BackupFile)
-                    .values(
-                        key=key,
-                        drive_id=up.id,
-                        size=up.size,
-                        stamp=stamp,
-                        uploaded_at=utcnow(),
-                        gone_at=None,
-                    )
-                    .on_conflict_do_update(
-                        index_elements=[BackupFile.key],
-                        set_={
-                            "drive_id": up.id,
-                            "size": up.size,
-                            "stamp": stamp,
-                            "uploaded_at": utcnow(),
-                            "gone_at": None,
-                        },
-                    )
-                )
-                await s.commit()
-
-            now = utcnow()
-            await s.execute(
-                update(BackupFile)
-                .where(BackupFile.key.not_in(list(wanted) or [""]), BackupFile.gone_at.is_(None))
-                .values(gone_at=now)
-            )
-            keep_for = timedelta(days=get_settings().cfg.library.trash_days)
-            for b in (await s.execute(select(BackupFile).where(BackupFile.gone_at < now - keep_for))).scalars().all():
-                await d.delete(b.drive_id)
-                await s.delete(b)
-
+            files_count, files_size = await _sync_drive_files(d, s, files_folder)
             about = await d.about()
             if about.email:
                 vault = drive.read_vault()
@@ -655,35 +700,33 @@ async def run(*, dump: bool = False) -> BackupState:
                     vault.email = about.email
                     drive.save_vault(vault)
 
-            refreshed_items = await d.list(db_folder)
-            copies: list[RemoteCopyMeta] = []
-            for f in refreshed_items:
-                if (d_item := _dump_day(f.name)) is not None:
-                    iso_day = d_item.isoformat()
-                    copies.append(
-                        RemoteCopyMeta(
-                            day=iso_day,
-                            size=f.size,
-                            sha256=mf.dump.sha256 if iso_day == day.isoformat() else None,
-                            created_at=f.created or None,
-                        )
-                    )
-            copies.sort(key=lambda c: c.day, reverse=True)
-
-            stored = await s.scalar(select(func.coalesce(func.sum(BackupFile.size), 0)))
-            files_total = await s.scalar(select(func.count()).select_from(BackupFile))
-            st.last_ok = utcnow().isoformat()
-            st.error = None
-            st.copies = copies
-            st.files_count = int(files_total or 0)
-            st.files_size = int(stored or 0)
+            st.files_count = files_count
+            st.files_size = files_size
             st.drive_used = about.used
             st.drive_limit = about.limit
             await save_state(s, st)
 
         await verify_and_record(day.isoformat(), prefer_remote=True)
-        async with session_scope() as s:
-            return await load_state(s)
+
+        async with drive.Drive(token) as d, session_scope() as s:
+            refreshed_items = await _prune_older_remote_dumps(
+                d,
+                db_folder,
+                keep_dump_id=sent_dump.id,
+                keep_mf_id=sent_mf.id,
+            )
+            about = await d.about()
+            st = await load_state(s)
+            st.last_ok = utcnow().isoformat()
+            st.error = None
+            st.copies = _build_remote_copies(
+                refreshed_items,
+                current_day=day.isoformat(),
+                current_sha256=mf.dump.sha256,
+            )
+            st.drive_used = about.used
+            st.drive_limit = about.limit
+            return await save_state(s, st)
     except (drive.DriveError, verify.BackupVerifyError) as e:
         await _record_error(str(e))
         raise
