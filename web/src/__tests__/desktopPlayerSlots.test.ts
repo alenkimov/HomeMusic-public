@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   DockTopSlotInput,
   isOnScreenLyricsVisible as IsOnScreenLyricsVisibleFn,
@@ -7,6 +7,183 @@ import type {
 } from '../components/DesktopPlayer';
 import type { resolveDockKaraokeLine as ResolveDockKaraokeLineFn } from '../components/SeekLine';
 import type { LyricsLine } from '../lib/lyrics';
+
+const mocks = vi.hoisted(() => ({
+  claimManual: vi.fn(),
+  releaseManual: vi.fn(() => Promise.resolve({ ok: true })),
+  confirmManual: vi.fn(() => Promise.resolve({ ok: true })),
+  listenApi: vi.fn(),
+  warmArtists: vi.fn(() => Promise.resolve()),
+  pendingManualQueue: [] as Array<{ key: string; id?: number; track: { ref: string; title: string; artist: string; duration_s?: number } }>,
+}));
+
+vi.mock('../api/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../api/client')>();
+  return {
+    ...actual,
+    api: {
+      ...actual.api,
+      claimManual: mocks.claimManual,
+      releaseManual: mocks.releaseManual,
+      confirmManual: mocks.confirmManual,
+      listen: mocks.listenApi,
+      warmArtists: mocks.warmArtists,
+    },
+  };
+});
+
+vi.mock('../lib/events', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/events')>()),
+  hubEvents: { on: () => () => {} },
+}));
+
+vi.mock('../lib/reach', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/reach')>()),
+  hubFetch: vi.fn(() => Promise.resolve(new Response('{}', { status: 200 }))),
+  hubReachable: () => true,
+  onHubBack: () => () => {},
+  onHubReach: () => () => {},
+  recheckHub: vi.fn(() => Promise.resolve(true)),
+}));
+
+vi.mock('../lib/manualQueue', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/manualQueue')>()),
+  onManualQueueChange: () => () => {},
+  pendingManualQueue: () => mocks.pendingManualQueue,
+  refreshManualQueue: () => Promise.resolve(),
+  removeManualQueue: (keys: string[]) => {
+    mocks.pendingManualQueue = mocks.pendingManualQueue.filter((e) => !keys.includes(e.key));
+    return Promise.resolve(keys.length);
+  },
+  restoreManualQueue: () => Promise.resolve(),
+}));
+
+vi.mock('../lib/listenStore', () => ({
+  dropQueue: () => Promise.resolve(),
+  loadQueue: () => Promise.resolve(null),
+  saveQueue: () => Promise.resolve(),
+}));
+
+vi.mock('../lib/offline', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/offline')>()),
+  dropKept: () => Promise.resolve(),
+  initOffline: () => Promise.resolve(),
+  keptAudioUrl: () => undefined,
+  keptInfo: () => null,
+  keptPlays: () => false,
+  keptRef: (t: { ref: string }) => t.ref,
+  openKept: () => Promise.resolve(null),
+}));
+
+vi.mock('../lib/heard', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/heard')>()),
+  cancelEarlySkipHeard: () => {},
+  commitHeardTrack: () => Promise.resolve(false),
+  dropHeard: () => Promise.resolve(),
+  fileReplaced: vi.fn(),
+  heardAudioUrl: () => undefined,
+  heardCacheEnabled: () => true,
+  heardInfo: () => null,
+  heardPlays: () => false,
+  heardRef: () => undefined,
+  initHeard: () => Promise.resolve(),
+  meetsHeardCommitThreshold: () => false,
+  noteHeard: () => {},
+  openHeard: () => Promise.resolve(null),
+  pauseHeard: vi.fn(),
+  prefetchHeardAhead: () => {},
+  scheduleEarlySkipHeard: () => {},
+  setHeardBufferingProbe: () => {},
+}));
+
+vi.mock('../lib/offlineWave', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/offlineWave')>()),
+  OFFLINE_WAVE: 'wave:offline',
+  dropWaveAudio: () => Promise.resolve(),
+  openWaveAudio: () => Promise.resolve(null),
+  waveAudio: () => null,
+}));
+
+vi.mock('../lib/audioBlobs', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/audioBlobs')>()),
+  audioBlobId: (kind: string, key: string) => `${kind}:${key}`,
+  pinAudioBlob: () => {},
+  pinOutgoingAudioBlob: () => {},
+}));
+
+vi.mock('../lib/dislikes', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/dislikes')>()),
+  ofHiddenArtist: () => false,
+}));
+
+vi.mock('../lib/ui', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/ui')>()),
+  toast: vi.fn(),
+}));
+
+class FakeAudio extends EventTarget {
+  src = '';
+  preload = 'auto';
+  volume = 1;
+  muted = false;
+  paused = true;
+  ended = false;
+  seeking = false;
+  currentTime = 0;
+  duration = 180;
+  playbackRate = 1;
+  readyState = 0;
+  networkState = 1;
+  error: MediaError | null = null;
+  buffered = { length: 0, end: () => 0 };
+
+  getAttribute(name: string) {
+    return name === 'src' && this.src ? this.src : null;
+  }
+
+  removeAttribute(name: string) {
+    if (name === 'src') this.src = '';
+  }
+
+  load() {
+    this.readyState = 0;
+    this.currentTime = 0;
+    this.ended = false;
+  }
+
+  pause() {
+    const wasPlaying = !this.paused;
+    this.paused = true;
+    if (wasPlaying) this.dispatchEvent(new Event('pause'));
+  }
+
+  play() {
+    this.paused = false;
+    return Promise.resolve();
+  }
+
+  emitReadyAndPlay() {
+    this.readyState = 4;
+    this.paused = false;
+    this.ended = false;
+    this.dispatchEvent(new Event('playing'));
+    this.dispatchEvent(new Event('canplay'));
+  }
+}
+
+function asFakeAudio(el: HTMLAudioElement | null): FakeAudio {
+  if (!(el instanceof FakeAudio)) throw new Error('expected FakeAudio');
+  return el;
+}
+
+function makeTrack(n: number) {
+  return {
+    ref: `dz:${n}`,
+    title: `Track ${String.fromCharCode(64 + n)}`,
+    artist: `Artist ${n}`,
+    duration_s: 180,
+  };
+}
 
 function makeStorage(): Storage {
   const map = new Map<string, string>();
@@ -39,34 +216,59 @@ let resolveDockKaraokeLine: typeof ResolveDockKaraokeLineFn;
 let dockWordHoldMs: number;
 let querySelectorSpy: ReturnType<typeof vi.fn>;
 let mockHash = '#/home';
+let listenMod: typeof import('../lib/listen');
+let stateMod: typeof import('../lib/listenState');
 
 beforeAll(async () => {
   vi.stubGlobal('__HM_BUILD__', 'dev');
   vi.stubGlobal('localStorage', makeStorage());
   vi.stubGlobal('sessionStorage', makeStorage());
-  vi.stubGlobal('navigator', { userAgent: 'vitest', onLine: true });
+  vi.stubGlobal('Audio', FakeAudio);
+  vi.stubGlobal('HTMLMediaElement', { HAVE_NOTHING: 0, HAVE_CURRENT_DATA: 2, HAVE_FUTURE_DATA: 3, HAVE_ENOUGH_DATA: 4 });
+  vi.stubGlobal('MediaError', { MEDIA_ERR_NETWORK: 2, MEDIA_ERR_DECODE: 3, MEDIA_ERR_SRC_NOT_SUPPORTED: 4 });
+  vi.stubGlobal('MediaMetadata', class { title = ''; constructor(init: { title: string }) { this.title = init.title; } });
+  vi.stubGlobal('navigator', {
+    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+    onLine: true,
+    maxTouchPoints: 0,
+    mediaSession: {
+      playbackState: 'none',
+      metadata: null,
+      setActionHandler: vi.fn(),
+      setPositionState: vi.fn(),
+    },
+  });
   querySelectorSpy = vi.fn(() => null);
   vi.stubGlobal('document', {
     documentElement: { dataset: {} },
+    hidden: false,
     visibilityState: 'visible',
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
+    createElement: vi.fn(() => ({ canPlayType: () => 'probably' })),
     querySelector: querySelectorSpy,
     querySelectorAll: vi.fn(() => []),
   });
-  vi.stubGlobal('window', {
-    location: {
-      get hash() {
-        return mockHash;
-      },
-      set hash(v: string) {
-        mockHash = v;
-      },
-      origin: 'http://localhost',
-      pathname: '/',
+  const locationMock = {
+    get hash() {
+      return mockHash;
     },
+    set hash(v: string) {
+      mockHash = v;
+    },
+    href: 'http://localhost/#/',
+    origin: 'http://localhost',
+    pathname: '/',
+  };
+  vi.stubGlobal('location', locationMock);
+  vi.stubGlobal('window', {
+    location: locationMock,
     history: { state: null, pushState: vi.fn(), replaceState: vi.fn() },
-    matchMedia: vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
+    matchMedia: vi.fn((query: string) => ({
+      matches: query.includes('hover: hover'),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })),
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
     dispatchEvent: vi.fn(),
@@ -76,15 +278,19 @@ beforeAll(async () => {
     clearTimeout,
   });
 
-  const [dockMod, seekLineMod] = await Promise.all([
+  const [dockMod, seekLineMod, loadedListen, loadedState] = await Promise.all([
     import('../components/DesktopPlayer'),
     import('../components/SeekLine'),
+    import('../lib/listen'),
+    import('../lib/listenState'),
   ]);
   resolveDockTopSlot = dockMod.resolveDockTopSlot;
   isOnScreenLyricsVisible = dockMod.isOnScreenLyricsVisible;
   resolveStepPreview = dockMod.resolveStepPreview;
   resolveDockKaraokeLine = seekLineMod.resolveDockKaraokeLine;
   dockWordHoldMs = seekLineMod.DOCK_WORD_HOLD_MS;
+  listenMod = loadedListen;
+  stateMod = loadedState;
 });
 
 afterAll(() => {
@@ -329,5 +535,139 @@ describe('resolveStepPreview', () => {
     });
     expect(resolveStepPreview('prev', undefined, false)).toBeNull();
     expect(resolveStepPreview('next', undefined, true)).toBeNull();
+  });
+});
+
+describe('StepButton preview updates while hover stays latched', () => {
+  beforeEach(() => {
+    mocks.claimManual.mockReset();
+    mocks.claimManual.mockResolvedValue({ ok: true });
+    mocks.listenApi.mockReset();
+    mocks.listenApi.mockImplementation((ref: string) =>
+      Promise.resolve({ kind: 'full', stream_url: `/api/listen/stream?ref=${ref}`, file_uid: `uid-${ref}` }),
+    );
+    mocks.pendingManualQueue = [];
+    stateMod.rt.sessionAccount = 1;
+    stateMod.rt.manualOpeningKey = null;
+    stateMod.rt.skippedManualKeys.clear();
+    stateMod.rt.failedManualEntries.clear();
+    stateMod.setState({ manualQueue: [], repeat: 'off', shuffle: false, smart: false, autoplay: false });
+  });
+
+  afterEach(() => {
+    listenMod.stopListening();
+    stateMod.rt.manualOpeningKey = null;
+    stateMod.rt.skippedManualKeys.clear();
+    stateMod.rt.failedManualEntries.clear();
+    stateMod.setState({ manualQueue: [] });
+  });
+
+  it('updates previewStep(next) immediately across consecutive Next advances while hoveredStep stays latched', () => {
+    const trackA = makeTrack(1);
+    const trackB = makeTrack(2);
+    const trackC = makeTrack(3);
+    listenMod.listen(trackA, [trackA, trackB, trackC], 'playlist', 'playlist');
+    asFakeAudio(stateMod.rt.audio).emitReadyAndPlay();
+
+    const hoveredStep = 'next';
+    expect(resolveStepPreview(hoveredStep, listenMod.previewStep('next'), false)).toMatchObject({
+      kind: 'track',
+      label: 'Далее:',
+      title: 'Track B',
+    });
+
+    listenMod.next();
+    expect(hoveredStep).toBe('next');
+    expect(listenMod.previewStep('next')?.ref).toBe('dz:3');
+    expect(resolveStepPreview(hoveredStep, listenMod.previewStep('next'), false)).toMatchObject({
+      kind: 'track',
+      label: 'Далее:',
+      title: 'Track C',
+    });
+
+    listenMod.next();
+    expect(hoveredStep).toBe('next');
+    expect(listenMod.previewStep('next')).toBeUndefined();
+    expect(resolveStepPreview(hoveredStep, listenMod.previewStep('next'), false)).toBeNull();
+  });
+
+  it('updates Prev preview immediately from С начала · 2× назад: to Назад: after rewind click without clearing hoveredStep', () => {
+    const trackA = makeTrack(1);
+    const trackB = makeTrack(2);
+    listenMod.listen(trackA, [trackA, trackB], 'playlist', 'playlist');
+    asFakeAudio(stateMod.rt.audio).emitReadyAndPlay();
+
+    listenMod.next();
+    asFakeAudio(stateMod.rt.standby).emitReadyAndPlay();
+    expect(stateMod.getListenState().track?.ref).toBe('dz:2');
+
+    asFakeAudio(stateMod.rt.audio).currentTime = 12;
+    stateMod.setState({ position: 12 });
+
+    const hoveredStep = 'prev';
+    expect(listenMod.restartsFirst()).toBe(true);
+    expect(resolveStepPreview(hoveredStep, listenMod.previewStep('prev'), listenMod.restartsFirst())).toMatchObject({
+      kind: 'track',
+      label: 'С начала · 2× назад:',
+      title: 'Track A',
+    });
+
+    listenMod.prev();
+    expect(hoveredStep).toBe('prev');
+    expect(stateMod.getListenState().position).toBe(0);
+    expect(stateMod.getListenState().track?.ref).toBe('dz:2');
+    expect(listenMod.restartsFirst()).toBe(false);
+    expect(resolveStepPreview(hoveredStep, listenMod.previewStep('prev'), listenMod.restartsFirst())).toMatchObject({
+      kind: 'track',
+      label: 'Назад:',
+      title: 'Track A',
+    });
+  });
+
+  it('skips manual queue item currently opening (rt.manualOpeningKey) in previewStep(next) while claim is in flight', () => {
+    const trackA = makeTrack(1);
+    const trackB = makeTrack(2);
+    const m1 = makeTrack(101);
+    const m2 = makeTrack(102);
+
+    listenMod.listen(trackA, [trackA, trackB], 'playlist', 'playlist');
+    asFakeAudio(stateMod.rt.audio).emitReadyAndPlay();
+
+    const entries = [
+      { key: 'm1', id: 101, track: m1 },
+      { key: 'm2', id: 102, track: m2 },
+    ];
+    mocks.pendingManualQueue = entries;
+    stateMod.setState({ manualQueue: entries });
+
+    let resolveClaim: ((v: { ok: boolean }) => void) | undefined;
+    mocks.claimManual.mockImplementationOnce(
+      () =>
+        new Promise<{ ok: boolean }>((resolve) => {
+          resolveClaim = resolve;
+        }),
+    );
+
+    expect(listenMod.previewStep('next')?.ref).toBe('dz:101');
+
+    listenMod.next();
+    expect(stateMod.rt.manualOpeningKey).toBe('m1');
+    expect(listenMod.previewStep('next')?.ref).toBe('dz:102');
+    expect(resolveStepPreview('next', listenMod.previewStep('next'), false)).toMatchObject({
+      kind: 'track',
+      label: 'Далее:',
+      title: m2.title,
+    });
+
+    // When only M1 was in manualQueue, opening M1 falls through to regular queue track B.
+    stateMod.setState({ manualQueue: [{ key: 'm1', id: 101, track: m1 }] });
+    expect(listenMod.previewStep('next')?.ref).toBe('dz:2');
+    expect(resolveStepPreview('next', listenMod.previewStep('next'), false)).toMatchObject({
+      kind: 'track',
+      label: 'Далее:',
+      title: 'Track B',
+    });
+
+    resolveClaim?.({ ok: false });
   });
 });

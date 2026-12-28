@@ -314,6 +314,7 @@ export function replaceUpcoming(list: readonly ListenTrack[]) {
 export function manualCandidate(entry: ManualQueueEntry): boolean {
   return !rt.failedManualEntries.has(entry.key)
     && !rt.skippedManualKeys.has(entry.key)
+    && entry.key !== rt.manualOpeningKey
     && manualPlayable(entry, getListenState().context);
 }
 

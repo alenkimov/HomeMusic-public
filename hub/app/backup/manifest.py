@@ -5,7 +5,8 @@ from __future__ import annotations
 import hashlib
 import os
 import re
-from collections.abc import Sequence
+from collections.abc import Generator, Sequence
+from contextlib import contextmanager
 from datetime import date, datetime
 from pathlib import Path, PurePosixPath
 from tempfile import NamedTemporaryFile
@@ -27,8 +28,8 @@ from app.models.library import Album, LibraryEvent, TrackFile
 
 SnapshotKind = Literal["scheduled", "pre_restore"]
 
-# Ephemeral and auth-session tables excluded from pg_dump (`--exclude-table-data`) and asserted empty on verify.
-NOT_KEPT: tuple[str, ...] = (
+# Auth/session and short-lived operational tables always asserted empty on verify (`BK-01`), even for older manifests.
+SECURITY_NOT_KEPT: tuple[str, ...] = (
     "sessions",
     "auth_challenges",
     "email_codes",
@@ -37,6 +38,18 @@ NOT_KEPT: tuple[str, ...] = (
     "integration_auth_attempts",
     "relay_messages",
 )
+
+# High-volume logs and lazily re-fetched caches with zero inbound FKs.
+# `catalog_releases` and `catalog_release_refs` are intentionally kept because
+# `artist_catalog_releases`, `catalog_release_track_links`, and `catalog_clean_isrcs`
+# reference them via FKs and they store user/Tidy merges and edition folding.
+CACHE_NOT_KEPT: tuple[str, ...] = (
+    "outbound_requests",
+    "artist_banners",
+    "catalog_release_matches",
+)
+
+NOT_KEPT: tuple[str, ...] = SECURITY_NOT_KEPT + CACHE_NOT_KEPT
 
 # Core listener and library tables recorded in manifest.json and verified after scratch-DB pg_restore.
 CORE_TABLES: tuple[str, ...] = (
@@ -230,20 +243,40 @@ def read_manifest(path: Path) -> BackupManifest:
     return validate_manifest(parsed)
 
 
+def _count_tables(conn: psycopg.Connection, tables: Sequence[str]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    existing = {
+        str(row[0])
+        for row in conn.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'public'").fetchall()
+    }
+    for table in tables:
+        if table in existing:
+            row = conn.execute(sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(table))).fetchone()
+            counts[table] = int(row[0]) if row is not None else 0
+    return counts
+
+
 def query_table_counts(conninfo: str | None = None, tables: Sequence[str] = CORE_TABLES) -> dict[str, int]:
     """Read exact row counts for `tables` from PostgreSQL via psycopg identifier quoting."""
     dsn = conninfo or get_database_url().set(drivername="postgresql").render_as_string(hide_password=False)
-    counts: dict[str, int] = {}
     with psycopg.connect(dsn) as conn:
-        existing = {
-            str(row[0])
-            for row in conn.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'public'").fetchall()
-        }
-        for table in tables:
-            if table in existing:
-                row = conn.execute(sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(table))).fetchone()
-                counts[table] = int(row[0]) if row is not None else 0
-    return counts
+        return _count_tables(conn, tables)
+
+
+@contextmanager
+def export_snapshot(
+    conninfo: str | None = None,
+    tables: Sequence[str] = CORE_TABLES,
+) -> Generator[tuple[str, dict[str, int]]]:
+    """Hold a `REPEATABLE READ READ ONLY` transaction, export its MVCC snapshot, and count `tables` within it."""
+    dsn = conninfo or get_database_url().set(drivername="postgresql").render_as_string(hide_password=False)
+    with psycopg.connect(dsn) as conn, conn.transaction():
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        conn.execute("SET LOCAL idle_in_transaction_session_timeout = 0")
+        row = conn.execute("SELECT pg_export_snapshot()").fetchone()
+        if row is None or not row[0]:
+            raise ManifestError("PostgreSQL не вернул идентификатор снимка транзакции")
+        yield str(row[0]), _count_tables(conn, tables)
 
 
 async def collect_wanted_files(s: AsyncSession) -> dict[str, tuple[Path, str, str]]:
@@ -276,24 +309,16 @@ async def collect_wanted_files(s: AsyncSession) -> dict[str, tuple[Path, str, st
     return out
 
 
-def build_and_write_manifest(
-    *,
-    snapshot_id: str,
-    day: str,
-    kind: SnapshotKind,
-    dump_path: Path,
-    wanted_files: Sequence[tuple[str, Path, str]] = (),
-    conninfo: str | None = None,
-) -> tuple[Path, BackupManifest]:
-    """Build `BackupManifest` with SHA-256 digests and DB counts, and write it next to `dump_path`."""
-    dump_sha, dump_size = sha256_file(dump_path)
-    cfg_blob: ManifestBlob | None = None
+def build_config_blob() -> ManifestBlob | None:
     cfg_path = get_settings().config_file
-    if cfg_path.is_file():
-        validate_not_secret_path("config.yaml")
-        cfg_sha, cfg_size = sha256_file(cfg_path)
-        cfg_blob = ManifestBlob(name="config.yaml", sha256=cfg_sha, size=cfg_size)
+    if not cfg_path.is_file():
+        return None
+    validate_not_secret_path("config.yaml")
+    cfg_sha, cfg_size = sha256_file(cfg_path)
+    return ManifestBlob(name="config.yaml", sha256=cfg_sha, size=cfg_size)
 
+
+def build_file_entries(wanted_files: Sequence[tuple[str, Path, str]]) -> list[ManifestFileEntry]:
     entries: list[ManifestFileEntry] = []
     for key, abs_path, rel_path in sorted(wanted_files, key=lambda item: item[0]):
         if not abs_path.is_file():
@@ -310,6 +335,30 @@ def build_and_write_manifest(
                 size=f_size,
             )
         )
+    return entries
+
+
+def build_and_write_manifest(
+    *,
+    snapshot_id: str,
+    day: str,
+    kind: SnapshotKind,
+    dump_path: Path,
+    wanted_files: Sequence[tuple[str, Path, str]] = (),
+    conninfo: str | None = None,
+    table_counts: dict[str, int] | None = None,
+    excluded_tables: Sequence[str] | None = None,
+    dump_digest: tuple[str, int] | None = None,
+    config_blob: ManifestBlob | None = None,
+    config_resolved: bool = False,
+    file_entries: list[ManifestFileEntry] | None = None,
+) -> tuple[Path, BackupManifest]:
+    """Build `BackupManifest` with SHA-256 digests and DB counts, and write it next to `dump_path`."""
+    dump_sha, dump_size = dump_digest if dump_digest is not None else sha256_file(dump_path)
+    cfg_blob = config_blob if config_resolved else build_config_blob()
+    entries = file_entries if file_entries is not None else build_file_entries(wanted_files)
+    tables = dict(table_counts) if table_counts is not None else query_table_counts(conninfo, CORE_TABLES)
+    excluded = list(excluded_tables) if excluded_tables is not None else list(NOT_KEPT)
 
     manifest = BackupManifest(
         snapshot_id=snapshot_id,
@@ -318,8 +367,8 @@ def build_and_write_manifest(
         created_at=utcnow(),
         dump=ManifestBlob(name=dump_path.name, sha256=dump_sha, size=dump_size),
         config=cfg_blob,
-        tables=query_table_counts(conninfo, CORE_TABLES),
-        excluded_tables=list(NOT_KEPT),
+        tables=tables,
+        excluded_tables=excluded,
         files=entries,
     )
     dest = dump_path.parent / manifest_filename(snapshot_id)

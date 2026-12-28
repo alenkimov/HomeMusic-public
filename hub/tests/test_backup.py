@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import re
+import subprocess
 from datetime import date, timedelta
 from itertools import count
+from pathlib import Path
 
 import httpx
 import psycopg
 import pytest
 import respx
+from psycopg import sql
 from sqlalchemy import select
 
 from tests.support import filed_track
@@ -30,6 +34,8 @@ class FakeDrive:
         self.sessions: dict[str, dict[str, object]] = {}
         self.uploads = 0
         self.revoked = False
+        self.emit_sha256 = True
+        self.media_downloads: list[str] = []
 
     def add(self, name: str, parent: str | None, data: bytes = b"", mime: str = "") -> str:
         fid = f"f{next(self.ids)}"
@@ -100,19 +106,25 @@ class FakeDrive:
             assert m_parent is not None
             parent = m_parent.group(1)
             name = m.group(1) if (m := re.search(r"name = '([^']+)'", q)) else None
-            hits = [
-                {
-                    "id": i,
-                    "name": f["name"],
-                    "size": str(len(f["data"]) if isinstance(f["data"], bytes) else 0),
-                    "createdTime": f["created"],
-                }
-                for i, f in self.files.items()
-                if isinstance(f["parents"], list)
-                and parent in f["parents"]
-                and (name is None or f["name"] == name)
-                and ("mimeType" not in q or str(f["mime"]).endswith("folder"))
-            ]
+            fields = url.params.get("fields", "")
+            hits = []
+            for i, f in self.files.items():
+                if (
+                    isinstance(f["parents"], list)
+                    and parent in f["parents"]
+                    and (name is None or f["name"] == name)
+                    and ("mimeType" not in q or str(f["mime"]).endswith("folder"))
+                ):
+                    raw_data = f["data"] if isinstance(f["data"], bytes) else b""
+                    item: dict[str, object] = {
+                        "id": i,
+                        "name": f["name"],
+                        "size": str(len(raw_data)),
+                        "createdTime": f["created"],
+                    }
+                    if self.emit_sha256 and "sha256Checksum" in fields and raw_data:
+                        item["sha256Checksum"] = hashlib.sha256(raw_data).hexdigest()
+                    hits.append(item)
             return httpx.Response(200, json={"files": hits})
         if path == "/drive/v3/files" and request.method == "POST":
             meta = json.loads(request.content)
@@ -148,6 +160,7 @@ class FakeDrive:
                 return httpx.Response(404)
             raw = self.files[fid]["data"]
             assert isinstance(raw, bytes)
+            self.media_downloads.append(str(self.files[fid]["name"]))
             return httpx.Response(200, content=raw)
         return httpx.Response(404)
 
@@ -546,3 +559,307 @@ async def test_bk06_safe_ui_restore_precheck_pre_restore_snapshot_and_rollback(g
     async with session_scope() as s:
         titles_after_rollback = set((await s.execute(select(Track.title))).scalars())
     assert "Added After Backup" in titles_after_rollback
+
+
+async def test_mvcc_snapshot_isolates_pg_dump_and_manifest_from_concurrent_writes(env, monkeypatch):
+    """Shared `pg_export_snapshot()` keeps `pg_dump --snapshot` and manifest counts aligned during live writes."""
+    from app.backup import service, verify
+    from app.db import get_database_url, session_scope
+
+    async with session_scope() as s:
+        s.add(filed_track(artist="Before", title="Snapshot Track", fingerprint="snap1", path="Before/s.mp3", source="upload"))
+
+    real_run = service._run_pg_dump
+    seen_snapshots: list[str | None] = []
+    dsn = get_database_url().set(drivername="postgresql").render_as_string(hide_password=False)
+
+    def _dump_with_concurrent_insert(dest: Path, *, snapshot_id: str | None = None) -> Path:
+        seen_snapshots.append(snapshot_id)
+        with psycopg.connect(dsn, autocommit=True) as conn:
+            conn.execute(
+                "INSERT INTO tracks (artist, title, fingerprint, duration_s, explicit, created_at) "
+                "VALUES ('During', 'Concurrent Insert', 'snap2', 120, false, now())"
+            )
+        return real_run(dest, snapshot_id=snapshot_id)
+
+    monkeypatch.setattr(service, "_run_pg_dump", _dump_with_concurrent_insert)
+    dump_path, mf = await service.create_local_snapshot(kind="scheduled")
+
+    assert len(seen_snapshots) == 1 and seen_snapshots[0] is not None
+    assert mf.tables["tracks"] == 1
+    assert mf.dump.name == dump_path.name
+    v_res = verify.verify_local_snapshot_sync(mf.snapshot_id)
+    assert v_res.ok is True and v_res.tables["tracks"] == 1
+    with psycopg.connect(dsn) as conn:
+        live_count = conn.execute("SELECT count(*) FROM tracks").fetchone()
+    assert live_count is not None and int(live_count[0]) == 2
+
+
+async def test_ensure_manifest_reuses_matching_manifest_and_refreshes_files_without_requerying_db(env, monkeypatch):
+    """`_ensure_manifest_for_dump` preserves snapshot counts instead of re-querying live DB on `dump=False`."""
+    from app.backup import manifest, service
+    from app.db import session_scope
+
+    async with session_scope() as s:
+        s.add(filed_track(artist="First", title="In Dump", fingerprint="em1", path="First/a.mp3", source="upload"))
+
+    dump_path = service.backup_hub_db()
+    mf_path = dump_path.parent / manifest.manifest_filename(date.today().isoformat())
+    original = manifest.read_manifest(mf_path)
+    assert original.tables["tracks"] == 1 and original.files == []
+
+    # Simulate concurrent writes after 04:00 backup_hub_db().
+    _tid, uid = await _uploaded_track("late.mp3")
+
+    def _forbid_query(*_args: object, **_kwargs: object) -> dict[str, int]:
+        raise AssertionError("query_table_counts must not run when dump matches existing manifest")
+
+    monkeypatch.setattr(manifest, "query_table_counts", _forbid_query)
+
+    # Refreshing wanted files updates `files` while preserving the original MVCC table counts.
+    async with session_scope() as s:
+        _p, refreshed = await service._ensure_manifest_for_dump(dump_path, s)
+    assert refreshed.tables["tracks"] == 1
+    assert [f.key for f in refreshed.files] == [f"upload:{uid}"]
+    saved_bytes_before = mf_path.read_bytes()
+
+    # Subsequent retry with matching dump, files, and config reuses the manifest file untouched.
+    async with session_scope() as s:
+        _p2, reused = await service._ensure_manifest_for_dump(dump_path, s)
+    assert reused.tables["tracks"] == 1
+    assert mf_path.read_bytes() == saved_bytes_before
+
+
+async def test_bloat_tables_excluded_with_schema_kept_and_legacy_manifest_stays_verifiable(env, monkeypatch):
+    """`CACHE_NOT_KEPT` tables dump schema-only (0 rows) and pre-upgrade manifests remain restorable."""
+    from app.backup import manifest, service, verify
+    from app.db import get_database_url, session_scope
+    from app.models.artists import ArtistBanner
+    from app.models.base import utcnow
+    from app.models.catalog import CatalogReleaseMatch
+    from app.models.outbound import OutboundRequest
+
+    for tbl in ("outbound_requests", "artist_banners", "catalog_release_matches"):
+        assert tbl in manifest.NOT_KEPT
+        assert tbl in manifest.CACHE_NOT_KEPT
+    assert "catalog_releases" not in manifest.NOT_KEPT
+    assert "catalog_release_refs" not in manifest.NOT_KEPT
+
+    captured_cmds: list[list[str]] = []
+    real_subproc = subprocess.run
+
+    def _spy_run(
+        cmd: list[str],
+        *,
+        env: dict[str, str] | None = None,
+        check: bool = False,
+        timeout: float | None = None,
+        capture_output: bool = False,
+    ) -> subprocess.CompletedProcess[bytes]:
+        captured_cmds.append(list(cmd))
+        return real_subproc(cmd, env=env, check=check, timeout=timeout, capture_output=capture_output)
+
+    async with session_scope() as s:
+        s.add(
+            OutboundRequest(
+                started_at=utcnow(),
+                service="deezer",
+                method="GET",
+                host="api.deezer.com",
+                path="/track/1",
+                elapsed_ms=42,
+            )
+        )
+        s.add(ArtistBanner(artist_ref="dz:1", image=b"\xff\xd8\xff" * 64, key="k1"))
+        s.add(
+            CatalogReleaseMatch(
+                ref="dz:10",
+                group_ref="sp:10",
+                album_json={"title": "Demo"},
+                search_key="demo",
+            )
+        )
+
+    monkeypatch.setattr(service.subprocess, "run", _spy_run)
+    dump_path = service.backup_hub_db()
+    dump_cmd = next(c for c in captured_cmds if c and c[0] == "pg_dump")
+    for tbl in manifest.NOT_KEPT:
+        assert f"--exclude-table-data=public.{tbl}" in dump_cmd
+
+    today = date.today().isoformat()
+    v_res = verify.verify_local_snapshot_sync(today)
+    assert v_res.ok is True
+
+    # Confirm pre-upgrade manifests (which excluded only SECURITY_NOT_KEPT) still pass verification.
+    mf_path = dump_path.parent / manifest.manifest_filename(today)
+    mf = manifest.read_manifest(mf_path)
+    assert set(manifest.CACHE_NOT_KEPT).issubset(mf.excluded_tables)
+    legacy_mf = mf.model_copy(update={"excluded_tables": list(manifest.SECURITY_NOT_KEPT)})
+    manifest.write_manifest(mf_path, legacy_mf)
+    assert verify.verify_local_snapshot_sync(today).ok is True
+
+    # Ensure live rows still exist undisturbed.
+    dsn = get_database_url().set(drivername="postgresql").render_as_string(hide_password=False)
+    with psycopg.connect(dsn) as conn:
+        for tbl in manifest.CACHE_NOT_KEPT:
+            row = conn.execute(sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(tbl))).fetchone()
+            assert row is not None and int(row[0]) == 1
+
+
+async def test_drive_upload_honors_308_range_header_partial_ack(env, tmp_path):
+    """When Google Drive returns `308` with a partial `Range`, `Drive.upload` seeks and resends remaining bytes."""
+    from app.backup import drive
+
+    payload = bytes(range(256)) * 40000  # ~10.24 MB (> 8 MiB chunk)
+    src = tmp_path / "big.dump"
+    src.write_bytes(payload)
+    received = bytearray()
+    put_ranges: list[str] = []
+    first_put = True
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        nonlocal first_put
+        if request.url.path == "/token":
+            return httpx.Response(200, json={"access_token": "acc", "expires_in": 3600})
+        if request.url.path == "/upload/drive/v3/files":
+            return httpx.Response(200, headers={"Location": "https://www.googleapis.com/upload/session/r1"})
+        if request.url.path == "/upload/session/r1":
+            rng = request.headers["Content-Range"]
+            put_ranges.append(rng)
+            start = int(rng.split(" ")[1].split("-")[0])
+            if first_put:
+                first_put = False
+                accepted = 4 * 1024 * 1024
+                received[start : start + accepted] = request.content[:accepted]
+                return httpx.Response(308, headers={"Range": f"bytes=0-{accepted - 1}"})
+            received[start : start + len(request.content)] = request.content
+            if len(received) < len(payload):
+                return httpx.Response(308, headers={"Range": f"bytes=0-{len(received) - 1}"})
+            return httpx.Response(
+                200,
+                json={
+                    "id": "up1",
+                    "name": "big.dump",
+                    "size": str(len(payload)),
+                    "sha256Checksum": hashlib.sha256(bytes(received)).hexdigest(),
+                    "createdTime": "2026-12-28T04:00:00Z",
+                },
+            )
+        return httpx.Response(404)
+
+    with respx.mock(assert_all_called=False) as mock:
+        for host in ("oauth2.googleapis.com", "www.googleapis.com"):
+            mock.route(host=host).mock(side_effect=_handler)
+        from app.config import get_settings
+
+        s = get_settings()
+        old_id, old_sec = s.google_drive_client_id, s.google_drive_client_secret
+        s.google_drive_client_id = "cid"
+        s.google_drive_client_secret = "sec"
+        try:
+            async with drive.Drive("rt") as d:
+                up = await d.upload(src, "big.dump", "folder-1")
+        finally:
+            s.google_drive_client_id = old_id
+            s.google_drive_client_secret = old_sec
+
+    assert bytes(received) == payload
+    assert up.sha256 == hashlib.sha256(payload).hexdigest()
+    assert put_ranges[1].startswith(f"bytes {4 * 1024 * 1024}-")
+
+
+async def test_drive_media_retries_401_and_transient_errors_and_wraps_http_error(env, tmp_path, monkeypatch):
+    """`download`/`digest` refresh token on `401`, retry `503`/network errors, and convert `HTTPError` to `DriveError`."""
+    from app.backup import drive
+    from app.config import get_settings
+
+    async def _no_sleep(_sec: float) -> None:
+        return None
+
+    monkeypatch.setattr(drive, "_sleep", _no_sleep)
+    s = get_settings()
+    monkeypatch.setattr(s, "google_drive_client_id", "cid")
+    monkeypatch.setattr(s, "google_drive_client_secret", "sec")
+
+    content = b"verified-backup-bytes"
+    media_attempts = 0
+    token_calls = 0
+
+    def _retry_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal media_attempts, token_calls
+        if request.url.path == "/token":
+            token_calls += 1
+            return httpx.Response(200, json={"access_token": f"acc-{token_calls}", "expires_in": 3600})
+        media_attempts += 1
+        if media_attempts == 1:
+            return httpx.Response(401)
+        if media_attempts == 2:
+            return httpx.Response(503)
+        if media_attempts == 3:
+            raise httpx.ReadTimeout("blip", request=request)
+        return httpx.Response(200, content=content)
+
+    dest = tmp_path / "out.bin"
+    with respx.mock(assert_all_called=False) as mock:
+        for host in ("oauth2.googleapis.com", "www.googleapis.com"):
+            mock.route(host=host).mock(side_effect=_retry_handler)
+        async with drive.Drive("rt") as d:
+            await d.download("fid1", dest)
+    assert dest.read_bytes() == content
+    assert token_calls == 2 and media_attempts == 4
+
+    def _always_down(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/token":
+            return httpx.Response(200, json={"access_token": "acc", "expires_in": 3600})
+        raise httpx.ConnectError("offline", request=request)
+
+    with respx.mock(assert_all_called=False) as mock:
+        for host in ("oauth2.googleapis.com", "www.googleapis.com"):
+            mock.route(host=host).mock(side_effect=_always_down)
+        async with drive.Drive("rt") as d:
+            with pytest.raises(drive.DriveError):
+                await d.digest("fid2")
+
+
+async def test_remote_verify_uses_sha256_metadata_and_falls_back_to_digest(gdrive, env):
+    """`verify_remote_snapshot` skips downloading `mf.files` when `sha256Checksum` exists, else streams `digest()`."""
+    c = env["client"]
+    _tid, uid = await _uploaded_track("fast.mp3")
+    await _connect(c, gdrive)
+    await drain_jobs()
+    today = date.today().isoformat()
+
+    gdrive.media_downloads.clear()
+    gdrive.emit_sha256 = True
+    r_fast = await c.post("/api/backup/verify", json={"snapshot_id": today, "prefer_remote": True})
+    assert r_fast.status_code == 200 and r_fast.json()["result"]["ok"] is True
+    assert f"upload-{uid}.mp3" not in gdrive.media_downloads
+    assert f"hub-{today}.dump" in gdrive.media_downloads
+
+    gdrive.media_downloads.clear()
+    gdrive.emit_sha256 = False
+    r_fb = await c.post("/api/backup/verify", json={"snapshot_id": today, "prefer_remote": True})
+    assert r_fb.status_code == 200 and r_fb.json()["result"]["ok"] is True
+    assert f"upload-{uid}.mp3" in gdrive.media_downloads
+
+
+async def test_local_only_run_records_verify_error_in_state(env):
+    """When Drive is disconnected and local verify fails, `service.run(dump=False)` persists `error` and `verify_ok`."""
+    from app.backup import manifest, service, verify
+    from app.db import session_scope
+
+    dump_path = service.backup_hub_db()
+    mf_path = dump_path.parent / manifest.manifest_filename(date.today().isoformat())
+    # Tamper dump bytes without updating manifest so local verification fails.
+    raw = bytearray(dump_path.read_bytes())
+    raw[-1] ^= 0xFF
+    dump_path.write_bytes(bytes(raw))
+    assert mf_path.is_file()
+
+    with pytest.raises(verify.BackupVerifyError):
+        await service.run(dump=False)
+
+    async with session_scope() as s:
+        st = await service.load_state(s)
+    assert st.verify_ok is False
+    assert st.error is not None and "SHA-256" in st.error

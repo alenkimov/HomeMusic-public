@@ -6,6 +6,7 @@ import asyncio
 import logging
 import os
 import subprocess
+from collections.abc import Sequence
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -297,22 +298,25 @@ def _dump_day(name: str) -> date | None:
     return date.fromisoformat(parsed[1])
 
 
-def _run_pg_dump(dest: Path) -> Path:
+def _run_pg_dump(dest: Path, *, snapshot_id: str | None = None) -> Path:
     dest.parent.mkdir(parents=True, exist_ok=True)
     database = get_database_url().set(drivername="postgresql")
     target = database._replace(password=None).render_as_string()
     env = os.environ | {"PGPASSWORD": database.password or ""}
     with NamedTemporaryFile(dir=dest.parent, prefix=".hub-backup-", suffix=".part", delete=False) as file:
         tmp = Path(file.name)
+    cmd = [
+        "pg_dump",
+        "--format=custom",
+        f"--dbname={target}",
+        f"--file={tmp}",
+        *(f"--exclude-table-data=public.{t}" for t in NOT_KEPT),
+    ]
+    if snapshot_id is not None:
+        cmd.append(f"--snapshot={snapshot_id}")
     try:
         subprocess.run(
-            [
-                "pg_dump",
-                "--format=custom",
-                f"--dbname={target}",
-                f"--file={tmp}",
-                *(f"--exclude-table-data={t}" for t in NOT_KEPT),
-            ],
+            cmd,
             env=env,
             check=True,
             timeout=3600,
@@ -346,13 +350,34 @@ def _prune_local_snapshots(dest_dir: Path) -> None:
         (dest_dir / manifest.manifest_filename(sid)).unlink(missing_ok=True)
 
 
+def _dump_with_manifest(
+    *,
+    snapshot_id: str,
+    day: str,
+    kind: manifest.SnapshotKind,
+    dest_dir: Path,
+    wanted_files: Sequence[tuple[str, Path, str]] = (),
+) -> tuple[Path, manifest.BackupManifest]:
+    dest = dest_dir / manifest.dump_filename(snapshot_id)
+    with manifest.export_snapshot(tables=manifest.CORE_TABLES) as (pg_snapshot_id, counts):
+        dump_path = _run_pg_dump(dest, snapshot_id=pg_snapshot_id)
+    _mf_path, mf = manifest.build_and_write_manifest(
+        snapshot_id=snapshot_id,
+        day=day,
+        kind=kind,
+        dump_path=dump_path,
+        wanted_files=wanted_files,
+        table_counts=counts,
+    )
+    _prune_local_snapshots(dest_dir)
+    return dump_path, mf
+
+
 def backup_hub_db() -> Path:
-    """Create a local custom PostgreSQL dump + atomic SHA-256 `manifest.json` for today."""
+    """Create a local custom PostgreSQL dump + atomic SHA-256 `manifest.json` from one MVCC snapshot."""
     dest_dir = get_settings().backups_dir / "hub"
     today = date.today().isoformat()
-    dest = _run_pg_dump(dest_dir / manifest.dump_filename(today))
-    manifest.build_and_write_manifest(snapshot_id=today, day=today, kind="scheduled", dump_path=dest)
-    _prune_local_snapshots(dest_dir)
+    dest, _mf = _dump_with_manifest(snapshot_id=today, day=today, kind="scheduled", dest_dir=dest_dir)
     return dest
 
 
@@ -365,20 +390,14 @@ async def create_local_snapshot(*, kind: manifest.SnapshotKind = "scheduled") ->
     day = now.date().isoformat()
     sid = f"pre-restore-{now:%Y%m%d-%H%M%S}" if kind == "pre_restore" else day
     dest_dir = get_settings().backups_dir / "hub"
-
-    def _write_all() -> tuple[Path, manifest.BackupManifest]:
-        dump_path = _run_pg_dump(dest_dir / manifest.dump_filename(sid))
-        _mf_path, mf = manifest.build_and_write_manifest(
-            snapshot_id=sid,
-            day=day,
-            kind=kind,
-            dump_path=dump_path,
-            wanted_files=wanted_seq,
-        )
-        _prune_local_snapshots(dest_dir)
-        return dump_path, mf
-
-    return await asyncio.to_thread(_write_all)
+    return await asyncio.to_thread(
+        _dump_with_manifest,
+        snapshot_id=sid,
+        day=day,
+        kind=kind,
+        dest_dir=dest_dir,
+        wanted_files=wanted_seq,
+    )
 
 
 async def _ensure_manifest_for_dump(dump_path: Path, s: AsyncSession) -> tuple[Path, manifest.BackupManifest]:
@@ -386,14 +405,50 @@ async def _ensure_manifest_for_dump(dump_path: Path, s: AsyncSession) -> tuple[P
     sid, day, kind = parsed if parsed is not None else (date.today().isoformat(), date.today().isoformat(), "scheduled")
     wanted = await manifest.collect_wanted_files(s)
     wanted_seq = [(key, p, rel) for key, (p, rel, _stamp) in wanted.items()]
-    return await asyncio.to_thread(
-        manifest.build_and_write_manifest,
-        snapshot_id=sid,
-        day=day,
-        kind=kind,
-        dump_path=dump_path,
-        wanted_files=wanted_seq,
-    )
+
+    def _resolve() -> tuple[Path, manifest.BackupManifest]:
+        dump_sha, dump_size = manifest.sha256_file(dump_path)
+        mf_path = dump_path.parent / manifest.manifest_filename(sid)
+        existing: manifest.BackupManifest | None = None
+        if mf_path.is_file():
+            try:
+                existing = manifest.read_manifest(mf_path)
+            except manifest.ManifestError as e:
+                log.warning("backup: unreadable manifest %s, rebuilding: %s", mf_path.name, e)
+        if existing is not None:
+            if (
+                existing.dump.name != dump_path.name
+                or existing.dump.size != dump_size
+                or existing.dump.sha256 != dump_sha
+            ):
+                # Never overwrite a valid manifest over a mismatched dump; let BK-03 verification report the corruption.
+                return mf_path, existing
+            cfg_blob = manifest.build_config_blob()
+            entries = manifest.build_file_entries(wanted_seq)
+            if existing.files == entries and existing.config == cfg_blob:
+                return mf_path, existing
+            return manifest.build_and_write_manifest(
+                snapshot_id=sid,
+                day=day,
+                kind=kind,
+                dump_path=dump_path,
+                table_counts=existing.tables,
+                excluded_tables=existing.excluded_tables,
+                dump_digest=(dump_sha, dump_size),
+                config_blob=cfg_blob,
+                config_resolved=True,
+                file_entries=entries,
+            )
+        return manifest.build_and_write_manifest(
+            snapshot_id=sid,
+            day=day,
+            kind=kind,
+            dump_path=dump_path,
+            wanted_files=wanted_seq,
+            dump_digest=(dump_sha, dump_size),
+        )
+
+    return await asyncio.to_thread(_resolve)
 
 
 async def _folders(d: drive.Drive) -> tuple[str, str, str]:
@@ -475,6 +530,13 @@ def _latest_scheduled_local_dump() -> Path | None:
     return hit[1] if hit is not None else None
 
 
+async def _record_error(error: str) -> None:
+    async with session_scope() as s:
+        st = await load_state(s)
+        st.error = error
+        await save_state(s, st)
+
+
 async def run(*, dump: bool = False) -> BackupState:
     """Create/refresh today's snapshot + manifest, sync to Google Drive if connected, and run BK-03 verification."""
     async with session_scope() as s:
@@ -485,15 +547,21 @@ async def run(*, dump: bool = False) -> BackupState:
     token = drive.vault_refresh_token()
     has_drive = bool(token and drive.configured())
 
-    path = await asyncio.to_thread(backup_hub_db) if dump else _latest_scheduled_local_dump()
-    if path is None:
-        path = await asyncio.to_thread(backup_hub_db)
-
-    async with session_scope() as s:
-        mf_path, mf = await _ensure_manifest_for_dump(path, s)
+    existing_path = None if dump else _latest_scheduled_local_dump()
+    if existing_path is None:
+        path, mf = await create_local_snapshot(kind="scheduled")
+        mf_path = path.parent / manifest.manifest_filename(mf.snapshot_id)
+    else:
+        path = existing_path
+        async with session_scope() as s:
+            mf_path, mf = await _ensure_manifest_for_dump(path, s)
 
     if not has_drive or token is None:
-        await verify_and_record(mf.snapshot_id, prefer_remote=False)
+        try:
+            await verify_and_record(mf.snapshot_id, prefer_remote=False)
+        except (drive.DriveError, verify.BackupVerifyError) as e:
+            await _record_error(str(e))
+            raise
         async with session_scope() as s:
             st = await load_state(s)
             st.last_ok = utcnow().isoformat()
@@ -617,10 +685,7 @@ async def run(*, dump: bool = False) -> BackupState:
         async with session_scope() as s:
             return await load_state(s)
     except (drive.DriveError, verify.BackupVerifyError) as e:
-        async with session_scope() as s:
-            st = await load_state(s)
-            st.error = str(e)
-            await save_state(s, st)
+        await _record_error(str(e))
         raise
 
 

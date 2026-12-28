@@ -92,7 +92,8 @@ def _verify_scratch_restore(dump_path: Path, mf: manifest.BackupManifest) -> dic
                     )
                 restored_counts[table] = actual
 
-            for ephemeral in manifest.NOT_KEPT:
+            # Keep pre-upgrade backups restorable while always asserting auth/session tables empty.
+            for ephemeral in dict.fromkeys((*manifest.SECURITY_NOT_KEPT, *mf.excluded_tables)):
                 if ephemeral in existing:
                     row = conn.execute(sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(ephemeral))).fetchone()
                     actual = int(row[0]) if row is not None else 0
@@ -287,7 +288,11 @@ async def verify_remote_snapshot(
             if mf.config is not None:
                 root_items = {item.name: item for item in await d.list(root_id)}
                 if cfg_remote := root_items.get("config.yaml"):
-                    cfg_digest = await d.digest(cfg_remote.id)
+                    cfg_digest = (
+                        (cfg_remote.sha256, cfg_remote.size)
+                        if cfg_remote.sha256 is not None
+                        else await d.digest(cfg_remote.id)
+                    )
 
             file_digests: dict[str, tuple[str, int]] = {}
             if mf.files:
@@ -296,7 +301,9 @@ async def verify_remote_snapshot(
                 for entry in mf.files:
                     rf = remote_files.get(entry.drive_name)
                     if rf is not None:
-                        file_digests[entry.key] = await d.digest(rf.id)
+                        file_digests[entry.key] = (
+                            (rf.sha256, rf.size) if rf.sha256 is not None else await d.digest(rf.id)
+                        )
 
             return await asyncio.to_thread(
                 verify_staged_files,

@@ -517,11 +517,11 @@ function StepButton({
         disabled={disabled}
         onPointerEnter={(e) => { if (e.pointerType === 'mouse' && !disabled) onHover(direction); }}
         onPointerLeave={(e) => { if (e.pointerType === 'mouse') onHoverEnd(direction); }}
+        onPointerDown={(e) => { if (e.pointerType !== 'mouse') onHoverEnd(direction); }}
         onFocus={(e) => { if (!disabled && e.currentTarget.matches(':focus-visible')) onHover(direction); }}
         onBlur={() => onHoverEnd(direction)}
         onKeyDown={(e) => { if (e.key === 'Escape') onHoverEnd(direction); }}
         onClick={() => {
-          onHoverEnd(direction);
           if (direction === 'prev') prev();
           else void next();
         }}

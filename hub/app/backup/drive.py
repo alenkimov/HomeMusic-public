@@ -15,9 +15,9 @@ import hashlib
 import json
 import logging
 import os
+import re
 import time
 from base64 import urlsafe_b64decode
-from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -41,6 +41,8 @@ UPLOAD = "https://www.googleapis.com/upload/drive/v3/files"
 SCOPE = "https://www.googleapis.com/auth/drive.file openid email"
 FOLDER = "application/vnd.google-apps.folder"
 CHUNK = 8 * 1024 * 1024  # 8 MiB (multiple of 256 KiB required by Google Drive resumable upload)
+_RANGE_END_RE = re.compile(r"^bytes=0-(\d+)$")
+_RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
 
 CredentialsSource = Literal["ui", "env", "none"]
 
@@ -294,6 +296,7 @@ class DriveFile:
     name: str
     size: int
     created: str
+    sha256: str | None = None
 
 
 class Drive:
@@ -317,15 +320,18 @@ class Drive:
         cid, secret, src = client_credentials()
         if src == "none":
             raise DriveError("OAuth-клиент Google Drive не настроен")
-        r = await self._http.post(
-            TOKEN_URL,
-            data={
-                "client_id": cid,
-                "client_secret": secret,
-                "refresh_token": self.refresh_token,
-                "grant_type": "refresh_token",
-            },
-        )
+        try:
+            r = await self._http.post(
+                TOKEN_URL,
+                data={
+                    "client_id": cid,
+                    "client_secret": secret,
+                    "refresh_token": self.refresh_token,
+                    "grant_type": "refresh_token",
+                },
+            )
+        except httpx.HTTPError as e:
+            raise DriveError(f"Нет связи с сервером входа Google: {e!r}") from e
         if r.status_code in (400, 401):
             raise Unauthorized("Доступ к Google Drive отозван — подключите его заново")
         if r.status_code != 200:
@@ -345,6 +351,7 @@ class Drive:
         content: bytes | None = None,
         headers: dict[str, str] | None = None,
     ) -> httpx.Response:
+        refreshed = False
         for attempt in range(4):
             req_headers = {"Authorization": f"Bearer {await self._token()}", **(headers or {})}
             try:
@@ -363,10 +370,11 @@ class Drive:
                 continue
             if r.status_code == 401:
                 self._access = None
-                if attempt:
+                if refreshed or attempt == 3:
                     raise Unauthorized("Доступ к Google Drive отозван — подключите его заново")
+                refreshed = True
                 continue
-            if r.status_code in (429, 500, 502, 503, 504) and attempt < 3:
+            if r.status_code in _RETRY_STATUSES and attempt < 3:
                 await _sleep(2**attempt)
                 continue
             if r.status_code >= 400 and r.status_code != 308:
@@ -417,33 +425,26 @@ class Drive:
             params: dict[str, str | int] = {
                 "q": f"'{folder}' in parents and trashed = false",
                 "pageSize": 1000,
-                "fields": "nextPageToken,files(id,name,size,createdTime)",
+                "fields": "nextPageToken,files(id,name,size,sha256Checksum,createdTime)",
                 "spaces": "drive",
             }
             if page_token:
                 params["pageToken"] = page_token
             d = (await self._call("GET", f"{API}/files", params=params)).json()
             for f in d.get("files") or []:
-                out.append(
-                    DriveFile(
-                        str(f["id"]),
-                        str(f["name"]),
-                        int(f.get("size") or 0),
-                        str(f.get("createdTime") or ""),
-                    )
-                )
+                out.append(_drive_file_from_meta(f))
             nxt = d.get("nextPageToken")
             if not nxt:
                 return out
             page_token = str(nxt)
 
     async def upload(self, path: Path, name: str, folder: str) -> DriveFile:
-        """Upload `path` into `folder` via 8 MiB resumable chunks with retry support."""
+        """Upload `path` into `folder` via 8 MiB resumable chunks with retry and `Range` support."""
         size = (await asyncio.to_thread(path.stat)).st_size
         r = await self._call(
             "POST",
             UPLOAD,
-            params={"uploadType": "resumable", "fields": "id,name,size,createdTime"},
+            params={"uploadType": "resumable", "fields": "id,name,size,sha256Checksum,createdTime"},
             json_body={"name": name, "parents": [folder]},
             headers={"X-Upload-Content-Length": str(size)},
         )
@@ -451,58 +452,78 @@ class Drive:
         f = await asyncio.to_thread(_open_rb, path)
         with f:
             offset = 0
+            stalled = 0
             while True:
                 chunk = await asyncio.to_thread(f.read, CHUNK)
                 end = offset + len(chunk) - 1
                 rng = f"bytes {offset}-{end}/{size}" if chunk else f"bytes */{size}"
                 r = await self._call("PUT", session, content=chunk, headers={"Content-Range": rng})
                 if r.status_code in (200, 201):
-                    d = r.json()
-                    return DriveFile(
-                        str(d["id"]),
-                        str(d["name"]),
-                        int(d.get("size") or size),
-                        str(d.get("createdTime") or ""),
-                    )
-                offset = end + 1
+                    return _drive_file_from_meta(r.json(), fallback_size=size)
                 if not chunk:
                     raise DriveError("Google Drive не принял файл целиком")
+                next_offset = _parse_range_next_offset(r.headers.get("Range"), fallback=end + 1, size=size)
+                if next_offset <= offset:
+                    stalled += 1
+                    if stalled >= 3:
+                        raise DriveError("Google Drive перестал принимать части файла")
+                else:
+                    stalled = 0
+                if next_offset != end + 1:
+                    await asyncio.to_thread(f.seek, next_offset)
+                offset = next_offset
 
     async def download(self, file_id: str, dest: Path) -> None:
         dest.parent.mkdir(parents=True, exist_ok=True)
         part = dest.with_name(dest.name + ".part")
         try:
-            async for _ in self._stream(file_id, part):
-                pass
+            await self._fetch_media(file_id, dest=part, err_label="Google Drive не отдал файл")
             part.replace(dest)
         finally:
             part.unlink(missing_ok=True)
 
     async def digest(self, file_id: str) -> tuple[str, int]:
         """Stream a file from Google Drive and compute `(sha256_hex, size_bytes)` without temp disk storage."""
-        headers = {"Authorization": f"Bearer {await self._token()}"}
-        hasher = hashlib.sha256()
-        total = 0
-        async with self._http.stream("GET", f"{API}/files/{file_id}", params={"alt": "media"}, headers=headers) as r:
-            if r.status_code >= 400:
-                raise DriveError(f"Google Drive не отдал файл для проверки: HTTP {r.status_code}")
-            async for chunk in r.aiter_bytes(CHUNK):
-                hasher.update(chunk)
-                total += len(chunk)
-        return hasher.hexdigest(), total
+        return await self._fetch_media(file_id, dest=None, err_label="Google Drive не отдал файл для проверки")
 
-    async def _stream(self, file_id: str, dest: Path) -> AsyncIterator[int]:
-        headers = {"Authorization": f"Bearer {await self._token()}"}
-        async with self._http.stream("GET", f"{API}/files/{file_id}", params={"alt": "media"}, headers=headers) as r:
-            if r.status_code >= 400:
-                raise DriveError(f"Google Drive не отдал файл: HTTP {r.status_code}")
-            f = await asyncio.to_thread(_open_wb, dest)
+    async def _fetch_media(self, file_id: str, *, dest: Path | None, err_label: str) -> tuple[str, int]:
+        refreshed = False
+        for attempt in range(4):
+            headers = {"Authorization": f"Bearer {await self._token()}"}
+            hasher = hashlib.sha256()
+            total = 0
+            f: BinaryIO | None = None
             try:
-                async for chunk in r.aiter_bytes(CHUNK):
-                    await asyncio.to_thread(f.write, chunk)
-                    yield len(chunk)
+                async with self._http.stream(
+                    "GET", f"{API}/files/{file_id}", params={"alt": "media"}, headers=headers
+                ) as r:
+                    if r.status_code == 401:
+                        self._access = None
+                        if refreshed or attempt == 3:
+                            raise Unauthorized("Доступ к Google Drive отозван — подключите его заново")
+                        refreshed = True
+                        continue
+                    if r.status_code in _RETRY_STATUSES and attempt < 3:
+                        await _sleep(2**attempt)
+                        continue
+                    if r.status_code >= 400:
+                        raise DriveError(f"{err_label}: HTTP {r.status_code}")
+                    if dest is not None:
+                        f = await asyncio.to_thread(_open_wb, dest)
+                    async for chunk in r.aiter_bytes(CHUNK):
+                        hasher.update(chunk)
+                        total += len(chunk)
+                        if f is not None:
+                            await asyncio.to_thread(f.write, chunk)
+                return hasher.hexdigest(), total
+            except httpx.HTTPError as e:
+                if attempt == 3:
+                    raise DriveError(f"Нет связи с Google Drive: {e!r}") from e
+                await _sleep(2**attempt)
             finally:
-                f.close()
+                if f is not None:
+                    f.close()
+        raise DriveError("Google Drive не отвечает")
 
     async def delete(self, file_id: str) -> None:
         try:
@@ -510,6 +531,32 @@ class Drive:
         except DriveError as e:
             if "HTTP 404" not in str(e):
                 raise
+
+
+def _drive_file_from_meta(raw: dict[str, object], *, fallback_size: int = 0) -> DriveFile:
+    size_raw = raw.get("size")
+    size = int(size_raw) if isinstance(size_raw, (int, str)) and str(size_raw).isdigit() else fallback_size
+    sha_raw = raw.get("sha256Checksum")
+    sha = sha_raw.lower() if isinstance(sha_raw, str) and sha_raw else None
+    return DriveFile(
+        str(raw["id"]),
+        str(raw["name"]),
+        size,
+        str(raw.get("createdTime") or ""),
+        sha,
+    )
+
+
+def _parse_range_next_offset(range_header: str | None, *, fallback: int, size: int) -> int:
+    if not range_header:
+        return fallback
+    match = _RANGE_END_RE.match(range_header.strip())
+    if match is None:
+        raise DriveError(f"Некорректный заголовок Range от Google Drive: {range_header!r}")
+    next_offset = int(match.group(1)) + 1
+    if next_offset < 0 or next_offset > size:
+        raise DriveError(f"Смещение загрузки вне границ файла: {next_offset}/{size}")
+    return next_offset
 
 
 def _open_rb(path: Path) -> BinaryIO:
