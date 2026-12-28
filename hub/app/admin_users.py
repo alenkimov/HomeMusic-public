@@ -12,6 +12,7 @@ from typing import Any
 from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import avatars
 from app.auth import user_navidrome
 from app.errors import EXTERNAL_ERRORS
 from app.library.navidrome import NavidromeAdmin
@@ -110,19 +111,23 @@ async def numbers(s: AsyncSession, user_ids: list[int]) -> dict[int, dict[str, A
     )
     for uid, last_play in rows:
         out[uid]["player_seen_at"] = last_play
+    tg_keys = await avatars.load_tg_photo_keys(s, user_ids)
+    for uid, key in tg_keys.items():
+        out[uid]["_tg_photo_key"] = key
     return out
 
 
 def user_row(user: User, stats: dict[str, Any], nd: dict | None, counts: tuple[int | None, int | None]) -> dict:
     role = effective_role(user)
+    tg_key = stats.get("_tg_photo_key")
     return dict(
         id=user.id, username=user.nd_username, name=(nd or {}).get("name") or "", is_admin=role == "admin",
         role=role, permissions=effective_permissions(user),
-        avatar_url=f"/api/users/{user.id}/avatar?v={user.avatar_key}" if user.avatar_key else None,
+        avatar_url=avatars.avatar_url(user, tg_key if isinstance(tg_key, str) else None),
         in_hub=True, created_at=user.created_at, last_seen_at=user.last_seen_at,
         player_seen_at=stats.get("player_seen_at"), email=user.email,
         starred_songs=counts[0], playlists=counts[1],
-        **{k: v for k, v in stats.items() if k != "player_seen_at"},
+        **{k: v for k, v in stats.items() if k not in ("player_seen_at", "_tg_photo_key")},
     )
 
 

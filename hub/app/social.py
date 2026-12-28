@@ -2,19 +2,25 @@
 
 from __future__ import annotations
 
-import io
 import math
 import time
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from PIL import Image, ImageOps
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import social_share, stats_sql
+from app import avatars, social_share, stats_sql
 from app.api.playback_devices import online_user_ids
+from app.avatars import AVATAR_PX as AVATAR_PX
+from app.avatars import BANNER_H as BANNER_H
+from app.avatars import BANNER_W as BANNER_W
+from app.avatars import IMAGE_MAX_BYTES as IMAGE_MAX_BYTES
+from app.avatars import avatar_url as avatar_url
+from app.avatars import banner_url as banner_url
+from app.avatars import prepare_avatar as prepare_avatar
+from app.avatars import prepare_banner as prepare_banner
 from app.listening_summary import listened_threshold_ms
 from app.models.accounts import User
 from app.models.artists import Artist, TrackArtist
@@ -24,10 +30,6 @@ from app.models.playlists import Playlist, PlaylistItem
 from app.models.plays import PlayEvent
 from app.models.tags import Tag, TrackTag
 
-AVATAR_PX = 256
-BANNER_W = 1280
-BANNER_H = 400
-IMAGE_MAX_BYTES = 10 * 1024 * 1024
 ONLINE_WINDOW_S = 180
 TASTE_CACHE_TTL_S = 120.0
 
@@ -35,30 +37,6 @@ _MONTHS_RU = (
     "янв", "фев", "мар", "апр", "май", "июн",
     "июл", "авг", "сен", "окт", "ноя", "дек",
 )
-
-
-def avatar_url(user: User) -> str | None:
-    return f"/api/users/{user.id}/avatar?v={user.avatar_key}" if user.avatar_key else None
-
-
-def banner_url(user: User) -> str | None:
-    return f"/api/users/{user.id}/banner?v={user.banner_key}" if user.banner_key else None
-
-
-def prepare_avatar(data: bytes) -> bytes:
-    im = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGB")
-    im = ImageOps.fit(im, (AVATAR_PX, AVATAR_PX), Image.Resampling.LANCZOS)
-    buf = io.BytesIO()
-    im.save(buf, "JPEG", quality=88)
-    return buf.getvalue()
-
-
-def prepare_banner(data: bytes) -> bytes:
-    im = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGB")
-    im = ImageOps.fit(im, (BANNER_W, BANNER_H), Image.Resampling.LANCZOS)
-    buf = io.BytesIO()
-    im.save(buf, "JPEG", quality=86)
-    return buf.getvalue()
 
 
 def online_status(
@@ -725,6 +703,7 @@ async def share_friends_for_track(
                 if aname.casefold() in parts:
                     track_aids.add(aid)
 
+    tg_keys = await avatars.load_tg_photo_keys(s, [u.id for u in others])
     has_ranked: list[tuple[tuple[int, float, int], ShareFriendMatch]] = []
     like_ranked: list[tuple[int, ShareFriendMatch]] = []
 
@@ -742,7 +721,7 @@ async def share_friends_for_track(
                 ShareFriendMatch(
                     user_id=u.id,
                     username=u.nd_username,
-                    avatar_url=avatar_url(u),
+                    avatar_url=avatar_url(u, tg_keys.get(u.id)),
                     liked=is_liked,
                     match_pct=compat_pct,
                 ),
@@ -767,7 +746,7 @@ async def share_friends_for_track(
                 ShareFriendMatch(
                     user_id=u.id,
                     username=u.nd_username,
-                    avatar_url=avatar_url(u),
+                    avatar_url=avatar_url(u, tg_keys.get(u.id)),
                     liked=False,
                     match_pct=fit_pct,
                 ),

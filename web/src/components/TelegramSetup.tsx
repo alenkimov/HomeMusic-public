@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '../api/client';
 import { useInterval } from '../lib/hooks';
 import { useHubQuery } from '../lib/query';
-import { invalidateTelegramLink } from '../lib/queryClient';
+import { invalidateTelegramLink, queryClient } from '../lib/queryClient';
 import { qk } from '../lib/queryKeys';
+import { useSession } from '../lib/session';
 import { closeTelegramSetup, deliverToTelegram, useTelegramSetup } from '../lib/telegram';
 import { attempt, confirmDialog, toast } from '../lib/ui';
 import { Icon } from './Icon';
@@ -17,6 +18,7 @@ export function TelegramSetup() {
 
 function Connection() {
   const { pending, options } = useTelegramSetup();
+  const { refresh: refreshSession } = useSession();
   const setup = useHubQuery({
     queryKey: qk.system.telegramLink(),
     queryFn: async (signal) => {
@@ -56,6 +58,9 @@ function Connection() {
     }
     setup.setData({ ...next, start_url: null });
     invalidateTelegramLink();
+    void refreshSession();
+    void queryClient.invalidateQueries({ queryKey: qk.social.users() });
+    void queryClient.invalidateQueries({ queryKey: qk.social.profile('me') });
     toast('Telegram подключён', 'success', undefined, true);
   };
   useInterval(() => void check(), waiting && st?.configured && !st.ready ? 2500 : null);

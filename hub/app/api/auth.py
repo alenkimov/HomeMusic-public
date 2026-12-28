@@ -3,7 +3,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import accounts, auth, guard, links, mailer, passkeys
+from app import accounts, auth, avatars, guard, links, mailer, passkeys
 from app.api.schemas.auth import (
     AuthOptionsOut,
     EmailCodeIn,
@@ -32,17 +32,18 @@ from app.schema import Schema
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 
-async def me_out(user: User) -> MeOut:
+async def me_out(user: User, s: AsyncSession | None = None) -> MeOut:
     settings = get_settings()
     role = effective_role(user)
+    tg_key = (await avatars.load_tg_photo_key(s, user.id)) if (s is not None and not user.avatar_key) else None
     return MeOut(
         id=user.id,
         username=user.nd_username,
         is_admin=role == "admin",
         role=role,
         permissions=effective_permissions(user),
-        avatar_url=f"/api/users/{user.id}/avatar?v={user.avatar_key}" if user.avatar_key else None,
-        banner_url=f"/api/users/{user.id}/banner?v={user.banner_key}" if user.banner_key else None,
+        avatar_url=avatars.avatar_url(user, tg_key),
+        banner_url=avatars.banner_url(user),
         public_music_url=settings.public_music_url,
         public_hub_url=links.public_origin() or "",
         email=user.email,
@@ -68,7 +69,7 @@ async def login(body: LoginIn, request: Request, response: Response, s: AsyncSes
         raise
     guard.right(body.username)
     auth.set_session_cookie(request, response, token)
-    return await me_out(user)
+    return await me_out(user, s)
 
 
 @router.post("/register", response_model=MeOut)
@@ -76,7 +77,7 @@ async def register(body: RegisterIn, request: Request, response: Response,
                    s: AsyncSession = Depends(get_session, scope="function")):
     user, token = await accounts.register(s, body.code, body.username, body.password)
     auth.set_session_cookie(request, response, token)
-    return await me_out(user)
+    return await me_out(user, s)
 
 
 @router.post("/email/code", response_model=EmailCodeOut)
@@ -89,7 +90,7 @@ async def email_register(body: EmailRegisterIn, request: Request, response: Resp
                          s: AsyncSession = Depends(get_session, scope="function")):
     user, token = await accounts.register_by_email(s, body.email, body.code, body.username, body.password)
     auth.set_session_cookie(request, response, token)
-    return await me_out(user)
+    return await me_out(user, s)
 
 
 @router.post("/logout")
@@ -99,8 +100,11 @@ async def logout(request: Request, response: Response, s: AsyncSession = Depends
 
 
 @router.get("/me", response_model=MeOut)
-async def me(user: User = Depends(auth.current_user)):
-    return await me_out(user)
+async def me(
+    user: User = Depends(auth.current_user),
+    s: AsyncSession = Depends(get_session, scope="function"),
+):
+    return await me_out(user, s)
 
 
 class Appearance(Schema):
@@ -189,7 +193,7 @@ async def passkey_login_verify(
     payload = body.model_dump(exclude_none=True)
     user, token = await passkeys.complete_login(s, payload)
     auth.set_session_cookie(request, response, token)
-    return await me_out(user)
+    return await me_out(user, s)
 
 
 @router.patch("/passkeys/{cred_id}", response_model=PasskeyOut)
@@ -231,4 +235,4 @@ async def ios_exchange(
 ) -> MeOut:
     user, token = await passkeys.exchange_ios_handoff(s, body.code)
     auth.set_session_cookie(request, response, token)
-    return await me_out(user)
+    return await me_out(user, s)

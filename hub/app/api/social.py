@@ -12,7 +12,7 @@ from pydantic import Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import playlists, quotas, social
+from app import avatars, playlists, quotas, social
 from app.api.playback_devices import online_user_ids
 from app.api.playlists import _outs as playlist_outs
 from app.api.schemas.admin import QuotaSummaryOut
@@ -159,6 +159,7 @@ async def list_users(
 ) -> list[UserCardOut]:
     """Community directory: all users with online status, roles, avatars, and taste match % with viewer."""
     users = list((await s.scalars(select(User).order_by(User.id))).all())
+    tg_keys = await avatars.load_tg_photo_keys(s, [u.id for u in users])
     snap = await social.load_all_tastes(s)
     active = online_user_ids()
 
@@ -186,7 +187,7 @@ async def list_users(
             username=u.nd_username,
             role=effective_role(u),
             is_admin=u.is_admin,
-            avatar_url=social.avatar_url(u),
+            avatar_url=social.avatar_url(u, tg_keys.get(u.id)),
             bio=u.bio,
             online=is_on,
             last_seen_at=seen_at,
@@ -297,13 +298,15 @@ async def _build_profile(s: AsyncSession, target: User, viewer: User) -> UserPro
         else None
     )
 
+    tg_key = await avatars.load_tg_photo_key(s, target.id)
+
     return UserProfileOut(
         id=target.id,
         username=target.nd_username,
         role=effective_role(target),
         is_admin=target.is_admin,
         is_me=is_me,
-        avatar_url=social.avatar_url(target),
+        avatar_url=social.avatar_url(target, tg_key),
         banner_url=social.banner_url(target),
         bio=target.bio,
         online=is_on,
@@ -424,7 +427,7 @@ async def get_user_avatar(
     _viewer: User = Depends(current_user),
     s: AsyncSession = Depends(get_session, scope="function"),
 ) -> Response:
-    img = await s.scalar(select(User.avatar_image).where(User.id == user_id))
+    img = await avatars.resolve_avatar_bytes(s, user_id)
     if not img:
         raise HTTPException(404, "Аватар не задан")
     return Response(img, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=31536000, immutable"})
@@ -436,7 +439,7 @@ async def get_user_banner(
     _viewer: User = Depends(current_user),
     s: AsyncSession = Depends(get_session, scope="function"),
 ) -> Response:
-    img = await s.scalar(select(User.banner_image).where(User.id == user_id))
+    img = await avatars.resolve_banner_bytes(s, user_id)
     if not img:
         raise HTTPException(404, "Баннер не задан")
     return Response(img, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=31536000, immutable"})
@@ -449,6 +452,7 @@ async def community_map(
 ) -> CommunityMapOut:
     """2D taste map placing listeners closer when their musical taste matches."""
     users = list((await s.scalars(select(User).order_by(User.id))).all())
+    tg_keys = await avatars.load_tg_photo_keys(s, [u.id for u in users])
     snap = await social.load_all_tastes(s)
     active = online_user_ids()
     my_taste = snap.users.get(viewer.id)
@@ -499,7 +503,7 @@ async def community_map(
             id=u.id,
             username=u.nd_username,
             role=effective_role(u),
-            avatar_url=social.avatar_url(u),
+            avatar_url=social.avatar_url(u, tg_keys.get(u.id)),
             online=is_on,
             x=x,
             y=y,

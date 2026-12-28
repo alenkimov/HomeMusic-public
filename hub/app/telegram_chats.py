@@ -9,6 +9,7 @@ import io
 import logging
 import re
 import secrets
+import time
 from datetime import timedelta
 from typing import Any
 
@@ -146,6 +147,37 @@ async def _download_tg_photo(bot: Bot, file_id: str) -> bytes:
     return buf.getvalue()
 
 
+async def _fetch_account_photo(bot: Bot, account: TelegramAccount) -> bool:
+    if account.telegram_id is None:
+        return False
+    user_id = int(account.telegram_id)
+    try:
+        photos = await bot.get_user_profile_photos(user_id=user_id, limit=1)
+        photo_rows = photos.photos if photos and photos.photos else []
+        if photo_rows and photo_rows[0]:
+            sizes = photo_rows[0]
+            chosen = sizes[1] if len(sizes) > 1 else sizes[0]
+            key = str(chosen.file_unique_id)[:64]
+            if key != account.photo_key or account.photo is None:
+                account.photo = await _download_tg_photo(bot, chosen.file_id)
+                account.photo_key = key
+        else:
+            full = await bot.get_chat(chat_id=user_id)
+            if full.photo is not None:
+                key = str(full.photo.small_file_unique_id)[:64]
+                if key != account.photo_key or account.photo is None:
+                    account.photo = await _download_tg_photo(bot, full.photo.small_file_id)
+                    account.photo_key = key
+            else:
+                account.photo = None
+                account.photo_key = None
+    except (telegram.TelegramError, *_TG_ERRORS) as e:
+        log.debug("telegram_chats: avatar download failed for user %s: %r", account.user_id, e)
+        return False
+    account.photo_checked_at = utcnow()
+    return True
+
+
 async def ensure_account_photo(
     shared: telegram.SharedBot,
     account: TelegramAccount,
@@ -161,33 +193,38 @@ async def ensure_account_photo(
         and (utcnow() - account.photo_checked_at) < timedelta(hours=24)
     ):
         return False
-    user_id = int(account.telegram_id)
     try:
         async with telegram.bot_of(shared.token, 10) as bot:
-            photos = await bot.get_user_profile_photos(user_id=user_id, limit=1)
-            photo_rows = photos.photos if photos and photos.photos else []
-            if photo_rows and photo_rows[0]:
-                sizes = photo_rows[0]
-                chosen = sizes[1] if len(sizes) > 1 else sizes[0]
-                key = str(chosen.file_unique_id)[:64]
-                if key != account.photo_key or account.photo is None:
-                    account.photo = await _download_tg_photo(bot, chosen.file_id)
-                    account.photo_key = key
-            else:
-                full = await bot.get_chat(chat_id=user_id)
-                if full.photo is not None:
-                    key = str(full.photo.small_file_unique_id)[:64]
-                    if key != account.photo_key or account.photo is None:
-                        account.photo = await _download_tg_photo(bot, full.photo.small_file_id)
-                        account.photo_key = key
-                else:
-                    account.photo = None
-                    account.photo_key = None
+            return await _fetch_account_photo(bot, account)
     except (telegram.TelegramError, *_TG_ERRORS) as e:
         log.debug("telegram_chats: avatar download failed for user %s: %r", account.user_id, e)
         return False
-    account.photo_checked_at = utcnow()
-    return True
+
+
+async def sync_linked_account_photos(shared: telegram.SharedBot, *, bot: Bot | None = None) -> int:
+    """Refresh Telegram profile photos for linked accounts due for a 24h sync."""
+    cutoff = utcnow() - timedelta(hours=24)
+    async with session_scope() as s:
+        due = list((await s.scalars(
+            select(TelegramAccount).where(
+                TelegramAccount.bot_id == shared.id,
+                TelegramAccount.telegram_id.is_not(None),
+                TelegramAccount.photo_checked_at.is_(None) | (TelegramAccount.photo_checked_at <= cutoff),
+            )
+        )).all())
+        if not due:
+            return 0
+        updated = 0
+        if bot is not None:
+            for acct in due:
+                if await _fetch_account_photo(bot, acct):
+                    updated += 1
+        else:
+            async with telegram.bot_of(shared.token, 15) as open_bot:
+                for acct in due:
+                    if await _fetch_account_photo(open_bot, acct):
+                        updated += 1
+        return updated
 
 
 async def groups(s: AsyncSession, shared: telegram.SharedBot, telegram_id: str, *, refresh: bool = False) -> list[TelegramGroup]:
@@ -392,7 +429,7 @@ async def _answer_track_button(shared: telegram.SharedBot, bot: Bot, query: Call
         log.info("telegram: could not answer button")
 
 
-async def _read(shared: telegram.SharedBot, bot: Bot, wait: int) -> None:
+async def _read(shared: telegram.SharedBot, bot: Bot, wait: int) -> int:
     updates = await bot.get_updates(offset=_offsets.get(shared.id), timeout=wait, limit=100,
                                     allowed_updates=["message", "my_chat_member", "callback_query"],
                                     request_timeout=wait + 15)
@@ -406,6 +443,7 @@ async def _read(shared: telegram.SharedBot, bot: Bot, wait: int) -> None:
         _offsets[shared.id] = item.update_id + 1
         if reply:
             await _reply(bot, *reply)
+    return len(updates)
 
 
 async def sync(shared: telegram.SharedBot) -> None:
@@ -415,7 +453,15 @@ async def sync(shared: telegram.SharedBot) -> None:
             await _read(shared, bot, 0)
 
 
+async def _sync_photos_safe(shared: telegram.SharedBot, bot: Bot) -> None:
+    try:
+        await sync_linked_account_photos(shared, bot=bot)
+    except (telegram.TelegramError, *_TG_ERRORS, SQLAlchemyError) as exc:
+        log.debug("telegram_chats: photo sync failed: %r", exc)
+
+
 async def poll() -> None:
+    last_photo_sync = -3600.0
     while True:
         try:
             shared = await telegram.shared_bot()
@@ -423,7 +469,12 @@ async def poll() -> None:
                 return
             async with telegram.bot_of(shared.token, POLL_S + 30) as bot:
                 while True:
-                    await _read(shared, bot, POLL_S)
+                    now_mono = time.monotonic()
+                    if now_mono - last_photo_sync >= 3600:
+                        last_photo_sync = now_mono
+                        await _sync_photos_safe(shared, bot)
+                    if await _read(shared, bot, POLL_S) > 0:
+                        await _sync_photos_safe(shared, bot)
         except telegram.TelegramError as exc:
             log.info("telegram: shared bot is not polled: %s", exc)
             await asyncio.sleep(60)
