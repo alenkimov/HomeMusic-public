@@ -8,7 +8,8 @@ param(
     [switch]$SkipAndroid,
     [switch]$SkipIos,
     [switch]$SkipWindows,
-    [switch]$SkipGitHubRelease
+    [switch]$SkipGitHubRelease,
+    [switch]$SkipGhcr
 )
 
 $ErrorActionPreference = "Continue"
@@ -147,6 +148,36 @@ try {
         } finally {
             Remove-Item -Force -ErrorAction SilentlyContinue $notesFile
         }
+    }
+
+    if (-not $SkipGhcr) {
+        $null = Get-Command gh -ErrorAction Stop
+        $ghUser = (& gh api user --jq '.login').Trim().ToLower()
+        $ghToken = (& gh auth token).Trim()
+        if (-not $ghUser -or -not $ghToken) {
+            throw "gh CLI is not authenticated (run 'gh auth login' with write:packages)."
+        }
+        $ghcrImage = "ghcr.io/$ghUser/homemusic-hub"
+        Write-Host "==> Pushing $ghcrImage`:$VersionName and :latest via isolated Docker config..."
+        & wsl -d Ubuntu -- docker info *> $null
+        if ($LASTEXITCODE -eq 0) {
+            $pushCmd = "set -e; TMP_CFG=`$(mktemp -d /tmp/hm-ghcr-push.XXXXXX); trap 'rm -rf `"`$TMP_CFG`"' EXIT; printf '%s' '$ghToken' | docker --config `"`$TMP_CFG`" login ghcr.io -u '$ghUser' --password-stdin >/dev/null; docker tag homemusic-hub:local '$ghcrImage`:$VersionName'; docker tag homemusic-hub:local '$ghcrImage`:latest'; docker --config `"`$TMP_CFG`" push '$ghcrImage`:$VersionName'; docker --config `"`$TMP_CFG`" push '$ghcrImage`:latest'"
+            Invoke-Step "GHCR image push (WSL)" { wsl -d Ubuntu -- bash -c $pushCmd }
+        } else {
+            $tmpCfg = Join-Path ([IO.Path]::GetTempPath()) ("hm-ghcr-push-" + [Guid]::NewGuid().ToString("N"))
+            New-Item -ItemType Directory -Force -Path $tmpCfg | Out-Null
+            try {
+                $ghToken | & docker --config $tmpCfg login ghcr.io -u $ghUser --password-stdin | Out-Null
+                if ($LASTEXITCODE -ne 0) { throw "docker login ghcr.io failed" }
+                Invoke-Step "docker tag version" { docker tag homemusic-hub:local "${ghcrImage}:$VersionName" }
+                Invoke-Step "docker tag latest" { docker tag homemusic-hub:local "${ghcrImage}:latest" }
+                Invoke-Step "docker push version" { docker --config $tmpCfg push "${ghcrImage}:$VersionName" }
+                Invoke-Step "docker push latest" { docker --config $tmpCfg push "${ghcrImage}:latest" }
+            } finally {
+                Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $tmpCfg
+            }
+        }
+        Write-Host "==> Published $ghcrImage`:$VersionName and :latest."
     }
 } finally {
     Pop-Location

@@ -1,17 +1,6 @@
 name: Publish Hub GHCR Image
 
 on:
-  push:
-    branches:
-      - master
-    paths:
-      - "hub/**"
-      - "web/**"
-      - "VERSION"
-      - "CHANGELOG.md"
-      - ".github/workflows/ghcr-hub.yml"
-    tags:
-      - "v*"
   workflow_dispatch:
 
 permissions:
