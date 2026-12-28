@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import json
@@ -921,3 +922,78 @@ async def test_local_only_run_records_verify_error_in_state(env):
         st = await service.load_state(s)
     assert st.verify_ok is False
     assert st.error is not None and "SHA-256" in st.error
+
+
+async def test_drive_backup_skips_missing_local_uploaded_file(gdrive, env):
+    """Missing `TrackFile(source='upload')` paths are skipped with warning while valid files upload and verify."""
+    from app.backup import manifest, service
+    from app.db import session_scope
+
+    c = env["client"]
+    await _connect(c, gdrive)
+    await drain_jobs()
+
+    async with session_scope() as s:
+        missing = filed_track(
+            artist="ЛСП",
+            title="Monetka",
+            fingerprint="missing-fp",
+            path="ЛСП/2017 - Tragic City/1-02 - Monetka.mp3",
+            source="upload",
+        )
+        s.add(missing)
+        await s.flush()
+    _valid_tid, valid_uid = await _uploaded_track("valid.mp3")
+
+    st = await service.run(dump=True)
+    assert st.verify_ok is True
+    assert st.error is None
+    assert st.files_count == 1
+    assert gdrive.children(gdrive.folder_id("files")) == [f"upload-{valid_uid}.mp3"]
+
+    v_res = await service.verify_and_record(date.today().isoformat(), prefer_remote=True)
+    assert v_res.ok is True and v_res.files_checked == 1
+
+    mf_bytes = gdrive.named(manifest.manifest_filename(date.today().isoformat()))[0]["data"]
+    assert isinstance(mf_bytes, bytes)
+    remote_mf = manifest.BackupManifest.model_validate_json(mf_bytes)
+    assert [entry.key for entry in remote_mf.files] == [f"upload:{valid_uid}"]
+    assert remote_mf.tables["tracks"] == 2
+
+
+async def test_drive_backup_recovers_when_file_vanishes_mid_sync(gdrive, env, monkeypatch):
+    """If an uploaded file vanishes mid-`_sync_drive_files`, backup skips `FileNotFoundError` and reconciles Drive manifest."""
+    from app.backup import drive, manifest, service
+    from app.library.layout import library_abs
+
+    c = env["client"]
+    await _connect(c, gdrive)
+    await drain_jobs()
+
+    _valid_tid, valid_uid = await _uploaded_track("kept.mp3")
+    _vanish_tid, vanish_uid = await _uploaded_track("vanishing.mp3")
+    vanish_drive_name = f"upload-{vanish_uid}.mp3"
+    real_upload = drive.Drive.upload
+
+    async def _unlink_on_target_upload(self: drive.Drive, src: Path, name: str, parent_id: str) -> drive.DriveFile:
+        if name == vanish_drive_name:
+            await asyncio.to_thread(src.unlink, missing_ok=True)
+        return await real_upload(self, src, name, parent_id)
+
+    monkeypatch.setattr(drive.Drive, "upload", _unlink_on_target_upload)
+    st = await service.run(dump=True)
+    assert not library_abs("Me/vanishing.mp3").exists()
+    assert st.verify_ok is True
+    assert st.error is None
+    assert st.files_count == 1
+    assert gdrive.children(gdrive.folder_id("files")) == [f"upload-{valid_uid}.mp3"]
+
+    today = date.today().isoformat()
+    v_res = await service.verify_and_record(today, prefer_remote=True)
+    assert v_res.ok is True and v_res.files_checked == 1
+
+    mf_bytes = gdrive.named(manifest.manifest_filename(today))[0]["data"]
+    assert isinstance(mf_bytes, bytes)
+    remote_mf = manifest.BackupManifest.model_validate_json(mf_bytes)
+    assert [entry.key for entry in remote_mf.files] == [f"upload:{valid_uid}"]
+    assert remote_mf.tables["tracks"] == 2

@@ -1,10 +1,13 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { fmtDuration } from '../lib/format';
 import { livePlaybackMs } from '../lib/karaokeClock';
 import { activeLine, breakAt, isAfterLastLine, lineEndMs, type LyricsLine } from '../lib/lyrics';
 import { useTrackLyrics } from '../lib/trackLyrics';
+import { AimedLine, DockSeekLyric } from './DockSeekPreview';
 import { InterludeDots, KaraokeWords, groupWords } from './LyricsKaraoke';
 import { cx } from './ui';
+
+export { AimedLine, DockSeekLyric };
 
 const DOCK_LYRIC_KEY = 'hm-dock-lyric';
 const dockLyricEvents = new EventTarget();
@@ -64,27 +67,6 @@ export function SeekLine({ aim, refId, songId, time, over, className }: { aim: n
         )}
       </div>
     </div>
-  );
-}
-
-/** The words of a line, the one aimed at bright, using `groupWords` so syllable/word spacing is always preserved. */
-export function AimedLine({ line, ms, dim, bright }: { line: LyricsLine; ms: number; dim: string; bright?: string }) {
-  const groups = groupWords(line.words ?? [], line.text, line.end);
-  if (!groups.length) return <span className={bright}>{line.text || '♪'}</span>;
-  let on = 0;
-  for (let i = 0; i < groups.length; i++) if (groups[i].items[0].w.t <= ms) on = i;
-  return (
-    <>
-      {groups.map((g, gi) => (
-        <Fragment key={gi}>
-          {g.spaceBefore ? ' ' : ''}
-          <span className={gi === on ? bright : dim}>
-            {g.items.map((x) => x.text).join('')}
-          </span>
-          {g.spaceAfter ? ' ' : ''}
-        </Fragment>
-      ))}
-    </>
   );
 }
 
@@ -161,36 +143,6 @@ function activeWordGroupIndex(line: LyricsLine, ms: number): number {
     else break;
   }
   return hit;
-}
-
-/** In-place Top Slot overlay showing aimed seek timestamp and lyric line without floating above the dock. */
-export function DockSeekLyric({ aim, lines, offsetMs = 0 }: { aim: number; lines: readonly LyricsLine[]; offsetMs?: number }) {
-  const ms = aim * 1000 - offsetMs;
-  const at = activeLine(lines, ms);
-  const pause = breakAt(lines, at, ms);
-  const line = at >= 0 ? lines[at] : null;
-  const firstText = lines[0]?.text.trim();
-
-  return (
-    <div
-      aria-hidden="true"
-      className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 px-2 text-[13px]"
-    >
-      <span className="shrink-0 font-mono text-xs text-muted tabular-nums">{fmtDuration(aim) || '0:00'}</span>
-      <span aria-hidden="true" className="text-dim">·</span>
-      {at < 0 ? (
-        <span className="min-w-0 truncate text-muted">{firstText || '♪'}</span>
-      ) : pause || !line ? (
-        <span className="text-muted">♪</span>
-      ) : line.words?.length ? (
-        <span className="min-w-0 truncate font-medium text-fg">
-          <AimedLine line={line} ms={ms} dim="text-fg/45" bright="text-fg" />
-        </span>
-      ) : (
-        <span className="min-w-0 truncate font-medium text-fg">{line.text || '♪'}</span>
-      )}
-    </div>
-  );
 }
 
 /** In-place Top Slot overlay rendering the full live karaoke line with 60fps word sweep and interlude dots. */

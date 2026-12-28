@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { api } from '../api/client';
 import type { ListenOut } from '../api/types';
 import { filePickerTarget, openFindFile } from '../lib/findFile';
@@ -225,6 +225,10 @@ function PlayerTags({
   );
 }
 
+export function shouldAnimateSpotifyReveal(wasWaiting: boolean, count: number | null | undefined): boolean {
+  return wasWaiting && count != null;
+}
+
 function SpotifyTrackPlays({
   track,
   songId,
@@ -242,10 +246,44 @@ function SpotifyTrackPlays({
     enabled: track.spotify_plays == null,
   });
   const count = track.spotify_plays ?? fetched.data?.spotify_plays;
+  const [wasWaiting] = useState(() => count == null);
+  const [revealed, setRevealed] = useState(() => count != null);
+  const animate = shouldAnimateSpotifyReveal(wasWaiting, count);
+
+  useEffect(() => {
+    if (count == null || revealed) return;
+    if (typeof requestAnimationFrame !== 'function') {
+      const timer = setTimeout(() => setRevealed(true), 0);
+      return () => clearTimeout(timer);
+    }
+    const frame = requestAnimationFrame(() => setRevealed(true));
+    return () => cancelAnimationFrame(frame);
+  }, [count, revealed]);
+
   if (count == null) return null;
+
   return (
-    <div className={unified ? 'px-4 py-3' : cx('mx-4 mt-3 px-4 py-3', CARD_SURFACE[cardStyle])}>
-      <ServiceBadge service="spotify" label={`${fmtNum(count)} прослушиваний в Spotify`} size={16} />
+    <div
+      className={cx(
+        'grid',
+        animate && 'transition-[grid-template-rows,opacity,margin-top,margin-bottom,border-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+        revealed ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0',
+        unified
+          ? cx('mt-0', !revealed && '!border-transparent')
+          : cx('mx-4', revealed ? 'mt-3 [.hm-details>&]:mb-0' : 'mt-0 [.hm-details>&]:-mb-3'),
+      )}
+    >
+      <div className="min-h-0 overflow-hidden">
+        <div
+          className={cx(
+            unified ? 'px-4 py-3' : cx('px-4 py-3', CARD_SURFACE[cardStyle]),
+            animate && 'transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+            revealed ? 'translate-y-0' : '-translate-y-1.5',
+          )}
+        >
+          <ServiceBadge service="spotify" label={`${fmtNum(count)} прослушиваний в Spotify`} size={16} />
+        </div>
+      </div>
     </div>
   );
 }

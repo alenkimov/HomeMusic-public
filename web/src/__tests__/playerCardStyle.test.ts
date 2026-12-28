@@ -59,6 +59,7 @@ import {
   readPlayerCardStyle,
   setPlayerCardStyle,
   setPlayerCardUnified,
+  shouldAnimateSpotifyReveal,
   usePlayerCardStyle,
   usePlayerCardUnified,
 } from '../components/PlayerDetails';
@@ -186,5 +187,14 @@ describe('player card style store', () => {
     setPlayerCardUnified(false);
     expect(readPlayerCardStyle()).toBe('liquid');
     expect(isPlayerCardUnified()).toBe(false);
+  });
+
+  it('animates Spotify plays reveal only when count arrives asynchronously after mount', () => {
+    expect(shouldAnimateSpotifyReveal(false, 120_000)).toBe(false);
+    expect(shouldAnimateSpotifyReveal(false, 0)).toBe(false);
+    expect(shouldAnimateSpotifyReveal(true, null)).toBe(false);
+    expect(shouldAnimateSpotifyReveal(true, undefined)).toBe(false);
+    expect(shouldAnimateSpotifyReveal(true, 0)).toBe(true);
+    expect(shouldAnimateSpotifyReveal(true, 45_000)).toBe(true);
   });
 });

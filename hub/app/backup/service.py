@@ -7,6 +7,7 @@ import logging
 import os
 import subprocess
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -542,16 +543,71 @@ async def _record_error(error: str) -> None:
         await save_state(s, st)
 
 
-async def _sync_drive_files(d: drive.Drive, s: AsyncSession, files_folder: str) -> tuple[int, int]:
+@dataclass(frozen=True, slots=True)
+class _SyncFilesResult:
+    files_count: int
+    files_size: int
+    synced: dict[str, tuple[Path, str, str]]
+    changed: bool
+
+
+def _reconcile_manifest_files(
+    dump_path: Path,
+    mf_path: Path,
+    mf: manifest.BackupManifest,
+    synced: dict[str, tuple[Path, str, str]],
+) -> tuple[Path, manifest.BackupManifest, bool]:
+    """Rebuild `mf.files` from `synced` if files vanished or changed mid-backup, preserving `mf.tables`."""
+    dump_sha, dump_size = manifest.sha256_file(dump_path)
+    if (
+        mf.dump.name != dump_path.name
+        or mf.dump.size != dump_size
+        or mf.dump.sha256 != dump_sha
+    ):
+        return mf_path, mf, False
+    synced_seq = [(key, p, rel) for key, (p, rel, _stamp) in synced.items()]
+    entries = manifest.build_file_entries(synced_seq)
+    if entries == mf.files:
+        return mf_path, mf, False
+    new_path, new_mf = manifest.build_and_write_manifest(
+        snapshot_id=mf.snapshot_id,
+        day=mf.day,
+        kind=mf.kind,
+        dump_path=dump_path,
+        table_counts=mf.tables,
+        excluded_tables=mf.excluded_tables,
+        dump_digest=(dump_sha, dump_size),
+        config_blob=mf.config,
+        config_resolved=True,
+        file_entries=entries,
+    )
+    return new_path, new_mf, True
+
+
+async def _sync_drive_files(d: drive.Drive, s: AsyncSession, files_folder: str) -> _SyncFilesResult:
     wanted = await manifest.collect_wanted_files(s)
     have = {b.key: b for b in (await s.execute(select(BackupFile))).scalars()}
-    for key, (p, _rel, stamp) in wanted.items():
+    synced: dict[str, tuple[Path, str, str]] = {}
+    changed = False
+    for key, (p, rel, stamp) in wanted.items():
         old = have.get(key)
         if old is not None and old.stamp == stamp:
             if old.gone_at is not None:
                 old.gone_at = None
+            synced[key] = (p, rel, stamp)
             continue
-        up = await d.upload(p, key.replace(":", "-") + p.suffix, files_folder)
+        if not await asyncio.to_thread(p.is_file):
+            log.warning("backup: skipping missing local file %s (%s)", key, p)
+            changed = True
+            continue
+        try:
+            up = await d.upload(p, key.replace(":", "-") + p.suffix, files_folder)
+        except FileNotFoundError:
+            log.warning("backup: skipping missing local file %s (%s)", key, p)
+            changed = True
+            continue
+        synced[key] = (p, rel, stamp)
+        changed = True
         if old is not None:
             await d.delete(old.drive_id)
         await s.execute(
@@ -580,7 +636,7 @@ async def _sync_drive_files(d: drive.Drive, s: AsyncSession, files_folder: str) 
     now = utcnow()
     await s.execute(
         update(BackupFile)
-        .where(BackupFile.key.not_in(list(wanted) or [""]), BackupFile.gone_at.is_(None))
+        .where(BackupFile.key.not_in(list(synced) or [""]), BackupFile.gone_at.is_(None))
         .values(gone_at=now)
     )
     keep_for = timedelta(days=get_settings().cfg.library.trash_days)
@@ -590,7 +646,12 @@ async def _sync_drive_files(d: drive.Drive, s: AsyncSession, files_folder: str) 
 
     stored = await s.scalar(select(func.coalesce(func.sum(BackupFile.size), 0)))
     files_total = await s.scalar(select(func.count()).select_from(BackupFile))
-    return int(files_total or 0), int(stored or 0)
+    return _SyncFilesResult(
+        files_count=int(files_total or 0),
+        files_size=int(stored or 0),
+        synced=synced,
+        changed=changed,
+    )
 
 
 async def _prune_older_remote_dumps(
@@ -692,7 +753,18 @@ async def run(*, dump: bool = False) -> BackupState:
                     if f.name == "config.yaml" and f.id != new_cfg.id:
                         await d.delete(f.id)
 
-            files_count, files_size = await _sync_drive_files(d, s, files_folder)
+            sync_res = await _sync_drive_files(d, s, files_folder)
+            if sync_res.changed or {e.key for e in mf.files} != set(sync_res.synced):
+                mf_path, mf, mf_changed = await asyncio.to_thread(
+                    _reconcile_manifest_files, path, mf_path, mf, sync_res.synced
+                )
+                if mf_changed:
+                    prev_mf_id, prev_latest_id = sent_mf.id, latest_mf_up.id
+                    sent_mf = await d.upload(mf_path, mf_name, db_folder)
+                    await d.delete(prev_mf_id)
+                    latest_mf_up = await d.upload(mf_path, "manifest.json", root)
+                    await d.delete(prev_latest_id)
+
             about = await d.about()
             if about.email:
                 vault = drive.read_vault()
@@ -700,8 +772,8 @@ async def run(*, dump: bool = False) -> BackupState:
                     vault.email = about.email
                     drive.save_vault(vault)
 
-            st.files_count = files_count
-            st.files_size = files_size
+            st.files_count = sync_res.files_count
+            st.files_size = sync_res.files_size
             st.drive_used = about.used
             st.drive_limit = about.limit
             await save_state(s, st)

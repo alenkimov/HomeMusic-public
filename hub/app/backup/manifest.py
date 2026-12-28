@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import re
 from collections.abc import Generator, Sequence
@@ -27,6 +28,7 @@ from app.models.base import utcnow
 from app.models.library import Album, LibraryEvent, TrackFile
 
 SnapshotKind = Literal["scheduled", "pre_restore"]
+log = logging.getLogger(__name__)
 
 # Auth/session and short-lived operational tables always asserted empty on verify (`BK-01`), even for older manifests.
 SECURITY_NOT_KEPT: tuple[str, ...] = (
@@ -279,6 +281,27 @@ def export_snapshot(
         yield str(row[0]), _count_tables(conn, tables)
 
 
+def _inspect_library_file(
+    key: str,
+    p: Path,
+    lib_root: Path,
+    outside_msg: str,
+) -> tuple[Path, str, str] | None:
+    if not p.is_file():
+        log.warning("backup: skipping missing local file %s (%s)", key, p)
+        return None
+    try:
+        resolved = p.resolve()
+        if not resolved.is_relative_to(lib_root):
+            raise ManifestError(outside_msg)
+        clean_rel = validate_not_secret_path(resolved.relative_to(lib_root).as_posix())
+        st = resolved.stat()
+    except FileNotFoundError:
+        log.warning("backup: skipping missing local file %s (%s)", key, p)
+        return None
+    return resolved, clean_rel, f"{st.st_size}:{st.st_mtime_ns}"
+
+
 async def collect_wanted_files(s: AsyncSession) -> dict[str, tuple[Path, str, str]]:
     """Return `key -> (abs_path, rel_posix_path, stamp)` for manual uploads and user-set covers."""
     lib_root = get_settings().library_dir.resolve()
@@ -286,26 +309,18 @@ async def collect_wanted_files(s: AsyncSession) -> dict[str, tuple[Path, str, st
     upload_rows = (await s.execute(select(TrackFile.uid, TrackFile.path).where(TrackFile.source == "upload"))).all()
     for uid, rel in upload_rows:
         p = library_abs(rel)
-        if p.is_file():
-            resolved = p.resolve()
-            if not resolved.is_relative_to(lib_root):
-                raise ManifestError(f"Файл трека выходит за пределы библиотеки: {rel!r}")
-            clean_rel = validate_not_secret_path(resolved.relative_to(lib_root).as_posix())
-            st = resolved.stat()
-            out[f"upload:{uid}"] = (resolved, clean_rel, f"{st.st_size}:{st.st_mtime_ns}")
+        key = f"upload:{uid}"
+        if entry := _inspect_library_file(key, p, lib_root, f"Файл трека выходит за пределы библиотеки: {rel!r}"):
+            out[key] = entry
     covered = select(LibraryEvent.entity_id).where(
         LibraryEvent.entity_type == "album",
         LibraryEvent.kind == "cover.changed",
     )
     for album in (await s.execute(select(Album).where(Album.id.in_(covered)))).scalars():
         p = library_abs(album.cover_path) if album.cover_path else library_abs(album_reldir(album)) / "cover.jpg"
-        if p.is_file():
-            resolved = p.resolve()
-            if not resolved.is_relative_to(lib_root):
-                raise ManifestError(f"Обложка выходит за пределы библиотеки: {p}")
-            clean_rel = validate_not_secret_path(resolved.relative_to(lib_root).as_posix())
-            st = resolved.stat()
-            out[f"cover:{album.uid}"] = (resolved, clean_rel, f"{st.st_size}:{st.st_mtime_ns}")
+        key = f"cover:{album.uid}"
+        if entry := _inspect_library_file(key, p, lib_root, f"Обложка выходит за пределы библиотеки: {p}"):
+            out[key] = entry
     return out
 
 
@@ -322,10 +337,15 @@ def build_file_entries(wanted_files: Sequence[tuple[str, Path, str]]) -> list[Ma
     entries: list[ManifestFileEntry] = []
     for key, abs_path, rel_path in sorted(wanted_files, key=lambda item: item[0]):
         if not abs_path.is_file():
+            log.warning("backup: skipping missing local file %s (%s)", key, abs_path)
             continue
         clean_rel = validate_not_secret_path(rel_path)
         drive_name = validate_not_secret_path(key.replace(":", "-") + abs_path.suffix)
-        f_sha, f_size = sha256_file(abs_path)
+        try:
+            f_sha, f_size = sha256_file(abs_path)
+        except FileNotFoundError:
+            log.warning("backup: skipping missing local file %s (%s)", key, abs_path)
+            continue
         entries.append(
             ManifestFileEntry(
                 key=key,
