@@ -35,7 +35,12 @@ interface WinHostWindow extends Window {
 }
 
 const isInteractiveTarget = (target: EventTarget | null): boolean =>
-  target instanceof Element && Boolean(target.closest('a, button, input, search, [data-no-drag]'));
+  target instanceof Element &&
+  Boolean(
+    target.closest(
+      'a, button, input, textarea, select, label, summary, search, [role="button"], [role="switch"], [role="tab"], [role="menuitem"], [data-no-drag]',
+    ),
+  );
 
 function useFramelessWindow() {
   const frameless = isFramelessWindows();
@@ -68,10 +73,10 @@ function useFramelessWindow() {
   return { frameless, maximized, onMouseDown, onDoubleClick };
 }
 
-function WindowsWindowControls({ maximized }: { maximized: boolean }) {
+function WindowsWindowControls({ maximized, flushRight = false }: { maximized: boolean; flushRight?: boolean }) {
   const btn = 'flex h-full w-11 items-center justify-center text-muted transition-colors hover:bg-white/10 hover:text-white';
   return (
-    <div className="-mr-2 ml-1 flex h-full items-stretch border-l border-white/10 pl-1" data-no-drag>
+    <div className={cx('flex h-full items-stretch', flushRight && '-mr-2 ml-1')} data-no-drag>
       <button type="button" aria-label="Свернуть" title="Свернуть" onClick={() => postWindowsCommand('winMinimize')} className={btn}>
         <Icon name="minus" size={15} />
       </button>
@@ -98,10 +103,31 @@ function WindowsWindowControls({ maximized }: { maximized: boolean }) {
 }
 
 export function WindowsMinimalTitleBar() {
-  const { frameless, maximized, onMouseDown, onDoubleClick } = useFramelessWindow();
+  const { frameless, maximized } = useFramelessWindow();
+
+  useEffect(() => {
+    if (!frameless) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (e.button === 0 && e.detail === 1 && e.clientY <= 44 && !isInteractiveTarget(e.target)) {
+        postWindowsCommand('winStartDrag');
+      }
+    };
+    const onDoubleClick = (e: MouseEvent) => {
+      if (e.clientY <= 44 && !isInteractiveTarget(e.target)) {
+        postWindowsCommand('winToggleMaximize');
+      }
+    };
+    window.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('dblclick', onDoubleClick);
+    return () => {
+      window.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('dblclick', onDoubleClick);
+    };
+  }, [frameless]);
+
   if (!frameless) return null;
   return (
-    <div onMouseDown={onMouseDown} onDoubleClick={onDoubleClick} className="fixed inset-x-0 top-0 z-50 flex h-9 select-none items-center justify-end px-2">
+    <div className="fixed right-0 top-0 z-50 flex h-9 select-none items-stretch">
       <WindowsWindowControls maximized={maximized} />
     </div>
   );
@@ -406,7 +432,7 @@ function TopBarRight({ nativeWin, frameless, maximized, routePath, routeFull }: 
         <Icon name="users" size={19} />
       </Link>
       <TopBarAccountMenu nativeWin={nativeWin} routeFull={routeFull} />
-      {frameless && <WindowsWindowControls maximized={maximized} />}
+      {frameless && <WindowsWindowControls maximized={maximized} flushRight />}
     </div>
   );
 }

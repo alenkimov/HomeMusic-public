@@ -1,6 +1,7 @@
 import { listenMediaMenu, type MediaTarget } from '../lib/mediaMenu';
 import { useEffect, useState } from 'react';
 import type { PlaylistOut } from '../api/types';
+import { isNativeWindows } from '../lib/nativeWindows';
 import { openPlaylistMenu } from '../lib/playlistMenu';
 import { queryClient } from '../lib/queryClient';
 import { qk } from '../lib/queryKeys';
@@ -11,6 +12,17 @@ import { AlbumMenu, ArtistMenu, NdAlbumMenu, NdArtistMenu } from './EntityMenus'
 import { useMarkActions } from './LibraryMarks';
 
 type Target = MediaTarget & { at: MenuAt };
+
+const MIX_OR_AUTO_PATH = /^\/(mix(?:\/\d+)?|discoveries|auto\/(top-month|top-year|top-all|forgotten))$/;
+
+export function isMediaEntityPath(path: string): boolean {
+  if (path === '/liked' || MIX_OR_AUTO_PATH.test(path)) return true;
+  if (matchPath('/album/:ref', path) || matchPath('/lib/album/:id', path)) return true;
+  if (matchPath('/artist/:ref', path) || matchPath('/lib/artist/:id', path)) return true;
+  if (matchPath('/playlist/:id', path) || matchPath('/spotify/playlist/:id', path)) return true;
+  const sel = matchPath('/selection/:id', path);
+  return Boolean(sel && sel.id !== 'library');
+}
 
 // Existing row handlers own their events. Only fill the gaps on cards, links and artwork.
 export function LibraryContextMenu() {
@@ -27,12 +39,24 @@ export function LibraryContextMenu() {
     const unsubscribe = listenMediaMenu(show);
     const open = (e: MouseEvent) => {
       const el = e.target;
-      if (e.defaultPrevented || !(el instanceof Element) ||
-        el.closest('input,textarea,select,[contenteditable=true],[role=menu]')) return;
-      const link = el.closest<HTMLAnchorElement>('a[href^="#/"]');
-      const art = el.closest('img') ?? el.closest('button,.hm-art')?.querySelector('img');
-      if (!link && !art) return;
-      const path = link ? parseHash(link.hash).path : '';
+      if (e.defaultPrevented || !(el instanceof Element) || el.closest('input,textarea,select,[contenteditable=true]')) return;
+      const suppressWebViewMenu = () => {
+        if (isNativeWindows() && !window.getSelection()?.toString().trim()) e.preventDefault();
+      };
+      if (el.closest('[role=menu],.hm-topbar,[data-no-media-menu]')) {
+        suppressWebViewMenu();
+        return;
+      }
+      const rawLink = el.closest<HTMLAnchorElement>('a[href^="#/"]');
+      const rawPath = rawLink ? parseHash(rawLink.hash).path : '';
+      const link = rawLink && isMediaEntityPath(rawPath) ? rawLink : null;
+      const artHost = el.closest('.hm-art, [data-menu-cover], [data-hero-art]');
+      const art = !link && artHost ? (el.closest('img') ?? artHost.querySelector('img')) : null;
+      if (!link && !art) {
+        suppressWebViewMenu();
+        return;
+      }
+      const path = link ? rawPath : '';
       const image = art ?? link?.querySelector('img');
       const cover = image?.currentSrc || image?.src;
       const title = link?.dataset.mediaTitle || link?.querySelector('[data-menu-title]')?.textContent ||
