@@ -2,13 +2,12 @@ import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef,
 import { api } from '../api/client';
 import type { TrackOut } from '../api/types';
 import { useDesktop } from '../lib/desktop';
-import { isCommittedEnter } from '../lib/keys';
 import { getSavedListSearch, setSavedListSearch } from '../lib/listSearchStore';
 import { primeMobileSearchFocus } from '../lib/mobileSearch';
 import { useRoute } from '../lib/router';
 import { getTrackIndex, normalizeSearchText, searchTrackIndex } from '../lib/trackSearch';
-import { Icon } from './Icon';
 import { MobileSearchDock } from './MobileSearchDock';
+import { SearchPill } from './SearchPill';
 
 /** Provided by `ListBar` on phones so `SearchFieldView` mounts through the unified bottom `MobileSearchDock`
  * (native Swift UIKit Liquid Glass on iPhone, matching bottom dock on Android). */
@@ -44,7 +43,7 @@ export interface ListSearch {
   dismiss?: () => void;
   /** the field itself, for the bar */
   field: ReactNode;
-  renderField?: (count?: number | null, onTab?: () => boolean) => ReactNode;
+  renderField?: (count?: number | null, onTab?: () => boolean, size?: 'pill' | 'md') => ReactNode;
 }
 
 function SearchFieldView({
@@ -55,6 +54,7 @@ function SearchFieldView({
   setQ,
   placeholder,
   count,
+  size = 'md',
   onClose,
   onSubmit,
   onTab,
@@ -66,6 +66,7 @@ function SearchFieldView({
   setQ: (v: string) => void;
   placeholder: string;
   count?: number | null;
+  size?: 'pill' | 'md';
   onClose: () => void;
   onSubmit?: () => void;
   onTab?: () => boolean;
@@ -97,50 +98,18 @@ function SearchFieldView({
   }
 
   return (
-    <search
-      className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-xl bg-fg/10 pl-3 pr-1"
-    >
-      <Icon name="search" size={18} className="shrink-0 text-muted" />
-      <input
-        ref={inputRef}
-        type="search"
-        enterKeyHint="search"
-        autoCorrect="off"
-        autoCapitalize="none"
-        spellCheck={false}
-        value={q}
-        onChange={(e) => setQ(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && !e.nativeEvent.isComposing && onTab?.()) {
-            e.preventDefault();
-            return;
-          }
-          if (!isCommittedEnter(e)) return;
-          e.preventDefault();
-          e.currentTarget.blur();
-          onSubmit?.();
-        }}
-        placeholder={placeholder}
-        aria-label={placeholder}
-        className="min-w-0 flex-1 bg-transparent text-[15px] outline-none placeholder:text-dim [&::-webkit-search-cancel-button]:hidden"
-      />
-      {q.trim() && count !== null && count !== undefined && (
-        <span className="shrink-0 text-xs tabular-nums text-muted">{count}</span>
-      )}
-      <button
-        type="button"
-        aria-label={q ? 'Стереть' : 'Закрыть поиск'}
-        title={q ? 'Стереть' : 'Закрыть поиск'}
-        onClick={() => {
-          if (!q) return onClose();
-          setQ('');
-          inputRef.current?.focus({ preventScroll: true });
-        }}
-        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted hover:text-fg"
-      >
-        <Icon name="x" size={16} />
-      </button>
-    </search>
+    <SearchPill
+      size={size}
+      inputRef={inputRef}
+      value={q}
+      onChange={setQ}
+      placeholder={placeholder}
+      count={count}
+      onCloseEmpty={onClose}
+      onSubmit={onSubmit}
+      onTab={onTab}
+      className="flex-1"
+    />
   );
 }
 
@@ -162,7 +131,7 @@ export function useSearchField(
   close: () => void;
   clear: () => void;
   dismiss: () => void;
-  field: (count?: number | null, onTab?: () => boolean) => ReactNode;
+  field: (count?: number | null, onTab?: () => boolean, size?: 'pill' | 'md') => ReactNode;
 } {
   const keepQueryOnClose = Boolean(options?.keepQueryOnClose);
   const desktop = useDesktop();
@@ -225,7 +194,7 @@ export function useSearchField(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, desktop, storageKey, keepQueryOnClose]);
 
-  const field = (count?: number | null, onTab?: () => boolean) => (
+  const field = (count?: number | null, onTab?: () => boolean, size?: 'pill' | 'md') => (
     <SearchFieldView
       inputRef={input}
       open={open}
@@ -234,6 +203,7 @@ export function useSearchField(
       setQ={setQ}
       placeholder={placeholder}
       count={count}
+      size={size}
       onClose={onExit}
       onSubmit={keepQueryOnClose ? dismiss : undefined}
       onTab={onTab}
@@ -247,7 +217,7 @@ export function useSearchField(
  * results never jump. */
 export function useListSearch(
   tracks: readonly TrackOut[],
-  placeholder = 'Название, исполнитель или строчка',
+  placeholder = 'Что ищем?',
   persistKey?: string,
   options?: SearchFieldOptions,
 ): ListSearch {

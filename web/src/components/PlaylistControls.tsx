@@ -391,8 +391,8 @@ export function PlaylistFilterBar({
             className="no-scrollbar overscroll-contain flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto"
           >
             {search.open && (
-              <div className="w-60 shrink-0 lg:w-72">
-                {search.renderField ? search.renderField(shownCount, handleDesktopTab) : search.field}
+              <div className="w-48 shrink-0 lg:w-56">
+                {search.renderField ? search.renderField(shownCount, handleDesktopTab, 'pill') : search.field}
               </div>
             )}
             {leadingPills}

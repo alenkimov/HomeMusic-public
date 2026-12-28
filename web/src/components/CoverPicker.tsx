@@ -13,6 +13,7 @@ import { titleWithVersion, useVersionLabel } from '../lib/versionLabels';
 import { Icon } from './Icon';
 import { MainStar } from './MainStar';
 import { CoverView } from './PlaylistMenu';
+import { SearchPill } from './SearchPill';
 import { ServiceBadge } from './ServiceBadge';
 import { TrackTitle } from './TrackTitle';
 import { Button, Cover, ErrorState, IconButton, Segmented, Sheet, Spinner, cx } from './ui';
@@ -354,7 +355,16 @@ function Editor({ target }: { target: Target }) {
             options={[{ value: 'name', label: 'По названию альбома' }, { value: 'tracks', label: 'По трекам альбома' }]}
             onChange={(mode) => submit(input, mode)} />}
           {search.mode === 'name' && <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); submit(input, 'name'); }}>
-            <input type="search" className="input min-w-0" aria-label="Запрос для поиска обложек" value={input} maxLength={512} onChange={(e) => setInput(e.target.value)} />
+            <SearchPill
+              size="md"
+              className="min-w-0 flex-1"
+              value={input}
+              onChange={setInput}
+              maxLength={512}
+              placeholder="Что ищем?"
+              ariaLabel="Запрос для поиска обложек"
+              onSubmit={() => submit(input, 'name')}
+            />
             <IconButton type="submit" icon="search" label="Найти обложки" />
           </form>}
           <h3 className="text-sm font-semibold">{search.mode === 'tracks' ? 'Обложки по трекам альбома' : 'Найденные обложки'}</h3>

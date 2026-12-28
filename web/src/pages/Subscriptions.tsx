@@ -7,6 +7,7 @@ import { useDesktop } from '../lib/desktop';
 import { primeMobileSearchFocus } from '../lib/mobileSearch';
 import { Icon } from '../components/Icon';
 import { MobileSearchDock } from '../components/MobileSearchDock';
+import { SearchPill } from '../components/SearchPill';
 import { Cover, Empty, ErrorState, IconButton, PageHeader, Segmented, SkeletonRows, cx } from '../components/ui';
 import { plural, tracksWord, yearOf } from '../lib/format';
 import { flushSeen, queueSeen, useReleases } from '../lib/releases';
@@ -137,12 +138,14 @@ function FollowList({ artists, selected, pick, directory, mobileBottomSearch = f
     {!directory && <h2 className="flex min-h-11 items-center gap-2 px-1 text-base font-semibold">Подписки
       <span className="text-sm font-normal text-muted">{artists.length}</span></h2>}
     {!mobileBottomSearch && (
-      <label className="mb-2 flex min-h-11 items-center gap-2 rounded-lg bg-surface pl-3 text-muted focus-within:ring-1 focus-within:ring-accent">
-        <Icon name="search" size={17} />
-        <input type="search" aria-label="Поиск по подпискам" placeholder="Поиск по подпискам" value={q}
-          onChange={(e) => setQ(e.target.value)} className="min-w-0 flex-1 bg-transparent py-2 text-base text-fg outline-none placeholder:text-muted" />
-        {q && <IconButton icon="x" label="Очистить поиск" size={16} onClick={() => setQ('')} />}
-      </label>
+      <SearchPill
+        size="md"
+        className="mb-2.5"
+        value={q}
+        onChange={setQ}
+        placeholder="Что ищем?"
+        ariaLabel="Поиск по подпискам"
+      />
     )}
     <div className={directory ? 'pb-4' : 'min-h-0 overflow-y-auto overscroll-contain'}>
       {!rows.length ? <p className="px-2 py-4 text-sm text-muted">Исполнитель не найден</p>

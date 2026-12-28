@@ -20,6 +20,7 @@ import {
 } from '../lib/telegram';
 import { attempt } from '../lib/ui';
 import { Icon } from './Icon';
+import { SearchPill } from './SearchPill';
 import { ServiceIcon } from './ServiceBadge';
 import { ChatTile, ServiceLinkTile } from './ShareSheet';
 import { TrackTitle } from './TrackTitle';
@@ -358,13 +359,13 @@ function Body({ target }: { target: SharePlaylistTarget }) {
                 <div className="mt-2.5 overflow-hidden rounded-xl border border-line bg-raised/50">
                   {tracks.length > 6 && (
                     <div className="border-b border-line/70 px-2.5 py-2">
-                      <input
-                        type="search"
+                      <SearchPill
+                        size="pill"
+                        className="w-full"
                         value={query}
-                        onChange={(e) => setQuery(e.target.value)}
-                        aria-label={isAlbum ? 'Поиск треков в альбоме' : 'Поиск треков в плейлисте'}
-                        placeholder="Найти трек…"
-                        className="input !h-8 w-full text-xs"
+                        onChange={setQuery}
+                        placeholder="Что ищем?"
+                        ariaLabel={isAlbum ? 'Поиск треков в альбоме' : 'Поиск треков в плейлисте'}
                       />
                     </div>
                   )}

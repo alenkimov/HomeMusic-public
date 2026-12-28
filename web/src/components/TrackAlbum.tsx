@@ -8,6 +8,7 @@ import { invalidateTrackEdited } from '../lib/queryClient';
 import { qk } from '../lib/queryKeys';
 import { attempt, confirmDialog } from '../lib/ui';
 import { AlbumRow } from './Album';
+import { SearchPill } from './SearchPill';
 import { ErrorState, Sheet, Spinner } from './ui';
 
 export async function detachTrackAlbum(trackId: number, album: string) {
@@ -40,8 +41,13 @@ export function TrackAlbum({ trackId, onClose }: { trackId: number; onClose: () 
   return (
     <Sheet open onClose={onClose} title="Привязать к альбому">
       <div className="space-y-3">
-        <input className="input w-full" type="search" aria-label="Поиск альбома" placeholder="Название или исполнитель"
-          value={query} onChange={(e) => setQuery(e.target.value)} />
+        <SearchPill
+          size="md"
+          value={query}
+          onChange={setQuery}
+          placeholder="Название или исполнитель"
+          ariaLabel="Поиск альбома"
+        />
         {results.error ? <ErrorState text={results.error} onRetry={results.reload} />
           : results.loading ? <div className="flex justify-center py-8"><Spinner /></div>
           : !results.data?.length ? <p className="py-6 text-center text-sm text-muted">Альбомы не найдены</p>

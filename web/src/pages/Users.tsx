@@ -4,6 +4,7 @@ import type { AdminUserOut, InviteOut, UserCardOut } from '../api/types';
 import { ContextMenu, menuPressProps, useContextMenu, type MenuEntry } from '../components/ContextMenu';
 import { Icon } from '../components/Icon';
 import { MobileSearchDock } from '../components/MobileSearchDock';
+import { SearchPill } from '../components/SearchPill';
 import { CreateInviteSheet, InviteShareSheet, inviteShareUrl } from '../components/InviteModals';
 import { UnderlineTabs, type UnderlineTabOption } from '../components/ProfileTabs';
 import { Badge, Button, Empty, ErrorState, IconButton, PageHeader, SkeletonRows, cx } from '../components/ui';
@@ -252,31 +253,14 @@ export function UsersPage({ defaultTab = 'all' }: { defaultTab?: UsersTab }) {
         {(desktop || (me.is_admin && tab !== 'invites')) && (
           <div className="flex flex-wrap items-center gap-2.5">
             {desktop && (
-              <div className="relative min-w-[200px] flex-1">
-                <Icon
-                  name="search"
-                  size={16}
-                  className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-dim"
-                />
-                <input
-                  type="search"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder={tab === 'invites' ? 'Поиск по коду или имени…' : 'Поиск по имени, жанру…'}
-                  aria-label={tab === 'invites' ? 'Поиск приглашений' : 'Поиск людей'}
-                  className="h-10 w-full rounded-xl border border-line/70 bg-surface pl-10 pr-9 text-sm text-fg placeholder:text-dim outline-none transition focus:border-accent"
-                />
-                {query && (
-                  <button
-                    type="button"
-                    aria-label="Очистить поиск"
-                    onClick={() => setQuery('')}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-1 text-dim transition hover:text-fg"
-                  >
-                    <Icon name="x" size={14} />
-                  </button>
-                )}
-              </div>
+              <SearchPill
+                size="md"
+                className="min-w-[220px] max-w-md flex-1"
+                value={query}
+                onChange={setQuery}
+                placeholder={tab === 'invites' ? 'Код или имя…' : 'Что ищем?'}
+                ariaLabel={tab === 'invites' ? 'Поиск приглашений' : 'Поиск людей'}
+              />
             )}
 
             {me.is_admin && tab !== 'invites' && (

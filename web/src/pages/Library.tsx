@@ -8,6 +8,7 @@ import { api } from '../api/client';
 
 import { Icon } from '../components/Icon';
 import { MobileSearchDock } from '../components/MobileSearchDock';
+import { SearchPill } from '../components/SearchPill';
 import { ArtistBubble, TrackRow, TrackTableHeader } from '../components/catalog';
 import { TrackTable } from '../components/TrackTable';
 import { Empty, ErrorState, IconButton, PageBar, PageHeader, SectionTitle, SkeletonRows } from '../components/ui';
@@ -116,14 +117,14 @@ export function LibrarySearchPage() {
         toolbar={
           desktop ? (
             <div className="px-4 pb-2 lg:px-6">
-              <input
-                ref={input}
-                className="input"
-                type="search"
-                placeholder="Трек из плейлистов или исполнитель"
-                aria-label="Поиск по библиотеке"
+              <SearchPill
+                size="lg"
+                className="max-w-[34rem]"
+                inputRef={input}
                 value={q}
-                onChange={(e) => setQ(e.target.value)}
+                onChange={setQ}
+                placeholder="Что ищем?"
+                ariaLabel="Поиск по библиотеке"
               />
             </div>
           ) : undefined
@@ -135,7 +136,7 @@ export function LibrarySearchPage() {
           autoFocus={initialEmpty}
           value={q}
           onChange={setQ}
-          placeholder="Трек из плейлистов или исполнитель"
+          placeholder="Что ищем?"
           count={totalFound}
           onClose={() => {
             setQ('');
@@ -143,9 +144,7 @@ export function LibrarySearchPage() {
           }}
         />
       )}
-      {!dq ? (
-        <p className="px-4 py-8 text-center text-sm text-muted lg:px-6">Ищет среди треков ваших плейлистов и «Любимого» и среди исполнителей, на которых вы подписаны.</p>
-      ) : res.loading && !d ? (
+      {!dq ? null : res.loading && !d ? (
         <SkeletonRows n={6} />
       ) : res.error ? (
         <ErrorState text={res.error} onRetry={() => res.reload()} />

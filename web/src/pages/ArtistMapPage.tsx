@@ -1,8 +1,8 @@
 import { useContext, useEffect, useState } from 'react';
 import { api } from '../api/client';
 import { ArtistFollowButton, ArtistMap, ArtistMapPanel, useArtistMap } from '../components/ArtistMap';
-import { Icon } from '../components/Icon';
 import { MobileSearchDock } from '../components/MobileSearchDock';
+import { SearchPill } from '../components/SearchPill';
 import { ServiceText } from '../components/ServiceBadge';
 import { Cover, Empty, ErrorState, IconButton, PageHeader, SkeletonRows } from '../components/ui';
 import { useDesktop } from '../lib/desktop';
@@ -10,7 +10,6 @@ import { useDebounced } from '../lib/hooks';
 import { primeMobileSearchFocus } from '../lib/mobileSearch';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
-import { isCommittedEnter } from '../lib/keys';
 import { RouteBackground, enc, navigate } from '../lib/router';
 import { useSession } from '../lib/session';
 
@@ -73,18 +72,15 @@ export function ArtistMapPage({ refId }: { refId?: string }) {
         }
         toolbar={
           choosing && desktop ? (
-            <div className="relative px-4 pt-1">
-              <Icon name="search" size={20} className="pointer-events-none absolute left-7 top-1/2 mt-0.5 -translate-y-1/2 text-dim" />
-              <input
-                type="search"
-                enterKeyHint="search"
+            <div className="px-4 pt-1">
+              <SearchPill
+                size="lg"
+                className="max-w-[34rem]"
                 autoFocus={searching}
-                className="input h-12 rounded-full pl-11"
-                placeholder="С кого начать?"
-                aria-label="Найти исполнителя"
                 value={q}
-                onChange={(e) => setQ(e.target.value)}
-                onKeyDown={(e) => isCommittedEnter(e) && (e.target as HTMLInputElement).blur()}
+                onChange={setQ}
+                placeholder="С кого начать?"
+                ariaLabel="Найти исполнителя"
               />
             </div>
           ) : undefined

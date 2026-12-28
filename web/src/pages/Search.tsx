@@ -15,13 +15,13 @@ import { CandidateRow, fileRef } from '../components/candidate';
 import { ServiceText } from '../components/ServiceBadge';
 import { Icon } from '../components/Icon';
 import { MobileSearchDock } from '../components/MobileSearchDock';
+import { SearchPill } from '../components/SearchPill';
 import { Button, Cover, Empty, ErrorState, IconButton, Notice, PageBar, SectionTitle, Segmented, SkeletonRows, Spinner, cx } from '../components/ui';
 import { startDownload } from '../lib/actions';
 import { useDesktop } from '../lib/desktop';
 import { keptPlayableTracks } from '../lib/offline';
 import { qk } from '../lib/queryKeys';
 import { useHubReachable } from '../lib/reach';
-import { isCommittedEnter } from '../lib/keys';
 import { extendQueue, markQueued, useListen } from '../lib/listen';
 import { playSpotifyPlaylist } from '../lib/quickPlay';
 import { PlaylistRow } from '../components/Playlist';
@@ -133,36 +133,18 @@ export function SearchPage({ initialQuery, initialTab }: { initialQuery: string;
         {desktop ? (
           <>
             <h1 className="sr-only">Поиск</h1>
-            <div className="relative pt-3 max-[359px]:-mx-1.5">
-              <div className="flex min-h-12 items-center gap-1 rounded-2xl bg-surface pl-3 pr-0.5 ring-1 ring-inset ring-transparent focus-within:ring-fg/20">
-                <Icon name="search" size={20} className="pointer-events-none shrink-0 text-dim" />
-                <input
-                  ref={inputRef}
-                  type="search"
-                  maxLength={512}
-                  enterKeyHint="search"
-                  className="h-12 w-0 min-w-0 flex-1 appearance-none bg-transparent pl-1.5 text-base outline-none [&::-webkit-search-cancel-button]:appearance-none"
-                  placeholder="Трек, артист или альбом"
-                  aria-label="Поиск"
-                  value={q}
-                  onChange={(e) => setQ(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (!isCommittedEnter(e)) return;
-                    e.currentTarget.blur();
-                    commitSearch();
-                  }}
-                />
-                <div className="flex shrink-0 items-center">
-                  {q && (
-                    <IconButton
-                      icon="x"
-                      label="Очистить"
-                      className="!w-11 text-muted"
-                      onClick={() => { setQ(''); inputRef.current?.focus(); }}
-                    />
-                  )}
-                </div>
-              </div>
+            <div className="pt-3 pb-1">
+              <SearchPill
+                size="lg"
+                className="max-w-[34rem]"
+                inputRef={inputRef}
+                maxLength={512}
+                value={q}
+                onChange={setQ}
+                placeholder="Что ищем?"
+                ariaLabel="Поиск"
+                onSubmit={commitSearch}
+              />
             </div>
           </>
         ) : (
@@ -213,7 +195,7 @@ export function SearchPage({ initialQuery, initialTab }: { initialQuery: string;
       {!desktop && (
         <>
           <div aria-hidden="true" className="h-14" />
-          <MobileSearchDock open value={q} onChange={setQ} onSubmit={commitSearch} focusSeq={mobileFocusSeq} placeholder="Трек, артист или альбом" />
+          <MobileSearchDock open value={q} onChange={setQ} onSubmit={commitSearch} focusSeq={mobileFocusSeq} placeholder="Что ищем?" />
         </>
       )}
     </div>

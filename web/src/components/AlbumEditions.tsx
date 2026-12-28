@@ -7,6 +7,7 @@ import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
 import { useSession } from '../lib/session';
 import { attempt } from '../lib/ui';
+import { SearchPill } from './SearchPill';
 import { ServiceIcon, serviceName } from './ServiceBadge';
 import { Button, Cover, ErrorState, Loading, Sheet } from './ui';
 
@@ -166,9 +167,17 @@ export function AlbumEditions({ album, onClose, onMerged }: { album: AlbumOut; o
       </ul>
       {canAdd && (!search ? <Button variant="secondary" className="mt-4" onClick={() => setSearch(true)}>Добавить релиз</Button> : (
         <div className="mt-4 border-t border-line pt-4">
-          <input type="search" aria-label="Найти релиз для слияния" placeholder="Название или исполнитель" value={query} autoFocus
-            onChange={(e) => { setQuery(e.target.value); setPicked(null); }}
-            className="w-full rounded-lg bg-raised px-3 py-2 outline-none focus:ring-1 focus:ring-accent" />
+          <SearchPill
+            size="md"
+            autoFocus
+            value={query}
+            onChange={(next) => {
+              setQuery(next);
+              setPicked(null);
+            }}
+            placeholder="Название или исполнитель"
+            ariaLabel="Найти релиз для слияния"
+          />
           {query.trim().length >= 2 && (results.loading || query.trim() !== q ? <Loading /> : results.error ? <ErrorState text={results.error} onRetry={() => results.reload()} /> :
             <ul className="mt-2">
               {results.data?.map((choice) => <li key={choice.ref}>

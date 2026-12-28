@@ -3,6 +3,7 @@ import { api } from '../api/client';
 import type { CoverInfo, TrackOut, UploadOut } from '../api/types';
 import { Chip } from '../components/Chip';
 import { Icon } from '../components/Icon';
+import { SearchPill } from '../components/SearchPill';
 import { TrackTitle, VersionBadge } from '../components/TrackTitle';
 import { listenTrack } from '../components/catalog';
 import { Button, Cover, Field, IconButton, Sheet, Spinner, cx, iconButtonClass } from '../components/ui';
@@ -243,7 +244,7 @@ export function AlbumPick({ count, albums, onClose, onPick }: { count: number; a
       {albums.length > 0 && (
         <>
           <p className="pb-2 pt-4 text-sm font-semibold">Альбом из этой загрузки</p>
-          {albums.length > 8 && <input className="input mb-2" type="search" placeholder="Найти альбом" aria-label="Найти альбом" value={q} onChange={(e) => setQ(e.target.value)} />}
+          {albums.length > 8 && <SearchPill size="md" className="mb-2" value={q} onChange={setQ} placeholder="Найти альбом" ariaLabel="Найти альбом" />}
           <ul>
             {shown.map((a) => (
               <li key={a.key}>
@@ -279,7 +280,7 @@ export function FindRecord({ u, onClose, onPick }: { u: UploadOut; onClose: () =
       <p className="pb-3 text-xs text-muted">
         Файл: {u.title} — {u.artist || 'исполнитель не указан'} · {fmtDuration(u.duration_s)}
       </p>
-      <input className="input" type="search" value={q} autoFocus placeholder="Исполнитель и название" aria-label="Поиск по каталогу" onChange={(e) => setQ(e.target.value)} />
+      <SearchPill size="md" value={q} onChange={setQ} autoFocus placeholder="Исполнитель и название" ariaLabel="Поиск по каталогу" />
       <p className="pt-2 text-[11px] text-dim">Обложка — послушать запись, строка — выбрать её.</p>
       <div className="pt-3">
         {res.loading ? (

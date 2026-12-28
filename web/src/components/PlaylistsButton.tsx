@@ -10,6 +10,7 @@ import { isLiked, setLikes, toggleLike, useLiked, type LikeTarget } from '../lib
 import { attempt, toast } from '../lib/ui';
 import { Icon } from './Icon';
 import { LIKED_MARK, PlaylistRow, playlistLine, playlistLook } from './Playlist';
+import { SearchPill } from './SearchPill';
 import { Button, Loading, Sheet, cx, iconButtonClass } from './ui';
 import { MenuLine, menuPressProps } from './ContextMenu';
 
@@ -209,7 +210,7 @@ export function TrackPlaylists({ track, onClose }: { track: { title: string; nd_
           </div>
           {rows.length > 6 && (
             <div className="px-4 pt-3">
-              <input className="input" type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Найти плейлист" aria-label="Найти плейлист" />
+              <SearchPill size="md" value={q} onChange={setQ} placeholder="Что ищем?" ariaLabel="Найти плейлист" />
             </div>
           )}
           <NewPlaylist busy={busy} onCreate={create} />

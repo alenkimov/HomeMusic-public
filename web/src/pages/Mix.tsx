@@ -4,11 +4,11 @@ import type { CatalogArtist } from '../api/types';
 import { ArtistMap, ArtistMapPanel, ArtistsViewSwitch, useArtistMap, useArtistsView } from '../components/ArtistMap';
 import { Icon } from '../components/Icon';
 import { ArtistCard } from '../components/Artist';
+import { SearchPill } from '../components/SearchPill';
 import { Button, ErrorState, PageHeader, SkeletonRows } from '../components/ui';
 import { useDebounced } from '../lib/hooks';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
-import { isCommittedEnter } from '../lib/keys';
 import { navigate, useRoute } from '../lib/router';
 import {
   artistIdentityKey,
@@ -147,17 +147,14 @@ export function TastePage() {
         Отметьте хотя бы {PICK_MIN} исполнителей — с них начнутся «Моя волна» и «Микс дня», а об их новых релизах вы узнаете первыми. Дальше всё подстроится под то, что
         вы слушаете.
       </p>
-      <div className="relative px-4 pt-3">
-        <Icon name="search" size={20} className="pointer-events-none absolute left-7 top-1/2 mt-1.5 -translate-y-1/2 text-dim" />
-        <input
-          type="search"
-          enterKeyHint="search"
-          className="input h-12 rounded-full pl-11"
-          placeholder="Найти исполнителя"
-          aria-label="Найти исполнителя"
+      <div className="px-4 pt-3">
+        <SearchPill
+          size="lg"
+          className="max-w-[34rem]"
           value={q}
-          onChange={(e) => setQ(e.target.value)}
-          onKeyDown={(e) => isCommittedEnter(e) && (e.target as HTMLInputElement).blur()}
+          onChange={setQ}
+          placeholder="Найти исполнителя"
+          ariaLabel="Найти исполнителя"
         />
       </div>
       {picked.size > 0 && (
