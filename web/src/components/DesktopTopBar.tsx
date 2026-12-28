@@ -68,9 +68,9 @@ function useFramelessWindow() {
 }
 
 function WindowsWindowControls({ maximized }: { maximized: boolean }) {
-  const btn = 'flex h-8 w-10 items-center justify-center rounded-md text-muted transition-colors hover:bg-white/10 hover:text-white';
+  const btn = 'flex h-full w-11 items-center justify-center text-muted transition-colors hover:bg-white/10 hover:text-white';
   return (
-    <div className="ml-1.5 flex items-center border-l border-white/10 pl-1.5" data-no-drag>
+    <div className="-mr-2 ml-1 flex h-full items-stretch border-l border-white/10 pl-1" data-no-drag>
       <button type="button" aria-label="Свернуть" title="Свернуть" onClick={() => postWindowsCommand('winMinimize')} className={btn}>
         <Icon name="minus" size={15} />
       </button>
@@ -88,7 +88,7 @@ function WindowsWindowControls({ maximized }: { maximized: boolean }) {
         aria-label="Закрыть"
         title="Закрыть"
         onClick={() => postWindowsCommand('winClose')}
-        className="flex h-8 w-10 items-center justify-center rounded-md text-muted transition-colors hover:bg-[#e81123] hover:text-white"
+        className="flex h-full w-11 items-center justify-center text-muted transition-colors hover:bg-[#e81123] hover:text-white"
       >
         <Icon name="x" size={15} />
       </button>
@@ -308,7 +308,7 @@ function TopBarAccountMenu({ nativeWin, routeFull }: { nativeWin: boolean; route
       >
         <UserAvatar name={me.username} avatarUrl={me.avatar_url} size={28} />
         <Icon name="down" size={14} className={cx('text-muted transition-transform duration-150', menuOpen && 'rotate-180')} />
-        {(version.fresh || winHasUpdate) && <span className="absolute right-1.5 top-1.5 size-2 rounded-full bg-accent ring-2 ring-black" aria-hidden="true" />}
+        {(version.fresh || winHasUpdate) && <span className="absolute -right-0.5 -top-0.5 size-2 rounded-full bg-accent ring-2 ring-black" aria-hidden="true" />}
       </button>
       <FloatingPanel open={menuOpen} at={menuPos} onClose={closeMenu} anchorRef={menuBtnRef} label="Меню аккаунта" className="w-64 p-1.5">
         <div role="menu" aria-label="Меню аккаунта" onKeyDown={onPanelKeyDown} className="flex flex-col">
@@ -380,7 +380,7 @@ function TopBarRight({ nativeWin, frameless, maximized, routePath, routeFull }: 
   const iconBtn = 'relative flex size-9 items-center justify-center rounded-full transition-colors hover:bg-[#1f1f1f]';
 
   return (
-    <div className="flex items-center gap-1 justify-self-end">
+    <div className="flex h-full items-center gap-1 justify-self-end">
       {showOffline && (
         <Link to="/offline" className="mr-1 inline-flex h-8 items-center gap-1.5 rounded-full bg-info/16 px-3 text-xs font-semibold text-info transition-colors hover:bg-info/24">
           <Icon name="wifiOff" size={14} />
@@ -419,7 +419,7 @@ export function DesktopTopBar() {
     <header
       onMouseDown={onMouseDown}
       onDoubleClick={onDoubleClick}
-      className="hm-topbar fixed inset-x-0 top-0 z-30 grid h-14 select-none grid-cols-[minmax(max-content,1fr)_minmax(220px,34rem)_minmax(max-content,1fr)] items-center gap-3 bg-black px-3"
+      className="hm-topbar fixed inset-x-0 top-0 z-30 grid h-14 select-none grid-cols-[minmax(max-content,1fr)_minmax(220px,34rem)_minmax(max-content,1fr)] items-center gap-3 bg-black px-2"
     >
       <TopBarLeft nativeWin={nativeWin} />
       <TopBarSearch routePath={route.path} />

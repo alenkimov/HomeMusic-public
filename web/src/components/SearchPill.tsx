@@ -37,7 +37,7 @@ const SIZE_STYLES: Record<
 > = {
   lg: {
     capsule:
-      'group/search flex h-12 min-w-0 items-center gap-2.5 rounded-full bg-[#242424] pl-4 pr-1.5 transition-[background-color,box-shadow] duration-150 hover:bg-[#2a2a2a] hover:ring-1 hover:ring-white/18 focus-within:bg-[#2a2a2a] focus-within:ring-2 focus-within:ring-white',
+      'group/search flex h-12 min-w-0 items-center gap-2.5 rounded-full bg-[#242424] pl-4 pr-1.5 transition-[background-color,box-shadow] duration-150 hover:bg-[#2a2a2a] hover:ring-1 hover:ring-inset hover:ring-white/18 focus-within:bg-[#2a2a2a] focus-within:ring-2 focus-within:ring-inset focus-within:ring-white',
     iconSize: 20,
     iconClass: 'pointer-events-none shrink-0 text-[#b3b3b3] transition-colors group-focus-within/search:text-white',
     input: 'text-base pointer-fine:text-[15px] text-fg placeholder:text-[#a7a7a7]',
@@ -47,7 +47,7 @@ const SIZE_STYLES: Record<
   },
   md: {
     capsule:
-      'group/search flex h-[38px] min-w-0 items-center gap-2 rounded-full bg-[#242424] pl-3.5 pr-1 transition-[background-color,box-shadow] duration-150 hover:bg-[#2a2a2a] hover:ring-1 hover:ring-white/18 focus-within:bg-[#2a2a2a] focus-within:ring-2 focus-within:ring-white/90',
+      'group/search flex h-[38px] min-w-0 items-center gap-2 rounded-full bg-[#242424] pl-3.5 pr-1 transition-[background-color,box-shadow] duration-150 hover:bg-[#2a2a2a] hover:ring-1 hover:ring-inset hover:ring-white/18 focus-within:bg-[#2a2a2a] focus-within:ring-2 focus-within:ring-inset focus-within:ring-white/90',
     iconSize: 16,
     iconClass: 'pointer-events-none shrink-0 text-[#b3b3b3] transition-colors group-focus-within/search:text-white',
     input: 'text-base pointer-fine:text-sm text-fg placeholder:text-[#a7a7a7]',
@@ -57,7 +57,7 @@ const SIZE_STYLES: Record<
   },
   pill: {
     capsule:
-      'group/search flex h-[30px] min-w-0 items-center gap-1.5 rounded-full bg-white/[0.12] pl-3 pr-1 transition-[background-color,box-shadow] duration-150 hover:bg-white/[0.16] focus-within:bg-[#28282d] focus-within:ring-1 focus-within:ring-white/80',
+      'group/search flex h-[30px] min-w-0 items-center gap-1.5 rounded-full bg-white/[0.12] pl-3 pr-1 transition-[background-color,box-shadow] duration-150 hover:bg-white/[0.16] focus-within:bg-[#28282d] focus-within:ring-1 focus-within:ring-inset focus-within:ring-white/80',
     iconSize: 13,
     iconClass: 'pointer-events-none shrink-0 text-fg/75 transition-colors group-focus-within/search:text-fg',
     input: 'text-base pointer-fine:text-xs font-medium text-fg placeholder:text-fg/55',

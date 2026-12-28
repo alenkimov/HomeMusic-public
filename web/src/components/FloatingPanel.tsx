@@ -5,6 +5,7 @@ import { cx } from './ui';
 export interface FloatingPos {
   left: number;
   top: number;
+  maxHeight?: number;
 }
 
 export function placeFloatingPanel(
@@ -18,10 +19,32 @@ export function placeFloatingPanel(
   const width = Math.min(panelWidth, vw - 16);
   const rawLeft = align === 'right' ? anchorRect.right - width : anchorRect.left;
   const left = Math.max(8, Math.min(rawLeft, vw - width - 8));
-  const top = anchorRect.bottom + 6 + estHeight <= vh - 8
-    ? anchorRect.bottom + 6
-    : Math.max(8, anchorRect.top - estHeight - 6);
-  return { left, top };
+
+  const topBarBottom = typeof document !== 'undefined'
+    ? document.querySelector('.hm-topbar')?.getBoundingClientRect().bottom
+    : undefined;
+  const dockHeight = typeof document !== 'undefined'
+    ? document.querySelector('.hm-dock')?.getBoundingClientRect().height
+    : undefined;
+  const topPad = typeof topBarBottom === 'number' && topBarBottom > 0 ? Math.max(8, Math.round(topBarBottom) + 6) : 8;
+  const bottomPad = typeof dockHeight === 'number' && dockHeight > 0 ? Math.max(8, Math.round(dockHeight) + 8) : 12;
+
+  const spaceBelow = vh - bottomPad - (anchorRect.bottom + 6);
+  const spaceAbove = (anchorRect.top - 6) - topPad;
+  const placeBelow = spaceBelow >= Math.min(estHeight, 240) || spaceBelow >= spaceAbove;
+
+  let top: number;
+  let maxHeight: number;
+  if (placeBelow) {
+    top = Math.max(topPad, Math.round(anchorRect.bottom + 6));
+    maxHeight = Math.max(140, Math.floor(vh - bottomPad - top));
+  } else {
+    maxHeight = Math.max(140, Math.floor(spaceAbove));
+    const panelH = Math.min(estHeight, maxHeight);
+    top = Math.max(topPad, Math.round(anchorRect.top - 6 - panelH));
+  }
+
+  return { left, top, maxHeight };
 }
 
 /** Light-dismiss floating overlay mounted in `document.body` only while `open` is true (safe on iOS 15–18, Android, and desktop). */
@@ -60,14 +83,19 @@ export function FloatingPanel({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose();
     };
+    const onWindowScroll = (event: Event) => {
+      const target = event.target;
+      if (target instanceof Node && panelRef.current?.contains(target)) return;
+      onClose();
+    };
     window.addEventListener('pointerdown', onPointerDown, true);
     window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('scroll', onClose, { passive: true, capture: true });
+    window.addEventListener('scroll', onWindowScroll, { passive: true, capture: true });
     window.addEventListener('resize', onClose);
     return () => {
       window.removeEventListener('pointerdown', onPointerDown, true);
       window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('scroll', onClose, true);
+      window.removeEventListener('scroll', onWindowScroll, true);
       window.removeEventListener('resize', onClose);
     };
   }, [open, onClose, anchorRef]);
@@ -80,7 +108,7 @@ export function FloatingPanel({
       role={role}
       aria-label={label}
       data-source-details={dataSourceDetails ? '' : undefined}
-      style={{ left: at.left, top: at.top }}
+      style={{ left: at.left, top: at.top, ...(at.maxHeight ? { maxHeight: at.maxHeight } : {}) }}
       onClick={(event) => event.stopPropagation()}
       onPointerDown={(event) => event.stopPropagation()}
       className={cx(

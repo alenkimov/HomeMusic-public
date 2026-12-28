@@ -8,6 +8,7 @@ import { UNTAGGED, assignTrackTags, closeTagsSheet, filterActive, filterWords, s
 import { attempt, toast } from '../lib/ui';
 import { Chip } from './Chip';
 import { Icon } from './Icon';
+import { SearchPill } from './SearchPill';
 import { EditTagSheet } from './TagEditor';
 import { Button, Field, Loading, Sheet, cx } from './ui';
 
@@ -291,10 +292,7 @@ export function TagFilterBody({ songIds, filter, onChange, onSave, wrap }: ListT
   };
   return (
     <div className="space-y-3" role="group" aria-label="Фильтр по тегам">
-      <div className="flex h-10 items-center gap-2 rounded-xl bg-fg/10 px-3">
-        <Icon name="search" size={16} className="shrink-0 text-muted" />
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Найти тег" aria-label="Найти тег" maxLength={64} className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-dim" />
-      </div>
+      <SearchPill size="md" value={q} onChange={setQ} placeholder="Найти тег" ariaLabel="Найти тег" maxLength={64} />
       {!groups.some((g) => g.tags.length) && <p className="text-sm text-muted">{needle ? 'Такого тега у треков этого списка нет.' : 'У треков этого списка пока нет тегов.'}</p>}
       {groups.map((g) => {
         const all = wrap && (needle || whole.includes(g.id) || g.tags.length <= FIRST + 1) ? g.tags : wrap ? g.tags.slice(0, Math.max(FIRST, g.tags.filter((t) => filter[t.id]).length)) : g.tags;

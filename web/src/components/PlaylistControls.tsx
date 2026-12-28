@@ -260,7 +260,7 @@ export function PlaylistFilterBar({
 
   const openAllTags = (e: MouseEvent<HTMLButtonElement>) => {
     if (desktop) {
-      setTagsPanelPos(placeFloatingPanel(e.currentTarget.getBoundingClientRect(), 384, 380, 'left'));
+      setTagsPanelPos(placeFloatingPanel(e.currentTarget.getBoundingClientRect(), 384, 440, 'left'));
     }
     setAllTagsOpen(true);
   };
@@ -417,21 +417,23 @@ export function PlaylistFilterBar({
           onClose={() => setAllTagsOpen(false)}
           anchorRef={tagsAnchorRef}
           label="Теги"
-          className="max-h-[70dvh] w-96 overflow-y-auto p-4"
+          className="flex w-96 flex-col overflow-hidden p-0"
         >
-          <div className="mb-3 flex items-baseline justify-between gap-2">
-            <span className="text-sm font-semibold">Теги</span>
+          <div className="flex shrink-0 items-baseline justify-between gap-2 px-4 pb-2 pt-3.5">
+            <span className="text-base font-bold">Теги</span>
             <span className="text-xs text-dim">1 клик — включить · 2 — исключить</span>
           </div>
-          <TagFilterBody
-            songIds={songIds}
-            filter={filter}
-            onChange={onFilterChange}
-            onSave={onSaveSelection ? () => { setAllTagsOpen(false); onSaveSelection(); } : undefined}
-            count={shownCount}
-            wrap
-          />
-          <div className="mt-3 flex items-center justify-between border-t border-line/60 pt-2.5 text-xs text-muted">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4 pt-1">
+            <TagFilterBody
+              songIds={songIds}
+              filter={filter}
+              onChange={onFilterChange}
+              onSave={onSaveSelection ? () => { setAllTagsOpen(false); onSaveSelection(); } : undefined}
+              count={shownCount}
+              wrap
+            />
+          </div>
+          <div className="flex shrink-0 items-center justify-between border-t border-line/60 px-4 py-2.5 text-xs text-muted">
             <span className="tabular-nums">{shownCount} из {songIds.length}</span>
             {hasTagFilter && (
               <button type="button" className="text-fg hover:underline" onClick={() => onFilterChange({})}>
