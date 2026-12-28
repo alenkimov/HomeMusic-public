@@ -320,6 +320,8 @@ async def _merge_lyric_texts(
     target: LyricText,
     existing_texts: list[LyricText],
     existing_timings: list[LyricTiming],
+    variant_text: dict[int, tuple[LyricsVariant, clean.CleanedLyrics, LyricText]] | None = None,
+    reads: list[LyricsSourceRead] | None = None,
 ) -> None:
     merged_srcs = list(target.sources or [])
     for src in lt.sources or []:
@@ -346,12 +348,31 @@ async def _merge_lyric_texts(
             None,
         )
         if tm_clash is not None:
+            lyr_row = await s.get(Lyrics, lt.track_id)
+            if lyr_row is not None and lyr_row.timing_id == tm.id:
+                lyr_row.timing_id = tm_clash.id
+            if reads is not None:
+                for rd in reads:
+                    if rd.timing_id == tm.id:
+                        rd.timing_id = tm_clash.id
             await s.execute(update(Lyrics).where(Lyrics.timing_id == tm.id).values(timing_id=tm_clash.id))
             await s.execute(update(LyricsSourceRead).where(LyricsSourceRead.timing_id == tm.id).values(timing_id=tm_clash.id))
             await s.delete(tm)
             existing_timings.remove(tm)
         else:
             tm.text_id = target.id
+
+    lyr_for_text = await s.get(Lyrics, lt.track_id)
+    if lyr_for_text is not None and lyr_for_text.text_id == lt.id:
+        lyr_for_text.text_id = target.id
+    if reads is not None:
+        for rd in reads:
+            if rd.text_id == lt.id:
+                rd.text_id = target.id
+    if variant_text is not None:
+        for vid, (var_obj, cl_obj, cur_lt) in list(variant_text.items()):
+            if cur_lt.id == lt.id:
+                variant_text[vid] = (var_obj, cl_obj, target)
 
     await s.execute(update(Lyrics).where(Lyrics.text_id == lt.id).values(text_id=target.id))
     await s.execute(update(LyricsSourceRead).where(LyricsSourceRead.text_id == lt.id).values(text_id=target.id))
@@ -369,6 +390,8 @@ async def _apply_variant_to_text_cluster(
     v_stripped: list[str],
     existing_texts: list[LyricText],
     existing_timings: list[LyricTiming],
+    variant_text: dict[int, tuple[LyricsVariant, clean.CleanedLyrics, LyricText]],
+    reads: list[LyricsSourceRead],
 ) -> LyricText:
     nhash = norm_hash_of(cleaned.lines_text)
     matched_text: LyricText | None = next((t for t in existing_texts if t.norm_hash == nhash), None)
@@ -428,7 +451,7 @@ async def _apply_variant_to_text_cluster(
             new_hash = norm_hash_of(lt_lines)
             clash_lt = next((o for o in existing_texts if o.id != matched_text.id and o.norm_hash == new_hash), None)
             if clash_lt is not None:
-                await _merge_lyric_texts(s, matched_text, clash_lt, existing_texts, existing_timings)
+                await _merge_lyric_texts(s, matched_text, clash_lt, existing_texts, existing_timings, variant_text, reads)
                 return clash_lt
             matched_text.lines_text = lt_lines
             matched_text.norm_hash = new_hash
@@ -500,7 +523,7 @@ async def sync_track_layers(
                 lt.norm_hash = new_hash
                 lt.has_censor_masks = has_censor_masks(scrubbed)
             else:
-                await _merge_lyric_texts(s, lt, clash_lt, existing_texts, existing_timings)
+                await _merge_lyric_texts(s, lt, clash_lt, existing_texts, existing_timings, None, reads)
 
     all_stripped: list[str] = []
     variant_text: dict[int, tuple[LyricsVariant, clean.CleanedLyrics, LyricText]] = {}
@@ -548,7 +571,7 @@ async def sync_track_layers(
                 all_stripped.append(ad)
         v = variant_by_id[vid]
         matched_text = await _apply_variant_to_text_cluster(
-            s, track_id, v, cleaned, v_stripped, existing_texts, existing_timings
+            s, track_id, v, cleaned, v_stripped, existing_texts, existing_timings, variant_text, reads
         )
         variant_text[v.id] = (v, cleaned, matched_text)
 
@@ -586,7 +609,7 @@ async def sync_track_layers(
                     lt.norm_hash = new_hash
                     lt.has_censor_masks = has_censor_masks(unmasked_lines)
                 else:
-                    await _merge_lyric_texts(s, lt, clash_lt, existing_texts, existing_timings)
+                    await _merge_lyric_texts(s, lt, clash_lt, existing_texts, existing_timings, variant_text, reads)
         await s.flush()
 
     # Refresh any pre-existing LyricTiming rows whose parent LyricText got uncensored or had headers/edges stripped
