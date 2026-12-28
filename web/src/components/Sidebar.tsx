@@ -2,10 +2,10 @@ import { CollapsedLibraryRail, CreatePlaylist, LibraryList } from './LibraryList
 import { api } from '../api/client';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
-import { Link, navigate, useRoute } from '../lib/router';
+import { Link, useRoute } from '../lib/router';
 import { toggleSidebarCollapsed, useSidebarCollapsed } from '../lib/sidebarState';
 import { Icon } from './Icon';
-import { cx, IconButton, PlayingBars } from './ui';
+import { cx, IconButton, iconButtonClass, PlayingBars } from './ui';
 import { useListen } from '../lib/listen';
 import { selectionListId } from '../lib/playbackModes';
 
@@ -44,10 +44,20 @@ export function Sidebar() {
               onClick={toggleSidebarCollapsed}
               className="!h-10 !w-10 text-muted hover:text-fg"
             />
-            <CreatePlaylist
-              compact
-              buttonClassName="!h-9 !w-9 rounded-full bg-fg/[0.06] text-muted hover:bg-fg/[0.12] hover:text-fg"
-            />
+            <Link
+              to="/library/search"
+              title="Поиск по библиотеке"
+              aria-label="Поиск по библиотеке"
+              aria-current={at('/library/search') ? 'page' : undefined}
+              className={cx(
+                'flex size-9 items-center justify-center rounded-full transition-colors',
+                at('/library/search')
+                  ? 'bg-accent/18 text-accent hover:bg-accent/25'
+                  : 'bg-fg/[0.06] text-muted hover:bg-fg/[0.12] hover:text-fg',
+              )}
+            >
+              <Icon name="search" size={17} />
+            </Link>
           </div>
           <div className="no-scrollbar flex w-full flex-1 flex-col items-center gap-1.5 overflow-y-auto overscroll-contain px-1.5 pb-2">
             <CollapsedLibraryRail lists={lists.data} selections={sels.data} />
@@ -74,13 +84,15 @@ export function Sidebar() {
               </div>
               <div className="flex items-center gap-0.5 text-muted" role="group" aria-label="Библиотека">
                 <CreatePlaylist compact />
-                <IconButton
-                  icon="search"
-                  size={17}
-                  label="Поиск по библиотеке"
-                  onClick={() => navigate('/library/search')}
-                  className="!h-8 !w-8 text-muted hover:text-fg"
-                />
+                <Link
+                  to="/library/search"
+                  title="Поиск по библиотеке"
+                  aria-label="Поиск по библиотеке"
+                  aria-current={at('/library/search') ? 'page' : undefined}
+                  className={iconButtonClass(cx('!h-8 !w-8', at('/library/search') ? '!text-accent' : 'text-muted hover:text-fg'))}
+                >
+                  <Icon name="search" size={17} />
+                </Link>
               </div>
             </div>
             <LibraryList kind="playlist" lists={lists.data} compact />
