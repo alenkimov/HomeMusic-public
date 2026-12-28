@@ -8,7 +8,7 @@ import { cycleRepeat, cycleShuffle, getListenState, hasNext, hasPrev, next, prev
 import { listPolicy } from '../lib/playbackModes';
 import { isUpload, type ListenTrack } from '../lib/listenTrack';
 import { useSeek } from '../lib/seek';
-import { Link, ROUTE_EVENT, parseHash } from '../lib/router';
+import { Link, ROUTE_EVENT, closePlayer, parseHash } from '../lib/router';
 import { openShare, prefetchTrackLinks } from '../lib/shareTrack';
 import { useTrackLyrics } from '../lib/trackLyrics';
 import { PlayLine } from './FileInfo';
@@ -20,6 +20,35 @@ import { DockKaraokeOverlay, DockSeekLyric, useDockLyricEnabled } from './SeekLi
 import { TrackMenuButton, menuTrackOf, type MenuTrack } from './TrackMenu';
 import { trackMenuAt } from '../lib/trackMenu';
 import { Button, Cover, IconButton, Marquee, cx, iconButtonClass, playButtonClass } from './ui';
+
+export function toggleDesktopPlayerCover(currentHash: string, close: (fallback: string) => void): boolean {
+  if (parseHash(currentHash).path !== '/player') return false;
+  if (typeof document !== 'undefined' && document.fullscreenElement) {
+    void document.exitFullscreen().catch((err) => console.debug('exitFullscreen failed', err));
+  }
+  close('/home');
+  return true;
+}
+
+function getPlayerOpen(): boolean {
+  return typeof window !== 'undefined' && window.location
+    ? parseHash(window.location.hash || '').path === '/player'
+    : false;
+}
+
+function subscribePlayerOpen(cb: () => void): () => void {
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
+    return () => {};
+  }
+  window.addEventListener('hashchange', cb);
+  window.addEventListener('popstate', cb);
+  window.addEventListener(ROUTE_EVENT, cb);
+  return () => {
+    window.removeEventListener('hashchange', cb);
+    window.removeEventListener('popstate', cb);
+    window.removeEventListener(ROUTE_EVENT, cb);
+  };
+}
 
 function ChoosePlaybackFile({ compact = false }: { compact?: boolean }) {
   const track = useListen((state) => state.track);
@@ -46,6 +75,7 @@ export function DesktopPlayer() {
   const volume = useListen((s) => s.volume);
   const onWave = useListen((s) => s.context.startsWith('wave:'));
   const hasManual = useListen((s) => s.manualQueue.length > 0);
+  const playerOpen = useSyncExternalStore(subscribePlayerOpen, getPlayerOpen, () => false);
   const volumeControl = useRef<HTMLDivElement>(null);
   const lastVolume = useRef(0.7);
 
@@ -83,8 +113,24 @@ export function DesktopPlayer() {
         <div className="hm-dock-track flex min-w-0 items-center" onContextMenu={menuTrack ? trackMenuAt(menuTrack, undefined, true) : undefined}>
           {track ? (
             <>
-              <Link to="/player" title="Открыть плеер" className="shrink-0">
+              <Link
+                to="/player"
+                title={playerOpen ? 'Свернуть плеер' : 'Открыть плеер'}
+                aria-label={playerOpen ? 'Свернуть плеер' : 'Открыть плеер'}
+                aria-expanded={playerOpen}
+                onClick={(e) => {
+                  if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
+                  if (toggleDesktopPlayerCover(window.location.hash, closePlayer)) e.preventDefault();
+                }}
+                className="group/cover relative shrink-0"
+              >
                 <Cover src={track.cover_small_url || track.cover_url} size={56} alt="" />
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute right-1 top-1 grid size-6 place-items-center rounded-full bg-black/70 text-white opacity-0 transition-opacity duration-150 group-hover/cover:opacity-100"
+                >
+                  <Icon name="down" size={14} className={playerOpen ? '' : 'rotate-180'} />
+                </span>
               </Link>
               {/* Hug the track title/artist width so Like + Share stay right beside the text like Spotify */}
               <span className="ml-3 min-w-0">

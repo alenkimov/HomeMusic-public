@@ -4,6 +4,7 @@ import type {
   isOnScreenLyricsVisible as IsOnScreenLyricsVisibleFn,
   resolveDockTopSlot as ResolveDockTopSlotFn,
   resolveStepPreview as ResolveStepPreviewFn,
+  toggleDesktopPlayerCover as ToggleDesktopPlayerCoverFn,
 } from '../components/DesktopPlayer';
 import type { resolveDockKaraokeLine as ResolveDockKaraokeLineFn } from '../components/SeekLine';
 import type { LyricsLine } from '../lib/lyrics';
@@ -212,9 +213,12 @@ function makeStorage(): Storage {
 let resolveDockTopSlot: typeof ResolveDockTopSlotFn;
 let isOnScreenLyricsVisible: typeof IsOnScreenLyricsVisibleFn;
 let resolveStepPreview: typeof ResolveStepPreviewFn;
+let toggleDesktopPlayerCover: typeof ToggleDesktopPlayerCoverFn;
 let resolveDockKaraokeLine: typeof ResolveDockKaraokeLineFn;
 let dockWordHoldMs: number;
 let querySelectorSpy: ReturnType<typeof vi.fn>;
+let mockFullscreenElement: unknown = null;
+let exitFullscreenSpy: ReturnType<typeof vi.fn>;
 let mockHash = '#/home';
 let listenMod: typeof import('../lib/listen');
 let stateMod: typeof import('../lib/listenState');
@@ -239,10 +243,15 @@ beforeAll(async () => {
     },
   });
   querySelectorSpy = vi.fn(() => null);
+  exitFullscreenSpy = vi.fn(() => Promise.resolve());
   vi.stubGlobal('document', {
     documentElement: { dataset: {} },
     hidden: false,
     visibilityState: 'visible',
+    get fullscreenElement() {
+      return mockFullscreenElement;
+    },
+    exitFullscreen: exitFullscreenSpy,
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
     createElement: vi.fn(() => ({ canPlayType: () => 'probably' })),
@@ -287,6 +296,7 @@ beforeAll(async () => {
   resolveDockTopSlot = dockMod.resolveDockTopSlot;
   isOnScreenLyricsVisible = dockMod.isOnScreenLyricsVisible;
   resolveStepPreview = dockMod.resolveStepPreview;
+  toggleDesktopPlayerCover = dockMod.toggleDesktopPlayerCover;
   resolveDockKaraokeLine = seekLineMod.resolveDockKaraokeLine;
   dockWordHoldMs = seekLineMod.DOCK_WORD_HOLD_MS;
   listenMod = loadedListen;
@@ -365,6 +375,40 @@ describe('isOnScreenLyricsVisible', () => {
     mockHash = '#/lyrics-lab?track=1';
     expect(isOnScreenLyricsVisible()).toBe(true);
     mockHash = '#/home';
+  });
+});
+
+describe('toggleDesktopPlayerCover', () => {
+  it('closes /player with /home fallback and returns true when /player is active', () => {
+    const close = vi.fn();
+    expect(toggleDesktopPlayerCover('#/player', close)).toBe(true);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(close).toHaveBeenCalledWith('/home');
+
+    const closeWithQuery = vi.fn();
+    expect(toggleDesktopPlayerCover('#/player?panel=lyrics', closeWithQuery)).toBe(true);
+    expect(closeWithQuery).toHaveBeenCalledTimes(1);
+    expect(closeWithQuery).toHaveBeenCalledWith('/home');
+  });
+
+  it('exits browser fullscreen before closing /player when fullscreenElement is set', () => {
+    exitFullscreenSpy.mockClear();
+    mockFullscreenElement = {};
+    try {
+      const close = vi.fn();
+      expect(toggleDesktopPlayerCover('#/player', close)).toBe(true);
+      expect(exitFullscreenSpy).toHaveBeenCalledTimes(1);
+      expect(close).toHaveBeenCalledWith('/home');
+    } finally {
+      mockFullscreenElement = null;
+    }
+  });
+
+  it('does not call close and returns false when another route is active', () => {
+    const close = vi.fn();
+    expect(toggleDesktopPlayerCover('#/home', close)).toBe(false);
+    expect(toggleDesktopPlayerCover('#/playlist/12', close)).toBe(false);
+    expect(close).not.toHaveBeenCalled();
   });
 });
 
