@@ -741,3 +741,72 @@ async def test_prepare_clip_cancellation_does_not_abort_shared_download(video_en
     p2 = await t2
     assert p2.is_file()
     assert calls == 1
+
+
+async def test_omv_rejected_when_oembed_reveals_official_audio(video_env):
+    mock = video_env["mock"]
+    c = video_env["client"]
+
+    # YTM strips "(Official Audio)" from title and marks it OMV, while oEmbed has the real YouTube title.
+    mock.post(music_videos.YTM_API_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json=_ytm_payload([
+                _ytm_row(
+                    video_id="UJ3COIHd954",
+                    title="Captain",
+                    artist="Miyagi",
+                    duration="3:30",
+                    video_type="MUSIC_VIDEO_TYPE_OMV",
+                    views="95M views",
+                ),
+                _ytm_row(
+                    video_id="RealClipId1",
+                    title="Captain (Official Video)",
+                    artist="Miyagi",
+                    duration="3:32",
+                    video_type="MUSIC_VIDEO_TYPE_OMV",
+                    views="40M views",
+                ),
+            ]),
+        )
+    )
+
+    def oembed_handler(request: httpx.Request) -> httpx.Response:
+        target = request.url.params.get("url", "")
+        if "UJ3COIHd954" in target:
+            return httpx.Response(200, json={"title": "Miyagi - Captain (Official Audio)", "author_name": "Miyagi"})
+        if "RealClipId1" in target:
+            return httpx.Response(200, json={"title": "Miyagi - Captain (Official Video)", "author_name": "Hajime"})
+        return httpx.Response(404)
+
+    oembed_route = mock.get(music_videos.YOUTUBE_OEMBED_URL).mock(side_effect=oembed_handler)
+
+    r1 = await c.get("/api/video/info", params={"track_id": video_env["t_captain"]})
+    assert r1.status_code == 200, r1.text
+    d1 = r1.json()
+    assert d1["found"] is True
+    assert d1["youtube_id"] == "RealClipId1"
+    assert d1["source"] == "ytm_omv"
+    assert oembed_route.call_count == 2
+
+    # When only the disguised Official Audio (or 404/401) exists, discovery rejects it.
+    mock.post(music_videos.YTM_API_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json=_ytm_payload([
+                _ytm_row(
+                    video_id="UJ3COIHd954",
+                    title="Captain",
+                    artist="Miyagi",
+                    duration="3:30",
+                    video_type="MUSIC_VIDEO_TYPE_OMV",
+                ),
+            ]),
+        )
+    )
+    mock.get(music_videos.ITUNES_SEARCH_URL).mock(return_value=httpx.Response(200, json={"resultCount": 0, "results": []}))
+
+    r2 = await c.get("/api/video/info", params={"track_id": video_env["t_captain"], "force": "true"})
+    assert r2.status_code == 200, r2.text
+    assert r2.json()["found"] is False

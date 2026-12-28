@@ -47,6 +47,7 @@ MIN_CLIP_BYTES = 32_768
 
 YTM_API_URL = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false"
 YTM_VIDEOS_PARAMS = "EgWKAQIQAWoKEAkQBRAKEAMQBA=="
+YOUTUBE_OEMBED_URL = "https://www.youtube.com/oembed"
 ITUNES_SEARCH_URL = "https://itunes.apple.com/search"
 GENIUS_SEARCH_URL = "https://genius.com/api/search/song"
 GENIUS_SONG_URL = "https://genius.com/api/songs/{song_id}"
@@ -461,27 +462,24 @@ async def _search_ytm_videos(client: httpx.AsyncClient, query: str) -> list[_Ytm
     return out
 
 
-def _pick_omv(videos: list[_YtmVideo], ctx: _ResolvedQuery) -> _FoundClip | None:
+def _omv_candidates(videos: list[_YtmVideo], ctx: _ResolvedQuery) -> list[_FoundClip]:
     scored: list[tuple[float, int, _YtmVideo]] = []
     for cand in videos:
-        if cand.video_type != "MUSIC_VIDEO_TYPE_OMV":
-            continue
-        if is_non_clip_title(cand.title, ctx.eff_title):
+        if cand.video_type != "MUSIC_VIDEO_TYPE_OMV" or is_non_clip_title(cand.title, ctx.eff_title):
             continue
         if not _duration_ok(cand.duration_s, ctx.eff_duration_s):
             continue
         a_score, t_score = _match_scores(cand.title, cand.channel, ctx.primary_artist, ctx.eff_title, ctx.base_title)
-        if a_score < 78.0 or t_score < 78.0:
-            continue
-        scored.append((a_score + t_score, cand.views, cand))
-    if not scored:
-        return None
+        if a_score >= 78.0 and t_score >= 78.0:
+            scored.append((a_score + t_score, cand.views, cand))
     scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
-    best = scored[0][2]
-    return _FoundClip(
-        youtube_id=best.video_id, title=best.title, channel=best.channel or None,
-        duration_s=best.duration_s, thumbnail_url=best.thumbnail_url, source="ytm_omv",
-    )
+    return [
+        _FoundClip(
+            youtube_id=c.video_id, title=c.title, channel=c.channel or None,
+            duration_s=c.duration_s, thumbnail_url=c.thumbnail_url, source="ytm_omv",
+        )
+        for _, _, c in scored
+    ]
 
 
 async def _itunes_corroborate(client: httpx.AsyncClient, ctx: _ResolvedQuery) -> int | None:
@@ -552,28 +550,24 @@ async def _genius_youtube_id(ctx: _ResolvedQuery) -> str | None:
     return None
 
 
-def _pick_corroborated_ytm(videos: list[_YtmVideo], ctx: _ResolvedQuery, itunes_dur: int) -> _FoundClip | None:
+def _corroborated_ytm_candidates(videos: list[_YtmVideo], ctx: _ResolvedQuery, itunes_dur: int) -> list[_FoundClip]:
     scored: list[tuple[bool, float, int, _YtmVideo]] = []
     for cand in videos:
         if cand.video_type not in ("MUSIC_VIDEO_TYPE_OMV", "MUSIC_VIDEO_TYPE_UGC", ""):
             continue
-        if is_non_clip_title(cand.title, ctx.eff_title):
-            continue
-        if not _duration_ok(cand.duration_s, ctx.eff_duration_s, itunes_s=itunes_dur):
+        if is_non_clip_title(cand.title, ctx.eff_title) or not _duration_ok(cand.duration_s, ctx.eff_duration_s, itunes_s=itunes_dur):
             continue
         a_score, t_score = _match_scores(cand.title, cand.channel, ctx.primary_artist, ctx.eff_title, ctx.base_title)
-        if max(a_score, t_score) < 80.0:
-            continue
-        both = a_score >= 78.0 and t_score >= 78.0
-        scored.append((both, a_score + t_score, cand.views, cand))
-    if not scored:
-        return None
+        if max(a_score, t_score) >= 80.0:
+            scored.append((a_score >= 78.0 and t_score >= 78.0, a_score + t_score, cand.views, cand))
     scored.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
-    best = scored[0][3]
-    return _FoundClip(
-        youtube_id=best.video_id, title=best.title, channel=best.channel or None,
-        duration_s=best.duration_s, thumbnail_url=best.thumbnail_url, source="itunes+ytm_ugc",
-    )
+    return [
+        _FoundClip(
+            youtube_id=c.video_id, title=c.title, channel=c.channel or None,
+            duration_s=c.duration_s, thumbnail_url=c.thumbnail_url, source="itunes+ytm_ugc",
+        )
+        for _, _, _, c in scored
+    ]
 
 
 def _clip_from_id(vid: str, by_id: dict[str, _YtmVideo], ctx: _ResolvedQuery, itunes_dur: int, source: str) -> _FoundClip | None:
@@ -588,9 +582,42 @@ def _clip_from_id(vid: str, by_id: dict[str, _YtmVideo], ctx: _ResolvedQuery, it
     )
 
 
+async def _verify_oembed_clip(client: httpx.AsyncClient, clip: _FoundClip, track_title: str) -> _FoundClip | None:
+    try:
+        r = await client.get(YOUTUBE_OEMBED_URL, params={"url": WATCH_URL.format(id=clip.youtube_id), "format": "json"})
+        data = r.json() if r.status_code == 200 else None
+    except (*EXTERNAL_ERRORS, ValueError) as exc:
+        log.info("youtube oembed failed for %s: %r", clip.youtube_id, exc)
+        return clip
+    if r.status_code in (401, 404):
+        return None
+    if not isinstance(data, dict):
+        return clip
+    real_title, author = str(data.get("title") or "").strip(), str(data.get("author_name") or "").strip()
+    if real_title and is_non_clip_title(real_title, track_title):
+        return None
+    return _FoundClip(
+        youtube_id=clip.youtube_id, title=clip.title or real_title, channel=clip.channel or author or None,
+        duration_s=clip.duration_s, thumbnail_url=clip.thumbnail_url, source=clip.source,
+    )
+
+
+async def _pick_verified(
+    client: httpx.AsyncClient, cands: list[_FoundClip], track_title: str, rejected: set[str],
+) -> _FoundClip | None:
+    for cand in cands:
+        if cand.youtube_id in rejected:
+            continue
+        if (verified := await _verify_oembed_clip(client, cand, track_title)) is not None:
+            return verified
+        rejected.add(cand.youtube_id)
+    return None
+
+
 async def _run_discovery(ctx: _ResolvedQuery) -> _FoundClip | None:
     videos: list[_YtmVideo] = []
     seen_ids: set[str] = set()
+    rejected_ids: set[str] = set()
     async with make_client(timeout=12) as ytm_client:
         queries = [f"{ctx.primary_artist} {ctx.eff_title}"]
         if ctx.base_title.casefold() != ctx.eff_title.casefold():
@@ -600,20 +627,21 @@ async def _run_discovery(ctx: _ResolvedQuery) -> _FoundClip | None:
                 if item.video_id not in seen_ids:
                     seen_ids.add(item.video_id)
                     videos.append(item)
-            if (hit := _pick_omv(videos, ctx)) is not None:
+            if (hit := await _pick_verified(ytm_client, _omv_candidates(videos, ctx), ctx.eff_title, rejected_ids)) is not None:
                 return hit
 
-    async with make_client(timeout=10) as itunes_client:
-        itunes_dur = await _itunes_corroborate(itunes_client, ctx)
-    if itunes_dur is None:
-        return None
-
-    by_id = {v.video_id: v for v in videos}
-    if (facts_vid := _extract_youtube_id(ctx.facts_youtube_url)) and (clip := _clip_from_id(facts_vid, by_id, ctx, itunes_dur, "itunes+facts")) is not None:
-        return clip
-    if (genius_vid := await _genius_youtube_id(ctx)) and (clip := _clip_from_id(genius_vid, by_id, ctx, itunes_dur, "itunes+genius")) is not None:
-        return clip
-    return _pick_corroborated_ytm(videos, ctx, itunes_dur)
+    async with make_client(timeout=10) as client:
+        itunes_dur = await _itunes_corroborate(client, ctx)
+        if itunes_dur is None:
+            return None
+        by_id = {v.video_id: v for v in videos}
+        if (facts_vid := _extract_youtube_id(ctx.facts_youtube_url)) and (clip := _clip_from_id(facts_vid, by_id, ctx, itunes_dur, "itunes+facts")):
+            if (hit := await _pick_verified(client, [clip], ctx.eff_title, rejected_ids)) is not None:
+                return hit
+        if (genius_vid := await _genius_youtube_id(ctx)) and (clip := _clip_from_id(genius_vid, by_id, ctx, itunes_dur, "itunes+genius")):
+            if (hit := await _pick_verified(client, [clip], ctx.eff_title, rejected_ids)) is not None:
+                return hit
+        return await _pick_verified(client, _corroborated_ytm_candidates(videos, ctx, itunes_dur), ctx.eff_title, rejected_ids)
 
 
 async def _store_cache(ctx: _ResolvedQuery, found: _FoundClip | None) -> None:

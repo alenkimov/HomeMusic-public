@@ -14,6 +14,13 @@ from app.config import Settings
 from app.lyrics import bg_translate, translate
 
 
+@pytest.fixture(autouse=True)
+def _clear_dead_cloud_cooldown():
+    translate._DEAD_CLOUD_UNTIL.clear()
+    yield
+    translate._DEAD_CLOUD_UNTIL.clear()
+
+
 def test_lyrics_config_fallback_and_local_override():
     base = Settings(llm_base_url="https://openrouter.ai/api/v1", llm_api_key="sk-test", llm_model="claude-haiku")
     assert ai_llm.lyrics_config(base)[:3] == ("https://openrouter.ai/api/v1", "sk-test", "claude-haiku")
@@ -263,3 +270,68 @@ async def test_llm_with_model_prefers_cloud_and_falls_back_to_local(monkeypatch)
     assert tried_models == ["anthropic/claude-haiku-5.5", "gemma4:12b"]
     assert used == "gemma4:12b"
     assert got == ["Запасной перевод"]
+
+
+@pytest.mark.asyncio
+async def test_cloud_403_cooldown_skips_dead_cloud_only_when_fallback_exists(monkeypatch):
+    tried_models: list[str] = []
+
+    class FakeCompletions:
+        def __init__(self, model: str):
+            self.model = model
+
+        async def create(self, **kwargs):
+            tried_models.append(self.model)
+            if self.model == "anthropic/claude-haiku-5.5":
+                req = httpx2.Request("POST", "https://api.cloudflare.com/ai/v1/chat/completions")
+                resp = httpx2.Response(403, request=req)
+                raise openai.PermissionDeniedError("denied", response=resp, body={"error": {"message": "denied"}})
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content='{"lines": ["Локальный перевод"]}'))]
+            )
+
+    class FakeClient:
+        def __init__(self, *, base_url: str, model: str, **_kwargs):
+            self.base_url = base_url
+            self.model = model
+            self._client = SimpleNamespace(chat=SimpleNamespace(completions=FakeCompletions(model)))
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return None
+
+    dual = Settings(
+        llm_base_url="https://api.cloudflare.com/ai/v1",
+        llm_api_key="sk-cf",
+        llm_model="anthropic/claude-haiku-5.5",
+        lyrics_llm_base_url="http://ollama:11434/v1",
+        lyrics_llm_model="gemma4:12b",
+    )
+    monkeypatch.setattr(translate, "get_settings", lambda: dual)
+    monkeypatch.setattr(ai_llm, "LLMClient", FakeClient)
+
+    got1, used1 = await translate.llm_with_model(["One line"], "ru", artist="A", title="B", prefer_cloud=True)
+    assert tried_models == ["anthropic/claude-haiku-5.5", "gemma4:12b"]
+    assert used1 == "gemma4:12b"
+    assert got1 == ["Локальный перевод"]
+
+    # Second call within cooldown skips cloud and goes straight to local Ollama.
+    tried_models.clear()
+    got2, used2 = await translate.llm_with_model(["One line"], "ru", artist="A", title="B", prefer_cloud=True)
+    assert tried_models == ["gemma4:12b"]
+    assert used2 == "gemma4:12b"
+    assert got2 == ["Локальный перевод"]
+
+    # Single-provider cloud setup (no distinct fallback) still attempts cloud and reports error.
+    cloud_only = Settings(
+        llm_base_url="https://api.cloudflare.com/ai/v1",
+        llm_api_key="sk-cf",
+        llm_model="anthropic/claude-haiku-5.5",
+    )
+    monkeypatch.setattr(translate, "get_settings", lambda: cloud_only)
+    tried_models.clear()
+    with pytest.raises(translate.TranslateError, match="PermissionDeniedError"):
+        await translate.llm_with_model(["One line"], "ru", artist="A", title="B", prefer_cloud=True)
+    assert tried_models == ["anthropic/claude-haiku-5.5"]

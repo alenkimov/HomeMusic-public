@@ -70,6 +70,7 @@ MAX_RELATIONS = 6
 MAX_CREDITS = 4
 MIN_COMMUNITY_VOTES = 3
 TRANSLATION_TIMEOUT_CAP_S = 22.0
+CLOUD_DEAD_COOLDOWN_S = 1800.0
 
 _TRANSLATE_SYSTEM = (
     "You are a Russian music journalist and literary editor.\n"
@@ -110,6 +111,7 @@ class _KeyLock:
 
 _LOCKS: dict[str, _KeyLock] = {}
 _TRANSLATE_FAIL_UNTIL: dict[str, float] = {}
+_DEAD_LLM_UNTIL: dict[tuple[str, str], float] = {}
 
 
 def make_lookup_key(artist: str, title: str) -> str:
@@ -612,16 +614,35 @@ async def _fetch_genius_facts(artist: str, title: str) -> _FetchedFacts | None:
         return None
 
 
-def _pick_translation_llm(settings: Settings | None = None) -> tuple[Settings, str, str, str, float] | None:
-    """Prefer primary cloud LLM (`llm_*`) for fast literary Russian, falling back to `lyrics_config()`."""
+def _translation_llm_candidates(settings: Settings | None = None) -> list[tuple[Settings, str, str, str, float]]:
+    """Ordered `(settings, base_url, api_key, model, timeout_s)` candidates (cloud first, then `lyrics_config`)."""
     s = settings or get_settings()
+    now = time.monotonic()
+    out: list[tuple[Settings, str, str, str, float]] = []
+    seen: set[tuple[str, str]] = set()
     if ai_llm.configured(s) and s.llm_model.strip():
-        return (s, s.llm_base_url.rstrip("/"), s.llm_api_key.strip(), s.llm_model.strip(), min(TRANSLATION_TIMEOUT_CAP_S, float(s.llm_timeout_s)))
+        base1, key1, mod1 = s.llm_base_url.rstrip("/"), s.llm_api_key.strip(), s.llm_model.strip()
+        if _DEAD_LLM_UNTIL.get((base1, mod1), 0.0) <= now:
+            t1 = max(60.0, float(s.llm_timeout_s)) if ai_llm.is_local(base1) else min(TRANSLATION_TIMEOUT_CAP_S, float(s.llm_timeout_s))
+            out.append((s, base1, key1, mod1, t1))
+            seen.add((base1, mod1))
     if ai_llm.lyrics_configured(s):
-        base_url, api_key, model, timeout_s = ai_llm.lyrics_config(s)
-        eff = s.model_copy(update={"llm_base_url": base_url, "llm_api_key": api_key, "llm_model": model})
-        return (eff, base_url, api_key, model, min(TRANSLATION_TIMEOUT_CAP_S, float(timeout_s)))
-    return None
+        base2, key2, mod2, t2 = ai_llm.lyrics_config(s)
+        if (base2, mod2) not in seen and _DEAD_LLM_UNTIL.get((base2, mod2), 0.0) <= now:
+            eff = s.model_copy(update={"llm_base_url": base2, "llm_api_key": key2, "llm_model": mod2})
+            t2_eff = max(60.0, float(t2)) if ai_llm.is_local(base2) else min(TRANSLATION_TIMEOUT_CAP_S, float(t2))
+            out.append((eff, base2, key2, mod2, t2_eff))
+    return out
+
+
+def _is_dead_cloud_error(exc: Exception) -> bool:
+    for err in (exc, exc.__cause__):
+        if isinstance(err, (openai.AuthenticationError, openai.PermissionDeniedError, openai.NotFoundError)):
+            return True
+        if isinstance(err, openai.APIStatusError) and err.status_code in (401, 403, 404):
+            return True
+    low = str(exc).casefold()
+    return any(tok in low for tok in ("401", "403", "404", "permission denied", "permissiondenied", "отказал в доступе", "неверный llm_api_key"))
 
 
 def _validate_translation(
@@ -657,38 +678,56 @@ async def _translate_facts_to_ru(
     if not about and not anns:
         return None, None
 
-    picked = _pick_translation_llm()
-    if picked is None:
+    candidates = _translation_llm_candidates()
+    if not candidates:
         return None, None
 
-    eff_settings, base_url, api_key, model, timeout_s = picked
-    user_payload = {
+    user_content = json.dumps({
         "artist": _as_str(payload.get("artist")) or artist,
         "title": _as_str(payload.get("title")) or title,
         "about": about,
         "annotations": [{"fragment": _as_str(a.get("fragment")) or "", "body": _as_str(a.get("body")) or ""} for a in anns],
-    }
+    }, ensure_ascii=False)
 
-    try:
-        async with ai_llm.LLMClient(
-            settings=eff_settings, base_url=base_url, api_key=api_key, model=model, timeout_s=timeout_s
-        ) as client:
-            got, _ = await client.call_tool(
-                system=_TRANSLATE_SYSTEM,
-                user_content=json.dumps(user_payload, ensure_ascii=False),
-                tool_name="save_russian_song_facts",
-                tool_description="Return natural Russian translations of the song background and annotation bodies.",
-                parameters=_TRANSLATE_SCHEMA,
-                max_tokens=2500,
-            )
-            ru_json = _validate_translation(got, about=about, annotations=anns)
-            if ru_json is None:
-                log.warning("song_facts translation returned mismatched shape for %s - %s", artist, title)
-                return None, None
-            return ru_json, client.model
-    except (ai_llm.LLMError, *EXTERNAL_ERRORS, openai.APIError, ValueError, KeyError) as exc:
-        log.warning("song_facts translation failed for %s - %s: %r", artist, title, exc)
-        return None, None
+    for idx, (eff_settings, base_url, api_key, model, timeout_s) in enumerate(candidates):
+        has_next = idx + 1 < len(candidates)
+        try:
+            async with ai_llm.LLMClient(
+                settings=eff_settings, base_url=base_url, api_key=api_key, model=model, timeout_s=timeout_s
+            ) as client:
+                if ai_llm.is_local(base_url):
+                    resp = await client._client.chat.completions.create(
+                        model=client.model,
+                        extra_body={"reasoning_effort": "none", "temperature": 0.35},
+                        max_tokens=2500,
+                        response_format={"type": "json_object"},
+                        messages=[
+                            {"role": "system", "content": _TRANSLATE_SYSTEM + '\nAnswer with JSON only: {"about": "...", "annotations": ["..."]}'},
+                            {"role": "user", "content": user_content},
+                        ],
+                    )
+                    raw_text = (resp.choices[0].message.content or "") if getattr(resp, "choices", None) else ""
+                    got = ai_llm.extract_json_object(raw_text) or {}
+                else:
+                    got, _ = await client.call_tool(
+                        system=_TRANSLATE_SYSTEM,
+                        user_content=user_content,
+                        tool_name="save_russian_song_facts",
+                        tool_description="Return natural Russian translations of the song background and annotation bodies.",
+                        parameters=_TRANSLATE_SCHEMA,
+                        max_tokens=2500,
+                    )
+                ru_json = _validate_translation(got, about=about, annotations=anns)
+                if ru_json is not None:
+                    return ru_json, client.model
+                log.warning("song_facts translation returned mismatched shape for %s - %s (model=%s)", artist, title, model)
+        except (ai_llm.LLMError, *EXTERNAL_ERRORS, openai.APIError, ValueError, KeyError) as exc:
+            if has_next and not ai_llm.is_local(base_url) and _is_dead_cloud_error(exc):
+                _DEAD_LLM_UNTIL[(base_url, model)] = time.monotonic() + CLOUD_DEAD_COOLDOWN_S
+            log.warning("song_facts translation failed for %s - %s (model=%s): %r", artist, title, model, exc)
+        if not has_next:
+            return None, None
+    return None, None
 
 
 def _is_fresh(row: SongFactsCache) -> bool:

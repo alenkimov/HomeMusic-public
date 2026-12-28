@@ -25,6 +25,7 @@ async def facts_env(hub_env, monkeypatch):
     del hub_env
     song_facts._LOCKS.clear()
     song_facts._TRANSLATE_FAIL_UNTIL.clear()
+    song_facts._DEAD_LLM_UNTIL.clear()
     monkeypatch.setattr(song_facts, "_GENIUS_LIMITER", SimpleNamespace(wait=AsyncMock()))
 
     from app import main as main_mod
@@ -86,6 +87,7 @@ async def facts_env(hub_env, monkeypatch):
                 }
     song_facts._LOCKS.clear()
     song_facts._TRANSLATE_FAIL_UNTIL.clear()
+    song_facts._DEAD_LLM_UNTIL.clear()
 
 
 async def test_russian_song_facts_cached_without_llm(facts_env, monkeypatch):
@@ -681,3 +683,113 @@ async def test_helpers_non_ru_cyrillic_cooldown_and_admin_force_gate(facts_env, 
         assert llm_route.call_count == calls_after_r1
     finally:
         app.dependency_overrides.pop(current_user, None)
+
+
+async def test_cloud_403_falls_back_to_local_ollama_and_cools_down(facts_env, monkeypatch):
+    import json
+
+    c = facts_env["client"]
+    mock = facts_env["mock"]
+
+    monkeypatch.setenv("LLM_BASE_URL", "https://api.cloudflare.com/client/v4/accounts/acc1/ai/v1")
+    monkeypatch.setenv("LLM_API_KEY", "sk-cf-test")
+    monkeypatch.setenv("LLM_MODEL", "anthropic/claude-haiku-5.5")
+    monkeypatch.setenv("LYRICS_LLM_BASE_URL", "http://ollama:11434/v1")
+    monkeypatch.setenv("LYRICS_LLM_MODEL", "gemma4:12b")
+    config.get_settings.cache_clear()
+
+    mock.get("https://genius.com/api/search/song").respond(
+        200,
+        json={
+            "response": {
+                "sections": [
+                    {
+                        "hits": [
+                            {
+                                "type": "song",
+                                "result": {
+                                    "id": 2357,
+                                    "title": "Stan",
+                                    "artist_names": "Eminem",
+                                    "primary_artist": {"name": "Eminem"},
+                                    "url": "https://genius.com/Eminem-stan-lyrics",
+                                },
+                            }
+                        ]
+                    }
+                ]
+            }
+        },
+    )
+    mock.get("https://genius.com/api/songs/2357").respond(
+        200,
+        json={
+            "response": {
+                "song": {
+                    "id": 2357,
+                    "title": "Stan",
+                    "artist_names": "Eminem",
+                    "url": "https://genius.com/Eminem-stan-lyrics",
+                    "language": "en",
+                    "description": {"plain": "Eminem writes an unsettling cautionary tale about fan obsession."},
+                    "song_relationships": [],
+                    "producer_artists": [],
+                    "writer_artists": [{"name": "Eminem"}],
+                }
+            }
+        },
+    )
+    mock.get("https://genius.com/api/referents").respond(200, json={"response": {"referents": []}})
+
+    cf_route = mock.post("https://api.cloudflare.com/client/v4/accounts/acc1/ai/v1/chat/completions").respond(
+        403, json={"error": {"message": "Permission denied for model"}}
+    )
+    ollama_bodies: list[dict[str, object]] = []
+
+    def ollama_handler(request: httpx.Request) -> httpx.Response:
+        ollama_bodies.append(json.loads(request.read().decode("utf-8")))
+        return httpx.Response(
+            200,
+            json={
+                "id": "chatcmpl-ollama",
+                "model": "gemma4:12b",
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "stop",
+                        "message": {
+                            "role": "assistant",
+                            "content": json.dumps(
+                                {"about": "Эминем рассказывает мрачную историю о слепом фанатизме.", "annotations": []},
+                                ensure_ascii=False,
+                            ),
+                        },
+                    }
+                ],
+            },
+        )
+
+    ollama_route = mock.post("http://ollama:11434/v1/chat/completions").mock(side_effect=ollama_handler)
+
+    r1 = await c.get("/api/song-facts", params={"track_id": facts_env["t_en"]})
+    assert r1.status_code == 200, r1.text
+    b1 = r1.json()
+    assert b1["found"] is True
+    assert b1["translated"] is True
+    assert b1["about"] == "Эминем рассказывает мрачную историю о слепом фанатизме."
+    assert cf_route.call_count == 1
+    assert ollama_route.call_count == 1
+    assert ollama_bodies[0]["response_format"] == {"type": "json_object"}
+    assert ollama_bodies[0]["reasoning_effort"] == "none"
+
+    async with session_scope() as s:
+        row = await s.get(SongFactsCache, "genius:eminem|stan")
+        assert row is not None
+        assert row.translated_model == "gemma4:12b"
+
+    # Second force call within 30 min skips dead Cloudflare endpoint via _DEAD_LLM_UNTIL.
+    r2 = await c.get("/api/song-facts", params={"track_id": facts_env["t_en"], "force": "true"})
+    assert r2.status_code == 200
+    assert r2.json()["translated"] is True
+    assert cf_route.call_count == 1
+    assert ollama_route.call_count == 2

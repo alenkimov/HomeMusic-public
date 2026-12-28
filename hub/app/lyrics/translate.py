@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 import unicodedata
 
 import openai
@@ -39,6 +40,8 @@ LEGACY_TITLES = {"google": "Google Translate", "mymemory": "MyMemory"}
 PROMPT_VERSION = 3
 LLM_BATCH = 90
 LOCAL_TEMPERATURE = 0.45
+CLOUD_DEAD_COOLDOWN_S = 1800.0
+_DEAD_CLOUD_UNTIL: dict[tuple[str, str], float] = {}
 
 _EN = frozenset("the and you that for with are this have not but what all your from they will one when there can "
                 "love know just like don't it's i'm me my we be to of in is on so no oh".split())
@@ -151,12 +154,16 @@ def languages(text: str) -> list[str]:
 def _llm_candidates(*, prefer_cloud: bool = False) -> list[tuple[str, str, str, float]]:
     s = get_settings()
     candidates: list[tuple[str, str, str, float]] = []
+    local_cfg = ai_llm.lyrics_config(s) if ai_llm.lyrics_configured(s) else None
     if prefer_cloud and ai_llm.configured(s) and s.llm_model.strip() and not ai_llm.is_local(s.llm_base_url):
-        candidates.append((s.llm_base_url.rstrip("/"), s.llm_api_key.strip(), s.llm_model.strip(), s.llm_timeout_s))
-    if ai_llm.lyrics_configured(s):
-        local_cfg = ai_llm.lyrics_config(s)
-        if local_cfg not in candidates:
-            candidates.append(local_cfg)
+        cloud_base = s.llm_base_url.rstrip("/")
+        cloud_model = s.llm_model.strip()
+        cloud_cfg = (cloud_base, s.llm_api_key.strip(), cloud_model, s.llm_timeout_s)
+        has_fallback = local_cfg is not None and (local_cfg[0], local_cfg[2]) != (cloud_base, cloud_model)
+        if not (has_fallback and _DEAD_CLOUD_UNTIL.get((cloud_base, cloud_model), 0.0) > time.monotonic()):
+            candidates.append(cloud_cfg)
+    if local_cfg is not None and local_cfg not in candidates:
+        candidates.append(local_cfg)
     return candidates
 
 
@@ -412,6 +419,10 @@ async def llm_with_model(
             last_err = TranslateError("Нет связи с ИИ для перевода — запущен ли он?")
             last_err.__cause__ = e
         except openai.APIError as e:
+            if has_fallback and not ai_llm.is_local(cfg[0]) and isinstance(
+                e, (openai.PermissionDeniedError, openai.AuthenticationError, openai.NotFoundError)
+            ):
+                _DEAD_CLOUD_UNTIL[(cfg[0], cfg[2])] = time.monotonic() + CLOUD_DEAD_COOLDOWN_S
             last_err = TranslateError(f"ИИ ответил ошибкой ({type(e).__name__})")
             last_err.__cause__ = e
         except TranslateError as e:
