@@ -2,6 +2,7 @@
 name = "homemusic-hub"
 version = "0.1.0"
 description = "HomeMusic Hub: catalog, downloaders, uploads, tagging and AI assistant on top of Navidrome"
+license = "GPL-3.0-or-later"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi==0.145.0",

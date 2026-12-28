@@ -28,6 +28,7 @@ import { FloatingPanel, placeFloatingPanel, type FloatingPos } from './FloatingP
 import { Icon, type IconName } from './Icon';
 import { SearchPill } from './SearchPill';
 import { FOCUS_SEARCH } from './TabBar';
+import { VoiceSearchButton } from './VoiceSearchButton';
 import { cx } from './ui';
 
 interface WinHostWindow extends Window {
@@ -185,7 +186,7 @@ function TopBarSearch({ routePath }: { routePath: string }) {
   }, [routePath]);
 
   const openSearchFromClick = (e: ReactMouseEvent<HTMLDivElement>) => {
-    if (e.target instanceof Element && e.target.closest('[data-tags-btn]')) return;
+    if (e.target instanceof Element && (e.target.closest('[data-tags-btn]') || e.target.closest('[data-voice-btn]'))) return;
     if (!onSearch) {
       setGlobalSearchQuery('', { immediate: true });
       setGlobalSearchTab('catalog');
@@ -233,6 +234,17 @@ function TopBarSearch({ routePath }: { routePath: string }) {
           }}
           trailing={
             <>
+              <VoiceSearchButton
+                size="sm"
+                onResult={(text) => {
+                  const trimmed = text.trim();
+                  setGlobalSearchQuery(trimmed, { immediate: true });
+                  if (trimmed.length >= 2) {
+                    void api.rememberSearch({ kind: 'query', title: trimmed }).catch((e) => console.debug('remember search failed', e));
+                  }
+                  navigate(withQuery('/search', { q: trimmed || undefined }));
+                }}
+              />
               <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-white/15" />
               <Link
                 data-tags-btn

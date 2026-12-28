@@ -16,6 +16,7 @@
   <a href="#скачать-приложения"><img src="https://img.shields.io/badge/apps-Android%20%C2%B7%20iPhone%20%C2%B7%20Windows-1ED760?style=flat-square&logoColor=white" alt="Android · iPhone · Windows" /></a>
   <a href="docker-compose.yml"><img src="https://img.shields.io/badge/deploy-Docker%20Compose-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker Compose" /></a>
   <a href="docs/ai-and-gpu.md"><img src="https://img.shields.io/badge/NVIDIA%20GPU-optional-76B900?style=flat-square&logo=nvidia&logoColor=white" alt="GPU Optional" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue?style=flat-square" alt="GPL-3.0-or-later" /></a>
 </p>
 
 <p>
@@ -354,3 +355,9 @@ flowchart LR
 | [Клиенты и виджеты](docs/clients.md) | Приложения для Android (`.apk`), iPhone (`.ipa`) и Windows (`.exe`), сборка без Mac и Android Studio, Windows Tray Monitor + Discord RPC, SVG-баннер «Сейчас играет», Subsonic-клиенты |
 | [Разработка и тесты](docs/development.md) | `scripts/dev.sh`, `docker-compose.dev.yml`, фронтенд с мок-API, pytest Хаба/embedder, `scripts/strict.py` и правила релизов |
 | [История изменений](CHANGELOG.md) | Все релизы в формате CalVer (текущая версия в [VERSION](VERSION)) |
+
+---
+
+## Лицензия
+
+HomeMusic распространяется под лицензией **GNU General Public License v3.0 or later** (`GPL-3.0-or-later`). Полный текст лицензии приведён в файле [LICENSE](LICENSE).
