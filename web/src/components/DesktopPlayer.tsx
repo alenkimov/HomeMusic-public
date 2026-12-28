@@ -2,20 +2,21 @@ import { NoticeLine } from './Notices';
 import { PlayingArtists, PlayingMarks, PlayingTitle } from './NowPlaying';
 import { askForLyrics, askForQueue } from '../lib/playerQueue';
 import { tagKey } from '../lib/tags';
-import { useEffect, useRef, useState, useId, type CSSProperties } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { fmtDuration } from '../lib/format';
 import { cycleRepeat, cycleShuffle, getListenState, hasNext, hasPrev, next, prev, previewStep, restartsFirst, setVolume, toggle, useListen } from '../lib/listen';
 import { listPolicy } from '../lib/playbackModes';
-import { isUpload } from '../lib/listenTrack';
+import { isUpload, type ListenTrack } from '../lib/listenTrack';
 import { useSeek } from '../lib/seek';
 import { Link } from '../lib/router';
 import { openShare, prefetchTrackLinks } from '../lib/shareTrack';
+import { useTrackLyrics } from '../lib/trackLyrics';
 import { PlayLine } from './FileInfo';
 import { ConnectStatusBar, PlaybackDevicesButton } from './PlaybackDevices';
 import { filePickerTarget, openFindFile } from '../lib/findFile';
 import { Icon } from './Icon';
 import { SaveButton } from './PlaylistsButton';
-import { DockLyric, SeekLine } from './SeekLine';
+import { DockKaraokeOverlay, DockSeekLyric, useDockLyricEnabled } from './SeekLine';
 import { TrackMenuButton, menuTrackOf, type MenuTrack } from './TrackMenu';
 import { trackMenuAt } from '../lib/trackMenu';
 import { Button, Cover, IconButton, Marquee, cx, iconButtonClass, playButtonClass } from './ui';
@@ -43,14 +44,8 @@ export function DesktopPlayer() {
   const info = useListen((s) => s.info);
   const error = useListen((s) => s.error);
   const volume = useListen((s) => s.volume);
-  const shuffle = useListen((s) => s.shuffle);
-  const smart = useListen((s) => s.smart);
-  const repeat = useListen((s) => s.repeat);
   const onWave = useListen((s) => s.context.startsWith('wave:'));
-  const allowShuffle = useListen((s) => listPolicy(s.listId, s.context).allowShuffle);
-  const canNext = useListen((s) => hasNext(s) || (s.repeat === 'all' && !s.context.startsWith('wave:')));
   const hasManual = useListen((s) => s.manualQueue.length > 0);
-  const canPrev = useListen(hasPrev);
   const volumeControl = useRef<HTMLDivElement>(null);
   const lastVolume = useRef(0.7);
 
@@ -77,9 +72,6 @@ export function DesktopPlayer() {
       setVolume(lastVolume.current > 0 ? lastVolume.current : 0.7);
     }
   };
-
-  const waiting = phase === 'resolving' || phase === 'loading';
-  const playing = phase === 'playing' || waiting;
 
   // what the menu of the track gets: the same whether it is opened here or from a row (`components/TrackMenu.tsx`)
   const menuTrack: MenuTrack | null = track && !isUpload(track) ? menuTrackOf(track, info) : null;
@@ -146,39 +138,7 @@ export function DesktopPlayer() {
           )}
         </div>
 
-        <div className="hm-dock-controls flex w-full min-w-0 flex-col items-center justify-center gap-1">
-          <div className="flex items-center gap-2">
-            <IconButton
-              icon={smart ? 'shuffleSmart' : 'shuffle'}
-              size={16}
-              label={!allowShuffle ? 'Перемешивание недоступно для этого списка' : smart ? 'Умное перемешивание включено' : shuffle ? 'Перемешивание включено' : 'Перемешать'}
-              aria-pressed={shuffle && allowShuffle}
-              disabled={!track || !allowShuffle}
-              onClick={cycleShuffle}
-              className={cx('!h-8 !w-8', shuffle && allowShuffle ? '!text-accent' : 'text-muted hover:text-fg')}
-            />
-            <StepButton direction="prev" label={canPrev ? 'Предыдущий трек' : 'Сначала'} disabled={!track} pending={pending?.dir === 'prev'} />
-            <button
-              type="button"
-              onClick={toggle}
-              disabled={!track}
-              aria-label={phase === 'error' ? 'Повторить' : playing ? 'Пауза' : 'Слушать'}
-              className={playButtonClass('solid', 'mx-1 h-8 w-8 transition-transform duration-150 hover:scale-105 active:scale-95')}
-            >
-              {phase === 'error' ? <Icon name="refresh" size={16} stroke={2.4} /> : playing ? <Icon name="pause" size={16} stroke={3} /> : <Icon name="play" size={16} filled />}
-            </button>
-            <StepButton direction="next" label="Следующий трек" disabled={!track || !canNext} pending={pending?.dir === 'next'} />
-            <IconButton
-              icon={repeat === 'one' ? 'repeat1' : 'repeat'}
-              size={16}
-              label={repeat === 'off' ? 'Повтор выключен' : repeat === 'all' ? 'Повтор очереди' : 'Повтор трека'}
-              disabled={!track || (onWave && repeat !== 'one')}
-              onClick={cycleRepeat}
-              className={cx('!h-8 !w-8', repeat !== 'off' ? '!text-accent' : 'text-muted hover:text-fg')}
-            />
-          </div>
-          <DockSeek />
-        </div>
+        <DockControls />
 
         <div className="hm-dock-tools flex min-w-0 items-center justify-end gap-0.5">
           {track && !isUpload(track) && <TrackMenuButton track={menuTrack!} className="!h-8 !w-8 text-muted hover:text-fg" inPlayer />}
@@ -239,87 +199,299 @@ export function DesktopPlayer() {
 }
 
 
-// Keep playback ticks and pointer scrubbing local to the timeline.
-function StepButton({ direction, label, disabled, pending }: {
-  direction: 'prev' | 'next'; label: string; disabled: boolean; pending: boolean;
-}) {
-  const id = useId();
-  const [hover, setHover] = useState(false);
-  const [focus, setFocus] = useState(false);
-  const show = !disabled && (hover || focus);
-  return (
-    <span className="relative inline-flex items-center justify-center">
-      <button type="button" aria-label={label} aria-describedby={show ? id : undefined} disabled={disabled}
-        onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}
-        onFocus={(e) => setFocus(e.currentTarget.matches(':focus-visible'))} onBlur={() => setFocus(false)}
-        onKeyDown={(e) => { if (e.key === 'Escape') { setFocus(false); setHover(false); } }}
-        onClick={() => direction === 'prev' ? prev() : void next()}
-        className={iconButtonClass(cx('!h-8 !w-8', pending ? '!text-accent' : 'text-muted hover:text-fg'))}>
-        <Icon name={direction} filled size={16} />
-      </button>
-      {pending && <span aria-hidden className="hm-spin pointer-events-none absolute inset-0.5 rounded-full border-2 border-accent/25 border-t-accent" />}
-      {show && <StepPreview direction={direction} id={id} />}
-    </span>
-  );
+export type DockTopSlotMode = 'seek_lyric' | 'buttons' | 'karaoke';
+
+export interface DockTopSlotInput {
+  aim: number | null;
+  hasTimedLyrics: boolean;
+  dockLyricEnabled: boolean;
+  playing: boolean;
+  topHovered: boolean;
+  topFocused: boolean;
+  touchRevealed: boolean;
+  noHoverDevice: boolean;
 }
 
-function StepPreview({ direction, id }: { direction: 'prev' | 'next'; id: string }) {
-  const track = useListen(() => previewStep(direction));
-  const restart = useListen(() => direction === 'prev' && restartsFirst());
-  const ref = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
-    const align = () => {
-      const node = ref.current;
-      if (!node?.parentElement) return;
-      const rect = node.parentElement.getBoundingClientRect();
-      const center = rect.left + rect.width / 2;
-      const edge = node.offsetWidth / 2 + 8;
-      node.style.marginLeft = (Math.min(window.innerWidth - edge, Math.max(edge, center)) - center) + 'px';
+/** Computes which view occupies the fixed-height Top Slot inside `.hm-dock-controls`. */
+export function resolveDockTopSlot(input: DockTopSlotInput): DockTopSlotMode {
+  if (input.aim !== null && input.hasTimedLyrics) return 'seek_lyric';
+  const topActive = input.topHovered || input.topFocused || input.touchRevealed || input.noHoverDevice;
+  if (!input.dockLyricEnabled || !input.playing || !input.hasTimedLyrics || topActive) return 'buttons';
+  return 'karaoke';
+}
+
+export type StepPreviewData =
+  | {
+      kind: 'track';
+      label: 'Далее:' | 'Назад:' | 'С начала · 2× назад:';
+      title: string;
+      artist: string | null;
+      coverUrl: string | null;
+      duration: string | null;
+    }
+  | {
+      kind: 'restart';
+      label: 'С начала текущего трека';
     };
-    align();
-    window.addEventListener('resize', align);
-    return () => window.removeEventListener('resize', align);
-  }, [track]);
-  if (!track && direction === 'next') return null;
-  return (
-    <span ref={ref} id={id} role="tooltip" className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-2 flex w-max max-w-[min(22rem,90vw)] -translate-x-1/2 items-center gap-2 rounded-lg bg-raised p-1.5 pr-3 text-[13px] text-fg shadow-lg">
-      {track ? <>
-        <Cover size={28} src={track.cover_small_url || track.cover_url} alt="" />
-        <span className="min-w-0">
-          <span className="block truncate font-semibold">{track.title}<span className="font-normal text-muted"> · {track.artist}</span></span>
-          {restart && <span className="block text-xs text-muted">Нажмите дважды для перехода</span>}
-        </span>
-      </> : 'С начала трека'}
-    </span>
-  );
+
+/** Formats in-place Bottom Slot preview data when hovering or focusing Prev/Next. */
+export function resolveStepPreview(
+  hoveredStep: 'prev' | 'next' | null,
+  track: Pick<ListenTrack, 'title' | 'artist' | 'cover_small_url' | 'cover_url' | 'duration_s'> | undefined,
+  restart: boolean,
+): StepPreviewData | null {
+  if (hoveredStep === null) return null;
+  if (track) {
+    const label = hoveredStep === 'next' ? 'Далее:' : restart ? 'С начала · 2× назад:' : 'Назад:';
+    const duration = track.duration_s && track.duration_s > 0 ? fmtDuration(track.duration_s) || null : null;
+    return {
+      kind: 'track',
+      label,
+      title: track.title,
+      artist: track.artist || null,
+      coverUrl: track.cover_small_url || track.cover_url || null,
+      duration,
+    };
+  }
+  if (hoveredStep === 'prev' && restart) {
+    return { kind: 'restart', label: 'С начала текущего трека' };
+  }
+  return null;
 }
 
-function DockSeek() {
+function subscribeHoverNone(cb: () => void): () => void {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return () => {};
+  const mq = window.matchMedia('(hover: none)');
+  mq.addEventListener?.('change', cb);
+  return () => mq.removeEventListener?.('change', cb);
+}
+
+function getHoverNone(): boolean {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(hover: none)').matches;
+}
+
+function DockControls() {
   const track = useListen((s) => s.track);
-  const info = useListen((s) => s.info);
+  const pending = useListen((s) => s.pending);
   const phase = useListen((s) => s.phase);
+  const info = useListen((s) => s.info);
+  const shuffle = useListen((s) => s.shuffle);
+  const smart = useListen((s) => s.smart);
+  const repeat = useListen((s) => s.repeat);
+  const onWave = useListen((s) => s.context.startsWith('wave:'));
+  const allowShuffle = useListen((s) => listPolicy(s.listId, s.context).allowShuffle);
+  const canNext = useListen((s) => hasNext(s) || (s.repeat === 'all' && !s.context.startsWith('wave:')));
+  const canPrev = useListen(hasPrev);
   const position = useListen((s) => s.position);
   const duration = useListen((s) => s.duration);
-  const { shownPos, aim, aimPct, range } = useSeek(position, duration);
+
+  const [topHovered, setTopHovered] = useState(false);
+  const [topFocused, setTopFocused] = useState(false);
+  const [touchRevealed, setTouchRevealed] = useState(false);
+  const [hoveredStep, setHoveredStep] = useState<'prev' | 'next' | null>(null);
+  const noHoverDevice = useSyncExternalStore(subscribeHoverNone, getHoverNone, () => false);
+
+  const dockLyricEnabled = useDockLyricEnabled();
+  const refId = track?.ref;
+  const songId = info?.nd_song_id ?? track?.nd_song_id;
+  const lyrics = useTrackLyrics(refId, songId);
+  const lines = lyrics?.lines;
+  const hasTimedLyrics = Boolean(lines?.length);
+  const { shownPos, aim, range } = useSeek(position, duration);
+
+  const waiting = phase === 'resolving' || phase === 'loading';
+  const transportPlaying = phase === 'playing' || waiting;
+  const topSlot = resolveDockTopSlot({
+    aim,
+    hasTimedLyrics,
+    dockLyricEnabled,
+    playing: phase === 'playing',
+    topHovered,
+    topFocused,
+    touchRevealed,
+    noHoverDevice,
+  });
+
+  const handleStepHover = useCallback((dir: 'prev' | 'next') => setHoveredStep(dir), []);
+  const handleStepHoverEnd = useCallback(
+    (dir: 'prev' | 'next') => setHoveredStep((cur) => (cur === dir ? null : cur)),
+    [],
+  );
+
+  const activeHoveredStep =
+    hoveredStep === 'prev' && !track ? null
+    : hoveredStep === 'next' && (!track || !canNext) ? null
+    : hoveredStep;
+  const stepTrack = useListen(() => (activeHoveredStep ? previewStep(activeHoveredStep) : undefined));
+  const stepRestart = useListen(() => activeHoveredStep === 'prev' && restartsFirst());
+  const stepPreview = resolveStepPreview(activeHoveredStep, stepTrack, stepRestart);
+
+  const showAimInLeftSlot = aim !== null && !hasTimedLyrics;
+  const leftTime = track ? fmtDuration(showAimInLeftSlot ? aim : shownPos) || '0:00' : '';
+
   return (
-    <>
-      <SeekLine aim={aim} refId={track?.ref} songId={info?.nd_song_id ?? track?.nd_song_id} className="hm-dock-seekline absolute bottom-full left-1/2 mb-3 w-[min(90vw,40rem)] -translate-x-1/2" />
-      <div className="flex w-full flex-col items-center">
-        <DockLyric refId={track?.ref} songId={info?.nd_song_id ?? track?.nd_song_id} position={position} playing={phase === 'playing'} hidden={aim !== null} />
-        <div className="flex w-full items-center gap-2 text-[11px] tabular-nums text-muted">
-          <span className="w-9 shrink-0 text-right">{track ? fmtDuration(shownPos) || '0:00' : ''}</span>
+    <div className="hm-dock-controls flex h-full w-full min-w-0 flex-col items-center justify-center">
+      <div
+        className="relative flex h-9 w-full items-center justify-center"
+        onPointerEnter={(e) => { if (e.pointerType === 'mouse') setTopHovered(true); }}
+        onPointerLeave={() => { setTopHovered(false); setTouchRevealed(false); }}
+        onPointerDown={(e) => { if (e.pointerType !== 'mouse') setTouchRevealed(true); }}
+        onFocusCapture={() => setTopFocused(true)}
+        onBlurCapture={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            setTopFocused(false);
+            setTouchRevealed(false);
+          }
+        }}
+      >
+        <div
+          className={cx(
+            'flex h-8 items-center gap-2 transition-opacity duration-150',
+            topSlot === 'buttons' ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0',
+          )}
+        >
+          <IconButton
+            icon={smart ? 'shuffleSmart' : 'shuffle'}
+            size={16}
+            label={!allowShuffle ? 'Перемешивание недоступно для этого списка' : smart ? 'Умное перемешивание включено' : shuffle ? 'Перемешивание включено' : 'Перемешать'}
+            aria-pressed={shuffle && allowShuffle}
+            disabled={!track || !allowShuffle}
+            onClick={cycleShuffle}
+            className={cx('!h-8 !w-8', shuffle && allowShuffle ? '!text-accent' : 'text-muted hover:text-fg')}
+          />
+          <StepButton
+            direction="prev"
+            label={canPrev ? 'Предыдущий трек' : 'Сначала'}
+            disabled={!track}
+            pending={pending?.dir === 'prev'}
+            onHover={handleStepHover}
+            onHoverEnd={handleStepHoverEnd}
+          />
+          <button
+            type="button"
+            onClick={toggle}
+            disabled={!track}
+            aria-label={phase === 'error' ? 'Повторить' : transportPlaying ? 'Пауза' : 'Слушать'}
+            className={playButtonClass('solid', 'mx-1 h-8 w-8 transition-transform duration-150 hover:scale-105 active:scale-95')}
+          >
+            {phase === 'error' ? <Icon name="refresh" size={16} stroke={2.4} /> : transportPlaying ? <Icon name="pause" size={16} stroke={3} /> : <Icon name="play" size={16} filled />}
+          </button>
+          <StepButton
+            direction="next"
+            label="Следующий трек"
+            disabled={!track || !canNext}
+            pending={pending?.dir === 'next'}
+            onHover={handleStepHover}
+            onHoverEnd={handleStepHoverEnd}
+          />
+          <IconButton
+            icon={repeat === 'one' ? 'repeat1' : 'repeat'}
+            size={16}
+            label={repeat === 'off' ? 'Повтор выключен' : repeat === 'all' ? 'Повтор очереди' : 'Повтор трека'}
+            disabled={!track || (onWave && repeat !== 'one')}
+            onClick={cycleRepeat}
+            className={cx('!h-8 !w-8', repeat !== 'off' ? '!text-accent' : 'text-muted hover:text-fg')}
+          />
+        </div>
+        {topSlot === 'seek_lyric' && aim !== null && lines && lines.length > 0 && (
+          <DockSeekLyric aim={aim} lines={lines} offsetMs={lyrics?.offset_ms ?? 0} />
+        )}
+        {topSlot === 'karaoke' && lines && lines.length > 0 && (
+          <DockKaraokeOverlay
+            lines={lines}
+            offsetMs={lyrics?.offset_ms ?? 0}
+            position={position}
+            playing={phase === 'playing'}
+            trackKey={`${refId ?? ''}|${songId ?? ''}`}
+          />
+        )}
+      </div>
+
+      <div className="relative flex h-5 w-full items-center justify-center">
+        <div
+          className={cx(
+            'flex w-full items-center gap-2 text-[11px] tabular-nums text-muted transition-opacity duration-150',
+            stepPreview ? 'pointer-events-none opacity-0' : 'opacity-100',
+          )}
+        >
+          <span className={cx('w-9 shrink-0 text-right', showAimInLeftSlot && 'font-medium text-fg')}>{leftTime}</span>
           <span className="relative flex min-w-0 flex-1">
             <input {...range} className="hm-range min-w-0 flex-1" disabled={!track || !duration || phase === 'resolving' || phase === 'error'} />
-            {/* the time aimed at goes with the handle (the eye is there anyway); the line of the text stands still, above */}
-            {aim !== null && (
-              <span className="pointer-events-none absolute bottom-full mb-0.5 -translate-x-1/2 rounded bg-fg px-1.5 py-px text-bg" style={{ left: `calc(6px + (100% - 12px) * ${aimPct / 100})` }}>
-                {fmtDuration(aim) || '0:00'}
-              </span>
-            )}
           </span>
           <span className="w-9 shrink-0">{track ? fmtDuration(duration) || '–:––' : ''}</span>
         </div>
+        {stepPreview && <DockStepPreview preview={stepPreview} />}
       </div>
-    </>
+    </div>
+  );
+}
+
+// Keep playback ticks and pointer scrubbing local to the timeline.
+function StepButton({
+  direction,
+  label,
+  disabled,
+  pending,
+  onHover,
+  onHoverEnd,
+}: {
+  direction: 'prev' | 'next';
+  label: string;
+  disabled: boolean;
+  pending: boolean;
+  onHover: (dir: 'prev' | 'next') => void;
+  onHoverEnd: (dir: 'prev' | 'next') => void;
+}) {
+  useEffect(() => {
+    if (disabled) onHoverEnd(direction);
+  }, [disabled, direction, onHoverEnd]);
+
+  return (
+    <span className="relative inline-flex items-center justify-center">
+      <button
+        type="button"
+        aria-label={label}
+        disabled={disabled}
+        onPointerEnter={(e) => { if (e.pointerType === 'mouse' && !disabled) onHover(direction); }}
+        onPointerLeave={(e) => { if (e.pointerType === 'mouse') onHoverEnd(direction); }}
+        onFocus={(e) => { if (!disabled && e.currentTarget.matches(':focus-visible')) onHover(direction); }}
+        onBlur={() => onHoverEnd(direction)}
+        onKeyDown={(e) => { if (e.key === 'Escape') onHoverEnd(direction); }}
+        onClick={() => {
+          onHoverEnd(direction);
+          if (direction === 'prev') prev();
+          else void next();
+        }}
+        className={iconButtonClass(cx('!h-8 !w-8', pending ? '!text-accent' : 'text-muted hover:text-fg'))}
+      >
+        <Icon name={direction} filled size={16} />
+      </button>
+      {pending && <span aria-hidden className="hm-spin pointer-events-none absolute inset-0.5 rounded-full border-2 border-accent/25 border-t-accent" />}
+    </span>
+  );
+}
+
+function DockStepPreview({ preview }: { preview: StepPreviewData }) {
+  return (
+    <div
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 px-2 text-xs transition-opacity duration-150"
+    >
+      {preview.kind === 'track' ? (
+        <>
+          <Cover src={preview.coverUrl} alt="" size={20} className="h-5 w-5 shrink-0 rounded-[4px]" />
+          <span className="shrink-0 text-muted">{preview.label}</span>
+          <span className="min-w-0 truncate">
+            <span className="font-semibold text-fg">{preview.title}</span>
+            {preview.artist ? <span className="text-muted"> · {preview.artist}</span> : null}
+          </span>
+          {preview.duration && (
+            <span className="shrink-0 font-mono text-[11px] text-dim tabular-nums">{preview.duration}</span>
+          )}
+        </>
+      ) : (
+        <span className="truncate text-xs text-muted">{preview.label}</span>
+      )}
+    </div>
   );
 }

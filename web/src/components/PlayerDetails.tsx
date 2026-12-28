@@ -21,16 +21,41 @@ import { ServiceBadge } from './ServiceBadge';
 import { Cover, cx } from './ui';
 import { OtherVersions } from './Versions';
 
-export type PlayerCardStyle = 'solid' | 'liquid' | 'smoked' | 'unified';
+export const PLAYER_CARD_STYLES = ['solid', 'liquid', 'smoked'] as const;
 
-export const PLAYER_CARD_STYLES: readonly PlayerCardStyle[] = ['solid', 'liquid', 'smoked', 'unified'];
+export type PlayerCardStyle = (typeof PLAYER_CARD_STYLES)[number];
 
 const PLAYER_CARD_STYLE_KEY = 'hm-player-card-style';
+const PLAYER_CARD_UNIFIED_KEY = 'hm-player-card-unified';
 const styleEvents = new EventTarget();
+
+function subscribeStyleStore(cb: () => void): () => void {
+  styleEvents.addEventListener('change', cb);
+  return () => styleEvents.removeEventListener('change', cb);
+}
+
+function trySetStorage(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    /* Storage is optional. */
+  }
+}
 
 export function readPlayerCardStyle(): PlayerCardStyle {
   try {
     const raw = localStorage.getItem(PLAYER_CARD_STYLE_KEY);
+    if (raw === 'unified' || raw === 'panel') {
+      trySetStorage(PLAYER_CARD_STYLE_KEY, 'liquid');
+      if (localStorage.getItem(PLAYER_CARD_UNIFIED_KEY) === null) {
+        trySetStorage(PLAYER_CARD_UNIFIED_KEY, '1');
+      }
+      return 'liquid';
+    }
+    if (raw === 'smoke') {
+      trySetStorage(PLAYER_CARD_STYLE_KEY, 'smoked');
+      return 'smoked';
+    }
     return PLAYER_CARD_STYLES.find((s) => s === raw) ?? 'solid';
   } catch {
     /* Storage is optional. */
@@ -39,36 +64,70 @@ export function readPlayerCardStyle(): PlayerCardStyle {
 }
 
 export function setPlayerCardStyle(style: PlayerCardStyle): void {
-  try {
-    localStorage.setItem(PLAYER_CARD_STYLE_KEY, style);
-  } catch {
-    /* Storage is optional. */
-  }
+  trySetStorage(PLAYER_CARD_STYLE_KEY, style);
   styleEvents.dispatchEvent(new Event('change'));
 }
 
 export function usePlayerCardStyle(): PlayerCardStyle {
   return useSyncExternalStore(
-    (cb) => {
-      styleEvents.addEventListener('change', cb);
-      return () => styleEvents.removeEventListener('change', cb);
-    },
+    subscribeStyleStore,
     readPlayerCardStyle,
     () => 'solid',
   );
 }
 
-const CARD_SURFACE: Record<Exclude<PlayerCardStyle, 'unified'>, string> = {
+export function isPlayerCardUnified(): boolean {
+  try {
+    const raw = localStorage.getItem(PLAYER_CARD_UNIFIED_KEY);
+    if (raw !== null) return raw === '1' || raw === 'true';
+    const legacyStyle = localStorage.getItem(PLAYER_CARD_STYLE_KEY);
+    if (legacyStyle === 'unified' || legacyStyle === 'panel') {
+      trySetStorage(PLAYER_CARD_STYLE_KEY, 'liquid');
+      trySetStorage(PLAYER_CARD_UNIFIED_KEY, '1');
+      return true;
+    }
+    return false;
+  } catch {
+    /* Storage is optional. */
+    return false;
+  }
+}
+
+export function setPlayerCardUnified(next: boolean): void {
+  trySetStorage(PLAYER_CARD_UNIFIED_KEY, next ? '1' : '0');
+  styleEvents.dispatchEvent(new Event('change'));
+}
+
+export function usePlayerCardUnified(): boolean {
+  return useSyncExternalStore(
+    subscribeStyleStore,
+    isPlayerCardUnified,
+    () => false,
+  );
+}
+
+const CARD_SURFACE: Record<PlayerCardStyle, string> = {
   solid: 'rounded-2xl bg-surface',
   liquid: 'rounded-2xl hm-player-card-liquid',
   smoked: 'rounded-2xl hm-player-card-smoked',
 };
 
+const UNIFIED_CONTAINER: Record<PlayerCardStyle, string> = {
+  solid: 'bg-surface [&>*+*]:border-line/70',
+  liquid: 'hm-player-card-liquid [&>*+*]:border-white/[0.07]',
+  smoked: 'hm-player-card-smoked [&>*+*]:border-white/[0.07]',
+};
+
 const TAGS_INTERACTIVE_STYLE: Record<PlayerCardStyle, string> = {
-  solid: 'hover:bg-hover',
+  solid: 'transition-colors hover:bg-hover',
   liquid: 'transition-colors hover:bg-white/[0.10] active:bg-white/[0.14]',
   smoked: 'transition-colors hover:bg-[#1c1c24]/70 active:bg-[#22222c]/80',
-  unified: 'transition-colors hover:bg-white/[0.06] active:bg-white/[0.10]',
+};
+
+const TAGS_UNIFIED_INTERACTIVE_STYLE: Record<PlayerCardStyle, string> = {
+  solid: 'transition-colors hover:bg-hover',
+  liquid: 'transition-colors hover:bg-white/[0.06] active:bg-white/[0.10]',
+  smoked: 'transition-colors hover:bg-[#1c1c24]/70 active:bg-[#22222c]/80',
 };
 
 /** Bottom details section of the full player: credited artists, album, playing file, tags, Spotify plays, and other versions. */
@@ -88,6 +147,7 @@ export function PlayerDetails({
   local: boolean;
 }) {
   const cardStyle = usePlayerCardStyle();
+  const unified = usePlayerCardUnified();
   const libraryId = info?.track_id ?? track.library_track_id;
   const { tags: trackTags } = useTrackTags(libraryId);
   const versionTrackId = info?.track_id ?? track.library_track_id;
@@ -95,26 +155,26 @@ export function PlayerDetails({
 
   const blocks = (
     <>
-      <Credits track={track} info={info} phase={phase} error={error} waiting={waiting} local={local} cardStyle={cardStyle} />
-      <PlayerTags tags={trackTags} tagsKey={tagKey({ library_track_id: libraryId })} title={track.title} cardStyle={cardStyle} />
+      <Credits track={track} info={info} phase={phase} error={error} waiting={waiting} local={local} cardStyle={cardStyle} unified={unified} />
+      <PlayerTags tags={trackTags} tagsKey={tagKey({ library_track_id: libraryId })} title={track.title} cardStyle={cardStyle} unified={unified} />
       {!isUpload(track) && (
-        <SpotifyTrackPlays key={track.ref} track={track} songId={info?.nd_song_id || track.nd_song_id} cardStyle={cardStyle} />
+        <SpotifyTrackPlays key={track.ref} track={track} songId={info?.nd_song_id || track.nd_song_id} cardStyle={cardStyle} unified={unified} />
       )}
       {!isUpload(track) && (versionTrackId != null || versionSongId) && (
         <OtherVersions
           key={versionTrackId ?? versionSongId}
           trackId={versionTrackId}
           songId={versionSongId}
-          embedded={cardStyle === 'unified'}
-          cardClass={cardStyle === 'unified' ? undefined : CARD_SURFACE[cardStyle]}
+          embedded={unified}
+          cardClass={unified ? undefined : CARD_SURFACE[cardStyle]}
         />
       )}
     </>
   );
 
-  if (cardStyle === 'unified') {
+  if (unified) {
     return (
-      <div className="hm-player-card-unified mx-4 mt-5 overflow-hidden rounded-[20px] [&>*+*]:border-t [&>*+*]:border-white/[0.07]">
+      <div className={cx('mx-4 mt-5 overflow-hidden rounded-[20px] [&>*+*]:border-t', UNIFIED_CONTAINER[cardStyle])}>
         {blocks}
       </div>
     );
@@ -131,11 +191,13 @@ function PlayerTags({
   tagsKey,
   title,
   cardStyle,
+  unified,
 }: {
   tags: Tag[];
   tagsKey: string | null;
   title: string;
   cardStyle: PlayerCardStyle;
+  unified: boolean;
 }) {
   // the own tags first, then auto genres/contexts/moods — the most of the library's first
   const auto = tags.filter((t) => t.group === 'genre' || t.group === 'context' || t.group === 'mood').sort((a, b) => b.count - a.count);
@@ -147,13 +209,14 @@ function PlayerTags({
   ));
   if (all.length > shown.length) chips.push(<span key="more" className="px-1 py-1 text-[13px] text-muted">ещё {all.length - shown.length}</span>);
   const body = <><Icon name="tag" size={18} className="mt-1 shrink-0 text-muted" /><span className="flex min-w-0 flex-wrap gap-1.5">{chips}</span></>;
-  const shell = cardStyle === 'unified' ? 'px-4 py-3' : cx('mx-4 mt-3 px-4 py-3', CARD_SURFACE[cardStyle]);
+  const shell = unified ? 'px-4 py-3' : cx('mx-4 mt-3 px-4 py-3', CARD_SURFACE[cardStyle]);
+  const interactive = unified ? TAGS_UNIFIED_INTERACTIVE_STYLE[cardStyle] : TAGS_INTERACTIVE_STYLE[cardStyle];
   return tagsKey ? (
     <button
       type="button"
       onClick={() => openTagsSheet([tagsKey], title)}
       aria-label="Теги трека"
-      className={cx('flex items-start gap-3 text-left', cardStyle === 'unified' ? 'w-full' : 'w-[calc(100%-2rem)]', shell, TAGS_INTERACTIVE_STYLE[cardStyle])}
+      className={cx('flex items-start gap-3 text-left', unified ? 'w-full' : 'w-[calc(100%-2rem)]', shell, interactive)}
     >
       {body}
     </button>
@@ -166,10 +229,12 @@ function SpotifyTrackPlays({
   track,
   songId,
   cardStyle,
+  unified,
 }: {
   track: ListenTrack;
   songId?: string | null;
   cardStyle: PlayerCardStyle;
+  unified: boolean;
 }) {
   const fetched = useHubQuery({
     queryKey: qk.system.player('spotify-track', `${track.ref}:${songId ?? ''}`),
@@ -179,7 +244,7 @@ function SpotifyTrackPlays({
   const count = track.spotify_plays ?? fetched.data?.spotify_plays;
   if (count == null) return null;
   return (
-    <div className={cardStyle === 'unified' ? 'px-4 py-3' : cx('mx-4 mt-3 px-4 py-3', CARD_SURFACE[cardStyle])}>
+    <div className={unified ? 'px-4 py-3' : cx('mx-4 mt-3 px-4 py-3', CARD_SURFACE[cardStyle])}>
       <ServiceBadge service="spotify" label={`${fmtNum(count)} прослушиваний в Spotify`} size={16} />
     </div>
   );
@@ -194,6 +259,7 @@ function Credits({
   waiting,
   local,
   cardStyle,
+  unified,
 }: {
   track: ListenTrack;
   info: ListenOut | null | undefined;
@@ -202,6 +268,7 @@ function Credits({
   waiting: boolean;
   local: boolean;
   cardStyle: PlayerCardStyle;
+  unified: boolean;
 }) {
   const people = creditedOf(track);
   const albumMenu = useContextMenu();
@@ -240,7 +307,7 @@ function Credits({
   return (
     <section
       aria-label="Исполнители, альбом и файл"
-      className={cardStyle === 'unified' ? 'px-4 py-1.5' : cx('mx-4 mt-5 px-4 py-1.5', CARD_SURFACE[cardStyle])}
+      className={unified ? 'px-4 py-1.5' : cx('mx-4 mt-5 px-4 py-1.5', CARD_SURFACE[cardStyle])}
     >
       <ul>
         {people.map((a, i) => <li key={`${a.ref ?? a.name}:${i}`}><Credit a={a} /></li>)}

@@ -7,17 +7,27 @@ import { AccentPicker } from './Accent';
 import { AppIconPicker, AppLogoMark } from './AppLogo';
 import { setForYouStyle, useForYouStyle, type ForYouStyle } from './ForYouTiles';
 import { Icon, type IconName } from './Icon';
-import { setPlayerCardStyle, usePlayerCardStyle, type PlayerCardStyle } from './PlayerDetails';
+import {
+  setPlayerCardStyle,
+  setPlayerCardUnified,
+  usePlayerCardStyle,
+  usePlayerCardUnified,
+  type PlayerCardStyle,
+} from './PlayerDetails';
 import { setDockLyricEnabled, useDockLyricEnabled } from './SeekLine';
 import { cx } from './ui';
 
 const DEMO_BPM_HZ = 118 / 60;
-const PLAYER_CARD_OPTIONS: ReadonlyArray<{ value: PlayerCardStyle; label: string }> = [
-  { value: 'solid', label: 'Глухой' },
-  { value: 'liquid', label: 'iOS Liquid Glass' },
-  { value: 'smoked', label: 'Тёмное стекло' },
-  { value: 'unified', label: 'Единая панель' },
+const PLAYER_CARD_OPTIONS: ReadonlyArray<{ value: PlayerCardStyle; label: string; subtitle: string }> = [
+  { value: 'solid', label: 'Глухой', subtitle: 'Плотная матовая карточка без просвечивания' },
+  { value: 'liquid', label: 'iOS Liquid Glass', subtitle: 'Светлое преломляющее стекло поверх свечения обложки' },
+  { value: 'smoked', label: 'Тёмное стекло', subtitle: 'Глубокое дымчатое стекло с мягким размытием' },
 ];
+const MINI_CARD_SURFACE: Record<PlayerCardStyle, string> = {
+  solid: 'bg-[#242427]',
+  liquid: 'hm-player-card-liquid',
+  smoked: 'hm-player-card-smoked',
+};
 const FOR_YOU_OPTIONS: ReadonlyArray<{ value: ForYouStyle; label: string }> = [
   { value: 'cards', label: 'Плитки со значками' },
   { value: 'sleeves', label: 'Графические обложки' },
@@ -153,7 +163,7 @@ function BeatIconCard({ meId }: { meId: number }) {
   );
 }
 
-function PlayerCardMini({ variant }: { variant: PlayerCardStyle }) {
+function PlayerCardMini({ styleId, unified }: { styleId: PlayerCardStyle; unified: boolean }) {
   const artistRow = (
     <div className="flex items-center gap-1.5">
       <span className="size-3.5 shrink-0 rounded-full bg-accent/80" />
@@ -166,27 +176,22 @@ function PlayerCardMini({ variant }: { variant: PlayerCardStyle }) {
       <span className="rounded-full bg-white/12 px-1.5 py-0.5 text-[9px] text-fg/85">Соул</span>
     </div>
   );
-  const cardCls =
-    variant === 'solid'
-      ? 'rounded-lg bg-[#242427] px-2.5 py-1.5'
-      : variant === 'liquid'
-        ? 'rounded-lg hm-player-card-liquid px-2.5 py-1.5'
-        : 'rounded-lg hm-player-card-smoked px-2.5 py-1.5';
+  const surfaceCls = MINI_CARD_SURFACE[styleId];
 
   return (
     <div className="relative h-28 w-full overflow-hidden rounded-xl bg-[#101014] p-2">
       <div aria-hidden="true" className="pointer-events-none absolute inset-0" style={STAGE_BACKDROP} />
-      <div className="relative z-10 flex h-full flex-col justify-center gap-1.5">
-        {variant === 'unified' ? (
-          <div className="hm-player-card-unified overflow-hidden rounded-xl [&>*+*]:border-t [&>*+*]:border-white/[0.08]">
+      <div className="relative z-10 flex h-full flex-col justify-center">
+        {unified ? (
+          <div className={cx('overflow-hidden rounded-xl [&>*+*]:border-t [&>*+*]:border-white/[0.08]', surfaceCls)}>
             <div className="px-2.5 py-2">{artistRow}</div>
             <div className="px-2.5 py-2">{tagsRow}</div>
           </div>
         ) : (
-          <>
-            <div className={cardCls}>{artistRow}</div>
-            <div className={cardCls}>{tagsRow}</div>
-          </>
+          <div className="space-y-1.5">
+            <div className={cx('rounded-lg px-2.5 py-1.5', surfaceCls)}>{artistRow}</div>
+            <div className={cx('rounded-lg px-2.5 py-1.5', surfaceCls)}>{tagsRow}</div>
+          </div>
         )}
       </div>
     </div>
@@ -195,13 +200,14 @@ function PlayerCardMini({ variant }: { variant: PlayerCardStyle }) {
 
 function PlayerCardStyleSection() {
   const value = usePlayerCardStyle();
+  const unified = usePlayerCardUnified();
   return (
     <section className="space-y-2.5">
       <div>
         <h2 className="font-semibold">Фон карточек в плеере</h2>
         <p className="text-xs text-muted">Блоки исполнителей, альбома, файла и тегов под обложкой</p>
       </div>
-      <div role="radiogroup" aria-label="Фон карточек в плеере" className="grid grid-cols-2 gap-2.5">
+      <div role="radiogroup" aria-label="Фон карточек в плеере" className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
         {PLAYER_CARD_OPTIONS.map((opt) => {
           const active = value === opt.value;
           return (
@@ -216,14 +222,26 @@ function PlayerCardStyleSection() {
                 active ? 'border-accent ring-1 ring-accent/40' : 'border-line/70 hover:border-fg/30',
               )}
             >
-              <PlayerCardMini variant={opt.value} />
-              <span className="flex w-full items-center justify-between gap-2 px-1 pb-0.5">
-                <span className="truncate text-xs font-semibold text-fg">{opt.label}</span>
+              <PlayerCardMini styleId={opt.value} unified={unified} />
+              <span className="flex w-full items-start justify-between gap-2 px-1 pb-0.5">
+                <span className="min-w-0">
+                  <span className="block truncate text-xs font-semibold text-fg">{opt.label}</span>
+                  <span className="mt-0.5 block text-[11px] leading-snug text-muted">{opt.subtitle}</span>
+                </span>
                 <CheckBadge active={active} />
               </span>
             </button>
           );
         })}
+      </div>
+      <div className="rounded-2xl border border-line/70 bg-surface px-3.5 py-2.5">
+        <SwitchHeader
+          icon="panelLeft"
+          title="Единая панель"
+          subtitle="Объединить сведения о файле, теги и прослушивания в один общий блок"
+          checked={unified}
+          onToggle={() => setPlayerCardUnified(!unified)}
+        />
       </div>
     </section>
   );
@@ -307,24 +325,42 @@ function DockLyricCard() {
     <div className="space-y-3 rounded-2xl border border-line/70 bg-surface p-3.5">
       <SwitchHeader
         icon="lyrics"
-        title="Слово караоке над полосой"
-        subtitle="Текущее слово над полосой перемотки в плеере на ПК"
+        title="Караоке вместо кнопок плеера"
+        subtitle="Слова песни на месте кнопок управления на ПК — при наведении мыши возвращаются кнопки"
         checked={enabled}
         onToggle={() => setDockLyricEnabled(!enabled)}
       />
-      <div className="rounded-xl border border-line/50 bg-[#0e0e11] px-3.5 py-3">
-        <div className={cx('relative flex items-center gap-2.5 transition-[padding] duration-200', enabled ? 'pt-6' : 'pt-0')}>
+      <div className="group rounded-xl border border-line/50 bg-[#0e0e11] px-3.5 py-2.5">
+        <div className="relative flex h-8 items-center justify-center">
+          <div
+            aria-hidden={enabled}
+            className={cx(
+              'flex items-center gap-3 transition-opacity duration-150',
+              enabled ? 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100' : 'opacity-100',
+            )}
+          >
+            <Icon name="shuffle" size={13} className="text-muted" />
+            <Icon name="prev" size={13} className="text-fg" />
+            <span className="grid size-6 place-items-center rounded-full bg-fg text-bg">
+              <Icon name="pause" size={11} stroke={2.8} />
+            </span>
+            <Icon name="next" size={13} className="text-fg" />
+            <Icon name="repeat" size={13} className="text-muted" />
+          </div>
+          <span
+            aria-hidden={!enabled}
+            className={cx(
+              'pointer-events-none absolute inset-0 flex items-center justify-center truncate px-2 text-[13px] font-medium text-fg transition-opacity duration-150',
+              enabled ? 'opacity-100 group-hover:opacity-0 group-focus-within:opacity-0' : 'opacity-0',
+            )}
+          >
+            светит незнакомая звезда
+          </span>
+        </div>
+        <div className="mt-1 flex items-center gap-2.5">
           <span className="text-[11px] tabular-nums text-muted">1:24</span>
           <div className="relative h-1.5 flex-1 rounded-full bg-fg/15">
             <div className="h-full w-[42%] rounded-full bg-accent" />
-            <span
-              className={cx(
-                'pointer-events-none absolute -top-7 left-[42%] -translate-x-1/2 rounded-full bg-accent/18 px-2 py-0.5 text-[10px] font-semibold text-accent ring-1 ring-accent/35 transition-all duration-200',
-                enabled ? 'scale-100 opacity-100' : 'scale-90 opacity-0',
-              )}
-            >
-              светит
-            </span>
             <span className="absolute left-[42%] top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-fg shadow" />
           </div>
           <span className="text-[11px] tabular-nums text-muted">3:18</span>
