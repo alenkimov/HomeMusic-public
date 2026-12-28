@@ -9,17 +9,23 @@ cleanup is kept, not given back later. The baseline is raised only by hand, and 
 from __future__ import annotations
 
 import ast
+import io
 import json
 import re
 import shutil
 import subprocess
 import sys
+import tokenize
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE = ROOT / "scripts" / "strict-baseline.json"
-BIG = 800  # lines of a source file
+SOFT_SLOC = 800   # R-047 soft warning per file (prod SLOC)
+HARD_SLOC = 1200  # R-047 hard ceiling per file (prod SLOC)
+MAX_FN_SLOC = 150 # R-047 max prod SLOC per function/method
+STATIC_CATALOG_RE = re.compile(r"^\s*(?:#|//)\s*strict:\s*static-catalog\b")
+TS_REGEX_PREV = {"(", ",", "=", ":", "[", "!", "&", "|", "?", "{", ";", "return", "throw", "case", "typeof", "void", "in", "of"}
 
 PY_CODE = [ROOT / "hub" / "app", ROOT / "embedder" / "app"]
 PY_ALL = [*PY_CODE, ROOT / "hub" / "tests", ROOT / "hub" / "migrations", ROOT / "embedder" / "tests"]
@@ -179,10 +185,196 @@ def py_router_queries() -> int:
     return n
 
 
-def big_excess() -> int:
-    """Lines past `BIG` in the source files that have more."""
-    files = [*py_files(PY_CODE), *web_files()]
-    return sum(max(0, len(p.read_text(encoding="utf-8").splitlines()) - BIG) for p in files)
+def _py_sloc_metrics(path: Path) -> tuple[int, int]:
+    """Return `(prod_sloc, fns_over_max)` for a Python file per R-047 (excludes comments, blanks, docstrings)."""
+    source = path.read_text(encoding="utf-8")
+    raw_lines = source.splitlines()
+    tree = ast.parse(source)
+    if any(STATIC_CATALOG_RE.match(line) for line in raw_lines[:20]) and len(raw_lines) <= 2500:
+        forbidden = (ast.FunctionDef, ast.AsyncFunctionDef, ast.If, ast.For, ast.AsyncFor, ast.While, ast.Try, ast.Match)
+        if not any(isinstance(n, forbidden) for n in ast.walk(tree)):
+            return 0, 0
+    doc_lines: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef) and node.body:
+            first = node.body[0]
+            if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str) and first.end_lineno:
+                doc_lines.update(range(first.lineno, first.end_lineno + 1))
+    ignored = {tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT, tokenize.COMMENT, tokenize.ENCODING, tokenize.ENDMARKER}
+    code_lines: set[int] = set()
+    for tok in tokenize.generate_tokens(io.StringIO(source).readline):
+        if tok.type not in ignored and tok.string.strip():
+            code_lines.update(ln for ln in range(tok.start[0], tok.end[0] + 1) if ln not in doc_lines)
+    big_fns = 0
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            end_ln = node.end_lineno or node.lineno
+            if sum(1 for ln in range(node.lineno, end_ln + 1) if ln in code_lines) > MAX_FN_SLOC:
+                big_fns += 1
+    return len(code_lines), big_fns
+
+
+def _ts_sloc_metrics(path: Path) -> tuple[int, int]:
+    """Return `(prod_sloc, fns_over_max)` for a TS/TSX file per R-047 (excludes comments and blanks)."""
+    src = path.read_text(encoding="utf-8")
+    raw_lines = src.splitlines()
+    tokens: list[tuple[str, str, int]] = []
+    i, n, line = 0, len(src), 1
+    while i < n:
+        ch = src[i]
+        if ch == "\n":
+            line += 1
+            i += 1
+        elif ch.isspace():
+            i += 1
+        elif ch == "/" and i + 1 < n and src[i + 1] == "/":
+            nl = src.find("\n", i + 2)
+            i = n if nl == -1 else nl
+        elif ch == "/" and i + 1 < n and src[i + 1] == "*":
+            end = src.find("*/", i + 2)
+            seg = src[i + 2:] if end == -1 else src[i + 2:end]
+            line += seg.count("\n")
+            i = n if end == -1 else end + 2
+        elif ch == "/" and (not tokens or tokens[-1][1] in TS_REGEX_PREV) and not (i + 1 < n and src[i + 1] == ">"):
+            j, in_cls = i + 1, False
+            found = False
+            while j < n and src[j] != "\n":
+                if src[j] == "\\":
+                    j += 2
+                    continue
+                if src[j] == "[":
+                    in_cls = True
+                elif src[j] == "]":
+                    in_cls = False
+                elif src[j] == "/" and not in_cls:
+                    j += 1
+                    while j < n and src[j].isalpha():
+                        j += 1
+                    tokens.append(("lit", "//", line))
+                    i = j
+                    found = True
+                    break
+                j += 1
+            if not found:
+                tokens.append(("punct", "/", line))
+                i += 1
+        elif ch in ("'", '"', "`"):
+            q, start_line = ch, line
+            i += 1
+            while i < n:
+                if src[i] == "\\":
+                    if i + 1 < n and src[i + 1] == "\n":
+                        line += 1
+                    i += 2
+                elif src[i] == "\n":
+                    line += 1
+                    i += 1
+                elif src[i] == q:
+                    i += 1
+                    break
+                else:
+                    i += 1
+            tokens.append(("lit", q * 2, start_line))
+        elif ch == "=" and i + 1 < n and src[i + 1] == ">":
+            tokens.append(("punct", "=>", line))
+            i += 2
+        elif ch.isalpha() or ch in ("_", "$"):
+            j = i + 1
+            while j < n and (src[j].isalnum() or src[j] in ("_", "$")):
+                j += 1
+            tokens.append(("ident", src[i:j], line))
+            i = j
+        else:
+            tokens.append(("punct", ch, line))
+            i += 1
+    prod_lines = {t[2] for t in tokens}
+    if any(STATIC_CATALOG_RE.match(raw_line) for raw_line in raw_lines[:20]) and len(raw_lines) <= 2500:
+        if not any((k == "ident" and v in {"function", "if", "for", "while", "switch", "try"}) or v == "=>" for k, v, _ in tokens):
+            return 0, 0
+    big_fns, depth, idx, m = 0, 0, 0, len(tokens)
+    while idx < m:
+        k, v, ln = tokens[idx]
+        if k == "punct":
+            if v == "{":
+                depth += 1
+            elif v == "}":
+                depth = max(0, depth - 1)
+            idx += 1
+            continue
+        open_idx = -1
+        if depth == 0 and k == "ident" and v == "function" and idx + 1 < m and tokens[idx + 1][0] == "ident":
+            j, paren = idx + 2, 0
+            while j < m:
+                tk, tv, _ = tokens[j]
+                if tk == "punct":
+                    if tv == "(":
+                        paren += 1
+                    elif tv == ")":
+                        paren = max(0, paren - 1)
+                    elif tv == ";" and paren == 0:
+                        break
+                    elif tv == "{" and paren == 0:
+                        open_idx = j
+                        break
+                j += 1
+        elif depth == 0 and k == "ident" and v in ("const", "let") and idx + 2 < m and tokens[idx + 1][0] == "ident":
+            j, paren = idx + 2, 0
+            while j < m:
+                tk, tv, _ = tokens[j]
+                if tk == "punct":
+                    if tv == "(":
+                        paren += 1
+                    elif tv == ")":
+                        paren = max(0, paren - 1)
+                    elif tv == "=>" and paren == 0:
+                        if j + 1 < m and tokens[j + 1][1] == "{":
+                            open_idx = j + 1
+                        break
+                    elif tv in (";", "{") and paren == 0:
+                        break
+                j += 1
+        if open_idx != -1:
+            bdepth, end_idx = 0, open_idx
+            for s in range(open_idx, m):
+                if tokens[s][0] == "punct":
+                    if tokens[s][1] == "{":
+                        bdepth += 1
+                    elif tokens[s][1] == "}":
+                        bdepth -= 1
+                        if bdepth == 0:
+                            end_idx = s
+                            break
+            if sum(1 for x in range(ln, tokens[end_idx][2] + 1) if x in prod_lines) > MAX_FN_SLOC:
+                big_fns += 1
+            idx = end_idx + 1
+            continue
+        idx += 1
+    return len(prod_lines), big_fns
+
+
+_SLOC_CACHE: tuple[int, int] | None = None
+
+
+def sloc_metrics() -> tuple[int, int]:
+    """Count files over `HARD_SLOC` prod SLOC and functions over `MAX_FN_SLOC` prod SLOC (R-047)."""
+    global _SLOC_CACHE
+    if _SLOC_CACHE is not None:
+        return _SLOC_CACHE
+    files_over = fns_over = 0
+    for p in py_files(PY_CODE):
+        sloc, bf = _py_sloc_metrics(p)
+        files_over += sloc > HARD_SLOC
+        fns_over += bf
+        if SOFT_SLOC < sloc <= HARD_SLOC:
+            print(f"WARN sloc: {p.relative_to(ROOT).as_posix()} has {sloc} prod SLOC (> {SOFT_SLOC} soft target)")
+    for p in web_files():
+        sloc, bf = _ts_sloc_metrics(p)
+        files_over += sloc > HARD_SLOC
+        fns_over += bf
+        if SOFT_SLOC < sloc <= HARD_SLOC:
+            print(f"WARN sloc: {p.relative_to(ROOT).as_posix()} has {sloc} prod SLOC (> {SOFT_SLOC} soft target)")
+    _SLOC_CACHE = (files_over, fns_over)
+    return _SLOC_CACHE
 
 
 def tool(cmd: list[str], cwd: Path, pattern: str) -> int:
@@ -220,7 +412,8 @@ CHECKS: dict[str, tuple[Callable[[], int], str]] = {
                                              "domain (logic, the shapes it works with), the router imports it"),
     "py.router_queries": (py_router_queries, "a router builds an SQL statement: what is read or written goes to the "
                                              "domain's module, the router calls it"),
-    "big.excess_lines": (big_excess, f"a source file grew past {BIG} lines: split it by what its parts are about"),
+    "sloc.files_over_1200": (lambda: sloc_metrics()[0], f"a source file grew past {HARD_SLOC} prod SLOC (R-047): split along a real domain boundary"),
+    "sloc.fns_over_150": (lambda: sloc_metrics()[1], f"a function grew past {MAX_FN_SLOC} prod SLOC (R-047): extract a cohesive stage or helper"),
     "ts.suppressions": (lambda: grep(web_files(), r"(?:eslint|oxlint)-disable|@ts-ignore|@ts-expect-error|@ts-nocheck"),
                         "a lint or type suppression was added: fix what the tool found instead of silencing it"),
     "ts.any": (lambda: grep(web_files(), r":\s*any\b|\bas any\b|<any>|\bany\[\]|as unknown as"),
