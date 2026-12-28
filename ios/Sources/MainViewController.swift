@@ -613,7 +613,9 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
         if let url = navigationAction.request.url {
-            if url.host?.lowercased() == AppConfig.serverHost {
+            if url.path == "/api/ios/ipa" || url.path == "/api/ios/HomeMusic.ipa" || url.path == "/api/android/apk" {
+                UIApplication.shared.open(url, options: [:], completionHandler: nil)
+            } else if url.host?.lowercased() == AppConfig.serverHost {
                 webView.load(navigationAction.request)
             } else {
                 UIApplication.shared.open(url, options: [:], completionHandler: nil)

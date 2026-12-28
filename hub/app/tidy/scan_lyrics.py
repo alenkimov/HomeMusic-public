@@ -85,7 +85,7 @@ async def _find_candidate_lyric_ids(
     else:
         base = base.where(
             text_expr.is_(None)
-            | text_expr.op("~")(r"[:：@]|\.[A-Za-zА-Яа-яЁё]{2}")
+            | text_expr.op("~")(r"[:：@]|\.[A-Za-zА-Яа-яЁё]{2}|(/[^/]+){2,}")
             | text_expr.op("~*")(
                 r"(?:https?://|www\.|t\.me/|contributors?|embed|you might also like|get tickets|see .{2,40} live"
                 r"|lyrics|paroles|текст песни|перевод песни|musixmatch|lyricfind|translations?"

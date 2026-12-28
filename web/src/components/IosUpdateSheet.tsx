@@ -1,0 +1,188 @@
+import { useCallback, useEffect, useId, useMemo } from 'react';
+import { createPortal } from 'react-dom';
+import { api } from '../api/client';
+import { useBackDismiss } from '../lib/backDismiss';
+import {
+  closeIosUpdate,
+  dismissIosUpdate,
+  resolveIosIpaUrl,
+  skipIosUpdate,
+  useIosUpdateState,
+} from '../lib/iosUpdate';
+import { getNativeIos, type HomeMusicIosBridge } from '../lib/nativeIos';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
+import { copyText } from '../lib/share';
+import { toast, toastError } from '../lib/ui';
+import { useVersion } from '../lib/version';
+import { Icon } from './Icon';
+import { ReleaseNotesList, fmtVersion, formatMegabytes, pickReleases } from './ReleaseNotesList';
+
+/** Bottom sheet shown on launch in the native iOS app when a newer IPA is published on the Hub. */
+export function IosUpdateSheet() {
+  const nativeIos = getNativeIos();
+  if (!nativeIos) return null;
+  return <IosUpdateSheetInner nativeIos={nativeIos} />;
+}
+
+function IosUpdateSheetInner({ nativeIos }: { nativeIos: HomeMusicIosBridge }) {
+  const { manualOpen, dismissedCode, skippedCode } = useIosUpdateState();
+  const latest = useHubQuery({
+    queryKey: qk.system.iosLatest(),
+    queryFn: (s) => api.iosLatest(s),
+    keep: 'menu:ios',
+  }).data;
+  const { data: versionData } = useVersion();
+
+  const currentCode = nativeIos.getVersionCode?.() ?? nativeIos.versionCode ?? 0;
+  const currentName = nativeIos.getVersionName?.() ?? nativeIos.versionName ?? '';
+  const latestCode = latest?.version_code ?? 0;
+  const hasUpdate = Boolean(latest?.available && latestCode > currentCode);
+  const autoOpen = hasUpdate && dismissedCode !== latestCode && skippedCode !== latestCode;
+  const open = Boolean(latest?.available) && (manualOpen || autoOpen);
+
+  const later = useCallback(() => {
+    if (hasUpdate && latestCode > 0) dismissIosUpdate(latestCode);
+    else closeIosUpdate();
+  }, [hasUpdate, latestCode]);
+
+  const skip = useCallback(() => {
+    if (latestCode > 0) skipIosUpdate(latestCode);
+    else closeIosUpdate();
+  }, [latestCode]);
+
+  const ipaUrl = useMemo(
+    () => resolveIosIpaUrl(latest?.download_url, nativeIos.serverUrl),
+    [latest?.download_url, nativeIos.serverUrl],
+  );
+
+  const copyLink = useCallback(async () => {
+    let copied = false;
+    let copyErr: unknown;
+    if (navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(ipaUrl);
+        copied = true;
+      } catch (err) {
+        copyErr = err;
+      }
+    }
+    if (!copied) copied = await copyText(ipaUrl);
+    if (copied) {
+      toast('Ссылка скопирована — вставьте её в iosBoom (From URL) или GBox', 'success', undefined, false, {
+        icon: 'copy',
+        durationMs: 3200,
+      });
+    } else if (copyErr !== undefined) {
+      toastError(copyErr);
+    } else {
+      toast('Не удалось скопировать ссылку', 'error');
+    }
+  }, [ipaUrl]);
+
+  const headingId = useId();
+  useBackDismiss(open, later);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') later();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [open, later]);
+
+  const picked = useMemo(
+    () => pickReleases(versionData?.releases ?? [], currentName, latest?.version_name ?? null),
+    [versionData?.releases, currentName, latest?.version_name],
+  );
+
+  if (!open || !latest) return null;
+
+  const currentLabel = fmtVersion(currentName, currentCode);
+  const latestLabel = fmtVersion(latest.version_name, latestCode);
+  const sizeLabel = formatMegabytes(latest.size_bytes);
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={headingId}
+    >
+      <button type="button" aria-label="Закрыть" className="absolute inset-0 bg-black/70" onClick={later} />
+      <div className="anim-up pb-safe relative flex max-h-[86dvh] w-full max-w-md flex-col rounded-t-3xl bg-surface shadow-2xl sm:rounded-3xl">
+        <div aria-hidden="true" className="mx-auto mt-3 h-1 w-10 shrink-0 rounded-full bg-fg/25" />
+        <h2 id={headingId} className="px-5 pb-4 pt-3.5 text-center text-[22px] font-bold tracking-tight">
+          {hasUpdate ? 'Найдено обновление' : 'Приложение iPhone'}
+        </h2>
+
+        <div className="mx-4 flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-line/60 bg-bg/55">
+          <div className="flex items-center gap-2.5 border-b border-line/60 px-4 py-3">
+            <Icon name="changelog" size={18} className="shrink-0 text-fg/80" />
+            <span className="min-w-0 flex-1 truncate font-mono text-[13px] font-medium text-fg">
+              {currentLabel} → {latestLabel}
+            </span>
+            {sizeLabel && <span className="shrink-0 text-xs text-dim tabular-nums">{sizeLabel}</span>}
+          </div>
+
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3.5">
+            <ReleaseNotesList
+              releases={picked}
+              fallback="Доступна новая сборка приложения HomeMusic для iPhone."
+            />
+          </div>
+        </div>
+
+        <p className="mx-4 mt-3 rounded-xl border border-line/60 bg-bg/45 px-3.5 py-2.5 text-xs leading-relaxed text-fg/80">
+          Установите поверх в iosBoom или GBox — скачанные треки, вход и Face ID сохранятся.
+        </p>
+
+        <div className="space-y-2 px-5 pb-4 pt-3.5">
+          <a
+            href={ipaUrl}
+            onClick={(e) => {
+              e.preventDefault();
+              // Use same-window navigation so both existing and updated iOS shells intercept the IPA path via Safari.
+              window.location.assign(ipaUrl);
+              later();
+            }}
+            className="flex min-h-11 w-full items-center justify-center gap-2 rounded-full bg-accent px-5 text-[15px] font-semibold text-on-accent transition-[filter,transform] hover:brightness-110 active:scale-[0.98]"
+          >
+            <Icon name="download" size={17} />
+            <span>Скачать IPA в Safari</span>
+          </a>
+          <button
+            type="button"
+            onClick={() => void copyLink()}
+            className="flex min-h-11 w-full items-center justify-center gap-2 rounded-full border border-line/70 bg-bg/55 px-5 text-[14px] font-semibold text-fg transition-colors hover:bg-fg/[0.06] active:bg-fg/[0.11]"
+          >
+            <Icon name="copy" size={16} className="text-muted" />
+            <span>Скопировать ссылку для iosBoom / GBox</span>
+          </button>
+          <div className="flex items-center justify-center gap-3 pt-1">
+            <button
+              type="button"
+              onClick={later}
+              className="min-h-11 rounded-full px-4 text-[14px] font-semibold text-accent hover:bg-fg/5 active:bg-fg/10"
+            >
+              Позже
+            </button>
+            {hasUpdate && (
+              <button
+                type="button"
+                onClick={skip}
+                className="min-h-11 rounded-full px-3 text-xs font-medium text-muted hover:text-fg"
+              >
+                Пропустить эту версию
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}

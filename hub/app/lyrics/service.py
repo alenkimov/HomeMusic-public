@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -325,7 +325,14 @@ async def ensure(s: AsyncSession, track: Track, *, force: bool = False) -> Lyric
             row.pinned = False
             row.text_pinned = False
             await s.flush()
-        elif auto_v2 and row.text_id is None and not row.pinned and row.kind != "none":
+        elif (
+            auto_v2
+            and row.text_id is None
+            and (not row.pinned or (row.source in (archive.HUB_SOURCE, "aligned") and not row.text_pinned))
+            and row.kind != "none"
+        ):
+            if row.pinned:
+                row.pinned = False
             return await _upgrade_existing_row_v2(s, track, row, settings, allow_network=True)
         else:
             retry = settings["retry_days"]
@@ -699,7 +706,14 @@ async def handle_scan(job: Job) -> None:
         if not ids and auto_v2:
             v2_upgrade_ids = list((await s.execute(
                 select(Lyrics.track_id)
-                .where(Lyrics.text_id.is_(None), Lyrics.pinned.is_(False), Lyrics.kind != "none")
+                .where(
+                    Lyrics.text_id.is_(None),
+                    or_(
+                        Lyrics.pinned.is_(False),
+                        and_(Lyrics.source.in_((archive.HUB_SOURCE, "aligned")), Lyrics.text_pinned.is_(False)),
+                    ),
+                    Lyrics.kind != "none",
+                )
                 .order_by((Lyrics.kind == "plain").desc(), Lyrics.track_id.desc())
                 .limit(SCAN_BATCH * 2)
             )).scalars())
@@ -728,7 +742,15 @@ async def handle_scan(job: Job) -> None:
                         return
                     track = await s.get(Track, track_id)
                     row = await s.get(Lyrics, track_id)
-                    if track is not None and row is not None and row.text_id is None and not row.pinned and row.kind != "none":
+                    if (
+                        track is not None
+                        and row is not None
+                        and row.text_id is None
+                        and (not row.pinned or (row.source in (archive.HUB_SOURCE, "aligned") and not row.text_pinned))
+                        and row.kind != "none"
+                    ):
+                        if row.pinned:
+                            row.pinned = False
                         was_masked = "*" in (row.plain or "") or "*" in str(row.lines_json or "")
                         probed_net = was_masked or row.kind == "plain"
                         await _upgrade_existing_row_v2(s, track, row, cur_settings, allow_network=True)

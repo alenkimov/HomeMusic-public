@@ -1,7 +1,12 @@
+import { api } from '../api/client';
 import { Link } from '../lib/router';
 import { useActiveDownloads } from '../lib/activeDownloads';
 import { primeMobileSearchFocus } from '../lib/mobileSearch';
+import { getNativeAndroid } from '../lib/nativeAndroid';
+import { getNativeIos } from '../lib/nativeIos';
 import { useOfflineBannerState } from '../lib/netNotice';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import { useVersion } from '../lib/version';
 import { Icon, type IconName } from './Icon';
 import { cx } from './ui';
@@ -28,6 +33,26 @@ export function TabBar({ active: routeTab, last }: { active: Tab | null; last: P
   const activeDownloads = useActiveDownloads();
   const fresh = useVersion().fresh; // a release not opened yet: a dot on «Меню»
   const { showOffline } = useOfflineBannerState();
+  const nativeAndroid = getNativeAndroid();
+  const nativeIos = getNativeIos();
+  const androidLatest = useHubQuery({
+    queryKey: qk.system.androidLatest(),
+    queryFn: (s) => api.androidLatest(s),
+    enabled: nativeAndroid !== null,
+    keep: 'menu:android',
+  }).data;
+  const iosLatest = useHubQuery({
+    queryKey: qk.system.iosLatest(),
+    queryFn: (s) => api.iosLatest(s),
+    enabled: nativeIos !== null,
+    keep: 'menu:ios',
+  }).data;
+  const androidCode = nativeAndroid?.getVersionCode() ?? 0;
+  const iosCode = nativeIos?.getVersionCode?.() ?? nativeIos?.versionCode ?? 0;
+  const hasAppUpdate = Boolean(
+    (nativeAndroid && androidLatest?.available && androidLatest.version_code > androidCode)
+    || (nativeIos && iosLatest?.available && iosLatest.version_code > iosCode),
+  );
   const active = shownTab(routeTab);
 
   return (
@@ -72,8 +97,11 @@ export function TabBar({ active: routeTab, last }: { active: Tab | null; last: P
                   {t.id === 'more' && !activeDownloads && showOffline && (
                     <span className="absolute -right-1 -top-0.5 size-2 rounded-full bg-info" aria-label="Без сети" />
                   )}
-                  {t.id === 'more' && !activeDownloads && !showOffline && fresh && (
-                    <span className="absolute -right-1 -top-0.5 size-2 rounded-full bg-accent" aria-label="Что нового" />
+                  {t.id === 'more' && !activeDownloads && !showOffline && (fresh || hasAppUpdate) && (
+                    <span
+                      className="absolute -right-1 -top-0.5 size-2 rounded-full bg-accent"
+                      aria-label={hasAppUpdate ? 'Есть обновление' : 'Что нового'}
+                    />
                   )}
                 </span>
                 <span className={cx(on && 'font-semibold', t.id === 'more' && showOffline && 'text-info')}>{t.label}</span>

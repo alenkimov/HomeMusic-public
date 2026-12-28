@@ -35,9 +35,10 @@ import { isDismissEntry } from './lib/backDismiss';
 import { getListenState } from './lib/listenState';
 import { isUpload } from './lib/listenTrack';
 import { initNativeAndroidBridge, isAndroidBrowser, isNativeAndroid, isNativeApp, pushNativeLiked } from './lib/nativeAndroid';
-import { clearIosAuthSession } from './lib/nativeIos';
+import { clearIosAuthSession, isNativeIos } from './lib/nativeIos';
 import { isNativeWindows, windowsNativeVersionCode } from './lib/nativeWindows';
 import { useAndroidUpdateState } from './lib/androidUpdate';
+import { useIosUpdateState } from './lib/iosUpdate';
 import { openWindowsUpdate, useWindowsUpdateState } from './lib/windowsUpdate';
 import { restoreListening, stopListening, watchManualQueue } from './lib/listen';
 import { startNowPlayingReporter } from './lib/nowPlayingReporter';
@@ -70,6 +71,7 @@ const searchTab = (v: string | null): 'catalog' | 'files' | 'reuploads' =>
 
 // Route screens and platform-only overlays are code-split so cold start only parses the shell + active route.
 const AndroidUpdateSheet = lazyNamed(() => import('./components/AndroidUpdateSheet'), 'AndroidUpdateSheet');
+const IosUpdateSheet = lazyNamed(() => import('./components/IosUpdateSheet'), 'IosUpdateSheet');
 const WindowsUpdateSheet = lazyNamed(() => import('./components/WindowsUpdateSheet'), 'WindowsUpdateSheet');
 const IosPasskeySetupScreen = lazyNamed(() => import('./components/PasskeysCard'), 'IosPasskeySetupScreen');
 const HomePage = lazyNamed(() => import('./pages/Home'), 'HomePage');
@@ -680,6 +682,7 @@ export function App() {
       <ScrobblerBridge />
       <UpdateBanner />
       <AndroidUpdateHost />
+      <IosUpdateHost />
       <WindowsUpdateHost />
       <Overlays />
     </SessionContext.Provider>
@@ -692,6 +695,16 @@ function AndroidUpdateHost() {
   return (
     <Suspense fallback={null}>
       <AndroidUpdateSheet />
+    </Suspense>
+  );
+}
+
+function IosUpdateHost() {
+  const { manualOpen } = useIosUpdateState();
+  if (!manualOpen && !isNativeIos()) return null;
+  return (
+    <Suspense fallback={null}>
+      <IosUpdateSheet />
     </Suspense>
   );
 }

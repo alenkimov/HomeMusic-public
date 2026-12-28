@@ -5,9 +5,10 @@ from __future__ import annotations
 import difflib
 import hashlib
 import json
+import re
 from dataclasses import dataclass
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.lyrics import archive, clean, parse
@@ -39,7 +40,7 @@ from app.lyrics.uncensor import (
 )
 from app.matching.search_keys import normalize_lyrics_search
 from app.models.base import utcnow
-from app.models.library import TrackAudioAnalysis
+from app.models.library import Track, TrackAudioAnalysis
 from app.models.lyrics import Lyrics, LyricsKind, LyricsSourceRead, LyricsVariant, LyricText, LyricTiming
 
 __all__ = [
@@ -178,6 +179,264 @@ def _score_timing(timing: LyricTiming) -> float:
     return base
 
 
+_UNSUNG_META_RE = re.compile(r"[:：/@©℗]|\(c\)|\b(?:prod|lyrics|by)\b", re.I)
+
+
+def _line_norm(line: str) -> str:
+    return " ".join(_norm_word(tok) for tok in line.split() if _norm_word(tok))
+
+
+def _looks_like_edge_meta(line: str) -> bool:
+    s_line = line.strip()
+    return bool(s_line) and len(s_line) <= 90 and (
+        s_line.endswith((":", "：")) or any(ch in s_line for ch in ("/", "©", "℗", "@"))
+    )
+
+
+def _drop_cleaned_edge(cleaned: clean.CleanedLyrics, *, leading: bool) -> tuple[clean.CleanedLyrics, str | None]:
+    if not cleaned.lines_text:
+        return cleaned, None
+    dropped = cleaned.lines_text[0] if leading else cleaned.lines_text[-1]
+    new_texts = cleaned.lines_text[1:] if leading else cleaned.lines_text[:-1]
+    new_json: list[dict[str, object]] | None = None
+    if cleaned.lines_json:
+        kept_json = list(cleaned.lines_json)
+        indices = range(len(kept_json)) if leading else range(len(kept_json) - 1, -1, -1)
+        for idx in indices:
+            if str(kept_json[idx].get("text") or "").strip():
+                kept_json.pop(idx)
+                break
+        new_json = kept_json or None
+    new_plain = "\n".join(new_texts) if new_texts else None
+    return (
+        clean.CleanedLyrics(
+            lines_json=new_json,
+            plain=new_plain,
+            lines_text=new_texts,
+            stripped_ads=cleaned.stripped_ads,
+        ),
+        dropped,
+    )
+
+
+def scrub_peer_consensus_edges(
+    items: list[tuple[int, str, clean.CleanedLyrics, list[str]]],
+) -> list[tuple[int, str, clean.CleanedLyrics, list[str]]]:
+    """Strip 1 extra leading/trailing metadata line absent from `>= 2` peer external variants (`sim >= 92.5`)."""
+    ext_items = [(vid, src, cl) for vid, src, cl, _ in items if src in EXTERNAL_SOURCES]
+    if len(ext_items) < 2:
+        return items
+
+    out: list[tuple[int, str, clean.CleanedLyrics, list[str]]] = []
+    for vid, src, cl, v_stripped in items:
+        if src not in EXTERNAL_SOURCES or len(cl.lines_text) < 4:
+            out.append((vid, src, cl, v_stripped))
+            continue
+        cur_cl = cl
+        cur_stripped = list(v_stripped)
+
+        if len(cur_cl.lines_text) >= 4 and _looks_like_edge_meta(cur_cl.lines_text[0]):
+            lead_norm = _line_norm(cur_cl.lines_text[0])
+            body = cur_cl.lines_text[1:]
+            peer_sources = {
+                psrc
+                for pvid, psrc, pcl in ext_items
+                if pvid != vid
+                and psrc != src
+                and not any(_line_norm(pl) == lead_norm for pl in pcl.lines_text[:2])
+                and cluster_similarity(body, pcl.lines_text) >= 92.5
+            }
+            if len(peer_sources) >= 2:
+                cur_cl, dropped = _drop_cleaned_edge(cur_cl, leading=True)
+                if dropped and dropped not in cur_stripped:
+                    cur_stripped.append(dropped)
+
+        if len(cur_cl.lines_text) >= 4 and _looks_like_edge_meta(cur_cl.lines_text[-1]):
+            tail_norm = _line_norm(cur_cl.lines_text[-1])
+            body = cur_cl.lines_text[:-1]
+            peer_sources = {
+                psrc
+                for pvid, psrc, pcl in ext_items
+                if pvid != vid
+                and psrc != src
+                and not any(_line_norm(pl) == tail_norm for pl in pcl.lines_text[-2:])
+                and cluster_similarity(body, pcl.lines_text) >= 92.5
+            }
+            if len(peer_sources) >= 2:
+                cur_cl, dropped = _drop_cleaned_edge(cur_cl, leading=False)
+                if dropped and dropped not in cur_stripped:
+                    cur_stripped.append(dropped)
+
+        out.append((vid, src, cur_cl, cur_stripped))
+    return out
+
+
+def _first_line_end_ms(lines_json: list[dict[str, object]]) -> int | None:
+    first = lines_json[0]
+    raw_end = first.get("end")
+    if isinstance(raw_end, (int, float)):
+        return int(raw_end)
+    raw_words = first.get("words")
+    if isinstance(raw_words, list) and raw_words:
+        word_ends = [
+            int(val)
+            for w in raw_words
+            if isinstance(w, dict) and isinstance((val := w.get("end")), (int, float))
+        ]
+        if word_ends:
+            return max(word_ends)
+    if len(lines_json) >= 2 and isinstance((next_t := lines_json[1].get("t")), (int, float)):
+        return int(next_t)
+    return None
+
+
+def scrub_unsung_prevocal_edge(
+    cleaned: clean.CleanedLyrics,
+    whisper_words: list[WhisperWord],
+) -> tuple[clean.CleanedLyrics, str | None]:
+    """Strip pre-vocal metadata line ending strictly before `whisper_words[0].start_ms - 700` with 0 vocal overlap."""
+    if len(whisper_words) < 8 or not cleaned.lines_json or len(cleaned.lines_text) < 3:
+        return cleaned, None
+    first_txt = cleaned.lines_text[0].strip()
+    if not first_txt or not _UNSUNG_META_RE.search(first_txt):
+        return cleaned, None
+    end_ms = _first_line_end_ms(cleaned.lines_json)
+    if end_ms is None or end_ms >= whisper_words[0].start_ms - 700:
+        return cleaned, None
+    first_norm = _line_norm(first_txt)
+    if first_norm and any(_line_norm(ln) == first_norm for ln in cleaned.lines_text[1:]):
+        return cleaned, None
+    quarter = whisper_words[: max(1, len(whisper_words) // 4)]
+    whisper_q = {w.norm for w in quarter if len(w.norm) >= 3}
+    line_words = {nw for tok in first_txt.split() if len(nw := _norm_word(tok)) >= 3}
+    if line_words & whisper_q:
+        return cleaned, None
+    return _drop_cleaned_edge(cleaned, leading=True)
+
+
+async def _merge_lyric_texts(
+    s: AsyncSession,
+    lt: LyricText,
+    target: LyricText,
+    existing_texts: list[LyricText],
+    existing_timings: list[LyricTiming],
+) -> None:
+    merged_srcs = list(target.sources or [])
+    for src in lt.sources or []:
+        if src not in merged_srcs:
+            merged_srcs.append(src)
+    target.sources = merged_srcs
+
+    merged_ads = list(target.stripped_ads or [])
+    for ad in lt.stripped_ads or []:
+        if ad not in merged_ads:
+            merged_ads.append(ad)
+    target.stripped_ads = merged_ads
+    if lt.is_manual:
+        target.is_manual = True
+    target.updated_at = utcnow()
+
+    for tm in [x for x in existing_timings if x.text_id == lt.id]:
+        tm_clash = next(
+            (
+                o
+                for o in existing_timings
+                if o.id != tm.id and o.text_id == target.id and o.source == tm.source and o.digest == tm.digest
+            ),
+            None,
+        )
+        if tm_clash is not None:
+            await s.execute(update(Lyrics).where(Lyrics.timing_id == tm.id).values(timing_id=tm_clash.id))
+            await s.execute(update(LyricsSourceRead).where(LyricsSourceRead.timing_id == tm.id).values(timing_id=tm_clash.id))
+            await s.delete(tm)
+            existing_timings.remove(tm)
+        else:
+            tm.text_id = target.id
+
+    await s.execute(update(Lyrics).where(Lyrics.text_id == lt.id).values(text_id=target.id))
+    await s.execute(update(LyricsSourceRead).where(LyricsSourceRead.text_id == lt.id).values(text_id=target.id))
+    await s.delete(lt)
+    if lt in existing_texts:
+        existing_texts.remove(lt)
+    await s.flush()
+
+
+async def _apply_variant_to_text_cluster(
+    s: AsyncSession,
+    track_id: int,
+    v: LyricsVariant,
+    cleaned: clean.CleanedLyrics,
+    v_stripped: list[str],
+    existing_texts: list[LyricText],
+    existing_timings: list[LyricTiming],
+) -> LyricText:
+    nhash = norm_hash_of(cleaned.lines_text)
+    matched_text: LyricText | None = next((t for t in existing_texts if t.norm_hash == nhash), None)
+    if matched_text is None:
+        best_sim = 0.0
+        for cand in existing_texts:
+            sim = cluster_similarity(cleaned.lines_text, cand.lines_text)
+            if sim >= 92.5 and sim > best_sim:
+                best_sim = sim
+                matched_text = cand
+
+    v_masked = has_censor_masks(cleaned.lines_text)
+    now = utcnow()
+    if matched_text is None:
+        matched_text = LyricText(
+            track_id=track_id,
+            norm_hash=nhash,
+            lines_text=cleaned.lines_text,
+            stripped_ads=v_stripped,
+            sources=[v.source],
+            is_manual=(v.source == archive.MANUAL_SOURCE),
+            has_censor_masks=v_masked,
+            created_at=now,
+            updated_at=now,
+        )
+        s.add(matched_text)
+        await s.flush()
+        existing_texts.append(matched_text)
+        return matched_text
+
+    srcs = list(matched_text.sources or [])
+    if v.source not in srcs:
+        srcs.append(v.source)
+        matched_text.sources = srcs
+    if v.source == archive.MANUAL_SOURCE:
+        matched_text.is_manual = True
+        matched_text.lines_text = cleaned.lines_text
+        matched_text.has_censor_masks = v_masked
+    elif matched_text.has_censor_masks and not v_masked:
+        matched_text.lines_text = cleaned.lines_text
+        matched_text.has_censor_masks = False
+    if v_stripped:
+        merged_ads = list(matched_text.stripped_ads or [])
+        for ad in v_stripped:
+            if ad not in merged_ads:
+                merged_ads.append(ad)
+        matched_text.stripped_ads = merged_ads
+
+    if not matched_text.is_manual and v_stripped and len(matched_text.lines_text) >= 3:
+        stripped_set = {x.strip() for x in v_stripped if x.strip()}
+        lt_lines = list(matched_text.lines_text)
+        if lt_lines and lt_lines[0].strip() in stripped_set and len(lt_lines) >= 2:
+            lt_lines = lt_lines[1:]
+        if lt_lines and lt_lines[-1].strip() in stripped_set and len(lt_lines) >= 2:
+            lt_lines = lt_lines[:-1]
+        if lt_lines != matched_text.lines_text:
+            new_hash = norm_hash_of(lt_lines)
+            clash_lt = next((o for o in existing_texts if o.id != matched_text.id and o.norm_hash == new_hash), None)
+            if clash_lt is not None:
+                await _merge_lyric_texts(s, matched_text, clash_lt, existing_texts, existing_timings)
+                return clash_lt
+            matched_text.lines_text = lt_lines
+            matched_text.norm_hash = new_hash
+            matched_text.has_censor_masks = has_censor_masks(lt_lines)
+    matched_text.updated_at = now
+    return matched_text
+
+
 async def sync_track_layers(
     s: AsyncSession,
     track_id: int,
@@ -186,6 +445,10 @@ async def sync_track_layers(
 ) -> tuple[list[LyricText], list[LyricTiming], list[str]]:
     """Project all stored `LyricsVariant` and `LyricsSourceRead` rows of `track_id` into clean `LyricText` clusters
     and scored `LyricTiming` layers."""
+    track = await s.get(Track, track_id)
+    t_title = track.title if track is not None else None
+    t_artist = track.artist if track is not None else None
+
     analysis = (
         await s.get(TrackAudioAnalysis, file_uid)
         if file_uid
@@ -226,7 +489,9 @@ async def sync_track_layers(
             await s.delete(lt)
             existing_texts.remove(lt)
             continue
-        scrubbed = clean.clean_lyrics_payload(None, "\n".join(lt.lines_text)).lines_text
+        scrubbed = clean.clean_lyrics_payload(
+            None, "\n".join(lt.lines_text), track_title=t_title, track_artist=t_artist
+        ).lines_text
         if scrubbed and scrubbed != lt.lines_text:
             new_hash = norm_hash_of(scrubbed)
             clash_lt = next((o for o in existing_texts if o.id != lt.id and o.norm_hash == new_hash), None)
@@ -234,6 +499,8 @@ async def sync_track_layers(
                 lt.lines_text = scrubbed
                 lt.norm_hash = new_hash
                 lt.has_censor_masks = has_censor_masks(scrubbed)
+            else:
+                await _merge_lyric_texts(s, lt, clash_lt, existing_texts, existing_timings)
 
     all_stripped: list[str] = []
     variant_text: dict[int, tuple[LyricsVariant, clean.CleanedLyrics, LyricText]] = {}
@@ -243,13 +510,14 @@ async def sync_track_layers(
         v.source not in ("whisper", "instrumental", "aligned") and v.kind != "none" for v in variants
     )
     aligned_variants: list[tuple[LyricsVariant, clean.CleanedLyrics]] = []
+    prepared_items: list[tuple[int, str, clean.CleanedLyrics, list[str]]] = []
+    variant_by_id: dict[int, LyricsVariant] = {}
 
-    # Pass 1: cluster and upgrade canonical LyricText rows from real text sources (raw Whisper is never a visible text)
     for v in variants:
         if v.kind == "none" or v.source in ("instrumental", "whisper"):
             continue
         raw_lines = v.lines_json if isinstance(v.lines_json, list) else None
-        cleaned = clean.clean_lyrics_payload(raw_lines, v.plain)
+        cleaned = clean.clean_lyrics_payload(raw_lines, v.plain, track_title=t_title, track_artist=t_artist)
         if not cleaned.lines_text:
             continue
         prior_ads = (
@@ -258,59 +526,30 @@ async def sync_track_layers(
             else []
         )
         v_stripped = list(dict.fromkeys([*prior_ads, *cleaned.stripped_ads]))
+        if usable_whisper:
+            cleaned, unsung_line = scrub_unsung_prevocal_edge(cleaned, whisper_words)
+            if unsung_line and unsung_line not in v_stripped:
+                v_stripped.append(unsung_line)
+        if v.source == "aligned" and has_provider_text:
+            for ad in v_stripped:
+                if ad not in all_stripped:
+                    all_stripped.append(ad)
+            aligned_variants.append((v, cleaned))
+            continue
+        variant_by_id[v.id] = v
+        prepared_items.append((v.id, v.source, cleaned, v_stripped))
+
+    prepared_items = scrub_peer_consensus_edges(prepared_items)
+
+    # Pass 1: cluster and upgrade canonical LyricText rows from real text sources (raw Whisper is never a visible text)
+    for vid, _src, cleaned, v_stripped in prepared_items:
         for ad in v_stripped:
             if ad not in all_stripped:
                 all_stripped.append(ad)
-        if v.source == "aligned" and has_provider_text:
-            aligned_variants.append((v, cleaned))
-            continue
-
-        nhash = norm_hash_of(cleaned.lines_text)
-        matched_text: LyricText | None = next((t for t in existing_texts if t.norm_hash == nhash), None)
-        if matched_text is None:
-            best_sim = 0.0
-            for cand in existing_texts:
-                sim = cluster_similarity(cleaned.lines_text, cand.lines_text)
-                if sim >= 92.5 and sim > best_sim:
-                    best_sim = sim
-                    matched_text = cand
-
-        v_masked = has_censor_masks(cleaned.lines_text)
-        now = utcnow()
-        if matched_text is None:
-            matched_text = LyricText(
-                track_id=track_id,
-                norm_hash=nhash,
-                lines_text=cleaned.lines_text,
-                stripped_ads=v_stripped,
-                sources=[v.source],
-                is_manual=(v.source == archive.MANUAL_SOURCE),
-                has_censor_masks=v_masked,
-                created_at=now,
-                updated_at=now,
-            )
-            s.add(matched_text)
-            await s.flush()
-            existing_texts.append(matched_text)
-        else:
-            srcs = list(matched_text.sources or [])
-            if v.source not in srcs:
-                srcs.append(v.source)
-                matched_text.sources = srcs
-            if v.source == archive.MANUAL_SOURCE:
-                matched_text.is_manual = True
-                matched_text.lines_text = cleaned.lines_text
-                matched_text.has_censor_masks = v_masked
-            elif matched_text.has_censor_masks and not v_masked:
-                matched_text.lines_text = cleaned.lines_text
-                matched_text.has_censor_masks = False
-            if v_stripped:
-                merged_ads = list(matched_text.stripped_ads or [])
-                for ad in v_stripped:
-                    if ad not in merged_ads:
-                        merged_ads.append(ad)
-                matched_text.stripped_ads = merged_ads
-            matched_text.updated_at = now
+        v = variant_by_id[vid]
+        matched_text = await _apply_variant_to_text_cluster(
+            s, track_id, v, cleaned, v_stripped, existing_texts, existing_timings
+        )
         variant_text[v.id] = (v, cleaned, matched_text)
 
     # Bind derived `aligned` (MMS_FA) variants as timing layers onto their matching canonical LyricText cluster
@@ -346,14 +585,24 @@ async def sync_track_layers(
                     lt.lines_text = unmasked_lines
                     lt.norm_hash = new_hash
                     lt.has_censor_masks = has_censor_masks(unmasked_lines)
+                else:
+                    await _merge_lyric_texts(s, lt, clash_lt, existing_texts, existing_timings)
         await s.flush()
 
-    # Refresh any pre-existing LyricTiming rows whose parent LyricText got uncensored or had headers stripped
+    # Refresh any pre-existing LyricTiming rows whose parent LyricText got uncensored or had headers/edges stripped
+    stripped_edge_set = {x.strip() for x in all_stripped if x.strip()}
     for tm in list(existing_timings):
         parent_lt = next((lt for lt in existing_texts if lt.id == tm.text_id), None)
         if parent_lt is None:
             continue
-        cleaned_tm = clean.clean_lyrics_payload(tm.lines_json, None).lines_json or tm.lines_json
+        cleaned_tm = clean.clean_lyrics_payload(
+            tm.lines_json, None, track_title=t_title, track_artist=t_artist
+        ).lines_json or tm.lines_json
+        if stripped_edge_set and len(cleaned_tm) >= 3:
+            if str(cleaned_tm[0].get("text") or "").strip() in stripped_edge_set:
+                cleaned_tm = cleaned_tm[1:]
+            if len(cleaned_tm) >= 2 and str(cleaned_tm[-1].get("text") or "").strip() in stripped_edge_set:
+                cleaned_tm = cleaned_tm[:-1]
         pool_lines = list(parent_lt.lines_text) + track_clean_pool
         grafted_existing = clamp_runaway_word_ends(graft_clean_words_onto_timing(cleaned_tm, pool_lines))
         if grafted_existing != tm.lines_json:
@@ -365,6 +614,8 @@ async def sync_track_layers(
                 None,
             )
             if clash is not None:
+                await s.execute(update(Lyrics).where(Lyrics.timing_id == tm.id).values(timing_id=clash.id))
+                await s.execute(update(LyricsSourceRead).where(LyricsSourceRead.timing_id == tm.id).values(timing_id=clash.id))
                 await s.delete(tm)
                 existing_timings.remove(tm)
             else:

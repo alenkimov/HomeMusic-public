@@ -31,6 +31,7 @@ import { useActiveDownloads } from '../lib/activeDownloads';
 import { useOfflineBannerState } from '../lib/netNotice';
 import { Link, useRoute } from '../lib/router';
 import { openAndroidUpdate } from '../lib/androidUpdate';
+import { openIosUpdate } from '../lib/iosUpdate';
 import { openWindowsUpdate } from '../lib/windowsUpdate';
 import { IOS, IOS_BROWSER } from '../lib/listenState';
 import { getNativeAndroid, isAndroidBrowser } from '../lib/nativeAndroid';
@@ -131,6 +132,13 @@ export function MorePage() {
   const winHasUpdate = Boolean(
     nativeWin && windowsLatest?.available && (windowsLatest.version_code ?? 0) > winVersionCode,
   );
+  const appUpdate = iosHasUpdate
+    ? { version: iosLatest?.version_name, open: openIosUpdate }
+    : androidHasUpdate
+      ? { version: androidLatest?.version_name, open: openAndroidUpdate }
+      : winHasUpdate
+        ? { version: windowsLatest?.version_name, open: openWindowsUpdate }
+        : null;
   const apkSizeLabel = androidLatest?.size_bytes
     ? `${(androidLatest.size_bytes / (1024 * 1024)).toFixed(1).replace('.', ',')} МБ`
     : undefined;
@@ -357,8 +365,8 @@ export function MorePage() {
                     icon="install"
                     title="Приложение iPhone"
                     value={iosHasUpdate ? undefined : `v${iosVersionName}`}
-                    badge={iosHasUpdate ? 'Скачать IPA' : undefined}
-                    href={iosHasUpdate ? (iosLatest?.download_url ?? undefined) : undefined}
+                    badge={iosHasUpdate ? 'Обновить' : undefined}
+                    onClick={iosLatest?.available ? openIosUpdate : undefined}
                   />
                   <Item
                     icon="link"
@@ -433,6 +441,19 @@ export function MorePage() {
           <Icon name="chevron" size={16} className="shrink-0 text-info/75" />
         </Link>
       )}
+      {appUpdate && (
+        <button
+          type="button"
+          onClick={appUpdate.open}
+          className="mb-4 flex min-h-11 w-full items-center gap-3 rounded-xl border border-accent/30 bg-accent/12 px-3.5 py-2.5 text-left text-sm text-fg transition-colors hover:bg-accent/18 active:bg-accent/24"
+        >
+          <Icon name="install" size={18} className="shrink-0 text-accent" />
+          <span className="min-w-0 flex-1 truncate font-medium">
+            {appUpdate.version ? `Доступно обновление приложения · v${appUpdate.version}` : 'Доступно обновление приложения'}
+          </span>
+          <Icon name="chevron" size={16} className="shrink-0 text-accent/80" />
+        </button>
+      )}
       <div className="grid items-start gap-(--section-gap) @[46rem]:grid-cols-2 @[46rem]:gap-x-10">
         <div className="min-w-0 space-y-5">
           <Group>
@@ -488,7 +509,7 @@ export function MorePage() {
             </Group>
           )}
           <Group title="Управление">
-            <Item icon="sliders" to="/more?section=settings" title="Настройки" value={androidHasUpdate || iosHasUpdate || winHasUpdate ? 'Есть обновление' : undefined} />
+            <Item icon="sliders" to="/more?section=settings" title="Настройки" value={appUpdate ? 'Есть обновление' : undefined} />
             <Item icon="transfer" to="/more?section=import" title="Перенести музыку" />
             {me.is_admin && <Item icon="menu" to="/more?section=admin" title="Администрирование" />}
           </Group>

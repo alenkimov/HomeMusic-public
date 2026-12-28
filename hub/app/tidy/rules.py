@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from difflib import SequenceMatcher
 
 from app.library.credits import split_artists
+from app.lyrics.clean import find_junk_indices
 from app.matching.normalize import _clean, _prep, has_cyrillic, normalize_title, split_version, to_latin, version_kind
 
 # ---------------------------------------------------------------- names
@@ -186,15 +187,6 @@ _WEAK = re.compile(
 )
 
 
-# a line of credits: who wrote, sang, arranged it — «Vocals: nachi», «Arranged by: Shibayan», «作曲：…», «Слова: …»
-_ROLE = (r"lyrics?|words|music|vocals?|vo|composed|composer|composition|arranged|arrangement|arranger|arr|written|writer"
-         r"|writers|songwriters?|produced|producers?|production|mix(?:ed)?|mixing|mastered|mastering|recorded|recording"
-         r"|engineer(?:ed)?|guitars?|bass|drums|piano|keyboards?|synth(?:esizer)?s?|strings|programming"
-         r"|illust(?:ration)?|art(?:work)?|movie|video|mv|animation|original|tuning|lyricist|translat(?:ion|ed)"
-         r"|作詞|作曲|編曲|歌|唄|ボーカル|イラスト|動画|調声|слова|музыка|вокал|аранжировка|сведение|мастеринг|продюсер|бит")
-_CREDIT = re.compile(rf"^\s*(?:{_ROLE})(?:\s*(?:,|&|/|and|и)\s*(?:{_ROLE}))*(?:\s+by)?\s*[:：]\s*\S.{{0,60}}$", re.I)
-
-
 @dataclass(frozen=True)
 class Junk:
     index: int
@@ -205,33 +197,16 @@ class Junk:
 def lyric_junk(lines: list[str]) -> list[Junk]:
     """The lines of a text that are an address or a site's own line, or the credits before or after the song
     (`sure`); or may be a call to subscribe or an advert (not `sure`: the AI is asked)."""
+    sure_indices = set(find_junk_indices(lines))
     out: list[Junk] = []
-    credits = _credit_block(lines, range(len(lines))) | _credit_block(lines, range(len(lines) - 1, -1, -1))
     for i, line in enumerate(lines):
         text = line.strip()
         if not text:
             continue
-        if i in credits or _STRONG.search(text):
+        if i in sure_indices or _STRONG.search(text):
             out.append(Junk(i, text, True))
         elif _WEAK.search(text):
             out.append(Junk(i, text, False))
-    return out
-
-
-def _credit_block(lines: list[str], order: range) -> set[int]:
-    """The credit lines the text opens (or closes) with: those before its first (after its last) line of the song.
-    A line like that amid the song may be sung, and is not taken."""
-    out: set[int] = set()
-    for i in order:
-        text = lines[i].strip()
-        if not text or _STRONG.search(text):
-            continue
-        if not _CREDIT.match(text):
-            break
-        val = re.split(r"[:：]", text, maxsplit=1)[1].strip()
-        if len(val.split()) > 6 or val.endswith(("?", "!")):
-            break
-        out.add(i)
     return out
 
 

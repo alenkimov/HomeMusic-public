@@ -298,9 +298,11 @@ async def options(s: AsyncSession, artist: Artist) -> dict[str, Any]:
         photos.append({"choice": "own", "label": "своё", "note": "загружено", "url": f"/api/artists/{artist.id}/photo?v={look.photo_key}"})
     banners_ = [{"choice": f"name:{n}", "label": n, "note": "найдена по этому имени", "url": f"/api/artists/{artist.id}/banner-found?name={quote(n)}"}
                 for n in await spellings(s, artist)]
-    for ref in await artists.profiles(s, artist.id):
-        if ref.startswith("sp:") and (a := await profile_card(ref)) and a.banner_url:
-            banners_.insert(0, {"choice": f"profile:{ref}", "label": "Spotify", "note": "", "url": a.banner_url})
+    for ref in refs:
+        if ref.startswith("sp:"):
+            a = local_cards[ref] if ref in local_cards else await profile_card(ref)
+            if a and a.banner_url:
+                banners_.insert(0, {"choice": f"profile:{ref}", "label": "Spotify", "note": "", "url": a.banner_url})
     if look is not None and look.banner_choice == "own" and look.banner_key:
         banners_.append({"choice": "own", "label": "своя", "note": "загружена", "url": f"/api/artists/{artist.id}/banner?v={look.banner_key}"})
     return {"id": artist.id, "name": artist.name,
