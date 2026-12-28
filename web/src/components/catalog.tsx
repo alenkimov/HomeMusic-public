@@ -8,7 +8,7 @@ import { FileInfo } from './FileInfo';
 import { filePickerTarget, needsTrackFile, openFindFile } from '../lib/findFile';
 import type { AlbumOut, CatalogArtist, TrackOut } from '../api/types';
 import { fmtAdded, fmtCompactCount, fmtDuration, fmtNum, parseTime } from '../lib/format';
-import { useWideTable } from '../lib/desktop';
+import { useDesktop } from '../lib/desktop';
 import { useLasting } from '../lib/hooks';
 import { downloadRef, listen, touchTrack, useListen, useTrackListenPhase, watchOnScreen } from '../lib/listen';
 import { listenTrack } from '../lib/playList';
@@ -150,7 +150,7 @@ export function TrackRow({
   const shownWaiting = useLasting(waiting); // the ring over the cover / the number: only a wait one notices
   const playing = phase === 'playing' || waiting;
   const rowRef = useRef<HTMLDivElement>(null);
-  const desktop = useWideTable();
+  const desktop = useDesktop();
   const table = useTrackTable();
   const unknown = !!track.unknown;
   const needsFile = needsTrackFile(track);
@@ -667,7 +667,7 @@ function AudienceCell({ value, label }: { value?: number | null; label: string }
 }
 
 export function TrackTableHeader({ numbered = false, album = false, added = false, tags = false, plays = false, playsLabel, sort = null, onSort, heads }: { heads?: Partial<Record<'title' | 'album' | 'file', SortHead>>; numbered?: boolean; album?: boolean; added?: boolean; tags?: boolean; plays?: boolean; playsLabel?: string; sort?: ListSort; onSort?: (next: ListSort) => void }) {
-  const desktop = useWideTable();
+  const desktop = useDesktop();
   const table = useTrackTable();
   const cols = useTrackColumns();
   const visible = table?.visible ?? {

@@ -214,7 +214,7 @@ export function ListBar({
             )}
           />
         )}
-        <div className={cx('relative flex min-h-(--hm-bar-row-h) items-center gap-0.5 sm:gap-1', compactActions ? (floating ? 'px-2.5' : 'px-1.5') : 'px-2 lg:px-5')}>
+        <div className={cx('relative flex min-h-(--hm-bar-row-h) items-center gap-0.5 sm:gap-1', compactActions ? (floating ? 'px-2.5' : 'px-1.5') : 'pl-3 pr-5 lg:px-6')}>
           {searchBarOpen ? (
             <>
               <IconButton
