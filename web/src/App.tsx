@@ -15,6 +15,7 @@ import { clearAccountMessages, toast, toastError } from './lib/ui';
 import type { MeOut } from './api/types';
 import { lazyNamed } from './components/ErrorBoundary';
 import { DesktopPlayer } from './components/DesktopPlayer';
+import { DesktopTopBar, WindowsMinimalTitleBar } from './components/DesktopTopBar';
 import { PlaybackTransferOffer } from './components/PlaybackDevices';
 import { ScrobblerBridge } from './components/ScrobblerBridge';
 import { UpdateBanner } from './components/UpdateBanner';
@@ -598,6 +599,7 @@ export function App() {
   if (me === undefined) {
     return (
       <div className="flex min-h-dvh flex-col items-center justify-center gap-4">
+        <WindowsMinimalTitleBar />
         {bootError ? (
           <ErrorState text={`Не удалось связаться с сервером. ${bootError}`} onRetry={boot} />
         ) : (
@@ -614,6 +616,7 @@ export function App() {
   if (me === null) {
     return (
       <>
+        <WindowsMinimalTitleBar />
         <Suspense fallback={<div className="flex min-h-dvh items-center justify-center"><Spinner className="text-accent" /></div>}>
           <LoginPage onLogin={(next) => {
             updateSession(next);
@@ -652,7 +655,8 @@ export function App() {
           <PageScrollbar panel={panel} />
           {desktop ? (
             <>
-              {panel && <Sidebar active={resolved?.tab ?? null} last={lastByTab} />}
+              {panel ? <DesktopTopBar /> : <WindowsMinimalTitleBar />}
+              {panel && <Sidebar />}
               <DesktopPlayer />
             </>
           ) : !hideMobileDock ? (

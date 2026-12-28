@@ -26,7 +26,8 @@ import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
 import { queryClient } from '../lib/queryClient';
 import { useLikedCount } from '../lib/stars';
-import { albumListId, likedListId, ndAlbumListId, playlistListId } from '../lib/playbackModes';
+import { albumListId, likedListId, ndAlbumListId, playlistListId, selectionListId } from '../lib/playbackModes';
+import type { TagSelection } from '../lib/tags';
 import { withAlbumCover } from '../lib/albumTracks';
 import { needsTrackFile } from '../lib/findFile';
 
@@ -188,23 +189,29 @@ function LikedPlaylist({ compact, active }: { compact?: boolean; active: boolean
   </div>;
 }
 
-export function LibraryList({ kind, lists, compact, pinnedOnly }: {
-  kind: Row['kind']; lists?: PlaylistOut[]; compact?: boolean; pinnedOnly?: boolean;
+function useOrderedLibraryRows({
+  kind,
+  lists,
+  compact,
+  pinnedOnly,
+}: {
+  kind: Row['kind'];
+  lists?: PlaylistOut[];
+  compact?: boolean;
+  pinnedOnly?: boolean;
 }) {
   const { marks, reorder } = useMarkActions();
   const { me } = useSession();
-  const key = 'library:visits:' + me.id;
-  const { path } = useRoute();
-  const activeListId = useListen((s) => (s.track ? s.listId : null));
-  const activePage = useListen((s) => (s.track ? s.page : ''));
-  const playingPhase = useListen((s) => s.phase === 'playing');
+  const visitKey = 'library:visits:' + me.id;
   const albums = useAlbumLinks();
   const places = useHubQuery({
-    queryKey: qk.library.recent(), queryFn: (s) => api.recentPlaces(s), keep: 'home-recent',
+    queryKey: qk.library.recent(),
+    queryFn: (s) => api.recentPlaces(s),
+    keep: 'home-recent',
     enabled: kind === 'album' && !!compact && !albums.length,
   });
   const history = useSyncExternalStore(subscribe, () => {
-    try { return localStorage.getItem(key); } catch { return null; }
+    try { return localStorage.getItem(visitKey); } catch { return null; }
   });
   const rank = useMemo(() => {
     const order = new Map<string, number>();
@@ -236,6 +243,18 @@ export function LibraryList({ kind, lists, compact, pinnedOnly }: {
   const pins = group.filter((m) => m.pinned).map((m) => m.path);
   const rest = pinnedOnly ? [] : [...rows.values()].filter((m) => !m.pinned)
     .sort((a, b) => (rank.get(a.path) ?? Infinity) - (rank.get(b.path) ?? Infinity));
+  const ordered = [...pins.map((p) => rows.get(p)!), ...rest];
+  return { ordered, rows, pins, reorder, visitKey };
+}
+
+export function LibraryList({ kind, lists, compact, pinnedOnly }: {
+  kind: Row['kind']; lists?: PlaylistOut[]; compact?: boolean; pinnedOnly?: boolean;
+}) {
+  const { path } = useRoute();
+  const activeListId = useListen((s) => (s.track ? s.listId : null));
+  const activePage = useListen((s) => (s.track ? s.page : ''));
+  const playingPhase = useListen((s) => s.phase === 'playing');
+  const { ordered, rows, pins, reorder, visitKey } = useOrderedLibraryRows({ kind, lists, compact, pinnedOnly });
   const move = (from: number, to: number) => {
     if (from < 0 || from === to || to < 0 || to >= pins.length) return;
     const paths = [...pins];
@@ -253,7 +272,7 @@ export function LibraryList({ kind, lists, compact, pinnedOnly }: {
       <p className="p-4 text-sm text-muted">Здесь появятся созданные и любимые плейлисты.</p>}
     {albumSection && <h2 className="hm-section-name mb-3">Закреплённые альбомы</h2>}
     <div {...handlers}>
-    {[...pins.map((p) => rows.get(p)!), ...rest].map((row, i) => {
+    {ordered.map((row, i) => {
       const p = row.playlist;
       const active = path === row.path;
       const listId = rowListId(row);
@@ -293,7 +312,7 @@ export function LibraryList({ kind, lists, compact, pinnedOnly }: {
           {p && !compact && <IconButton icon="more" size={20} label={'Меню ' + row.title} onClick={(e) => openPlaylistMenu(p, menuAtButton(e.currentTarget))} />}
           {compact && p && p.song_count > 0 && <PlayOver name={p.name} context="playlist" listId={listId} page={row.path}
             load={async () => {
-              visit(key, row.path);
+              visit(visitKey, row.path);
               if (!hubReachable()) {
                 const local = keptListTracks(`playlist:${p.id}`);
                 if (local.length) return local;
@@ -304,13 +323,127 @@ export function LibraryList({ kind, lists, compact, pinnedOnly }: {
               return (await queryClient.ensureQueryData({ queryKey: qk.library.playlist(p.id), queryFn: ({ signal }) => api.playlist(p.id, signal), revalidateIfStale: true })).tracks;
             }} />}
           {compact && kind === 'album' && (() => {
-            const load = albumPlayLoader(row.path, key);
+            const load = albumPlayLoader(row.path, visitKey);
             return load ? <PlayOver name={row.title} context="album" listId={listId} page={row.path} load={load} /> : null;
           })()}
       </div>;
     })}
     </div>
   </div>;
+}
+
+export function CollapsedLibraryRail({
+  lists,
+  selections,
+}: {
+  lists?: PlaylistOut[];
+  selections?: TagSelection[];
+}) {
+  const { path } = useRoute();
+  const activeListId = useListen((s) => (s.track ? s.listId : null));
+  const activePage = useListen((s) => (s.track ? s.page : ''));
+  const playlistRows = useOrderedLibraryRows({ kind: 'playlist', lists, compact: true }).ordered;
+  const albumRows = useOrderedLibraryRows({ kind: 'album', compact: true }).ordered;
+
+  const tileCls = (active: boolean) =>
+    cx(
+      'relative flex size-12 shrink-0 items-center justify-center rounded-lg transition-colors duration-150',
+      active ? 'bg-fg/[0.12] ring-1 ring-white/15' : 'hover:bg-fg/[0.08] active:bg-fg/[0.12]',
+    );
+
+  const likedCurrent = matchesPlayback(activeListId, activePage, likedListId(), '/liked');
+
+  return (
+    <>
+      <Link
+        {...mediaMenuProps(likedRow)}
+        draggable={false}
+        to="/liked"
+        title="Любимое"
+        aria-label="Любимое"
+        aria-current={path === '/liked' ? 'page' : undefined}
+        className={tileCls(path === '/liked')}
+      >
+        <span data-menu-cover className="grid size-11 place-items-center rounded-md bg-accent/15 text-accent">
+          <Icon name="heart" size={20} filled />
+        </span>
+        {likedCurrent && (
+          <span className="absolute bottom-1 right-1 size-2 rounded-full bg-accent ring-2 ring-[#121212]" aria-hidden="true" />
+        )}
+      </Link>
+      {playlistRows.map((row) => {
+        const p = row.playlist;
+        const active = path === row.path;
+        const current = matchesPlayback(activeListId, activePage, rowListId(row), row.path);
+        return (
+          <Link
+            key={row.path}
+            {...(p ? playlistMenuProps(p) : mediaMenuProps(row))}
+            draggable={false}
+            to={row.path}
+            title={row.title}
+            aria-label={row.title}
+            aria-current={active ? 'page' : undefined}
+            className={tileCls(active)}
+          >
+            <span data-menu-cover className="shrink-0">
+              <Cover src={row.cover || null} size={44} icon="playlist" />
+            </span>
+            {current && (
+              <span className="absolute bottom-1 right-1 size-2 rounded-full bg-accent ring-2 ring-[#121212]" aria-hidden="true" />
+            )}
+          </Link>
+        );
+      })}
+      {albumRows.map((row) => {
+        const active = path === row.path;
+        const current = matchesPlayback(activeListId, activePage, rowListId(row), row.path);
+        return (
+          <Link
+            key={row.path}
+            {...mediaMenuProps(row)}
+            draggable={false}
+            to={row.path}
+            title={row.title}
+            aria-label={row.title}
+            aria-current={active ? 'page' : undefined}
+            className={tileCls(active)}
+          >
+            <span data-menu-cover className="shrink-0">
+              <Cover src={row.cover || null} size={44} icon="disc" />
+            </span>
+            {current && (
+              <span className="absolute bottom-1 right-1 size-2 rounded-full bg-accent ring-2 ring-[#121212]" aria-hidden="true" />
+            )}
+          </Link>
+        );
+      })}
+      {(selections ?? []).map((x) => {
+        const to = `/selection/${x.id}`;
+        const active = path === to;
+        const selId = selectionListId(String(x.id));
+        const current = (Boolean(selId) && activeListId === selId) || activePage === to;
+        return (
+          <Link
+            key={x.id}
+            draggable={false}
+            to={to}
+            title={x.name}
+            aria-label={x.name}
+            aria-current={active ? 'page' : undefined}
+            className={tileCls(active)}
+          >
+            <span className="flex size-11 items-center justify-center rounded-md bg-raised text-accent">
+              <Icon name="filter" size={18} />
+            </span>
+            {current && (
+              <span className="absolute bottom-1 right-1 size-2 rounded-full bg-accent ring-2 ring-[#121212]" aria-hidden="true" />
+            )}
+          </Link>
+        );
+      })}
+    </>
+  );
 }
 
 /** ▶/⏸ over a list's picture while the pointer is on its row: plays the list, or pauses/resumes if it is already playing. */
@@ -362,7 +495,7 @@ export function PlayOver({
   );
 }
 
-export function CreatePlaylist({ compact }: { compact?: boolean } = {}) {
+export function CreatePlaylist({ compact, buttonClassName }: { compact?: boolean; buttonClassName?: string } = {}) {
   const [open, show] = useState(false);
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
@@ -380,7 +513,7 @@ export function CreatePlaylist({ compact }: { compact?: boolean } = {}) {
   };
 
   return <>
-    <IconButton icon="plus" size={compact ? 19 : 22} label="Создать плейлист" onClick={() => show(true)} className={compact ? '!h-8 !w-8 text-muted hover:text-fg' : undefined} />
+    <IconButton icon="plus" size={compact ? 19 : 22} label="Создать плейлист" onClick={() => show(true)} className={buttonClassName ?? (compact ? '!h-8 !w-8 text-muted hover:text-fg' : undefined)} />
     {open && <Sheet open title="Новый плейлист" onClose={() => show(false)}>
       <form onSubmit={create} className="flex flex-col gap-4">
         <input autoFocus className="input flex-1" placeholder="Название нового плейлиста" aria-label="Название нового плейлиста" value={name} onChange={(e) => setName(e.target.value)} />

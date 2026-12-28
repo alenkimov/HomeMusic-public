@@ -5,6 +5,7 @@ import type { ReleasesOut } from '../api/types';
 import { useHubQuery } from './query';
 import { coalesceInvalidate, onFavoriteChanged, queryClient, rememberSnapshot } from './queryClient';
 import { qk } from './queryKeys';
+import { useHubReachable } from './reach';
 import { applySeen } from './releaseFeed';
 import { useRoute } from './router';
 
@@ -26,9 +27,10 @@ export function useReleases() {
 
 export function useUnseenReleases(): number {
   const { path } = useRoute();
+  const online = useHubReachable();
   const { data } = useQuery({
     queryKey: countKey, staleTime: freshFor,
-    enabled: path !== '/home' && path !== '/subscriptions' && path !== '/',
+    enabled: online && path !== '/home' && path !== '/subscriptions' && path !== '/',
     queryFn: async () => (await api.releasesCount()).unseen,
   });
   return data ?? 0;

@@ -20,6 +20,7 @@ export interface WindowsRpcReply {
   ok?: boolean;
   error?: string;
   server_url?: string;
+  maximized?: boolean;
   status?: WindowsDownloadStatus;
 }
 
@@ -27,6 +28,7 @@ export interface HomeMusicWindowsBridge {
   readonly versionName: string;
   readonly versionCode: number;
   readonly installMode?: WindowsInstallMode;
+  readonly frameless?: boolean;
   readonly serverUrl: string;
   readonly bakedServerUrl?: string;
   readonly customServerUrl?: string;
@@ -48,6 +50,10 @@ export function getNativeWindows(): HomeMusicWindowsBridge | null {
 
 export function isNativeWindows(): boolean {
   return getNativeWindows() !== null;
+}
+
+export function isFramelessWindows(): boolean {
+  return Boolean(getNativeWindows()?.frameless);
 }
 
 export function windowsNativeVersionCode(): number {

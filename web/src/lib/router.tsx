@@ -44,18 +44,79 @@ export const RouteBackground = createContext<Route | null>(null);
 // history.state.idx counts in-app entries so "back" never leaves the app.
 type HistoryEntry = { idx?: number; background?: string };
 const idx = (): number => {
+  if (typeof window === 'undefined' || !window.history) return 0;
   const st = window.history.state as HistoryEntry | null;
   return typeof st?.idx === 'number' ? st.idx : 0;
 };
 
+let maxIdx = idx();
+const syncMaxIdx = () => {
+  const cur = idx();
+  if (cur > maxIdx) maxIdx = cur;
+};
+
 const scrollByIdx = new Map<number, number>();
 if (typeof window !== 'undefined') {
+  window.addEventListener('popstate', syncMaxIdx);
   window.addEventListener('hashchange', () => {
+    syncMaxIdx();
     const saved = scrollByIdx.get(idx());
     if (saved !== undefined) {
       requestAnimationFrame(() => window.scrollTo(0, saved));
     }
   });
+}
+
+export interface HistoryNavSnapshot {
+  canBack: boolean;
+  canForward: boolean;
+}
+
+const SERVER_NAV: HistoryNavSnapshot = { canBack: false, canForward: false };
+let cachedNav: HistoryNavSnapshot = SERVER_NAV;
+
+export function historyNavSnapshot(): HistoryNavSnapshot {
+  const cur = typeof window !== 'undefined' ? idx() : 0;
+  if (cur > maxIdx) maxIdx = cur;
+  const canBack = cur > 0;
+  const canForward = cur < maxIdx;
+  if (cachedNav.canBack !== canBack || cachedNav.canForward !== canForward) {
+    cachedNav = { canBack, canForward };
+  }
+  return cachedNav;
+}
+
+function subscribeNav(cb: () => void) {
+  window.addEventListener('hashchange', cb);
+  window.addEventListener('popstate', cb);
+  window.addEventListener(ROUTE_EVENT, cb);
+  return () => {
+    window.removeEventListener('hashchange', cb);
+    window.removeEventListener('popstate', cb);
+    window.removeEventListener(ROUTE_EVENT, cb);
+  };
+}
+
+export function useHistoryNav() {
+  const snap = useSyncExternalStore(subscribeNav, historyNavSnapshot, () => SERVER_NAV);
+  return useMemo(
+    () => ({
+      canBack: snap.canBack,
+      canForward: snap.canForward,
+      back: () => {
+        if (idx() > 0) window.history.back();
+      },
+      forward: () => {
+        if (idx() < maxIdx) window.history.forward();
+      },
+    }),
+    [snap.canBack, snap.canForward],
+  );
+}
+
+export function resetHistoryNavForTests() {
+  maxIdx = typeof window !== 'undefined' ? idx() : 0;
+  cachedNav = SERVER_NAV;
 }
 
 export function backgroundRoute(): Route | null {
@@ -68,6 +129,7 @@ export function navigate(to: string, opts: NavigationOptions = {}) {
   const target = '#' + to;
   if (opts.replace) {
     window.history.replaceState({ idx: idx() }, '', target);
+    maxIdx = Math.max(maxIdx, idx());
   } else if (isDismissEntry()) {
     // gone to from what was open over the page (a line of a menu): the page takes the place of its entry — its
     // «назад» goes back to the page it was opened on, not to the same page without the menu
@@ -76,6 +138,7 @@ export function navigate(to: string, opts: NavigationOptions = {}) {
     const state: HistoryEntry = { idx: cur };
     if (opts.overlay) state.background = getHash();
     window.history.replaceState(state, '', target);
+    maxIdx = Math.max(maxIdx, cur);
   } else if (window.location.hash !== target) {
     const cur = idx();
     scrollByIdx.set(cur, window.scrollY);
@@ -85,6 +148,7 @@ export function navigate(to: string, opts: NavigationOptions = {}) {
     const state: HistoryEntry = { idx: cur + 1 };
     if (opts.overlay) state.background = getHash();
     window.history.pushState(state, '', target);
+    maxIdx = cur + 1;
   } else {
     return;
   }

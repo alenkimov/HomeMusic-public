@@ -86,6 +86,10 @@ const PATHS = {
   shrink: 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5',
   changelog: 'M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm2.5 5h7m-7 3.5h7m-7 3.5h4.5',
   wifiOff: 'M2 2l20 20M8.5 16.5a5 5 0 0 1 7 0M5 12.8a10 10 0 0 1 5.2-2.7M19 12.8a10 10 0 0 0-2.4-1.8M12 20h.01',
+  users: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm-6 9a6 6 0 0 1 12 0M16.5 4.3a3.5 3.5 0 0 1 0 6.4M21 20a5.5 5.5 0 0 0-4-5.3',
+  panelLeft: 'M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5Zm5-2v18',
+  winMax: 'M5.5 5.5h13v13h-13Z',
+  winRestore: 'M5 8.5h10.5V19H5Zm3.5-3.5H19v10.5',
   // a domra, lying aslant: its round body with the sound hole and the bridge, the neck, the head with its pegs —
   // a track without words
   domra: 'M12.08 13.9A5.5 5.5 0 1 1 10.1 11.92M8.96 13.06L10.94 15.04L18.86 7.12M8.96 13.06L16.88 5.14M16.88 5.14L18.86 7.12L21.4 4.58L19.42 2.6ZM20.13 5.85L21.26 6.98M18.15 3.87L17.02 2.74M3.94 17.24L6.76 20.06M7.97 16.03h.01',

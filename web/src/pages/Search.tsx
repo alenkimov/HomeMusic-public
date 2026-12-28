@@ -15,10 +15,10 @@ import { CandidateRow, fileRef } from '../components/candidate';
 import { ServiceText } from '../components/ServiceBadge';
 import { Icon } from '../components/Icon';
 import { MobileSearchDock } from '../components/MobileSearchDock';
-import { SearchPill } from '../components/SearchPill';
 import { Button, Cover, Empty, ErrorState, IconButton, Notice, PageBar, SectionTitle, Segmented, SkeletonRows, Spinner, cx } from '../components/ui';
 import { startDownload } from '../lib/actions';
 import { useDesktop } from '../lib/desktop';
+import { setGlobalSearchQuery, setGlobalSearchTab, syncGlobalSearchFromRoute, useGlobalSearch } from '../lib/globalSearchStore';
 import { keptPlayableTracks } from '../lib/offline';
 import { qk } from '../lib/queryKeys';
 import { useHubReachable } from '../lib/reach';
@@ -57,10 +57,23 @@ function useSettledQuery(query: string, immediateSeq: number, ms = 160): string 
 export function SearchPage({ initialQuery, initialTab }: { initialQuery: string; initialTab: SearchTab }) {
   const desktop = useDesktop();
   const background = useContext(RouteBackground);
-  const [q, setQ] = useState(initialQuery);
-  const [tab, setTab] = useState<SearchTab>(initialTab);
-  const [immediateSeq, setImmediateSeq] = useState(0);
+  const globalSearch = useGlobalSearch();
+  const [localQ, setLocalQ] = useState(initialQuery);
+  const [localTab, setLocalTab] = useState<SearchTab>(initialTab);
+  const [localImmediateSeq, setLocalImmediateSeq] = useState(0);
   const [mobileFocusSeq, setMobileFocusSeq] = useState(0);
+
+  const q = desktop ? globalSearch.query : localQ;
+  const tab = desktop ? globalSearch.tab : localTab;
+  const immediateSeq = desktop ? globalSearch.immediateSeq : localImmediateSeq;
+  const setTab = useCallback(
+    (next: SearchTab) => {
+      if (desktop) setGlobalSearchTab(next);
+      else setLocalTab(next);
+    },
+    [desktop],
+  );
+
   // Only delay the network while typing. A cached hit, clear, Enter, recent pick or pasted link acts immediately.
   const query = q.trim();
   const dq = useSettledQuery(query, immediateSeq, 160);
@@ -72,106 +85,112 @@ export function SearchPage({ initialQuery, initialTab }: { initialQuery: string;
   // Progress events often change only the source strip, not a single result.
   const { data, loading, error, reload } = search;
   const results = useMemo(() => ({ data, loading, error, reload }), [data, loading, error, reload]);
-  const showFiles = useCallback(() => setTab('files'), []);
-  const toggleReuploads = useCallback((on: boolean) => setTab(on ? 'reuploads' : 'files'), []);
-  const pickRecent = useCallback((next: string) => {
-    setQ(next);
-    setImmediateSeq((n) => n + 1);
-  }, []);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const showFiles = useCallback(() => setTab('files'), [setTab]);
+  const toggleReuploads = useCallback((on: boolean) => setTab(on ? 'reuploads' : 'files'), [setTab]);
+  const pickRecent = useCallback(
+    (next: string) => {
+      if (desktop) {
+        setGlobalSearchQuery(next, { immediate: true });
+      } else {
+        setLocalQ(next);
+        setLocalImmediateSeq((n) => n + 1);
+      }
+    },
+    [desktop],
+  );
+
+  const syncedRouteRef = useRef<{ q: string; tab: SearchTab } | null>(null);
+  const skipNextUrlSyncRef = useRef(false);
+
+  // External navigation to /search?q=… (links, Browser Back/Forward) replaces desktop store query/tab immediately.
+  useEffect(() => {
+    if (!desktop) return;
+    const prev = syncedRouteRef.current;
+    if (prev !== null && prev.q === initialQuery && prev.tab === initialTab) return;
+    syncedRouteRef.current = { q: initialQuery, tab: initialTab };
+    syncGlobalSearchFromRoute(initialQuery, initialTab);
+    skipNextUrlSyncRef.current = true;
+  }, [desktop, initialQuery, initialTab]);
 
   // Keep the query in the URL so "back" from an artist/album restores the results.
   useEffect(() => {
+    if (skipNextUrlSyncRef.current) {
+      skipNextUrlSyncRef.current = false;
+      return;
+    }
     if (background || query !== dq) return;
     const target = withQuery('/search', { q: dq, tab: tab === 'catalog' ? undefined : tab });
     if (window.location.hash !== '#' + target) navigate(target, { replace: true });
   }, [background, query, dq, tab]);
 
-  // External navigation to /search?q=… (links, tab bar) replaces the query immediately.
+  // Mobile external navigation sync.
   const [prevInitialQuery, setPrevInitialQuery] = useState(initialQuery);
-  if (prevInitialQuery !== initialQuery) {
+  if (!desktop && prevInitialQuery !== initialQuery) {
     setPrevInitialQuery(initialQuery);
-    if (q.trim() !== initialQuery) {
-      setQ(initialQuery);
-      setImmediateSeq((n) => n + 1);
+    if (localQ.trim() !== initialQuery) {
+      setLocalQ(initialQuery);
+      setLocalImmediateSeq((n) => n + 1);
     }
   }
   const [prevInitialTab, setPrevInitialTab] = useState(initialTab);
-  if (prevInitialTab !== initialTab) {
+  if (!desktop && prevInitialTab !== initialTab) {
     setPrevInitialTab(initialTab);
-    setTab(initialTab);
+    setLocalTab(initialTab);
   }
 
-  const commitSearch = useCallback(() => {
-    const link = spotifyURL(q);
+  const commitMobileSearch = useCallback(() => {
+    const link = spotifyURL(localQ);
     if (link) { navigate(`/open?url=${enc(link)}`); return; }
-    setImmediateSeq((n) => n + 1);
-    if (q.trim().length >= 2) remember({ kind: 'query', title: q.trim() });
-  }, [q]);
+    setLocalImmediateSeq((n) => n + 1);
+    if (localQ.trim().length >= 2) remember({ kind: 'query', title: localQ.trim() });
+  }, [localQ]);
 
   useEffect(() => {
-    const focus = () => {
-      if (desktop) {
-        inputRef.current?.focus();
-        inputRef.current?.select();
-      } else {
-        setMobileFocusSeq((n) => n + 1);
-      }
-    };
+    if (desktop) return;
+    const focus = () => setMobileFocusSeq((n) => n + 1);
     window.addEventListener(FOCUS_SEARCH, focus);
     return () => window.removeEventListener(FOCUS_SEARCH, focus);
   }, [desktop]);
 
-  useEffect(() => {
-    if (!initialQuery && desktop) inputRef.current?.focus();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const filterBar = query && !publicLink && (
+    <div className={cx('relative flex min-h-11 flex-wrap items-center justify-between gap-x-2 hm-filter-bar', !desktop && 'mt-1')}>
+      <Segmented<'catalog' | 'files'>
+        label="Где искать"
+        value={inFiles ? 'files' : 'catalog'}
+        onChange={(next) => setTab(next)}
+        options={[
+          { value: 'catalog', label: 'Музыка' },
+          { value: 'files', label: 'Файлы' },
+        ]}
+      />
+      {search.sources.length > 0 ? (
+        <SourceStatuses sources={search.sources} label="Статусы источников поиска" />
+      ) : search.loading ? (
+        <div className="flex h-11 shrink-0 items-center gap-1.5 px-1 text-xs text-muted" role="status" aria-label="Поиск в источниках">
+          <span className="hm-spin h-3 w-3 rounded-full border-[1.5px] border-info border-r-transparent motion-reduce:animate-none" />
+          <span className="hidden sm:inline">Источники…</span>
+        </div>
+      ) : null}
+    </div>
+  );
 
   return (
     <div>
-      <PageBar className="pt-safe sticky top-(--page-top) z-20 bg-bg px-4 pb-1 lg:px-6">
-        {desktop ? (
-          <>
+      {desktop ? (
+        filterBar ? (
+          <PageBar className="pt-safe sticky top-(--page-top) z-20 bg-bg px-4 pb-1 pt-1 lg:px-6">
             <h1 className="sr-only">Поиск</h1>
-            <div className="pt-3 pb-1">
-              <SearchPill
-                size="lg"
-                className="max-w-[34rem]"
-                inputRef={inputRef}
-                maxLength={512}
-                value={q}
-                onChange={setQ}
-                placeholder="Что ищем?"
-                ariaLabel="Поиск"
-                onSubmit={commitSearch}
-              />
-            </div>
-          </>
+            {filterBar}
+          </PageBar>
         ) : (
-          <h1 className={q.trim() ? 'pt-2 text-lg font-bold' : 'hm-page-title flex min-h-14 items-center pt-1'}>Поиск</h1>
-        )}
-        {q.trim() && !publicLink && (
-          <div className="relative mt-1 flex min-h-11 flex-wrap items-center justify-between gap-x-2 hm-filter-bar">
-            <Segmented<'catalog' | 'files'>
-              label="Где искать"
-              value={inFiles ? 'files' : 'catalog'}
-              onChange={(next) => setTab(next)}
-              options={[
-                { value: 'catalog', label: 'Музыка' },
-                { value: 'files', label: 'Файлы' },
-              ]}
-            />
-            {search.sources.length > 0 ? (
-              <SourceStatuses sources={search.sources} label="Статусы источников поиска" />
-            ) : search.loading ? (
-              <div className="flex h-11 shrink-0 items-center gap-1.5 px-1 text-xs text-muted" role="status" aria-label="Поиск в источниках">
-                <span className="hm-spin h-3 w-3 rounded-full border-[1.5px] border-info border-r-transparent motion-reduce:animate-none" />
-                <span className="hidden sm:inline">Источники…</span>
-              </div>
-            ) : null}
-          </div>
-        )}
-      </PageBar>
+          <h1 className="sr-only">Поиск</h1>
+        )
+      ) : (
+        <PageBar className="pt-safe sticky top-(--page-top) z-20 bg-bg px-4 pb-1 lg:px-6">
+          <h1 className={query ? 'pt-2 text-lg font-bold' : 'hm-page-title flex min-h-14 items-center pt-1'}>Поиск</h1>
+          {filterBar}
+        </PageBar>
+      )}
 
       {publicLink ? (
         <div className="p-4"><Button icon="link" disabled={!online} onClick={() => navigate(`/open?url=${enc(publicLink)}`)}>Открыть ссылку Spotify</Button></div>
@@ -195,7 +214,7 @@ export function SearchPage({ initialQuery, initialTab }: { initialQuery: string;
       {!desktop && (
         <>
           <div aria-hidden="true" className="h-14" />
-          <MobileSearchDock open value={q} onChange={setQ} onSubmit={commitSearch} focusSeq={mobileFocusSeq} placeholder="Что ищем?" />
+          <MobileSearchDock open value={localQ} onChange={setLocalQ} onSubmit={commitMobileSearch} focusSeq={mobileFocusSeq} placeholder="Что ищем?" />
         </>
       )}
     </div>

@@ -123,10 +123,63 @@
       font-size: 12px;
       color: var(--muted);
     }
+    .titlebar {
+      position: fixed;
+      inset: 0 0 auto 0;
+      height: 36px;
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      padding: 0 4px;
+      z-index: 50;
+      user-select: none;
+    }
+    .titlebar-controls {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+    }
+    .win-btn {
+      width: 40px;
+      height: 28px;
+      padding: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--muted);
+      display: grid;
+      place-items: center;
+      font-size: 13px;
+      line-height: 1;
+      transition: background-color 120ms ease, color 120ms ease;
+    }
+    .win-btn:hover {
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--fg);
+      filter: none;
+    }
+    .win-btn:active {
+      transform: none;
+      background: rgba(255, 255, 255, 0.14);
+    }
+    .win-btn-close:hover {
+      background: #e81123;
+      color: #ffffff;
+    }
+    .win-btn-close:active {
+      background: #c50f1f;
+      color: #ffffff;
+    }
     [hidden] { display: none !important; }
   </style>
 </head>
 <body>
+  <header id="titlebar" class="titlebar" hidden>
+    <div class="titlebar-controls">
+      <button id="win-min" type="button" class="win-btn" aria-label="Свернуть" title="Свернуть">—</button>
+      <button id="win-max" type="button" class="win-btn" aria-label="Развернуть" title="Развернуть">□</button>
+      <button id="win-close" type="button" class="win-btn win-btn-close" aria-label="Закрыть" title="Закрыть">✕</button>
+    </div>
+  </header>
   <main class="card">
     <div class="logo" aria-hidden="true">
       <svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor">
@@ -159,6 +212,45 @@
       const resetBtn = document.getElementById('reset-btn');
       const verLabel = document.getElementById('ver-label');
       const form = document.getElementById('srv-form');
+      const titlebar = document.getElementById('titlebar');
+      const winMinBtn = document.getElementById('win-min');
+      const winMaxBtn = document.getElementById('win-max');
+      const winCloseBtn = document.getElementById('win-close');
+
+      function syncMaximized(isMax) {
+        winMaxBtn.textContent = isMax ? '❐' : '□';
+        winMaxBtn.setAttribute('aria-label', isMax ? 'Восстановить' : 'Развернуть');
+        winMaxBtn.title = isMax ? 'Восстановить' : 'Развернуть';
+      }
+
+      if (bridge && bridge.frameless) {
+        titlebar.hidden = false;
+        window.__hmWinMaximized = syncMaximized;
+        bridge.send('winIsMaximized').then(function (res) {
+          if (res && res.ok) {
+            syncMaximized(Boolean(res.maximized));
+          }
+        });
+        titlebar.addEventListener('mousedown', function (e) {
+          if (e.button === 0 && e.detail === 1 && !e.target.closest('button')) {
+            bridge.send('winStartDrag');
+          }
+        });
+        titlebar.addEventListener('dblclick', function (e) {
+          if (!e.target.closest('button')) {
+            bridge.send('winToggleMaximize');
+          }
+        });
+        winMinBtn.addEventListener('click', function () {
+          bridge.send('winMinimize');
+        });
+        winMaxBtn.addEventListener('click', function () {
+          bridge.send('winToggleMaximize');
+        });
+        winCloseBtn.addEventListener('click', function () {
+          bridge.send('winClose');
+        });
+      }
 
       if (bridge) {
         verLabel.textContent = 'v' + bridge.versionName;

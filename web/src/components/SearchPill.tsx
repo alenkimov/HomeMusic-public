@@ -131,7 +131,6 @@ export function SearchPill({
       {value.trim() && count !== null && count !== undefined && (
         <span className="shrink-0 text-xs tabular-nums text-muted">{count}</span>
       )}
-      {trailing}
       {showClear && (
         <button
           type="button"
@@ -150,6 +149,7 @@ export function SearchPill({
           <Icon name="x" size={styles.clearIconSize} />
         </button>
       )}
+      {trailing}
     </search>
   );
 }

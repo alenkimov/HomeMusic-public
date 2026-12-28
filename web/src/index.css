@@ -530,6 +530,12 @@ html[data-ios-glass-search='1'] {
     --page-top: 8px;
     --hm-bar-row-h: 3.5rem;
   }
+  :root:has(.hm-topbar) {
+    --page-top: 56px;
+  }
+  :root[data-sidebar-collapsed='1'] {
+    --side-w: 72px;
+  }
   .hm-sidebar > div {
     background: #121212;
   }
@@ -831,15 +837,7 @@ html[data-kbd='1'] .hm-stage .hm-art-trigger:focus-visible,
   .hm-stage:not(.hm-art-focus) .hm-stage-col { max-height: none; overflow: visible; padding-block: 0.5rem 0; }
   .hm-stage:not(.hm-art-focus) .hm-panel { height: auto; min-height: 14rem; }
 }
-.hm-sidebar nav { background: transparent; }
 @media (hover: hover) and (pointer: fine) {
-  @media (width < 1100px) {
-    :root { --side-w: 68px; }
-    .hm-sidebar nav { padding: 4px; }
-    .hm-sidebar nav a { justify-content:center; padding: 0; min-height: 48px; }
-    .hm-sidebar nav span, .hm-sidebar > :not(nav) { display:none; }
-    .hm-sidebar { overflow-y:auto; }
-  }
   @media (width < 1000px) {
     .hm-dock > .grid { gap: 10px; padding-inline: 12px; }
     .hm-dock-tools button,

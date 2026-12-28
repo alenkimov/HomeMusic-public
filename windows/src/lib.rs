@@ -109,6 +109,7 @@ fn make_boot_script(cfg: &DesktopConfig, token: &str) -> String {
     get serverUrl() {{ return serverUrl; }},
     get bakedServerUrl() {{ return bakedUrl; }},
     get customServerUrl() {{ return customUrl; }},
+    get frameless() {{ return true; }},
     getVersionName: function() {{ return vName; }},
     getVersionCode: function() {{ return vCode; }},
     getInstallMode: function() {{ return installMode; }},
@@ -389,7 +390,106 @@ fn cors_json_response(status: StatusCode, body: Value) -> Response<Vec<u8>> {
         .unwrap_or_else(|_| Response::new(Vec::new()))
 }
 
+fn run_on_main_window(app: &AppHandle, f: impl FnOnce(WebviewWindow) + Send + 'static) {
+    let app_clone = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(win) = app_clone.get_webview_window("main") {
+            f(win);
+        }
+    });
+}
+
+fn handle_window_rpc(app: &AppHandle, cmd: &str) -> Option<Value> {
+    match cmd {
+        "winMinimize" => {
+            run_on_main_window(app, |win| {
+                let _ = win.minimize();
+            });
+            Some(json!({ "ok": true }))
+        }
+        "winToggleMaximize" => {
+            run_on_main_window(app, |win| {
+                let is_max = win.is_maximized().unwrap_or(false);
+                if is_max {
+                    let _ = win.unmaximize();
+                } else {
+                    let _ = win.maximize();
+                }
+            });
+            Some(json!({ "ok": true }))
+        }
+        "winClose" => {
+            run_on_main_window(app, |win| {
+                let _ = win.close();
+            });
+            Some(json!({ "ok": true }))
+        }
+        "winStartDrag" => {
+            run_on_main_window(app, |win| {
+                let _ = win.start_dragging();
+            });
+            Some(json!({ "ok": true }))
+        }
+        "winIsMaximized" => {
+            let maximized = app
+                .get_webview_window("main")
+                .and_then(|w| w.is_maximized().ok())
+                .unwrap_or(false);
+            Some(json!({ "ok": true, "maximized": maximized }))
+        }
+        _ => None,
+    }
+}
+
+fn handle_updater_rpc(app: &AppHandle, state: &Arc<PlayerState>, req: &RpcRequest) -> Option<Value> {
+    match req.cmd.as_str() {
+        "startUpdateDownload" => {
+            let server_url = state
+                .config
+                .lock()
+                .map(|c| c.effective_server_url())
+                .unwrap_or_default();
+            let raw_url = req.url.as_deref().unwrap_or_default();
+            let ver = req.version.as_deref().unwrap_or_default();
+            let res = match state
+                .updater
+                .start_download(&server_url, raw_url, ver, req.sha256.clone())
+            {
+                Ok(status) => json!({ "ok": true, "status": status }),
+                Err(err) => json!({ "ok": false, "error": err }),
+            };
+            Some(res)
+        }
+        "getUpdateStatus" => Some(json!({ "ok": true, "status": state.updater.snapshot() })),
+        "applyDownloadedUpdate" => {
+            if let Err(err) = state.updater.spawn_apply_and_relaunch() {
+                return Some(json!({ "ok": false, "error": err }));
+            }
+            state.quitting.store(true, Ordering::SeqCst);
+            if let Ok(mut rpc) = state.discord.lock() {
+                rpc.clear();
+            }
+            if let Some(win) = app.get_webview_window("main") {
+                persist_window_geometry(&win, state);
+            }
+            let app_exit = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(90));
+                app_exit.exit(0);
+            });
+            Some(json!({ "ok": true }))
+        }
+        _ => None,
+    }
+}
+
 fn handle_rpc(app: &AppHandle, state: &Arc<PlayerState>, req: RpcRequest) -> Value {
+    if let Some(res) = handle_window_rpc(app, &req.cmd) {
+        return res;
+    }
+    if let Some(res) = handle_updater_rpc(app, state, &req) {
+        return res;
+    }
     match req.cmd.as_str() {
         "setMetadata" => {
             if let Ok(mut pb) = state.playback.lock() {
@@ -437,12 +537,9 @@ fn handle_rpc(app: &AppHandle, state: &Arc<PlayerState>, req: RpcRequest) -> Val
             json!({ "ok": true })
         }
         "openServerSetup" => {
-            let app_clone = app.clone();
-            let _ = app.run_on_main_thread(move || {
-                if let Some(win) = app_clone.get_webview_window("main") {
-                    if let Ok(url) = tauri::Url::parse("https://tauri.localhost/index.html") {
-                        let _ = win.navigate(url);
-                    }
+            run_on_main_window(app, |win| {
+                if let Ok(url) = tauri::Url::parse("https://tauri.localhost/index.html") {
+                    let _ = win.navigate(url);
                 }
             });
             json!({ "ok": true })
@@ -454,11 +551,8 @@ fn handle_rpc(app: &AppHandle, state: &Arc<PlayerState>, req: RpcRequest) -> Val
                 .map(|c| c.effective_server_url())
                 .unwrap_or_default();
             if let Ok(parsed) = tauri::Url::parse(&target) {
-                let app_clone = app.clone();
-                let _ = app.run_on_main_thread(move || {
-                    if let Some(win) = app_clone.get_webview_window("main") {
-                        let _ = win.navigate(parsed);
-                    }
+                run_on_main_window(app, move |win| {
+                    let _ = win.navigate(parsed);
                 });
                 json!({ "ok": true })
             } else {
@@ -493,16 +587,13 @@ fn handle_rpc(app: &AppHandle, state: &Arc<PlayerState>, req: RpcRequest) -> Val
                 return json!({ "ok": false, "error": "Некорректный адрес сервера" });
             };
 
-            let app_clone = app.clone();
             let eff_js = serde_json::to_string(&effective).unwrap_or_else(|_| "\"\"".to_string());
             let cust_js = serde_json::to_string(&next_custom).unwrap_or_else(|_| "\"\"".to_string());
-            let _ = app.run_on_main_thread(move || {
-                if let Some(win) = app_clone.get_webview_window("main") {
-                    let _ = win.eval(&format!(
-                        "window.__hmWinSetServerState && window.__hmWinSetServerState({eff_js}, {cust_js});"
-                    ));
-                    let _ = win.navigate(parsed);
-                }
+            run_on_main_window(app, move |win| {
+                let _ = win.eval(&format!(
+                    "window.__hmWinSetServerState && window.__hmWinSetServerState({eff_js}, {cust_js});"
+                ));
+                let _ = win.navigate(parsed);
             });
             json!({ "ok": true, "server_url": effective })
         }
@@ -512,43 +603,6 @@ fn handle_rpc(app: &AppHandle, state: &Arc<PlayerState>, req: RpcRequest) -> Val
                     let _ = app.opener().open_url(url, None::<&str>);
                 }
             }
-            json!({ "ok": true })
-        }
-        "startUpdateDownload" => {
-            let server_url = state
-                .config
-                .lock()
-                .map(|c| c.effective_server_url())
-                .unwrap_or_default();
-            let raw_url = req.url.unwrap_or_default();
-            let ver = req.version.unwrap_or_default();
-            match state
-                .updater
-                .start_download(&server_url, &raw_url, &ver, req.sha256)
-            {
-                Ok(status) => json!({ "ok": true, "status": status }),
-                Err(err) => json!({ "ok": false, "error": err }),
-            }
-        }
-        "getUpdateStatus" => {
-            json!({ "ok": true, "status": state.updater.snapshot() })
-        }
-        "applyDownloadedUpdate" => {
-            if let Err(err) = state.updater.spawn_apply_and_relaunch() {
-                return json!({ "ok": false, "error": err });
-            }
-            state.quitting.store(true, Ordering::SeqCst);
-            if let Ok(mut rpc) = state.discord.lock() {
-                rpc.clear();
-            }
-            if let Some(win) = app.get_webview_window("main") {
-                persist_window_geometry(&win, state);
-            }
-            let app_exit = app.clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_millis(90));
-                app_exit.exit(0);
-            });
             json!({ "ok": true })
         }
         _ => json!({ "ok": false, "error": "Неизвестная команда" }),
@@ -748,6 +802,161 @@ fn build_tray(app: &AppHandle, state: &Arc<PlayerState>) -> tauri::Result<()> {
     Ok(())
 }
 
+fn restore_window_bounds(win: &WebviewWindow, cfg: &DesktopConfig) {
+    if let (Some(x), Some(y)) = (cfg.window_x, cfg.window_y) {
+        let on_any_monitor = win
+            .available_monitors()
+            .ok()
+            .map(|mons| {
+                mons.into_iter().any(|m| {
+                    let mp = m.position();
+                    let ms = m.size();
+                    x + 120 >= mp.x
+                        && x < mp.x + ms.width as i32 - 80
+                        && y + 80 >= mp.y
+                        && y < mp.y + ms.height as i32 - 80
+                })
+            })
+            .unwrap_or(true);
+        if on_any_monitor {
+            let _ = win.set_position(PhysicalPosition::new(x, y));
+        } else {
+            let _ = win.center();
+        }
+    }
+    if cfg.maximized {
+        let _ = win.maximize();
+    } else {
+        let scale = win.scale_factor().unwrap_or(1.0).max(0.5);
+        let _ = win.set_size(PhysicalSize::new(
+            (cfg.window_width.max(780.0) * scale).round() as u32,
+            (cfg.window_height.max(540.0) * scale).round() as u32,
+        ));
+    }
+}
+
+fn build_main_window(app: &tauri::App, state: &Arc<PlayerState>) -> tauri::Result<()> {
+    let cfg = state
+        .config
+        .lock()
+        .map(|c| c.clone())
+        .unwrap_or_default();
+    let mut target_str = cfg.effective_server_url();
+    if let Ok(mut pending) = state.pending_route.lock() {
+        if let Some(route) = pending.take() {
+            if !target_str.is_empty() {
+                let clean = if route.starts_with('/') {
+                    route
+                } else {
+                    format!("/{route}")
+                };
+                target_str = format!("{target_str}/#{clean}");
+            }
+        }
+    }
+
+    let initial_url = match tauri::Url::parse(&target_str) {
+        Ok(u) if !target_str.is_empty() => WebviewUrl::External(u),
+        _ => WebviewUrl::App("index.html".into()),
+    };
+
+    let boot_js = make_boot_script(&cfg, &state.bridge_token);
+    let ua = format!(
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36 HomeMusicWindows/{}",
+        version_name()
+    );
+
+    let state_nav = Arc::clone(state);
+    let app_nav = app.handle().clone();
+
+    let mut win_builder = WebviewWindowBuilder::new(app, "main", initial_url)
+        .title("HomeMusic")
+        .decorations(false)
+        .resizable(true)
+        .shadow(true)
+        .inner_size(cfg.window_width.max(780.0), cfg.window_height.max(540.0))
+        .min_inner_size(760.0, 520.0)
+        .theme(Some(tauri::Theme::Dark))
+        .background_color(tauri::window::Color(0, 0, 0, 255))
+        .use_https_scheme(true)
+        .additional_browser_args(BROWSER_ARGS)
+        .user_agent(&ua)
+        .initialization_script(&boot_js)
+        .on_navigation(move |url| {
+            let scheme = url.scheme();
+            if matches!(scheme, "tauri" | "about" | "blob" | "data" | "hmipc") {
+                return true;
+            }
+            let host = url.host_str().unwrap_or("").to_ascii_lowercase();
+            if host == "tauri.localhost" || host == "hmipc.localhost" {
+                return true;
+            }
+            if scheme == "http" || scheme == "https" {
+                let allowed_host = state_nav
+                    .config
+                    .lock()
+                    .ok()
+                    .and_then(|c| extract_host(&c.effective_server_url()));
+                if let Some(srv_host) = allowed_host {
+                    if host == srv_host {
+                        if is_download_installer_path(url.path()) {
+                            let _ = app_nav.opener().open_url(url.as_str(), None::<&str>);
+                            return false;
+                        }
+                        return true;
+                    }
+                }
+                let _ = app_nav.opener().open_url(url.as_str(), None::<&str>);
+                return false;
+            }
+            false
+        });
+
+    if let (Some(x), Some(y)) = (cfg.window_x, cfg.window_y) {
+        win_builder = win_builder.position(x as f64, y as f64);
+    } else {
+        win_builder = win_builder.center();
+    }
+
+    let win = win_builder.build()?;
+    restore_window_bounds(&win, &cfg);
+
+    let app_tb = app.handle().clone();
+    let state_tb = Arc::clone(state);
+    taskbar::install(
+        &win,
+        Arc::new(move |btn_id| {
+            let Some(wv) = app_tb.get_webview_window("main") else {
+                return;
+            };
+            match btn_id {
+                taskbar::ID_LIKE => dispatch_js_action(&wv, "toggleLike", None),
+                taskbar::ID_PREV => dispatch_js_action(&wv, "prev", None),
+                taskbar::ID_PLAY_PAUSE => {
+                    let playing = state_tb
+                        .playback
+                        .lock()
+                        .map(|p| p.playing)
+                        .unwrap_or(false);
+                    dispatch_js_action(&wv, if playing { "pause" } else { "play" }, None);
+                }
+                taskbar::ID_NEXT => dispatch_js_action(&wv, "next", None),
+                _ => {}
+            }
+        }),
+    );
+
+    let app_delayed = app.handle().clone();
+    let state_delayed = Arc::clone(state);
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(350));
+        let thumb = current_thumb_state(&state_delayed);
+        taskbar::notify_window_shown(&app_delayed, thumb);
+    });
+
+    Ok(())
+}
+
 pub fn run() {
     let initial_cfg = DesktopConfig::load();
     let srv_host = extract_host(&initial_cfg.effective_server_url());
@@ -814,151 +1023,7 @@ pub fn run() {
         })
         .setup(move |app| {
             build_tray(app.handle(), &state_for_setup)?;
-
-            let cfg = state_for_setup
-                .config
-                .lock()
-                .map(|c| c.clone())
-                .unwrap_or_default();
-            let mut target_str = cfg.effective_server_url();
-            if let Ok(mut pending) = state_for_setup.pending_route.lock() {
-                if let Some(route) = pending.take() {
-                    if !target_str.is_empty() {
-                        let clean = if route.starts_with('/') {
-                            route
-                        } else {
-                            format!("/{route}")
-                        };
-                        target_str = format!("{target_str}/#{clean}");
-                    }
-                }
-            }
-
-            let initial_url = match tauri::Url::parse(&target_str) {
-                Ok(u) if !target_str.is_empty() => WebviewUrl::External(u),
-                _ => WebviewUrl::App("index.html".into()),
-            };
-
-            let boot_js = make_boot_script(&cfg, &state_for_setup.bridge_token);
-            let ua = format!(
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36 HomeMusicWindows/{}",
-                version_name()
-            );
-
-            let state_nav = Arc::clone(&state_for_setup);
-            let app_nav = app.handle().clone();
-
-            let mut win_builder = WebviewWindowBuilder::new(app, "main", initial_url)
-                .title("HomeMusic")
-                .inner_size(cfg.window_width.max(780.0), cfg.window_height.max(540.0))
-                .min_inner_size(760.0, 520.0)
-                .theme(Some(tauri::Theme::Dark))
-                .background_color(tauri::window::Color(0, 0, 0, 255))
-                .use_https_scheme(true)
-                .additional_browser_args(BROWSER_ARGS)
-                .user_agent(&ua)
-                .initialization_script(&boot_js)
-                .on_navigation(move |url| {
-                    let scheme = url.scheme();
-                    if matches!(scheme, "tauri" | "about" | "blob" | "data" | "hmipc") {
-                        return true;
-                    }
-                    let host = url.host_str().unwrap_or("").to_ascii_lowercase();
-                    if host == "tauri.localhost" || host == "hmipc.localhost" {
-                        return true;
-                    }
-                    if scheme == "http" || scheme == "https" {
-                        let allowed_host = state_nav
-                            .config
-                            .lock()
-                            .ok()
-                            .and_then(|c| extract_host(&c.effective_server_url()));
-                        if let Some(srv_host) = allowed_host {
-                            if host == srv_host {
-                                if is_download_installer_path(url.path()) {
-                                    let _ = app_nav.opener().open_url(url.as_str(), None::<&str>);
-                                    return false;
-                                }
-                                return true;
-                            }
-                        }
-                        let _ = app_nav.opener().open_url(url.as_str(), None::<&str>);
-                        return false;
-                    }
-                    false
-                });
-
-            if let (Some(x), Some(y)) = (cfg.window_x, cfg.window_y) {
-                win_builder = win_builder.position(x as f64, y as f64);
-            } else {
-                win_builder = win_builder.center();
-            }
-
-            let win = win_builder.build()?;
-            if let (Some(x), Some(y)) = (cfg.window_x, cfg.window_y) {
-                let on_any_monitor = win
-                    .available_monitors()
-                    .ok()
-                    .map(|mons| {
-                        mons.into_iter().any(|m| {
-                            let mp = m.position();
-                            let ms = m.size();
-                            x + 120 >= mp.x
-                                && x < mp.x + ms.width as i32 - 80
-                                && y + 80 >= mp.y
-                                && y < mp.y + ms.height as i32 - 80
-                        })
-                    })
-                    .unwrap_or(true);
-                if on_any_monitor {
-                    let _ = win.set_position(PhysicalPosition::new(x, y));
-                } else {
-                    let _ = win.center();
-                }
-            }
-            if cfg.maximized {
-                let _ = win.maximize();
-            } else {
-                let scale = win.scale_factor().unwrap_or(1.0).max(0.5);
-                let _ = win.set_size(PhysicalSize::new(
-                    (cfg.window_width.max(780.0) * scale).round() as u32,
-                    (cfg.window_height.max(540.0) * scale).round() as u32,
-                ));
-            }
-
-            let app_tb = app.handle().clone();
-            let state_tb = Arc::clone(&state_for_setup);
-            taskbar::install(
-                &win,
-                Arc::new(move |btn_id| {
-                    let Some(wv) = app_tb.get_webview_window("main") else {
-                        return;
-                    };
-                    match btn_id {
-                        taskbar::ID_LIKE => dispatch_js_action(&wv, "toggleLike", None),
-                        taskbar::ID_PREV => dispatch_js_action(&wv, "prev", None),
-                        taskbar::ID_PLAY_PAUSE => {
-                            let playing = state_tb
-                                .playback
-                                .lock()
-                                .map(|p| p.playing)
-                                .unwrap_or(false);
-                            dispatch_js_action(&wv, if playing { "pause" } else { "play" }, None);
-                        }
-                        taskbar::ID_NEXT => dispatch_js_action(&wv, "next", None),
-                        _ => {}
-                    }
-                }),
-            );
-
-            let app_delayed = app.handle().clone();
-            let state_delayed = Arc::clone(&state_for_setup);
-            std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_millis(350));
-                let thumb = current_thumb_state(&state_delayed);
-                taskbar::notify_window_shown(&app_delayed, thumb);
-            });
-
+            build_main_window(app, &state_for_setup)?;
             Ok(())
         })
         .on_window_event(move |window, event| {
@@ -966,6 +1031,15 @@ pub fn run() {
                 return;
             }
             match event {
+                WindowEvent::Resized(_) => {
+                    if let Some(wv) = window.app_handle().get_webview_window("main") {
+                        let is_max = wv.is_maximized().unwrap_or(false);
+                        let _ = wv.eval(&format!(
+                            "window.__hmWinMaximized && window.__hmWinMaximized({});",
+                            is_max
+                        ));
+                    }
+                }
                 WindowEvent::CloseRequested { api, .. } => {
                     if let Some(wv) = window.app_handle().get_webview_window("main") {
                         persist_window_geometry(&wv, &state_for_events);
