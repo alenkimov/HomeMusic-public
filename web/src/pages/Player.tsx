@@ -952,7 +952,6 @@ function FocusKaraokeLine({
 }) {
   const position = useListen((s) => s.position);
   const playing = useListen((s) => s.phase === 'playing');
-  const seekAim = useSeekAim();
   const [ms, setMs] = useState(() => getListenState().position * 1000);
   const clock = useRef({ pos: position, at: 0 });
   const [prevPosition, setPrevPosition] = useState(position);
@@ -978,31 +977,15 @@ function FocusKaraokeLine({
     return () => cancelAnimationFrame(raf);
   }, [playing]);
 
-  const aiming = seekAim !== null;
-  const atMs = (aiming ? seekAim * 1000 : ms) - offsetMs;
+  const atMs = ms - offsetMs;
   const at = activeLine(lines, atMs);
   const pause = breakAt(lines, at, atMs);
   const outro = isAfterLastLine(lines, at, atMs);
   const line = at >= 0 ? lines[at] : null;
   const trans = at >= 0 ? meaningfulTranslation(line?.text, translations?.[at]) : null;
   const introLeft = at < 0 && lines[0].t > atMs ? lines[0].t - atMs : 0;
-  const wait = pause ? pause.left : introLeft;
 
-  const mainLine = aiming ? (
-    pause || !line ? (
-      <span className="block max-w-full truncate px-4 font-medium text-accent/80">
-        ♪ {pause ? 'проигрыш' : 'вступление'}{wait >= 1000 ? `, до текста ${Math.ceil(wait / 1000)} с` : ''}
-      </span>
-    ) : replace && trans ? (
-      <span className="block max-w-full truncate px-4 text-accent">{trans}</span>
-    ) : line.words?.length ? (
-      <span className="block max-w-full truncate px-4 text-accent">
-        <AimedLine line={line} ms={atMs} dim="text-accent/45" bright="text-accent" />
-      </span>
-    ) : (
-      <span className="block max-w-full truncate px-4 text-accent">{line.text || '\u00a0'}</span>
-    )
-  ) : pause ? (
+  const mainLine = pause ? (
     <InterludeDots left={pause.left} total={pause.total} />
   ) : outro ? (
     <span className="truncate text-fg/35">&nbsp;</span>
@@ -1035,7 +1018,7 @@ function FocusKaraokeLine({
     >
       {mainLine}
       {showSub && (
-        <span className={cx('mt-0.5 block max-w-full truncate px-4 text-[0.68em] font-semibold leading-snug tracking-normal', aiming ? 'text-accent/70' : 'text-fg/60')}>
+        <span className="mt-0.5 block max-w-full truncate px-4 text-[0.68em] font-semibold leading-snug tracking-normal text-fg/60">
           {trans || '\u00a0'}
         </span>
       )}

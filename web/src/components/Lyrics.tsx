@@ -70,7 +70,9 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
     setShown(r);
     putLyrics(refId, songId, r);
   };
-  const seekAim = useSeekAim(); // mouse hover or dragging along the seek bar previews the target line in green
+  const desktop = useDesktop();
+  const rawSeekAim = useSeekAim();
+  const seekAim = desktop ? null : rawSeekAim; // desktop previews seek targets in DesktopPlayer; mobile previews inline
   const aiming = seekAim !== null;
   const [loading, setLoading] = useState(() => !knownLyrics(refId, songId));
   if (lyricsKey !== currentLyricsKey) {
