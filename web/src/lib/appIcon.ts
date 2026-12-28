@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore } from 'react';
+import { isNativeWindows, postWindowsCommand } from './nativeWindows';
 
 export type AppIconId = 'plectrum' | 'resonance' | 'crystal' | 'overlap' | 'spirit';
 
@@ -100,6 +101,65 @@ export function buildFaviconSvgDataUri(id: AppIconId, accentHex: string): string
   return `data:image/svg+xml,${encodeURIComponent(svg)}`;
 }
 
+let lastSyncedWindowsKey = '';
+let syncSeq = 0;
+
+export function resetWindowsIconSyncForTests(): void {
+  lastSyncedWindowsKey = '';
+  syncSeq += 1;
+}
+
+function renderPngBase64(
+  canvas: HTMLCanvasElement,
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  size: number,
+): string {
+  canvas.width = size;
+  canvas.height = size;
+  ctx.clearRect(0, 0, size, size);
+  ctx.drawImage(img, 0, 0, size, size);
+  return canvas.toDataURL('image/png').replace(/^data:image\/png;base64,/, '');
+}
+
+export async function syncNativeWindowsIcon(id: AppIconId, accentHex: string): Promise<void> {
+  if (
+    !isNativeWindows() ||
+    typeof document === 'undefined' ||
+    typeof document.createElement !== 'function' ||
+    typeof Image === 'undefined'
+  ) {
+    return;
+  }
+
+  const key = `${id}-${accentHex.replace('#', '').toLowerCase()}`;
+  const mySeq = ++syncSeq;
+  if (key === lastSyncedWindowsKey) return;
+
+  const img = await new Promise<HTMLImageElement | null>((resolve) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = (err) => {
+      console.debug('appIcon svg rasterization failed', err);
+      resolve(null);
+    };
+    el.src = buildFaviconSvgDataUri(id, accentHex);
+  });
+
+  if (!img || mySeq !== syncSeq) return;
+
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  const png32 = renderPngBase64(canvas, ctx, img, 32);
+  const png64 = renderPngBase64(canvas, ctx, img, 64);
+  const png256 = renderPngBase64(canvas, ctx, img, 256);
+
+  lastSyncedWindowsKey = key;
+  postWindowsCommand('setAppIcon', { key, png32, png64, png256 });
+}
+
 export function useFaviconSync(accentHex: string): void {
   const iconId = useAppIcon();
   useEffect(() => {
@@ -107,5 +167,6 @@ export function useFaviconSync(accentHex: string): void {
     const link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
     if (!link) return;
     link.href = buildFaviconSvgDataUri(iconId, accentHex);
+    void syncNativeWindowsIcon(iconId, accentHex);
   }, [iconId, accentHex]);
 }

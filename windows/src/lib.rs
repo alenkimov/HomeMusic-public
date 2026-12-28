@@ -1,3 +1,4 @@
+mod app_icon;
 mod config;
 mod discord_rpc;
 mod taskbar;
@@ -357,6 +358,10 @@ struct RpcRequest {
     liked: Option<bool>,
     position_ms: Option<u64>,
     duration_ms: Option<u64>,
+    key: Option<String>,
+    png32: Option<String>,
+    png64: Option<String>,
+    png256: Option<String>,
 }
 
 impl Default for RpcRequest {
@@ -373,6 +378,10 @@ impl Default for RpcRequest {
             liked: None,
             position_ms: None,
             duration_ms: None,
+            key: None,
+            png32: None,
+            png64: None,
+            png256: None,
         }
     }
 }
@@ -605,6 +614,21 @@ fn handle_rpc(app: &AppHandle, state: &Arc<PlayerState>, req: RpcRequest) -> Val
             }
             json!({ "ok": true })
         }
+        "setAppIcon" => {
+            let Some(p32) = req.png32.as_deref() else {
+                return json!({ "ok": false, "error": "Не передана иконка 32x32" });
+            };
+            let Some(p64) = req.png64.as_deref() else {
+                return json!({ "ok": false, "error": "Не передана иконка 64x64" });
+            };
+            let Some(p256) = req.png256.as_deref() else {
+                return json!({ "ok": false, "error": "Не передана иконка 256x256" });
+            };
+            match app_icon::apply_app_icon(app, req.key.as_deref(), p32, p64, p256) {
+                Ok(()) => json!({ "ok": true }),
+                Err(err) => json!({ "ok": false, "error": err }),
+            }
+        }
         _ => json!({ "ok": false, "error": "Неизвестная команда" }),
     }
 }
@@ -795,7 +819,7 @@ fn build_tray(app: &AppHandle, state: &Arc<PlayerState>) -> tauri::Result<()> {
             }
         });
 
-    if let Some(icon) = app.default_window_icon().cloned() {
+    if let Some(icon) = app_icon::load_saved_tray_icon().or_else(|| app.default_window_icon().cloned()) {
         builder = builder.icon(icon);
     }
     builder.build(app)?;
@@ -919,6 +943,9 @@ fn build_main_window(app: &tauri::App, state: &Arc<PlayerState>) -> tauri::Resul
     }
 
     let win = win_builder.build()?;
+    if let Some(icon) = app_icon::load_saved_window_icon().or_else(|| app.default_window_icon().cloned()) {
+        let _ = win.set_icon(icon);
+    }
     restore_window_bounds(&win, &cfg);
 
     let app_tb = app.handle().clone();
@@ -953,6 +980,7 @@ fn build_main_window(app: &tauri::App, state: &Arc<PlayerState>) -> tauri::Resul
         let thumb = current_thumb_state(&state_delayed);
         taskbar::notify_window_shown(&app_delayed, thumb);
     });
+    std::thread::spawn(app_icon::notify_shell_icon_refresh_once);
 
     Ok(())
 }

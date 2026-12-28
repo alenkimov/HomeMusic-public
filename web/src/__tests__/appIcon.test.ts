@@ -50,10 +50,16 @@ import {
   buildFaviconSvgDataUri,
   getAppIcon,
   getAppIconSpec,
+  resetWindowsIconSyncForTests,
   setAppIcon,
+  syncNativeWindowsIcon,
   useAppIcon,
   useFaviconSync,
 } from '../lib/appIcon';
+
+const defaultDocument = {
+  querySelector: vi.fn((selector: string) => (selector === 'link[rel="icon"]' ? storage.iconLink : null)),
+};
 
 describe('appIcon store and favicon', () => {
   beforeEach(() => {
@@ -62,14 +68,19 @@ describe('appIcon store and favicon', () => {
     lastEffectCleanup = undefined;
     storage.data.clear();
     storage.iconLink.href = '/icons/icon.svg';
+    resetWindowsIconSyncForTests();
     vi.stubGlobal('localStorage', storage.stub);
+    vi.stubGlobal('document', defaultDocument);
   });
 
   afterEach(() => {
     hookUnsub?.();
     hookUnsub = undefined;
+    resetWindowsIconSyncForTests();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
     vi.stubGlobal('localStorage', storage.stub);
+    vi.stubGlobal('document', defaultDocument);
   });
 
   it('defaults to plectrum when unset, invalid, or storage throws', () => {
@@ -142,5 +153,114 @@ describe('appIcon store and favicon', () => {
     setAppIcon('overlap');
     useFaviconSync('#af91f5');
     expect(storage.iconLink.href).toBe(buildFaviconSvgDataUri('overlap', '#af91f5'));
+  });
+
+  it('remains safe in useFaviconSync under jsdom when window.HomeMusicWindows is mocked', async () => {
+    const send = vi.fn(async () => ({ ok: true }));
+    vi.stubGlobal('window', {
+      HomeMusicWindows: {
+        versionName: '1.0.0',
+        versionCode: 1,
+        serverUrl: 'https://music.example',
+        send,
+      },
+    });
+    vi.stubGlobal('document', {
+      querySelector: vi.fn((selector: string) => (selector === 'link[rel="icon"]' ? storage.iconLink : null)),
+      createElement: vi.fn(() => ({
+        width: 0,
+        height: 0,
+        getContext: () => null,
+        toDataURL: () => '',
+      })),
+    });
+
+    class MockImage {
+      onload: (() => void) | null = null;
+      onerror: ((err: unknown) => void) | null = null;
+      set src(_value: string) {
+        queueMicrotask(() => {
+          this.onload?.();
+        });
+      }
+    }
+    vi.stubGlobal('Image', MockImage);
+
+    setAppIcon('spirit');
+    expect(() => useFaviconSync('#42d675')).not.toThrow();
+    expect(storage.iconLink.href).toBe(buildFaviconSvgDataUri('spirit', '#42d675'));
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('rasterizes 32/64/256 PNGs for native Windows bridge, deduplicates keys, and drops stale async loads', async () => {
+    const send = vi.fn(async () => ({ ok: true }));
+    vi.stubGlobal('window', {
+      HomeMusicWindows: {
+        versionName: '1.0.0',
+        versionCode: 1,
+        serverUrl: 'https://music.example',
+        send,
+      },
+    });
+
+    const drawnSizes: number[] = [];
+    const canvas = {
+      width: 0,
+      height: 0,
+      getContext: () => ({
+        clearRect: vi.fn(),
+        drawImage: vi.fn((_img: unknown, _x: number, _y: number, w: number) => {
+          drawnSizes.push(w);
+        }),
+      }),
+      toDataURL: () => `data:image/png;base64,PNG_${canvas.width}`,
+    };
+    vi.stubGlobal('document', {
+      querySelector: vi.fn((selector: string) => (selector === 'link[rel="icon"]' ? storage.iconLink : null)),
+      createElement: vi.fn(() => canvas),
+    });
+
+    const pendingImages: Array<{ onload: (() => void) | null; onerror: ((err: unknown) => void) | null }> = [];
+    class DeferredImage {
+      onload: (() => void) | null = null;
+      onerror: ((err: unknown) => void) | null = null;
+      constructor() {
+        pendingImages.push(this);
+      }
+      set src(_value: string) {}
+    }
+    vi.stubGlobal('Image', DeferredImage);
+
+    const first = syncNativeWindowsIcon('plectrum', '#42D675');
+    const second = syncNativeWindowsIcon('crystal', '#65aeff');
+    expect(pendingImages).toHaveLength(2);
+
+    pendingImages[1].onload?.();
+    await second;
+    pendingImages[0].onload?.();
+    await first;
+
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith('setAppIcon', {
+      key: 'crystal-65aeff',
+      png32: 'PNG_32',
+      png64: 'PNG_64',
+      png256: 'PNG_256',
+    });
+    expect(drawnSizes).toEqual([32, 64, 256]);
+
+    // Same key with uppercase hex should deduplicate and skip.
+    await syncNativeWindowsIcon('crystal', '#65AEFF');
+    expect(send).toHaveBeenCalledTimes(1);
+
+    // Image error logs to console.debug and does not invoke bridge.
+    const debugSpy = vi.spyOn(console, 'debug').mockImplementation(() => {});
+    const errored = syncNativeWindowsIcon('resonance', '#ff5b5b');
+    pendingImages[2].onerror?.('decode failed');
+    await errored;
+    expect(debugSpy).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledTimes(1);
   });
 });
