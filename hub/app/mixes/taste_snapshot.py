@@ -16,6 +16,7 @@ from app.models.mixes import MixSettings
 from app.models.plays import Dislike, PlayEvent
 from app.models.tags import Tag, TrackTag
 from app.song_ids import Ids
+from app.taste_exclusions import load_excluded_set
 
 
 def utc(value: datetime) -> datetime:
@@ -111,6 +112,7 @@ async def load_snapshot(session, user_id: int, *, now: datetime) -> TasteSnapsho
     suitable for an online read only. No profile cache or ORM mutation is introduced here.
     """
     now = utc(now)
+    excl = await load_excluded_set(session, user_id)
     raw_events = (await session.execute(
         select(
             PlayEvent.user_id,
@@ -149,6 +151,13 @@ async def load_snapshot(session, user_id: int, *, now: datetime) -> TasteSnapsho
     for row in raw_events:
         tid = row[18]
         ev = TasteEvent(*row[:18])
+        if (
+            excl
+            and ev.target_type == "track"
+            and ev.kind not in ("dislike", "undislike")
+            and excl.matches(track_id=tid, ref=ev.ref, nd_song_id=ev.nd_song_id)
+        ):
+            continue
         events.append(ev)
         if tid and ev.target_type == "track":
             event_track_ids[ev.id] = tid
@@ -157,13 +166,16 @@ async def load_snapshot(session, user_id: int, *, now: datetime) -> TasteSnapsho
                     ties.add((tid, a))
 
     downloads: list[SavedDownload] = []
-    for query_json, created_at, nd in (await session.execute(
-        select(DownloadItem.query_json, DownloadItem.created_at, Track.nd_song_id)
+    for query_json, created_at, nd, dl_tid in (await session.execute(
+        select(DownloadItem.query_json, DownloadItem.created_at, Track.nd_song_id, DownloadItem.track_id)
         .join(Track, Track.id == DownloadItem.track_id)
         .where(DownloadItem.user_id == user_id, DownloadItem.status == "done", DownloadItem.created_at <= now)
     )).all():
+        dl_ref = (query_json.get("meta") or {}).get("track_ref")
+        if excl and excl.matches(track_id=dl_tid, ref=dl_ref, nd_song_id=nd):
+            continue
         if not quiet(query_json):
-            downloads.append(SavedDownload((query_json.get("meta") or {}).get("track_ref"), nd, created_at))
+            downloads.append(SavedDownload(dl_ref, nd, created_at))
 
     marked: list[DislikedTarget] = []
     for d_ref, d_nd, d_artist_ref, d_artist, d_title, d_created_at in (await session.execute(
@@ -193,11 +205,16 @@ async def load_snapshot(session, user_id: int, *, now: datetime) -> TasteSnapsho
             songs=[nd for _, nd in pairs if nd],
             track_ids=event_track_ids.values(),
         )
+        if not (
+            excl
+            and x.target_type == "track"
+            and excl.matches_aliases(x.aliases or (), ref=x.ref, nd_song_id=x.nd_id)
+        )
     ]
     await ids.prime(pairs)
     for ref, nd in pairs:
         ref, nd = await ids.complete(ref, nd)
-        if ref and nd:
+        if ref and nd and not (excl and excl.matches(ref=ref, nd_song_id=nd)):
             subjects.append(Subject("track", (f"ref:{ref}", f"nd:{nd}"), ref, nd))
     # an event that names its track ties whatever else it called it (a song the track had before, a provider's
     # file) to that track: the profile's own events do not carry the track, so the tie goes in as a subject
@@ -264,6 +281,8 @@ async def load_snapshot(session, user_id: int, *, now: datetime) -> TasteSnapsho
         for tr_id, tr_ref, tr_nd, tr_artist, tr_title, tr_dur, dz_alb, tr_year, alb_year in (
             await session.execute(query)
         ).all():
+            if excl and excl.matches(track_id=tr_id, ref=tr_ref, nd_song_id=tr_nd):
+                continue
             metadata.append(TrackMetadata(
                 tr_ref if tr_ref and tr_ref.startswith("dz:") else None,
                 tr_nd, tr_artist, tr_title, tr_dur,

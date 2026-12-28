@@ -15,6 +15,7 @@ import { setDisliked, useDisliked, type DislikeTarget } from '../lib/dislikes';
 import { next, stopListening, useListen } from '../lib/listen';
 import { type ListenTrack } from '../lib/listenTrack';
 import { addToQueue, addToQueueNext } from '../lib/manualQueue';
+import { openMusicVideo } from '../lib/musicVideo';
 import { albumPath, artistPath, enc, navigate } from '../lib/router';
 import { hasPerm } from '../lib/permissions';
 import { openReportTrack } from '../lib/reportTrack';
@@ -25,6 +26,7 @@ import { openShare, prefetchTrackLinks } from '../lib/shareTrack';
 import { toast } from '../lib/ui';
 import { toggleLike, useLiked, type LikeTarget } from '../lib/stars';
 import { openTagsSheet, tagCompact, tagKey, tagLabel, useTags } from '../lib/tags';
+import { isTrackExcludedFromTaste, toggleTrackTasteExclusion, useTasteExclusions } from '../lib/tasteExclusions';
 import { tidyPath, useTidyMarks } from '../lib/tidyMarks';
 import { closeTrackMenu, openTrackMenu, useTrackMenu, type TrackMenuState } from '../lib/trackMenu';
 import { artistSeed, startWave, trackSeed } from '../lib/wave';
@@ -198,6 +200,12 @@ function TrackMenu({ track, extra, at, inPlayer, onPlaylists, onAlbum }: TrackMe
   const coverRaw = track.listen?.cover_url ?? track.cover ?? track.listen?.cover_small_url;
   const fullCover = coverRaw ? imageUrl(coverRaw) : null;
   const online = useHubReachable();
+  const { data: tasteExclusions } = useTasteExclusions();
+  const tasteExcluded = isTrackExcludedFromTaste(tasteExclusions, {
+    track_id: track.library_track_id,
+    ref: track.ref,
+    nd_song_id: track.nd_song_id,
+  });
   const entries: MenuEntry[] = [
     keepable && { icon: 'playlist', label: 'Добавить в плейлист', shortcut: 'P', submenu: (close) => <PlaylistsSubmenu track={track} onClose={close} />, onSelect: onPlaylists },
     keepable && { icon: 'heart', label: liked ? 'Убрать из «Любимого»' : 'Добавить в «Любимое»', shortcut: 'L', active: liked, onSelect: () => void toggleLike(like) },
@@ -213,6 +221,19 @@ function TrackMenu({ track, extra, at, inPlayer, onPlaylists, onAlbum }: TrackMe
       ...albumDestination,
       label: 'Перейти к альбому', shortcut: 'A', onSelect: () => navigate(albumTo),
     },
+    !track.unknown && {
+      icon: 'play',
+      label: 'Смотреть клип',
+      disabled: !online,
+      onSelect: () => openMusicVideo({
+        track_id: track.library_track_id,
+        nd_song_id: track.nd_song_id,
+        ref: track.ref,
+        title: track.title,
+        artist: track.artist,
+        duration_s: track.listen?.duration_s ?? null,
+      }),
+    },
     'sep',
     menuGroup('wave', 'Волна и рекомендации', [
       trackWave && !track.unknown && { icon: 'wave', label: 'Волна по треку', shortcut: 'R', disabled: !online, onSelect: () => void startWave(trackWave, inPlayer ? 'player' : trackWave.ref?.startsWith('file:') ? 'search_file' : 'track_menu') },
@@ -221,6 +242,23 @@ function TrackMenu({ track, extra, at, inPlayer, onPlaylists, onAlbum }: TrackMe
       'sep',
       { icon: 'ban', label: 'Не нравится', active: disliked, done: disliked, onSelect: () => dislike(target, disliked) },
       artist && { icon: 'user', label: 'Не включать исполнителя', active: artistDisliked, done: artistDisliked, onSelect: () => dislike(artist, artistDisliked) },
+      {
+        icon: 'eyeOff',
+        label: tasteExcluded ? 'Учитывать во вкусе' : 'Не учитывать во вкусе',
+        active: tasteExcluded,
+        done: tasteExcluded,
+        disabled: !online,
+        onSelect: () => void toggleTrackTasteExclusion(
+          {
+            track_id: track.library_track_id,
+            ref: track.ref,
+            nd_song_id: track.nd_song_id,
+            title: track.title,
+            artist: track.artist,
+          },
+          !tasteExcluded,
+        ),
+      },
     ]),
     key && {
       icon: 'tag', label: 'Теги', shortcut: 'T', onSelect: () => openTagsSheet([key], track.title),

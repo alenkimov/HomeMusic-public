@@ -1,0 +1,276 @@
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent,
+  type RefObject,
+} from 'react';
+import { useDesktop } from '../lib/desktop';
+import {
+  activeBucketIndex,
+  sampleRailTicks,
+  type IndexRailBucket,
+  type ListIndexModel,
+  type RailTick,
+} from '../lib/listIndexRail';
+import { cx } from './ui';
+import type { VirtualRowsHandle } from './VirtualRows';
+
+const RAIL_VERTICAL_PAD = 6;
+const MIN_TICK_HEIGHT = 14;
+const MIN_VISIBLE_RAIL_HEIGHT = 80;
+
+function nextBucketFromKey(key: string, current: number, count: number): number | null {
+  if (!count) return null;
+  const pageStep = Math.max(1, Math.floor(count / 5));
+  switch (key) {
+    case 'ArrowDown':
+    case 'ArrowRight':
+      return Math.min(count - 1, current + 1);
+    case 'ArrowUp':
+    case 'ArrowLeft':
+      return Math.max(0, current - 1);
+    case 'PageDown':
+      return Math.min(count - 1, current + pageStep);
+    case 'PageUp':
+      return Math.max(0, current - pageStep);
+    case 'Home':
+      return 0;
+    case 'End':
+      return count - 1;
+    default:
+      return null;
+  }
+}
+
+function RailTicks({ ticks, activeTickPos }: { ticks: RailTick[]; activeTickPos: number }) {
+  return (
+    <>
+      {ticks.map((tick, idx) => {
+        const isActive = idx === activeTickPos;
+        const isDot = tick.label === '•';
+        const isWide = tick.label.length >= 3;
+        return (
+          <span
+            key={`${tick.bucketIndex}:${idx}`}
+            aria-hidden="true"
+            className={cx(
+              'pointer-events-none flex items-center justify-center leading-none tabular-nums transition-[color,transform] duration-75',
+              isDot ? 'text-[8px]' : isWide ? 'text-[9px] tracking-tighter' : 'text-[10px]',
+              isActive
+                ? 'scale-110 font-semibold text-accent'
+                : isDot
+                  ? 'text-dim/55'
+                  : 'font-medium text-muted/85',
+            )}
+          >
+            {tick.label}
+          </span>
+        );
+      })}
+    </>
+  );
+}
+
+function resolvePointerBucket(
+  el: HTMLDivElement,
+  clientY: number,
+  bucketCount: number,
+): { bucketIdx: number; localY: number } {
+  const rect = el.getBoundingClientRect();
+  const usable = Math.max(1, rect.height - RAIL_VERTICAL_PAD * 2);
+  const ratio = Math.min(1, Math.max(0, (clientY - (rect.top + RAIL_VERTICAL_PAD)) / usable));
+  const bucketIdx = Math.min(
+    bucketCount - 1,
+    Math.max(0, Math.round(ratio * (bucketCount - 1))),
+  );
+  const localY = Math.min(Math.max(18, clientY - rect.top), Math.max(18, rect.height - 18));
+  return { bucketIdx, localY };
+}
+
+function useRailScrub(
+  railRef: RefObject<HTMLDivElement | null>,
+  railHeight: number,
+  buckets: readonly IndexRailBucket[],
+  handleRef: RefObject<VirtualRowsHandle | null>,
+) {
+  const [scrub, setScrub] = useState<{ bucketIdx: number; localY: number } | null>(null);
+  const activePointerId = useRef<number | null>(null);
+  const rafRef = useRef(0);
+  const pendingBucketIdx = useRef<number | null>(null);
+  const lastScrolledIndex = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (rafRef.current) cancelAnimationFrame(rafRef.current);
+  }, []);
+
+  const commitScroll = (bucketIdx: number) => {
+    const targetIndex = buckets[bucketIdx]?.index;
+    if (targetIndex === undefined || lastScrolledIndex.current === targetIndex) return;
+    lastScrolledIndex.current = targetIndex;
+    handleRef.current?.scrollToIndex(targetIndex);
+  };
+
+  const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    const el = railRef.current;
+    if (e.button !== 0 || railHeight < MIN_VISIBLE_RAIL_HEIGHT || !el || !buckets.length) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    activePointerId.current = e.pointerId;
+    lastScrolledIndex.current = null;
+    const pos = resolvePointerBucket(el, e.clientY, buckets.length);
+    setScrub(pos);
+    commitScroll(pos.bucketIdx);
+  };
+
+  const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
+    const el = railRef.current;
+    if (activePointerId.current !== e.pointerId || !el || !buckets.length) return;
+    const pos = resolvePointerBucket(el, e.clientY, buckets.length);
+    setScrub(pos);
+    pendingBucketIdx.current = pos.bucketIdx;
+    if (!rafRef.current) {
+      rafRef.current = requestAnimationFrame(() => {
+        rafRef.current = 0;
+        if (pendingBucketIdx.current !== null) {
+          const idx = pendingBucketIdx.current;
+          pendingBucketIdx.current = null;
+          commitScroll(idx);
+        }
+      });
+    }
+  };
+
+  const finishScrub = (e: PointerEvent<HTMLDivElement>) => {
+    if (activePointerId.current !== e.pointerId) return;
+    activePointerId.current = null;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    if (rafRef.current) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = 0;
+    }
+    if (pendingBucketIdx.current !== null) {
+      const idx = pendingBucketIdx.current;
+      pendingBucketIdx.current = null;
+      commitScroll(idx);
+    }
+    setScrub(null);
+  };
+
+  return { scrub, commitScroll, onPointerDown, onPointerMove, finishScrub };
+}
+
+export interface ListIndexRailProps {
+  model: ListIndexModel;
+  topIndex: number;
+  handleRef: RefObject<VirtualRowsHandle | null>;
+}
+
+export function ListIndexRail({ model, topIndex, handleRef }: ListIndexRailProps) {
+  const desktop = useDesktop();
+  const railRef = useRef<HTMLDivElement>(null);
+  const [railHeight, setRailHeight] = useState(400);
+  const { scrub, commitScroll, onPointerDown, onPointerMove, finishScrub } = useRailScrub(
+    railRef,
+    railHeight,
+    model.buckets,
+    handleRef,
+  );
+
+  useLayoutEffect(() => {
+    const el = railRef.current;
+    if (!el) return;
+    const measure = () => {
+      const next = el.clientHeight;
+      setRailHeight((prev) => (prev === next ? prev : next));
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const obs = new ResizeObserver(measure);
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, []);
+
+  const maxSlots = Math.max(3, Math.floor((railHeight - RAIL_VERTICAL_PAD * 2) / MIN_TICK_HEIGHT));
+  const ticks = useMemo(() => sampleRailTicks(model.buckets, maxSlots), [model.buckets, maxSlots]);
+  const activeFromScroll = useMemo(() => activeBucketIndex(model.buckets, topIndex), [model.buckets, topIndex]);
+  const currentBucketIdx = Math.min(
+    model.buckets.length - 1,
+    Math.max(0, scrub ? scrub.bucketIdx : activeFromScroll),
+  );
+  const activeBucket = model.buckets[currentBucketIdx];
+
+  const activeTickPos = useMemo(() => {
+    let best = 0;
+    for (let i = 0; i < ticks.length; i += 1) {
+      if (ticks[i].bucketIndex <= currentBucketIdx) best = i;
+      else break;
+    }
+    return best;
+  }, [ticks, currentBucketIdx]);
+
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const nextIdx = nextBucketFromKey(e.key, currentBucketIdx, model.buckets.length);
+    if (nextIdx === null) return;
+    e.preventDefault();
+    commitScroll(nextIdx);
+  };
+
+  const hiddenByHeight = railHeight < MIN_VISIBLE_RAIL_HEIGHT;
+
+  return (
+    <div
+      ref={railRef}
+      role="slider"
+      tabIndex={0}
+      aria-label="Быстрый переход по списку"
+      aria-orientation="vertical"
+      aria-valuemin={0}
+      aria-valuemax={Math.max(0, model.buckets.length - 1)}
+      aria-valuenow={currentBucketIdx}
+      aria-valuetext={activeBucket?.previewLabel}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={finishScrub}
+      onPointerCancel={finishScrub}
+      onKeyDown={onKeyDown}
+      className={cx(
+        'group fixed z-30 flex flex-col select-none touch-none transition-opacity duration-150',
+        'top-[calc(var(--page-top,0px)+88px)] bottom-[calc(var(--tabbar-h,0px)+var(--player-h,0px)+64px+env(safe-area-inset-bottom,0px))]',
+        desktop ? 'right-[22px] w-6 cursor-pointer items-center' : 'right-0.5 w-11 items-end pr-0.5',
+        hiddenByHeight && 'pointer-events-none opacity-0',
+      )}
+    >
+      {scrub && activeBucket && (
+        <div
+          aria-hidden="true"
+          style={{ top: scrub.localY }}
+          className={cx(
+            'pointer-events-none absolute -translate-y-1/2 whitespace-nowrap rounded-full border border-line bg-surface/95 px-3 py-1.5 text-sm font-semibold text-fg tabular-nums shadow-lg backdrop-blur-md',
+            desktop ? 'right-9' : 'right-8',
+          )}
+        >
+          {activeBucket.previewLabel}
+        </div>
+      )}
+      <div
+        className={cx(
+          'flex h-full w-5 flex-col items-center justify-between rounded-full py-1.5 transition-[background-color,border-color] duration-150',
+          scrub
+            ? 'border border-line/80 bg-surface/90 shadow-md backdrop-blur-md'
+            : desktop
+              ? 'border border-transparent group-hover:border-line/60 group-hover:bg-surface/75 group-hover:backdrop-blur-sm'
+              : 'border border-transparent bg-surface/35 backdrop-blur-[2px]',
+        )}
+      >
+        {!hiddenByHeight && <RailTicks ticks={ticks} activeTickPos={activeTickPos} />}
+      </div>
+    </div>
+  );
+}

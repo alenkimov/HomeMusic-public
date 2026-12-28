@@ -27,6 +27,8 @@ import type {
   IosLatestOut,
   WindowsLatestOut,
   MeOut,
+  MusicVideoOut,
+  MusicVideoPrepareOut,
   OkOut,
   PasskeyCreationOptionsOut,
   PasskeyListOut,
@@ -39,6 +41,9 @@ import type {
   ProfileUpdateIn,
   ReportOut,
   ReportReason,
+  SongFactsOut,
+  TasteExclusionsOut,
+  TasteTrackExclusionIn,
   TrackAudience,
   TrackAudienceRequest,
   TrackPeaksOut,
@@ -339,4 +344,28 @@ export const clientExtras = {
   deletePasskey: (id: string) => request<OkOut>('DELETE', `/api/auth/passkeys/${enc(id)}`),
   iosAuthHandoff: () => request<IosHandoffOut>('POST', '/api/auth/ios-handoff'),
   iosAuthExchange: (code: string) => request<MeOut>('POST', '/api/auth/ios-exchange', { json: { code } }),
+  // Taste exclusions («Не учитывать во вкусе»), Genius song facts, and YouTube music video clips
+  tasteExclusions: (signal?: AbortSignal) => request<TasteExclusionsOut>('GET', '/api/taste/exclusions', { signal }),
+  setTrackTasteExcluded: (body: TasteTrackExclusionIn, signal?: AbortSignal) =>
+    request<TasteExclusionsOut>('PUT', '/api/taste/exclusions/track', { json: body, signal }),
+  setPlaylistTasteExcluded: (playlistId: number, excluded: boolean, signal?: AbortSignal) =>
+    request<TasteExclusionsOut>('PUT', `/api/taste/exclusions/playlist/${playlistId}`, { json: { excluded }, signal }),
+  songFacts: (
+    q: { track_id?: number | null; nd_song_id?: string | null; ref?: string | null; artist?: string | null; title?: string | null; force?: boolean },
+    signal?: AbortSignal,
+  ) => request<SongFactsOut>('GET', withQuery('/api/song-facts', q), { signal }),
+  musicVideoInfo: (
+    q: {
+      track_id?: number | null;
+      nd_song_id?: string | null;
+      ref?: string | null;
+      artist?: string | null;
+      title?: string | null;
+      duration_s?: number | null;
+      force?: boolean;
+    },
+    signal?: AbortSignal,
+  ) => request<MusicVideoOut>('GET', withQuery('/api/video/info', q), { signal }),
+  prepareMusicVideo: (youtubeId: string, signal?: AbortSignal) =>
+    request<MusicVideoPrepareOut>('POST', `/api/video/prepare/${enc(youtubeId)}`, { signal }),
 };

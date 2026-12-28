@@ -13,6 +13,7 @@ import { closeAndroidUpdate } from '../lib/androidUpdate';
 import { closeCoverPicker, useCoverPicker } from '../lib/coverPicker';
 import { closeEqualizer, useEqualizerOpen } from '../lib/equalizer';
 import { closeFindFile, useFindFile } from '../lib/findFile';
+import { closeMusicVideo, useMusicVideoTarget } from '../lib/musicVideo';
 import { closePlaylistMenu, usePlaylistMenu } from '../lib/playlistMenu';
 import { closeReportTrack, useReportTrack } from '../lib/reportTrack';
 import { closeTrackMenu } from '../lib/trackMenu';
@@ -36,12 +37,14 @@ const LazyBulkPlaylists = lazyNamed(() => import('./PlaylistsButton'), 'BulkPlay
 const LazyPlaylistMenu = lazyNamed(() => import('./PlaylistMenu'), 'PlaylistMenu');
 const LazyEqualizerSheet = lazyNamed(() => import('./EqualizerSheet'), 'EqualizerSheet');
 const LazyReportModal = lazyNamed(() => import('./ReportModal'), 'ReportModal');
+const LazyMusicVideoModal = lazyNamed(() => import('./MusicVideoModal'), 'MusicVideoModal');
 
 export function closeAccountOverlays() {
   closeAndroidUpdate();
   closeCoverPicker();
   closeEqualizer();
   closeFindFile();
+  closeMusicVideo();
   closePlaylistMenu();
   closeReportTrack();
   closeTrackMenu();
@@ -99,6 +102,11 @@ function ReportModalHost() {
   return target ? <Suspense fallback={null}><LazyReportModal key={`${target.track_id}:${target.defaultReason ?? ''}`} /></Suspense> : null;
 }
 
+function MusicVideoModalHost() {
+  const target = useMusicVideoTarget();
+  return target ? <Suspense fallback={null}><LazyMusicVideoModal /></Suspense> : null;
+}
+
 export function Overlays() {
   const dialog = useDialog();
   useBackDismiss(!!dialog, () => dialog?.resolve(false));  // «назад» is «Отмена»
@@ -118,6 +126,7 @@ export function Overlays() {
       <SharePlaylistSheetHost />
       <EqualizerSheetHost />
       <ReportModalHost />
+      <MusicVideoModalHost />
       <PlaylistsSheet />
 
       {dialog && (

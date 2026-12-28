@@ -57,7 +57,7 @@ from app.outbound import set_purpose
 from app.playlists_mirror import loop as playlists_loop
 from app.plays import scrobbles_loop
 from app.releases import loop as releases_loop
-from app.tidy import ai_flush, lyric_sources, recordings, scan_wrong_audio, spotify_isrc
+from app.tidy import ai_flush, lyric_sources, reconcile_editions, recordings, scan_wrong_audio, spotify_isrc
 from app.uncensor_audio import loop as uncensor_loop
 from app.updates import loop as updates_loop
 from app.vocal import loop as vocal_loop
@@ -135,6 +135,20 @@ async def start_worker_tasks(pool: WorkerPool) -> list[asyncio.Task]:
     async def fold_stubs() -> None:
         if folded := await fold_known():
             log.info("folded %s tracks without a file into the library's tracks of their songs", folded)
+        async with session_scope() as ed_s:
+            ed_stats = await reconcile_editions.reconcile_duplicate_album_releases(ed_s)
+        merged_releases = (
+            ed_stats["album_id_roots_folded"]
+            + ed_stats["album_id_stubs_merged"]
+            + ed_stats["subset_pairs_folded"]
+        )
+        if merged_releases > 0:
+            log.info(
+                "reconciled duplicate album releases (roots=%s, stubs=%s, subsets=%s)",
+                ed_stats["album_id_roots_folded"],
+                ed_stats["album_id_stubs_merged"],
+                ed_stats["subset_pairs_folded"],
+            )
         if owed := await owe_missing_covers():
             log.info("%s albums without a picture asked for the catalog's again", owed)
 

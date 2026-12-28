@@ -1,13 +1,12 @@
 """Gradual background lyrics translation and upgrade worker with GPU/game/embedder coordination.
 
 Runs on the worker process (`hub-worker`). Keeps existing translations intact and served while slowly:
-1. Upgrading outdated translations (`provider != 'llm'` or `model != active_model` or `prompt_ver < PROMPT_VERSION`),
-   preserving any hand-edited lines (`edited_json`).
+1. Upgrading outdated translations (legacy providers, `prompt_ver < PROMPT_VERSION`, or orphaned `source_sig` rows
+   from cleaned lyrics), preserving any hand-edited lines (`edited_json`).
 2. Translating remaining foreign-language library lyrics into `LYRICS_TRANSLATE_TARGET` (default `ru`).
 
-When the lyrics LLM is local (Ollama), the worker checks `embedder` and live GPU status (`nvidia-smi` + Ollama
-`/api/ps`) before every track: it waits while `embedder` analyzes audio and immediately evicts the Ollama model
-(`keep_alive: 0`) if a game or other heavy GPU application starts.
+Never overwrites human-sourced translations (`amalgama`, `genius`, `llm_human`) or current-prompt cloud/local LLM
+rows. When the local GPU is busy, deterministic zero-LLM Amalgama lookups may still proceed politely.
 """
 
 from __future__ import annotations
@@ -19,7 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal
 
-from sqlalchemy import and_, exists, func, not_, or_, select
+from sqlalchemy import and_, case, exists, func, not_, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -29,7 +28,7 @@ from app.ai import llm as ai_llm
 from app.config import get_settings
 from app.db import session_scope
 from app.events import bus
-from app.lyrics import translate, translations
+from app.lyrics import human_translate, translate, translations
 from app.mixes import embedder
 from app.models.base import utcnow
 from app.models.library import Track
@@ -60,13 +59,12 @@ LiveState = Literal[
     "off",
 ]
 
-# Track signatures already confirmed to be in the target language or have no translatable text.
 _skip_sigs: set[tuple[int, str, str]] = set()
-# Tracks that failed translation repeatedly in this session (avoid spinning on a broken text).
+_amalgama_missed_sigs: set[tuple[int, str, str]] = set()
 _failed_until: dict[tuple[int, str], datetime] = {}
-# True only after this background worker has loaded Ollama itself — never evict a user's on-demand translation.
 _bg_loaded = False
 _wake_event: asyncio.Event | None = None
+_mismatch_cursor_id = 0
 
 
 def wake() -> None:
@@ -165,12 +163,39 @@ async def set_live(
     bus.broadcast(EVENT, payload)
 
 
-def _fresh_filter(target: str, model: str, tbl: type[LyricsTranslation] = LyricsTranslation):
+def _fresh_filter(target: str, model: str = "", tbl: type[LyricsTranslation] = LyricsTranslation):
+    del model
     return and_(
         tbl.lang == target,
-        tbl.provider == "llm",
-        tbl.model == model,
-        tbl.prompt_ver >= translate.PROMPT_VERSION,
+        or_(
+            tbl.provider.in_(human_translate.HUMAN_PROVIDERS),
+            and_(
+                tbl.provider == "llm",
+                tbl.prompt_ver >= translate.PROMPT_VERSION,
+                tbl.model.is_not(None),
+                tbl.model != "",
+            ),
+        ),
+    )
+
+
+def _line_count_matches(tbl: type[LyricsTranslation]):
+    """Match translation line count against active `Lyrics` shape to catch cleaned/re-fetched orphaned rows."""
+    plain = func.coalesce(Lyrics.plain, "")
+    plain_lines = func.length(plain) - func.length(func.replace(plain, "\n", "")) + 1
+    expected_lines = case(
+        (
+            and_(
+                func.jsonb_typeof(Lyrics.lines_json) == "array",
+                func.jsonb_array_length(Lyrics.lines_json) > 0,
+            ),
+            func.jsonb_array_length(Lyrics.lines_json),
+        ),
+        else_=plain_lines,
+    )
+    return and_(
+        func.jsonb_typeof(tbl.lines_json) == "array",
+        func.jsonb_array_length(tbl.lines_json) == expected_lines,
     )
 
 
@@ -182,7 +207,6 @@ def _foreign_sql_filter(target: str):
         func.coalesce(Lyrics.search_text, "") != "",
     )
     if target == "ru":
-        # Match `translate.detect()`'s 60% Cyrillic threshold (while keeping Ukrainian `іїєґ` as foreign for Russian).
         text = func.coalesce(Lyrics.search_text, "")
         cyr = func.length(func.regexp_replace(text, "[^а-яА-ЯёЁ]", "", "g"))
         uk = func.length(func.regexp_replace(text, "[^іїєґІЇЄҐ]", "", "g"))
@@ -220,10 +244,7 @@ async def _unload_if_ours(base_url: str, model: str, *, reason: str) -> None:
 
 
 async def check_gpu_ready(base_url: str, model: str) -> tuple[LiveState | None, str | None]:
-    """Verify local Ollama + GPU are free (no audio analysis, no game/3D workload).
-
-    Returns `(None, None)` when safe to translate, or `(pause_state, note)` otherwise.
-    """
+    """Verify local Ollama + GPU are free (no audio analysis, no game/3D workload)."""
     if not ai_llm.is_local(base_url):
         return None, None
 
@@ -278,22 +299,94 @@ async def check_gpu_ready(base_url: str, model: str) -> tuple[LiveState | None, 
     return None, None
 
 
-async def _pick_next(s: AsyncSession, target: str, model: str) -> tuple[int, bool] | None:
-    """Return `(track_id, is_upgrade)` for the highest-priority track needing translation, or None."""
+async def _check_candidate(
+    s: AsyncSession,
+    tid: int,
+    target: str,
+    model: str,
+    now: datetime,
+    exclude_sigs: set[tuple[int, str, str]] | None,
+) -> tuple[int, bool] | None:
+    until = _failed_until.get((tid, target))
+    if until is not None and until > now:
+        return None
+    lyr = await s.get(Lyrics, tid)
+    lines = translations.source_lines(lyr)
+    text = "\n".join(lines)
+    sig = translations.sig_of(lines)
+    if not any(ch.isalpha() for ch in text) or translate.detect(text) == target:
+        _skip_sigs.add((tid, target, sig))
+        return None
+    if (tid, target, sig) in _skip_sigs:
+        return None
+    if exclude_sigs is not None and (tid, target, sig) in exclude_sigs:
+        return None
+    exact = await s.get(LyricsTranslation, (tid, target, sig))
+    if exact is not None and translations.is_fresh(exact, model):
+        return None
+    return tid, exact is not None
+
+
+async def _scan_sig_mismatch(
+    s: AsyncSession,
+    target: str,
+    model: str,
+    now: datetime,
+    exclude_sigs: set[tuple[int, str, str]] | None,
+) -> tuple[int, bool] | None:
+    """Bounded cursor sweep catching same-line-count `source_sig` orphans without loading all rows per tick."""
+    global _mismatch_cursor_id
+    batch_ids = (
+        await s.execute(
+            select(Lyrics.track_id)
+            .where(
+                Lyrics.kind != "none",
+                func.coalesce(Lyrics.source, "") != "instrumental",
+                Lyrics.track_id > _mismatch_cursor_id,
+                exists(
+                    select(LyricsTranslation.track_id).where(
+                        LyricsTranslation.track_id == Lyrics.track_id,
+                        LyricsTranslation.lang == target,
+                    )
+                ),
+            )
+            .order_by(Lyrics.track_id.asc())
+            .limit(120)
+        )
+    ).scalars().all()
+    if not batch_ids:
+        _mismatch_cursor_id = 0
+        return None
+    _mismatch_cursor_id = int(batch_ids[-1])
+    for tid in batch_ids:
+        picked = await _check_candidate(s, tid, target, model, now, exclude_sigs)
+        if picked is not None:
+            return picked
+    return None
+
+
+async def _pick_next(
+    s: AsyncSession,
+    target: str,
+    model: str,
+    *,
+    exclude_sigs: set[tuple[int, str, str]] | None = None,
+) -> tuple[int, bool] | None:
+    """Return `(track_id, is_upgrade)` for the highest-priority track needing translation for its active `source_sig`."""
     now = utcnow()
-    activity = (
+    activity_sq = (
         select(PlayEvent.track_id, func.max(PlayEvent.ts).label("last_ts"))
         .where(PlayEvent.track_id.is_not(None), PlayEvent.kind.in_(("like", "finish", "start")))
         .group_by(PlayEvent.track_id)
         .subquery()
     )
 
-    # 1. Existing outdated translations first (liked / recently played at the top).
     lt_fresh = aliased(LyricsTranslation)
-    has_fresh = exists(
+    has_fresh_matching = exists(
         select(lt_fresh.track_id).where(
             lt_fresh.track_id == Lyrics.track_id,
             _fresh_filter(target, model, lt_fresh),
+            _line_count_matches(lt_fresh),
         )
     )
     stale_rows = (
@@ -306,39 +399,25 @@ async def _pick_next(s: AsyncSession, target: str, model: str) -> tuple[int, boo
                     LyricsTranslation.lang == target,
                 ),
             )
-            .outerjoin(activity, activity.c.track_id == Lyrics.track_id)
+            .outerjoin(activity_sq, activity_sq.c.track_id == Lyrics.track_id)
             .where(
                 Lyrics.kind != "none",
-                not_(has_fresh),
-                or_(
-                    LyricsTranslation.provider != "llm",
-                    LyricsTranslation.model.is_(None),
-                    LyricsTranslation.model != model,
-                    LyricsTranslation.prompt_ver < translate.PROMPT_VERSION,
-                ),
+                func.coalesce(Lyrics.source, "") != "instrumental",
+                not_(has_fresh_matching),
             )
             .order_by(
-                activity.c.last_ts.desc().nulls_last(),
+                activity_sq.c.last_ts.desc().nulls_last(),
                 LyricsTranslation.updated_at.desc(),
                 Lyrics.track_id.desc(),
             )
-            .limit(40)
+            .limit(80)
         )
     ).scalars().all()
     for tid in dict.fromkeys(stale_rows):
-        until = _failed_until.get((tid, target))
-        if until is not None and until > now:
-            continue
-        lyr = await s.get(Lyrics, tid)
-        lines = translations.source_lines(lyr)
-        if not any(x.strip() for x in lines):
-            continue
-        sig = translations.sig_of(lines)
-        if (tid, target, sig) in _skip_sigs:
-            continue
-        return tid, True
+        picked = await _check_candidate(s, tid, target, model, now, exclude_sigs)
+        if picked is not None:
+            return picked
 
-    # 2. Foreign tracks with lyrics that have never been translated into `target`.
     has_any = exists(
         select(LyricsTranslation.track_id).where(
             LyricsTranslation.track_id == Lyrics.track_id,
@@ -348,34 +427,23 @@ async def _pick_next(s: AsyncSession, target: str, model: str) -> tuple[int, boo
     new_rows = (
         await s.execute(
             select(Lyrics.track_id)
-            .outerjoin(activity, activity.c.track_id == Lyrics.track_id)
+            .outerjoin(activity_sq, activity_sq.c.track_id == Lyrics.track_id)
             .where(_foreign_sql_filter(target), not_(has_any))
-            .order_by(activity.c.last_ts.desc().nulls_last(), Lyrics.track_id.desc())
+            .order_by(activity_sq.c.last_ts.desc().nulls_last(), Lyrics.track_id.desc())
             .limit(80)
         )
     ).scalars().all()
     for tid in new_rows:
-        until = _failed_until.get((tid, target))
-        if until is not None and until > now:
-            continue
-        lyr = await s.get(Lyrics, tid)
-        lines = translations.source_lines(lyr)
-        text = "\n".join(lines)
-        if not any(ch.isalpha() for ch in text):
-            _skip_sigs.add((tid, target, translations.sig_of(lines)))
-            continue
-        sig = translations.sig_of(lines)
-        if (tid, target, sig) in _skip_sigs:
-            continue
-        if translate.detect(text) == target:
-            _skip_sigs.add((tid, target, sig))
-            continue
-        return tid, False
-    return None
+        picked = await _check_candidate(s, tid, target, model, now, exclude_sigs)
+        if picked is not None:
+            return picked
+
+    return await _scan_sig_mismatch(s, target, model, now, exclude_sigs)
 
 
-async def translate_one(track_id: int, target: str, *, is_upgrade: bool) -> bool:
-    """Translate or upgrade one track's lyrics, preserving hand edits."""
+async def translate_one(track_id: int, target: str, *, is_upgrade: bool = False) -> bool:
+    """Translate or upgrade one track's lyrics (Tier 1 human -> Tier 2 local LLM), preserving hand edits."""
+    del is_upgrade
     async with session_scope() as s:
         track = await s.get(Track, track_id)
         lyr = await s.get(Lyrics, track_id)
@@ -399,9 +467,70 @@ async def translate_one(track_id: int, target: str, *, is_upgrade: bool) -> bool
             track,
             target,
             force=True,
-            provider="llm" if is_upgrade else None,
+            provider=None,
+            background=True,
         )
         return res.status == "ready"
+
+
+async def try_amalgama_only(track_id: int, target: str) -> bool:
+    """Opportunistic zero-LLM Amalgama-Lab lookup while local GPU is paused or busy."""
+    if target != "ru":
+        return False
+    async with session_scope() as s:
+        track = await s.get(Track, track_id)
+        lyr = await s.get(Lyrics, track_id)
+        if track is None or lyr is None or lyr.kind == "none":
+            return False
+        lines = translations.source_lines(lyr)
+        sig = translations.sig_of(lines)
+        artist = track.artist.split(",")[0].strip()
+        title = track.title
+    hit = await human_translate.find_amalgama_exact(lines, target, artist=artist, title=title)
+    if hit is None:
+        if len(_amalgama_missed_sigs) >= 4096:
+            _amalgama_missed_sigs.clear()
+        _amalgama_missed_sigs.add((track_id, target, sig))
+        return False
+    aligned, provider, model_tag = hit
+    async with session_scope() as s:
+        await translations.save_human_exact(s, track_id, target, lines, aligned, provider, model_tag)
+    return True
+
+
+def _resolve_live_state(
+    *,
+    configured: bool,
+    enabled: bool,
+    total: int,
+    outdated: int,
+    untranslated: int,
+    live: dict[str, object],
+    now: datetime,
+) -> tuple[LiveState, str | None, str | None, str | None]:
+    if not configured:
+        return "off", None, None, None
+    if not enabled:
+        return "paused_user", "Фоновый перевод на паузе — переводы по кнопке в плеере работают как обычно", None, None
+    if total > 0 and outdated == 0 and untranslated == 0:
+        return "done", None, None, None
+    updated_raw = live.get("updated_at")
+    updated_at: datetime | None = None
+    if isinstance(updated_raw, str) and updated_raw:
+        try:
+            updated_at = datetime.fromisoformat(updated_raw)
+        except ValueError:
+            updated_at = None
+    raw_state = str(live.get("state") or "")
+    fresh_work = updated_at is not None and (now - updated_at) <= timedelta(minutes=5)
+    fresh_status = updated_at is not None and (now - updated_at) <= timedelta(minutes=10)
+    if raw_state == "working" and fresh_work:
+        return "working", None, str(live.get("artist") or "") or None, str(live.get("title") or "") or None
+    if raw_state in ("waiting_embedder", "paused_gpu", "waiting_model") and fresh_status:
+        return raw_state, str(live.get("note") or "") or None, None, None
+    raw_note = live.get("note")
+    note = raw_note if fresh_status and isinstance(raw_note, str) and raw_note else None
+    return "idle", note, None, None
 
 
 async def snapshot(s: AsyncSession) -> BgStatus:
@@ -414,18 +543,17 @@ async def snapshot(s: AsyncSession) -> BgStatus:
     enabled = await is_enabled(s) if configured else False
     now = utcnow()
 
-    fresh = 0
-    outdated = 0
-    untranslated = 0
+    fresh = outdated = untranslated = 0
     rate_per_hour: float | None = None
     eta_minutes: int | None = None
     last_at: datetime | None = None
 
-    if configured and model:
+    if configured:
         fresh_exists = exists(
             select(LyricsTranslation.track_id).where(
                 LyricsTranslation.track_id == Lyrics.track_id,
                 _fresh_filter(target, model),
+                _line_count_matches(LyricsTranslation),
             )
         )
         any_exists = exists(
@@ -478,48 +606,15 @@ async def snapshot(s: AsyncSession) -> BgStatus:
     total = fresh + outdated + untranslated
     live_row = await s.get(AppSetting, BG_LIVE_KEY)
     live = dict(live_row.value_json) if live_row is not None and isinstance(live_row.value_json, dict) else {}
-    updated_raw = live.get("updated_at")
-    updated_at: datetime | None = None
-    if isinstance(updated_raw, str) and updated_raw:
-        try:
-            updated_at = datetime.fromisoformat(updated_raw)
-        except ValueError:
-            updated_at = None
-
-    current_artist: str | None = None
-    current_title: str | None = None
-    note: str | None = None
-    state: LiveState = "off"
-
-    if not configured:
-        state = "off"
-    elif not enabled:
-        state = "paused_user"
-        note = "Фоновый перевод на паузе — переводы по кнопке в плеере работают как обычно"
-    elif total > 0 and outdated == 0 and untranslated == 0:
-        state = "done"
-    else:
-        raw_state = str(live.get("state") or "")
-        fresh_work = updated_at is not None and (now - updated_at) <= timedelta(minutes=5)
-        fresh_status = updated_at is not None and (now - updated_at) <= timedelta(minutes=10)
-        if raw_state == "working" and fresh_work:
-            state = "working"
-            current_artist = str(live.get("artist") or "") or None
-            current_title = str(live.get("title") or "") or None
-        elif raw_state == "waiting_embedder" and fresh_status:
-            state = "waiting_embedder"
-            note = str(live.get("note") or "") or None
-        elif raw_state == "paused_gpu" and fresh_status:
-            state = "paused_gpu"
-            note = str(live.get("note") or "") or None
-        elif raw_state == "waiting_model" and fresh_status:
-            state = "waiting_model"
-            note = str(live.get("note") or "") or None
-        else:
-            state = "idle"
-            if fresh_status and isinstance(live.get("note"), str) and live["note"]:
-                note = live["note"]
-
+    state, note, current_artist, current_title = _resolve_live_state(
+        configured=configured,
+        enabled=enabled,
+        total=total,
+        outdated=outdated,
+        untranslated=untranslated,
+        live=live,
+        now=now,
+    )
     return BgStatus(
         configured=configured,
         enabled=enabled,
@@ -542,15 +637,17 @@ async def snapshot(s: AsyncSession) -> BgStatus:
 
 async def loop() -> None:
     """Background loop slowly translating and upgrading library lyrics whenever the GPU is free."""
-    global _wake_event
+    global _wake_event, _bg_loaded
     _wake_event = asyncio.Event()
     background_policy.register_wake(wake)
     await _sleep_or_wake(30)
+    last_pause_live: tuple[LiveState, str | None] | None = None
     while True:
         delay = 60
         try:
             cfg = get_settings()
             if not ai_llm.lyrics_configured(cfg):
+                last_pause_live = None
                 await _sleep_or_wake(300)
                 continue
             base_url, _, model, _ = ai_llm.lyrics_config(cfg)
@@ -559,12 +656,14 @@ async def loop() -> None:
             async with session_scope() as s:
                 enabled = await is_enabled(s)
             if not enabled:
+                last_pause_live = None
                 await set_live("paused_user")
                 await _sleep_or_wake(60)
                 continue
 
             pol = await background_policy.current()
             if not background_policy.is_active_now(pol):
+                last_pause_live = None
                 if ai_llm.is_local(base_url):
                     await _unload_if_ours(base_url, model, reason="outside background schedule window")
                 await set_live("idle", note=background_policy.pause_note(pol))
@@ -573,9 +672,19 @@ async def loop() -> None:
 
             pause_state, note = await check_gpu_ready(base_url, model)
             if pause_state is not None:
-                await set_live(pause_state, note=note)
+                if (pause_state, note) != last_pause_live:
+                    await set_live(pause_state, note=note)
+                    last_pause_live = (pause_state, note)
+                if target == "ru":
+                    async with session_scope() as s:
+                        amalgama_pick = await _pick_next(s, target, model, exclude_sigs=_amalgama_missed_sigs)
+                    if amalgama_pick is not None:
+                        hit = await try_amalgama_only(amalgama_pick[0], target)
+                        await _sleep_or_wake(4 if hit else 15)
+                        continue
                 await _sleep_or_wake(60)
                 continue
+            last_pause_live = None
 
             async with session_scope() as s:
                 picked = await _pick_next(s, target, model)
@@ -589,13 +698,9 @@ async def loop() -> None:
             track_id, is_upgrade = picked
             try:
                 if ai_llm.is_local(base_url):
-                    global _bg_loaded
                     _bg_loaded = True
                 ok = await translate_one(track_id, target, is_upgrade=is_upgrade)
-                if ok:
-                    delay = 20 if activity.listening() else 8
-                else:
-                    delay = 15
+                delay = (20 if activity.listening() else 8) if ok else 15
             except translate.TranslateError as e:
                 log.info("bg_translate: track %s failed (%s), cooling down", track_id, e)
                 _failed_until[(track_id, target)] = utcnow() + timedelta(hours=6)
@@ -605,6 +710,7 @@ async def loop() -> None:
             raise
         except (OSError, RuntimeError, ValueError, SQLAlchemyError):
             log.exception("bg_translate loop failed")
+            last_pause_live = None
             await set_live("idle")
             delay = 120
         await _sleep_or_wake(delay)

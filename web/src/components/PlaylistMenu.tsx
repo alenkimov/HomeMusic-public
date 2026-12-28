@@ -5,6 +5,7 @@ import { useBackDismiss } from '../lib/backDismiss';
 import { api } from '../api/client';
 import { closePlaylistMenu, usePlaylistMenu, type MenuPlaylist } from '../lib/playlistMenu';
 import { openPlaylistShare } from '../lib/sharePlaylist';
+import { isPlaylistExcludedFromTaste, togglePlaylistTasteExclusion, useTasteExclusions } from '../lib/tasteExclusions';
 import { goBack, navigate } from '../lib/router';
 import { useHubReachable } from '../lib/reach';
 import { attempt, confirmDialog } from '../lib/ui';
@@ -42,6 +43,9 @@ export function PlaylistMenu() {
   const target = useRef<MenuPlaylist | null>(null);
 
   const p = open?.playlist;
+  const { data: tasteExclusions } = useTasteExclusions();
+  const numericId = p && /^\d+$/.test(p.id) ? Number(p.id) : null;
+  const tasteExcluded = isPlaylistExcludedFromTaste(tasteExclusions, numericId);
   const page = p ? '/playlist/' + encodeURIComponent(p.id) : '';
   const drop = async (x: MenuPlaylist) => {
     if (!(await confirmDialog({ title: `Удалить плейлист «${x.name}»?`, body: 'Песни останутся в библиотеке.', okLabel: 'Удалить', danger: true }))) return;
@@ -135,6 +139,13 @@ export function PlaylistMenu() {
               icon: 'filter',
               label: 'Сохранить фильтр в подборку',
               onSelect: p.onSaveSelection,
+            },
+            numericId !== null && numericId > 0 && {
+              icon: 'eyeOff',
+              label: tasteExcluded ? 'Учитывать во вкусе' : 'Не учитывать во вкусе',
+              active: tasteExcluded,
+              disabled: !online,
+              onSelect: () => void togglePlaylistTasteExclusion(numericId, !tasteExcluded),
             },
             p.editable !== false && 'sep',
             p.editable !== false && { icon: 'trash', label: 'Удалить плейлист', shortcut: 'Del', danger: true, disabled: !online, onSelect: () => void drop(p) },

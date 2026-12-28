@@ -73,6 +73,15 @@ html[data-ios-glass-search='1'] {
   :where([aria-modal='true'], [role='menu'], [data-scroll-lock]) {
     overscroll-behavior: contain;
   }
+  dialog:modal {
+    overscroll-behavior: contain;
+  }
+  dialog::backdrop {
+    overflow: hidden;
+    overscroll-behavior: contain;
+    background-color: rgb(0 0 0 / 0.78);
+    backdrop-filter: blur(6px);
+  }
   button,
   [role='button'],
   a,

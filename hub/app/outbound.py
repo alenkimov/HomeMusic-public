@@ -85,7 +85,8 @@ SERVICES: dict[str, tuple[str, ...]] = {
     "google": ("*.googleapis.com", "accounts.google.com", "*.google.com"),
     "telegram": ("api.telegram.org",),
     "lyrics": ("lrclib.net", "*.lrclib.net", "lrc.red", "*.lrc.red", "music.163.com", "*.music.163.com",
-               "lyricsplus.prjktla.workers.dev", "lyricsplus.binimum.org"),
+               "lyricsplus.prjktla.workers.dev", "lyricsplus.binimum.org", "www.amalgama-lab.com", "amalgama-lab.com"),
+    "genius": ("genius.com", "*.genius.com", "api.genius.com"),
     "ipinfo": ("ipinfo.io",),
 }
 # what the admin page offers to give a proxy of its own
@@ -93,7 +94,7 @@ SERVICE_NAMES = {
     "yandex": "Яндекс Музыка", "spotify": "Spotify", "apple": "Apple Music", "deezer": "Deezer", "lastfm": "Last.fm",
     "musicbrainz": "MusicBrainz", "listenbrainz": "ListenBrainz", "vk": "ВКонтакте", "youtube": "YouTube",
     "soundcloud": "SoundCloud", "hitmos_fm": "hitmos.fm", "hitmoz": "hitmoz", "ai": "ИИ", "google": "Google",
-    "telegram": "Telegram", "lyrics": "Тексты песен", "ipinfo": "ipinfo.io",
+    "telegram": "Telegram", "lyrics": "Тексты песен", "genius": "Genius", "ipinfo": "ipinfo.io",
 }
 _SECRET_NAMES = ("token", "key", "secret", "password", "sign", "signature", "auth", "session", "sig", "code")
 
@@ -115,12 +116,14 @@ _SERVICE_DOMAINS: dict[str, tuple[str, ...]] = {
     "ai": ("openrouter.ai", "api.openai.com", "api.anthropic.com", "generativelanguage.googleapis.com"),
     "google": ("www.googleapis.com", "oauth2.googleapis.com", "accounts.google.com"),
     "telegram": ("api.telegram.org",),
-    "lyrics": ("lrclib.net", "lrc.red", "music.163.com"),
+    "lyrics": ("lrclib.net", "lrc.red", "music.163.com", "www.amalgama-lab.com"),
+    "genius": ("genius.com", "api.genius.com"),
     "ipinfo": ("ipinfo.io",),
 }
 EXCLUSIVE_DOMAINS: tuple[str, ...] = ("spclient.wg.spotify.com", "accounts.spotify.com")
 _IDEMPOTENT_METHODS = frozenset({"GET", "HEAD"})
-_HTTP1_SERVICES: frozenset[str] = frozenset({"musicbrainz"})
+# Cloudflare blocks httpx's HTTP/2 fingerprint on genius.com with 403 while HTTP/1.1 succeeds.
+_HTTP1_SERVICES: frozenset[str] = frozenset({"musicbrainz", "genius"})
 
 
 def _ai_host() -> str:

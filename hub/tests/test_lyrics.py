@@ -57,14 +57,23 @@ def test_a_long_text_follows_the_audio_as_collapsed_quotes():
     caption, after = lyrics_messages("a <b>\nline")
     assert caption == "<blockquote expandable>a &lt;b&gt;\nline</blockquote>" and after == []
     caption, after = lyrics_messages("x" * 980, caption_room=1000)
-    assert caption is None and after == ["<blockquote expandable>" + "x" * 980 + "</blockquote>"]
+    assert caption == "<blockquote expandable>" + "x" * 980 + "</blockquote>" and after == []
+    caption, after = lyrics_messages("x" * 1005, caption_room=1000)
+    assert caption is None and after == ["<blockquote expandable>" + "x" * 1005 + "</blockquote>"]
     caption, after = lyrics_messages("\n".join(f"line {i} " + "x" * 60 for i in range(400)))
-    assert caption is None and len(after) == 3 and all(len(m) <= 4096 for m in after) and after[-1].endswith("…</blockquote>")
+    assert (
+        caption is None
+        and len(after) == 3
+        and all(len(m.removeprefix("<blockquote expandable>").removesuffix("</blockquote>")) <= 4096 for m in after)
+        and after[-1].endswith("…</blockquote>")
+    )
 
 
 @pytest.fixture
 async def env(hub_env, monkeypatch):
-    from app.lyrics import providers
+    from unittest.mock import AsyncMock
+
+    from app.lyrics import human_translate, providers
     from app.main import create_app
 
     calls: list[str] = []
@@ -80,6 +89,7 @@ async def env(hub_env, monkeypatch):
         return ask
 
     monkeypatch.setattr(providers, "PROVIDERS", {s: fake(s) for s in providers.ORDER})
+    monkeypatch.setattr(human_translate, "find_human_translation", AsyncMock(return_value=None))
     app = create_app()
     async with app.router.lifespan_context(app):
         with offline_respx() as mock:
@@ -190,7 +200,7 @@ async def test_saved_lyrics_survive_source_updates_and_can_be_selected_offline(e
     answers["lrclib"] = RuntimeError("offline")
     calls.clear()
     selected = (await c.post("/api/lyrics/choose", json={"track_id": track, "variant_id": first})).json()
-    assert selected["lines"] == [{"t": 1000, "text": "Старый текст", "end": None, "words": None}] and not calls
+    assert selected["lines"] == [{"t": 1000, "text": "Старый текст", "end": None, "words": None, "opposite": False, "bg": None}] and not calls
     other = await add_track("nd2")
     assert (await c.post("/api/lyrics/choose", json={"track_id": other, "variant_id": first})).status_code == 404
 
@@ -209,7 +219,7 @@ async def test_corrected_text_reuses_unchanged_translation_and_manual_lines(env,
 
     async def llm(lines, target, **kw):
         asked.append(list(lines))
-        return [f"{target}: {line}" for line in lines]
+        return [f"п-{target}: {line}" for line in lines]
 
     monkeypatch.setattr(translate, "llm", llm)
     original = (await c.get("/api/lyrics", params={"nd_song_id": "nd1"})).json()["variant_id"]
@@ -226,8 +236,8 @@ async def test_corrected_text_reuses_unchanged_translation_and_manual_lines(env,
     r = (await c.get("/api/lyrics/translation", params={**q, "variant_id": corrected})).json()
     assert asked == [after[3:8]]
     assert r["lines"][1] == "Исправлено вручную" and r["edited"] == [1]
-    assert r["lines"][5] == "ru: He heard a damn noise"
-    assert (await c.get("/api/lyrics/translation", params=q)).json()["lines"][5] == "ru: He heard a d*** noise"
+    assert r["lines"][5] == "п-ru: He heard a damn noise"
+    assert (await c.get("/api/lyrics/translation", params=q)).json()["lines"][5] == "п-ru: He heard a d*** noise"
 
 
 async def test_settings_order_and_the_background_scan(env):
@@ -322,7 +332,7 @@ async def test_a_translation_is_made_once_kept_per_language_and_corrected_by_han
     r = (await c.get("/api/lyrics/translation", params={"track_id": track_id, "lang": "ru"})).json()
     assert (r["status"], r["detected"], r["provider"], r["provider_title"]) == ("ready", "ja", "llm", "ИИ Хаба")
     assert r["lines"] == ["ru:君はつぶやいた", "", "ru:猫の後を", "ru:君はつぶやいた"]  # line for line; empty stays empty
-    assert asked == [("llm", "ru", ["君はつぶやいた", "猫の後を"])]  # a repeated line is sent once
+    assert asked == [("llm", "ru", ["君はつぶやいた", "猫の後を", "君はつぶやいた"])]  # full song order is preserved for context
 
     asked.clear()
     assert (await c.get("/api/lyrics/translation", params={"track_id": track_id, "lang": "ru"})).json()["lines"] == r["lines"]
@@ -698,7 +708,7 @@ async def test_a_model_that_miscounts_is_asked_for_the_lines_in_halves(monkeypat
     class Completions:
         async def create(self, **kw):
             text = kw["messages"][1]["content"]
-            lines = [x.split(". ", 1)[1] for x in text.split("lines:\n", 1)[1].splitlines()]
+            lines = [x.split(". ", 1)[1] for x in text.split("into Russian:\n", 1)[1].splitlines()]
             asked.append(len(lines))
             out = [f"<{x}>" for x in lines]
             if len(lines) > 2 and "bad" in lines:
@@ -709,6 +719,9 @@ async def test_a_model_that_miscounts_is_asked_for_the_lines_in_halves(monkeypat
         base_url, model = "https://openrouter.ai/api/v1", "m"
         _client = SimpleNamespace(chat=SimpleNamespace(completions=Completions()))
 
+        def __init__(self, **_kwargs):
+            return None
+
         async def __aenter__(self):
             return self
 
@@ -716,7 +729,8 @@ async def test_a_model_that_miscounts_is_asked_for_the_lines_in_halves(monkeypat
             return None
 
     monkeypatch.setattr(llm_mod, "LLMClient", Client)
-    monkeypatch.setattr(llm_mod, "configured", lambda: True)
+    monkeypatch.setattr(llm_mod, "lyrics_configured", lambda _s=None: True)
+    monkeypatch.setattr(llm_mod, "lyrics_config", lambda _s=None: ("https://openrouter.ai/api/v1", "sk-test", "m", 90.0))
     got = await translate.llm(["a", "b", "bad", "d", "e", "f", "g", "h"], "ru")
     assert got == ["<a>", "<b>", "<bad>", "<d>", "<e>", "<f>", "<g>", "<h>"]
     assert asked[:2] == [8, 8] and 2 in asked  # asked twice whole, then in halves down to where it counts right

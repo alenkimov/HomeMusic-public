@@ -175,5 +175,8 @@ export const qk = {
     offline: (key: string) => ['system', 'offline', key] as const,
     player: (kind: string, id?: string) => ['system', 'player', kind, id ?? ''] as const,
     more: (kind: string) => ['system', 'more', kind] as const,
+    tasteExclusions: () => ['system', 'taste-exclusions'] as const,
+    songFacts: (key: string) => ['system', 'song-facts', key] as const,
+    musicVideo: (key: string) => ['system', 'music-video', key] as const,
   },
 } as const;

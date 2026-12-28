@@ -21087,6 +21087,510 @@
      }
     }
    }
+  },
+  "/api/taste/exclusions": {
+   "get": {
+    "tags": [
+     "mixes"
+    ],
+    "summary": "Get Exclusions",
+    "operationId": "get_exclusions_api_taste_exclusions_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TasteExclusionsOut"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/taste/exclusions/track": {
+   "put": {
+    "tags": [
+     "mixes"
+    ],
+    "summary": "Put Track Exclusion",
+    "operationId": "put_track_exclusion_api_taste_exclusions_track_put",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TasteTrackExclusionIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TasteExclusionsOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/taste/exclusions/playlist/{playlist_id}": {
+   "put": {
+    "tags": [
+     "mixes"
+    ],
+    "summary": "Put Playlist Exclusion",
+    "operationId": "put_playlist_exclusion_api_taste_exclusions_playlist__playlist_id__put",
+    "parameters": [
+     {
+      "name": "playlist_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "title": "Playlist Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TastePlaylistExclusionIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TasteExclusionsOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/song-facts": {
+   "get": {
+    "tags": [
+     "library"
+    ],
+    "summary": "Get Song Facts",
+    "operationId": "get_song_facts_api_song_facts_get",
+    "parameters": [
+     {
+      "name": "track_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer",
+         "exclusiveMinimum": 0
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Track Id"
+      }
+     },
+     {
+      "name": "nd_song_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 128
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Nd Song Id"
+      }
+     },
+     {
+      "name": "ref",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 280
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Ref"
+      }
+     },
+     {
+      "name": "artist",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 300
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Artist"
+      }
+     },
+     {
+      "name": "title",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 300
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Title"
+      }
+     },
+     {
+      "name": "force",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "default": false,
+       "title": "Force"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SongFactsOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/video/info": {
+   "get": {
+    "tags": [
+     "listen"
+    ],
+    "summary": "Info",
+    "description": "Resolve and cache an official YouTube music video for a track.",
+    "operationId": "info_api_video_info_get",
+    "parameters": [
+     {
+      "name": "track_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer",
+         "exclusiveMinimum": 0
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Track Id"
+      }
+     },
+     {
+      "name": "nd_song_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 128
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Nd Song Id"
+      }
+     },
+     {
+      "name": "ref",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 280
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Ref"
+      }
+     },
+     {
+      "name": "artist",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 300
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Artist"
+      }
+     },
+     {
+      "name": "title",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 300
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Title"
+      }
+     },
+     {
+      "name": "duration_s",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer",
+         "minimum": 0
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Duration S"
+      }
+     },
+     {
+      "name": "force",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "default": false,
+       "title": "Force"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MusicVideoOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/video/prepare/{youtube_id}": {
+   "post": {
+    "tags": [
+     "listen"
+    ],
+    "summary": "Prepare",
+    "description": "Download and cache the HD 720p MP4 clip on the Hub before opening the player.",
+    "operationId": "prepare_api_video_prepare__youtube_id__post",
+    "parameters": [
+     {
+      "name": "youtube_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Youtube Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MusicVideoPrepareOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/video/stream/{youtube_id}": {
+   "get": {
+    "tags": [
+     "listen"
+    ],
+    "summary": "Stream",
+    "description": "Stream a Hub-cached MP4 music video, handing byte-range delivery off to Caddy when available.",
+    "operationId": "stream_api_video_stream__youtube_id__get",
+    "parameters": [
+     {
+      "name": "youtube_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Youtube Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/video/thumb/{youtube_id}": {
+   "get": {
+    "tags": [
+     "listen"
+    ],
+    "summary": "Thumb",
+    "description": "Return a Hub-proxied JPEG thumbnail for a music video.",
+    "operationId": "thumb_api_video_thumb__youtube_id__get",
+    "parameters": [
+     {
+      "name": "youtube_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Youtube Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -41148,6 +41652,144 @@
     "title": "MovesOut",
     "description": "What of a copy's goes to the track that stays: whether it is in the asker's «Любимое», in how many other\nplaylists it stands, how many times it was listened to."
    },
+   "MusicVideoOut": {
+    "properties": {
+     "found": {
+      "type": "boolean",
+      "title": "Found"
+     },
+     "youtube_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Youtube Id"
+     },
+     "youtube_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Youtube Url"
+     },
+     "title": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Title"
+     },
+     "channel": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Channel"
+     },
+     "duration_s": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Duration S"
+     },
+     "thumbnail_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Thumbnail Url"
+     },
+     "stream_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Stream Url"
+     },
+     "ready": {
+      "type": "boolean",
+      "title": "Ready",
+      "default": false
+     },
+     "source": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Source"
+     }
+    },
+    "type": "object",
+    "required": [
+     "found",
+     "youtube_id",
+     "youtube_url",
+     "title",
+     "channel",
+     "duration_s",
+     "thumbnail_url",
+     "stream_url",
+     "ready",
+     "source"
+    ],
+    "title": "MusicVideoOut"
+   },
+   "MusicVideoPrepareOut": {
+    "properties": {
+     "youtube_id": {
+      "type": "string",
+      "title": "Youtube Id"
+     },
+     "ready": {
+      "type": "boolean",
+      "title": "Ready"
+     },
+     "stream_url": {
+      "type": "string",
+      "title": "Stream Url"
+     }
+    },
+    "type": "object",
+    "required": [
+     "youtube_id",
+     "ready",
+     "stream_url"
+    ],
+    "title": "MusicVideoPrepareOut"
+   },
    "NameIdIn": {
     "properties": {
      "name_id": {
@@ -50184,6 +50826,229 @@
     ],
     "title": "SocialArtistOut"
    },
+   "SongFactAnnotationOut": {
+    "properties": {
+     "fragment": {
+      "type": "string",
+      "title": "Fragment"
+     },
+     "body": {
+      "type": "string",
+      "title": "Body"
+     },
+     "verified": {
+      "type": "boolean",
+      "title": "Verified",
+      "default": false
+     },
+     "author": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Author"
+     },
+     "votes": {
+      "type": "integer",
+      "title": "Votes",
+      "default": 0
+     }
+    },
+    "type": "object",
+    "required": [
+     "fragment",
+     "body",
+     "verified",
+     "author",
+     "votes"
+    ],
+    "title": "SongFactAnnotationOut"
+   },
+   "SongFactRelationOut": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "title": "Kind"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "artist": {
+      "type": "string",
+      "title": "Artist"
+     },
+     "url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Url"
+     }
+    },
+    "type": "object",
+    "required": [
+     "kind",
+     "title",
+     "artist",
+     "url"
+    ],
+    "title": "SongFactRelationOut"
+   },
+   "SongFactsOut": {
+    "properties": {
+     "found": {
+      "type": "boolean",
+      "title": "Found",
+      "default": false
+     },
+     "genius_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Genius Url"
+     },
+     "title": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Title"
+     },
+     "artist": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Artist"
+     },
+     "about": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "About"
+     },
+     "annotations": {
+      "items": {
+       "$ref": "#/components/schemas/SongFactAnnotationOut"
+      },
+      "type": "array",
+      "title": "Annotations",
+      "default": []
+     },
+     "relations": {
+      "items": {
+       "$ref": "#/components/schemas/SongFactRelationOut"
+      },
+      "type": "array",
+      "title": "Relations",
+      "default": []
+     },
+     "sampled_in_count": {
+      "type": "integer",
+      "title": "Sampled In Count",
+      "default": 0
+     },
+     "producers": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Producers",
+      "default": []
+     },
+     "writers": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Writers",
+      "default": []
+     },
+     "recording_location": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Recording Location"
+     },
+     "release_date": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Release Date"
+     },
+     "language": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Language"
+     },
+     "translated": {
+      "type": "boolean",
+      "title": "Translated",
+      "default": false
+     }
+    },
+    "type": "object",
+    "required": [
+     "found",
+     "genius_url",
+     "title",
+     "artist",
+     "about",
+     "annotations",
+     "relations",
+     "sampled_in_count",
+     "producers",
+     "writers",
+     "recording_location",
+     "release_date",
+     "language",
+     "translated"
+    ],
+    "title": "SongFactsOut"
+   },
    "SongIdsIn": {
     "properties": {
      "ids": {
@@ -51468,6 +52333,159 @@
     ],
     "title": "TasteArtistsIn"
    },
+   "TasteExclusionItemOut": {
+    "properties": {
+     "id": {
+      "type": "integer",
+      "title": "Id"
+     },
+     "target_type": {
+      "type": "string",
+      "enum": [
+       "track",
+       "playlist"
+      ],
+      "title": "Target Type"
+     },
+     "target_key": {
+      "type": "string",
+      "title": "Target Key"
+     },
+     "track_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Track Id"
+     },
+     "playlist_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Playlist Id"
+     },
+     "ref": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ref"
+     },
+     "nd_song_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Nd Song Id"
+     },
+     "title": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Title"
+     },
+     "artist": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Artist"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "target_type",
+     "target_key",
+     "track_id",
+     "playlist_id",
+     "ref",
+     "nd_song_id",
+     "title",
+     "artist",
+     "created_at"
+    ],
+    "title": "TasteExclusionItemOut"
+   },
+   "TasteExclusionsOut": {
+    "properties": {
+     "playlist_ids": {
+      "items": {
+       "type": "integer"
+      },
+      "type": "array",
+      "title": "Playlist Ids"
+     },
+     "track_ids": {
+      "items": {
+       "type": "integer"
+      },
+      "type": "array",
+      "title": "Track Ids"
+     },
+     "refs": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Refs"
+     },
+     "nd_song_ids": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Nd Song Ids"
+     },
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/TasteExclusionItemOut"
+      },
+      "type": "array",
+      "title": "Items"
+     }
+    },
+    "type": "object",
+    "required": [
+     "playlist_ids",
+     "track_ids",
+     "refs",
+     "nd_song_ids",
+     "items"
+    ],
+    "title": "TasteExclusionsOut"
+   },
    "TasteOnboardingOut": {
     "properties": {
      "needed": {
@@ -51509,6 +52527,91 @@
      "source"
     ],
     "title": "TasteOnboardingOut"
+   },
+   "TastePlaylistExclusionIn": {
+    "properties": {
+     "excluded": {
+      "type": "boolean",
+      "title": "Excluded"
+     }
+    },
+    "type": "object",
+    "required": [
+     "excluded"
+    ],
+    "title": "TastePlaylistExclusionIn"
+   },
+   "TasteTrackExclusionIn": {
+    "properties": {
+     "excluded": {
+      "type": "boolean",
+      "title": "Excluded"
+     },
+     "track_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Track Id"
+     },
+     "ref": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 128
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ref"
+     },
+     "nd_song_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 64
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Nd Song Id"
+     },
+     "title": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 512
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Title"
+     },
+     "artist": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 512
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Artist"
+     }
+    },
+    "type": "object",
+    "required": [
+     "excluded"
+    ],
+    "title": "TasteTrackExclusionIn"
    },
    "TelegramChatOut": {
     "properties": {

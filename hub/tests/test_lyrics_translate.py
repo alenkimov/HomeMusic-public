@@ -5,6 +5,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+import httpx2
+import openai
 import pytest
 
 from app.ai import llm as ai_llm
@@ -161,3 +163,103 @@ async def test_bg_translate_pick_next_compiles_with_aliased_exists(hub_env):
     async with session_scope() as s:
         picked = await bg_translate._pick_next(s, "ru", "gemma4-12b-uncensored:latest")
     assert picked is None
+
+
+@pytest.mark.asyncio
+async def test_translate_v3_preserves_order_stanza_breaks_and_local_temp(monkeypatch):
+    captured_extra: list[object] = []
+    captured_user: list[str] = []
+
+    class FakeCompletions:
+        async def create(self, **kwargs):
+            captured_extra.append(kwargs.get("extra_body"))
+            captured_user.append(str(kwargs["messages"][1]["content"]))
+            return SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(
+                            content='{"tone": "male narrator, informal", "lines": ["Привет", "Снова привет", "Привет"]}'
+                        )
+                    )
+                ]
+            )
+
+    class FakeClient:
+        def __init__(self, **_kwargs):
+            self.base_url = "http://ollama:11434/v1"
+            self.model = "gemma4:12b"
+            self._client = SimpleNamespace(chat=SimpleNamespace(completions=FakeCompletions()))
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return None
+
+    monkeypatch.setattr(ai_llm, "lyrics_configured", lambda _s=None: True)
+    monkeypatch.setattr(ai_llm, "lyrics_config", lambda _s=None: ("http://ollama:11434/v1", "", "gemma4:12b", 300.0))
+    monkeypatch.setattr(ai_llm, "LLMClient", FakeClient)
+
+    out, provider, model = await translate.translate_with_model(
+        ["Hello", "", "Hello again", "Hello"],
+        "ru",
+        artist="Artist",
+        title="Song",
+        prefer_cloud=False,
+    )
+    assert provider == "llm"
+    assert model == "gemma4:12b"
+    assert out == ["Привет", "", "Снова привет", "Привет"]
+    assert len(captured_extra) == 1
+    assert captured_extra[0] == {"reasoning_effort": "none", "temperature": 0.45}
+    assert "1. Hello\n\n2. Hello again\n3. Hello" in captured_user[0]
+    assert translate.PROMPT_VERSION == 3
+    assert translate.LLM_BATCH == 90
+
+
+@pytest.mark.asyncio
+async def test_llm_with_model_prefers_cloud_and_falls_back_to_local(monkeypatch):
+    tried_models: list[str] = []
+
+    class FakeCompletions:
+        def __init__(self, model: str):
+            self.model = model
+
+        async def create(self, **kwargs):
+            tried_models.append(self.model)
+            if self.model == "anthropic/claude-haiku-5.5":
+                req = httpx2.Request("POST", "https://openrouter.ai/api/v1/chat/completions")
+                raise openai.APIConnectionError(request=req)
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content='{"lines": ["Запасной перевод"]}'))]
+            )
+
+    class FakeClient:
+        def __init__(self, *, base_url: str, model: str, **_kwargs):
+            self.base_url = base_url
+            self.model = model
+            self._client = SimpleNamespace(chat=SimpleNamespace(completions=FakeCompletions(model)))
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return None
+
+    cloud_settings = Settings(
+        llm_base_url="https://openrouter.ai/api/v1",
+        llm_api_key="sk-cloud",
+        llm_model="anthropic/claude-haiku-5.5",
+        lyrics_llm_base_url="http://ollama:11434/v1",
+        lyrics_llm_model="gemma4:12b",
+    )
+    monkeypatch.setattr(translate, "get_settings", lambda: cloud_settings)
+    monkeypatch.setattr(ai_llm, "LLMClient", FakeClient)
+
+    assert translate.pick_llm_config(prefer_cloud=True)[2] == "anthropic/claude-haiku-5.5"
+    assert translate.pick_llm_config(prefer_cloud=False)[2] == "gemma4:12b"
+
+    got, used = await translate.llm_with_model(["One line"], "ru", artist="A", title="B", prefer_cloud=True)
+    assert tried_models == ["anthropic/claude-haiku-5.5", "gemma4:12b"]
+    assert used == "gemma4:12b"
+    assert got == ["Запасной перевод"]

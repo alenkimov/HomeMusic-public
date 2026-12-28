@@ -29,6 +29,8 @@ from app.models.library import Track
 from app.models.playlists import Playlist, PlaylistItem
 from app.models.plays import PlayEvent
 from app.models.tags import Tag, TrackTag
+from app.taste_exclusions import load_all_excluded_sets
+from app.taste_exclusions import on_change as on_exclusions_change
 
 ONLINE_WINDOW_S = 180
 TASTE_CACHE_TTL_S = 120.0
@@ -101,6 +103,13 @@ def invalidate_taste_cache() -> None:
     _taste_cache = None
 
 
+def _on_exclusions_changed(_user_id: int) -> None:
+    invalidate_taste_cache()
+
+
+on_exclusions_change(_on_exclusions_changed)
+
+
 async def load_all_tastes(s: AsyncSession) -> TasteSnapshot:
     """Batch-load lightweight taste vectors for all users in 4 fast SQL queries (cached 2 min)."""
     global _taste_cache
@@ -118,6 +127,7 @@ async def load_all_tastes(s: AsyncSession) -> TasteSnapshot:
         return u
 
     all_track_ids: set[int] = set()
+    excluded = await load_all_excluded_sets(s)
 
     # 1. Liked tracks per user
     liked_rows = (await s.execute(
@@ -126,6 +136,8 @@ async def load_all_tastes(s: AsyncSession) -> TasteSnapshot:
         .where(Playlist.kind == "liked")
     )).all()
     for uid, tid in liked_rows:
+        if (ex := excluded.get(uid)) and ex.matches(track_id=tid):
+            continue
         u = get_u(uid)
         u.liked_tracks.add(tid)
         u.track_weights[tid] = u.track_weights.get(tid, 0.0) + 2.0
@@ -141,6 +153,8 @@ async def load_all_tastes(s: AsyncSession) -> TasteSnapshot:
             func.max(PlayEvent.listened_ms),
             func.coalesce(func.max(PlayEvent.duration_s).filter(PlayEvent.duration_s > 0), func.max(meta_dur)),
             stats_sql.first_non_null(PlayEvent.track_id),
+            stats_sql.first_non_null(PlayEvent.nd_song_id),
+            stats_sql.first_non_null(PlayEvent.ref),
         )
         .where(
             PlayEvent.ts >= since - timedelta(days=1),
@@ -154,8 +168,10 @@ async def load_all_tastes(s: AsyncSession) -> TasteSnapshot:
         .having(func.max(PlayEvent.listened_ms) >= stats_sql.TOUCHED_MS, func.min(PlayEvent.ts) >= since)
     )).all()
     user_track_counts: dict[tuple[int, int], int] = defaultdict(int)
-    for uid, max_ms, dur, tid in pb_rows:
+    for uid, max_ms, dur, tid, nd, ref in pb_rows:
         if max_ms is None:
+            continue
+        if (ex := excluded.get(uid)) and ex.matches(track_id=tid, ref=ref, nd_song_id=nd):
             continue
         ms_i = int(max_ms)
         u = get_u(uid)
@@ -170,6 +186,8 @@ async def load_all_tastes(s: AsyncSession) -> TasteSnapshot:
             PlayEvent.user_id,
             PlayEvent.track_id,
             func.coalesce(func.nullif(PlayEvent.duration_s, 0), Track.duration_s, 0),
+            PlayEvent.nd_song_id,
+            PlayEvent.ref,
         )
         .outerjoin(Track, Track.id == PlayEvent.track_id)
         .where(
@@ -181,7 +199,9 @@ async def load_all_tastes(s: AsyncSession) -> TasteSnapshot:
             or_(PlayEvent.playback_id.is_(None), PlayEvent.device_id.is_(None)),
         )
     )).all()
-    for uid, tid, dur_s in sc_rows:
+    for uid, tid, dur_s, nd, ref in sc_rows:
+        if (ex := excluded.get(uid)) and ex.matches(track_id=tid, ref=ref, nd_song_id=nd):
+            continue
         u = get_u(uid)
         u.plays_count += 1
         u.listened_ms += int(float(dur_s or 0) * 1000)

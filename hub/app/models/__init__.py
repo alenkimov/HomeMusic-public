@@ -5,6 +5,7 @@ from app.models import (
     artists,
     catalog,
     downloads,
+    enrichment,
     imports,
     integrations,
     library,
@@ -20,5 +21,5 @@ from app.models import (
 )
 
 # every table is in `base.Base.metadata` once these are imported: the migrations and the mappers need all of them
-TABLE_MODULES = (accounts, artists, catalog, downloads, imports, integrations, library, lyrics, mixes, outbound, playlists,
-                 plays, releases, system, tags, tidy)
+TABLE_MODULES = (accounts, artists, catalog, downloads, enrichment, imports, integrations, library, lyrics, mixes,
+                 outbound, playlists, plays, releases, system, tags, tidy)

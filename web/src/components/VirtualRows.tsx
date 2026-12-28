@@ -1,4 +1,4 @@
-import { useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useImperativeHandle, useLayoutEffect, useReducer, useRef, useState, type ReactNode, type Ref } from 'react';
 import {
   Virtualizer,
   elementScroll,
@@ -21,6 +21,10 @@ export function scrollContainer(element: HTMLElement): HTMLElement | null {
   return null;
 }
 
+export interface VirtualRowsHandle {
+  scrollToIndex: (index: number) => void;
+}
+
 export interface VirtualRowsProps<T> {
   items: readonly T[];
   rowKey: (item: T, index: number) => string;
@@ -33,6 +37,8 @@ export interface VirtualRowsProps<T> {
   overscan?: number;
   nested?: boolean;
   className?: string;
+  handleRef?: Ref<VirtualRowsHandle>;
+  onTopIndexChange?: (index: number) => void;
 }
 
 const overscanCount = (screens: number) => Math.max(8, Math.round(screens * 14));
@@ -59,8 +65,91 @@ function useCoreVirtualizer<TScroll extends Element | Window>(
   return instance;
 }
 
+function useVirtualRowsBridge<TScroll extends Element | Window>(
+  virtualizer: Virtualizer<TScroll, HTMLLIElement>,
+  vItems: ReturnType<Virtualizer<TScroll, HTMLLIElement>['getVirtualItems']>,
+  handleRef: Ref<VirtualRowsHandle> | undefined,
+  onTopIndexChange: ((index: number) => void) | undefined,
+) {
+  useImperativeHandle(
+    handleRef,
+    () => ({
+      scrollToIndex: (index: number) => {
+        virtualizer.scrollToIndex(index, { align: 'start' });
+      },
+    }),
+    [virtualizer],
+  );
+
+  const onTopRef = useRef(onTopIndexChange);
+  useLayoutEffect(() => {
+    onTopRef.current = onTopIndexChange;
+  }, [onTopIndexChange]);
+
+  const prevTopRef = useRef<number | undefined>(undefined);
+  const offset = virtualizer.scrollOffset ?? 0;
+  const topIndex = vItems.find((v) => v.end > offset)?.index ?? vItems[0]?.index;
+
+  useEffect(() => {
+    if (topIndex === undefined) {
+      prevTopRef.current = undefined;
+      return;
+    }
+    if (prevTopRef.current === topIndex) return;
+    prevTopRef.current = topIndex;
+    onTopRef.current?.(topIndex);
+  }, [topIndex]);
+}
+
+function VirtualList<T, TScroll extends Element | Window>({
+  ref,
+  className,
+  virtualizer,
+  vItems,
+  scrollMargin,
+  items,
+  rowHeight,
+  render,
+}: {
+  ref: Ref<HTMLUListElement>;
+  className?: string;
+  virtualizer: Virtualizer<TScroll, HTMLLIElement>;
+  vItems: ReturnType<Virtualizer<TScroll, HTMLLIElement>['getVirtualItems']>;
+  scrollMargin: number;
+  items: readonly T[];
+  rowHeight?: (item: T) => number;
+  render: (item: T, index: number) => ReactNode;
+}) {
+  const total = virtualizer.getTotalSize();
+  const paddingTop = vItems.length ? Math.max(0, vItems[0].start - scrollMargin) : 0;
+  const paddingBottom = vItems.length ? Math.max(0, total - (vItems[vItems.length - 1].end - scrollMargin)) : total;
+  const n = items.length;
+
+  return (
+    <ul ref={ref} className={className} style={{ paddingTop, paddingBottom }}>
+      {vItems.map((v) => {
+        const i = v.index;
+        const key = String(v.key);
+        return (
+          <li
+            key={key}
+            data-index={i}
+            data-row-key={key}
+            ref={rowHeight ? undefined : virtualizer.measureElement}
+            aria-posinset={i + 1}
+            aria-setsize={n}
+            style={rowHeight ? { height: rowHeight(items[i]) } : undefined}
+          >
+            {render(items[i], i)}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 function WindowVirtualRows<T>({
-  items, rowKey, render, estimate = 56, rowHeight, overscan = 1.5, className,
+  items, rowKey, render, estimate = 56, rowHeight, overscan = 1.5, className, handleRef, onTopIndexChange,
 }: VirtualRowsProps<T>) {
   const listRef = useRef<HTMLUListElement>(null);
   const [scrollMargin, setScrollMargin] = useState(0);
@@ -96,36 +185,24 @@ function WindowVirtualRows<T>({
   });
 
   const vItems = virtualizer.getVirtualItems();
-  const total = virtualizer.getTotalSize();
-  const paddingTop = vItems.length ? Math.max(0, vItems[0].start - scrollMargin) : 0;
-  const paddingBottom = vItems.length ? Math.max(0, total - (vItems[vItems.length - 1].end - scrollMargin)) : total;
-  const n = items.length;
+  useVirtualRowsBridge(virtualizer, vItems, handleRef, onTopIndexChange);
 
   return (
-    <ul ref={listRef} className={className} style={{ paddingTop, paddingBottom }}>
-      {vItems.map((v) => {
-        const i = v.index;
-        const key = String(v.key);
-        return (
-          <li
-            key={key}
-            data-index={i}
-            data-row-key={key}
-            ref={rowHeight ? undefined : virtualizer.measureElement}
-            aria-posinset={i + 1}
-            aria-setsize={n}
-            style={rowHeight ? { height: rowHeight(items[i]) } : undefined}
-          >
-            {render(items[i], i)}
-          </li>
-        );
-      })}
-    </ul>
+    <VirtualList
+      ref={listRef}
+      className={className}
+      virtualizer={virtualizer}
+      vItems={vItems}
+      scrollMargin={scrollMargin}
+      items={items}
+      rowHeight={rowHeight}
+      render={render}
+    />
   );
 }
 
 function NestedVirtualRows<T>({
-  items, rowKey, render, estimate = 56, rowHeight, overscan = 1.5, className,
+  items, rowKey, render, estimate = 56, rowHeight, overscan = 1.5, className, handleRef, onTopIndexChange,
 }: VirtualRowsProps<T>) {
   const listRef = useRef<HTMLUListElement>(null);
   const [scroller, setScroller] = useState<HTMLElement | null>(null);
@@ -163,31 +240,19 @@ function NestedVirtualRows<T>({
   });
 
   const vItems = virtualizer.getVirtualItems();
-  const total = virtualizer.getTotalSize();
-  const paddingTop = vItems.length ? Math.max(0, vItems[0].start - scrollMargin) : 0;
-  const paddingBottom = vItems.length ? Math.max(0, total - (vItems[vItems.length - 1].end - scrollMargin)) : total;
-  const n = items.length;
+  useVirtualRowsBridge(virtualizer, vItems, handleRef, onTopIndexChange);
 
   return (
-    <ul ref={listRef} className={className} style={{ paddingTop, paddingBottom }}>
-      {vItems.map((v) => {
-        const i = v.index;
-        const key = String(v.key);
-        return (
-          <li
-            key={key}
-            data-index={i}
-            data-row-key={key}
-            ref={rowHeight ? undefined : virtualizer.measureElement}
-            aria-posinset={i + 1}
-            aria-setsize={n}
-            style={rowHeight ? { height: rowHeight(items[i]) } : undefined}
-          >
-            {render(items[i], i)}
-          </li>
-        );
-      })}
-    </ul>
+    <VirtualList
+      ref={listRef}
+      className={className}
+      virtualizer={virtualizer}
+      vItems={vItems}
+      scrollMargin={scrollMargin}
+      items={items}
+      rowHeight={rowHeight}
+      render={render}
+    />
   );
 }
 

@@ -76,15 +76,56 @@ async def _lightweight_edition_card(
     })
 
 
+def _collapse_same_library_album(albums: list[AlbumOut]) -> list[AlbumOut]:
+    """Ensure one library `Album` never renders as two cards even before DB edition folding runs."""
+    grouped: dict[int, list[tuple[int, AlbumOut]]] = {}
+    for idx, album in enumerate(albums):
+        if album.library_album_id is not None:
+            grouped.setdefault(album.library_album_id, []).append((idx, album))
+    if not any(len(items) > 1 for items in grouped.values()):
+        return albums
+    merged_at: dict[int, AlbumOut] = {}
+    skip_idx: set[int] = set()
+    for items in grouped.values():
+        if len(items) < 2:
+            continue
+        _, winner = min(
+            items,
+            key=lambda pair: (
+                pair[1].source == "nd",
+                -(len(pair[1].tracks) if pair[1].tracks is not None else (pair[1].nb_tracks or 0)),
+                -(pair[1].nb_tracks or 0),
+                pair[1].catalog_unlisted,
+                -len(pair[1].found_in),
+                -pair[1].edition_count,
+                pair[0],
+            ),
+        )
+        found_in = list(dict.fromkeys(src for _, item in items for src in item.found_in))
+        links = list({(lnk.service, lnk.url): lnk for _, item in items for lnk in item.links}.values())
+        distinct_refs = {item.release_id or item.ref for _, item in items}
+        edition_count = max(max(item.edition_count for _, item in items), len(distinct_refs))
+        first_idx = items[0][0]
+        merged_at[first_idx] = winner.model_copy(update={
+            "found_in": found_in,
+            "links": links,
+            "edition_count": edition_count,
+            "catalog_unlisted": all(item.catalog_unlisted for _, item in items),
+        })
+        for idx, _ in items[1:]:
+            skip_idx.add(idx)
+    return [merged_at.get(idx, album) for idx, album in enumerate(albums) if idx not in skip_idx]
+
+
 async def collapse_editions(s: AsyncSession, albums: list[AlbumOut], user_id: int) -> list[AlbumOut]:
     ids = {album.release_id for album in albums if album.release_id is not None}
     if not ids:
-        return albums
+        return _collapse_same_library_album(albums)
     children = list(await s.scalars(select(CatalogRelease).where(
         CatalogRelease.edition_of_id.in_(ids),
     ).order_by(CatalogRelease.id)))
     if not children:
-        return albums
+        return _collapse_same_library_album(albums)
     members: dict[int, list[CatalogRelease]] = {}
     for row in children:
         members.setdefault(row.edition_of_id, []).append(row)
@@ -112,8 +153,14 @@ async def collapse_editions(s: AsyncSession, albums: list[AlbumOut], user_id: in
         for root, out in zip(roots, annotated, strict=True)
     }
     active = {album.release_id for album in albums if not album.catalog_unlisted}
+    extra_found: dict[int, list[str]] = {}
+    for album in albums:
+        if album.release_id in cards and album.found_in:
+            extra_found.setdefault(album.release_id, []).extend(album.found_in)
     for ident, card in cards.items():
         card.catalog_unlisted = ident not in active
+        if extras := extra_found.get(ident):
+            card.found_in = list(dict.fromkeys([*card.found_in, *extras]))
     out = []
     seen = set()
     for album in albums:
@@ -123,7 +170,7 @@ async def collapse_editions(s: AsyncSession, albums: list[AlbumOut], user_id: in
                 seen.add(album.release_id)
         else:
             out.append(album)
-    return out
+    return _collapse_same_library_album(out)
 
 
 async def registered_edition(s: AsyncSession, ref: str, user_id: int) -> CatalogRelease:

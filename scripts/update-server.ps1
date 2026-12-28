@@ -90,8 +90,13 @@ function Invoke-Docker([string[]]$DockerArgs) {
         if ($env:HM_COMMIT) { $envParts += "HM_COMMIT='$($env:HM_COMMIT)'" }
         if ($isComposeBuild) { $envParts += 'DOCKER_CONFIG=/tmp/homemusic-anon-docker' }
         $envPrefix = if ($envParts.Count) { ($envParts -join ' ') + ' ' } else { '' }
-        $prep = if ($isComposeBuild) { 'mkdir -p /tmp/homemusic-anon-docker && ' } else { '' }
-        & wsl -d Ubuntu -- bash -lc "cd '$($script:WslRoot)' && ${prep}${envPrefix}docker $escaped"
+        if ($isComposeBuild) {
+            # Сборка из временной копии в нативном WSL /tmp (ext4), чтобы Docker не сканировал /mnt/c через 9P (readdirent: cannot allocate memory)
+            $cmd = 'set -e; bdir=$(mktemp -d /tmp/homemusic-build.XXXXXX); trap ''rm -rf "$bdir"'' EXIT; mkdir -p /tmp/homemusic-anon-docker; cd ''' + $script:WslRoot + ''' && git archive HEAD | tar -x -C "$bdir"; cp -f .env "$bdir/.env" 2>/dev/null || true; cd "$bdir" && ' + $envPrefix + 'docker ' + $escaped
+            & wsl -d Ubuntu -- bash -lc $cmd
+        } else {
+            & wsl -d Ubuntu -- bash -lc "cd '$($script:WslRoot)' && ${envPrefix}docker $escaped"
+        }
     } else {
         $prevDockerConfig = $env:DOCKER_CONFIG
         if ($isComposeBuild) {

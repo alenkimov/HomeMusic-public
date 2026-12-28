@@ -9,13 +9,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
-from sqlalchemy import any_, case, extract, func, literal, or_, select
+from sqlalchemy import ColumnElement, any_, case, extract, func, literal, or_, select
 from sqlalchemy.dialects.postgresql import ARRAY, aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.listening_summary import listened_threshold_ms
 from app.models.library import Track, TrackFile, TrackLink
 from app.models.plays import ListenHistory, PlayEvent
+from app.taste_exclusions import ExcludedTasteSet, resolve_excluded_history_keys
 
 LISTEN_KINDS = ("start", "progress", "interrupted", "error", "skip", "finish")
 COUNTED_MS = 30_000
@@ -50,6 +51,33 @@ def first_non_null(col):
     ).filter(col.is_not(None))[1]
 
 
+async def _history_exclude_conds(s: AsyncSession, excluded: ExcludedTasteSet | None) -> list[ColumnElement[bool]]:
+    if not excluded:
+        return []
+    excl_sp, excl_keys = await resolve_excluded_history_keys(s, excluded)
+    conds: list[ColumnElement[bool]] = []
+    if excl_sp:
+        conds.append(or_(ListenHistory.spotify_id.is_(None), ListenHistory.spotify_id.not_in(excl_sp)))
+    if excl_keys:
+        conds.append(ListenHistory.key.not_in(excl_keys))
+    return conds
+
+
+def _is_excluded_event(
+    excluded: ExcludedTasteSet | None,
+    *,
+    raw_tid: int | None,
+    resolved_tid: int | None,
+    ref: str | None,
+    nd_song_id: str | None,
+) -> bool:
+    if not excluded:
+        return False
+    return excluded.matches(track_id=raw_tid, ref=ref, nd_song_id=nd_song_id) or (
+        resolved_tid is not None and excluded.matches(track_id=resolved_tid)
+    )
+
+
 async def play_event_listens(
     s: AsyncSession,
     user_id: int,
@@ -59,6 +87,7 @@ async def play_event_listens(
     track_durations: dict[int, int | None] | None = None,
     by_song: dict[str, int] | None = None,
     by_ref: dict[str, int] | None = None,
+    excluded: ExcludedTasteSet | None = None,
 ) -> list[EventListen]:
     """Grouped Hub playbacks and Navidrome scrobbles as compact `EventListen` rows."""
     meta_dur = meta_duration_expr()
@@ -92,9 +121,17 @@ async def play_event_listens(
     if since is not None:
         pb_q = pb_q.having(func.min(PlayEvent.ts) >= since)
 
+    durations = track_durations or {}
+    songs = by_song or {}
+    refs = by_ref or {}
     out: list[EventListen] = []
     for ts, max_ms, dur, tid, nd, ref, title, artist, album in (await s.execute(pb_q)).all():
         if max_ms is None:
+            continue
+        resolved_tid = tid if tid in durations else (songs.get(nd) if nd else None)
+        if resolved_tid is None and ref:
+            resolved_tid = refs.get(ref)
+        if _is_excluded_event(excluded, raw_tid=tid, resolved_tid=resolved_tid, ref=ref, nd_song_id=nd):
             continue
         ms_i = int(max_ms)
         out.append(EventListen(
@@ -132,13 +169,12 @@ async def play_event_listens(
     if since is not None:
         sc_q = sc_q.where(PlayEvent.ts >= since)
 
-    durations = track_durations or {}
-    songs = by_song or {}
-    refs = by_ref or {}
     for ts, tid, nd, ref, dur_s, title, artist, album in (await s.execute(sc_q)).all():
         resolved_tid = tid if tid in durations else (songs.get(nd) if nd else None)
         if resolved_tid is None and ref:
             resolved_tid = refs.get(ref)
+        if _is_excluded_event(excluded, raw_tid=tid, resolved_tid=resolved_tid, ref=ref, nd_song_id=nd):
+            continue
         seconds = dur_s or (durations.get(resolved_tid) if resolved_tid is not None else None) or 0
         out.append(EventListen(
             ts=ts,
@@ -161,6 +197,7 @@ async def auto_song_counts(
     now: datetime,
     *,
     since: datetime | None,
+    excluded: ExcludedTasteSet | None = None,
 ) -> tuple[dict[str, int], dict[str, datetime]]:
     """SQL-aggregated counted plays and latest timestamp per `nd_song_id` for `stats.auto()`."""
     track_nd: dict[int, str | None] = {}
@@ -227,7 +264,10 @@ async def auto_song_counts(
         pb_q = pb_q.having(func.min(PlayEvent.ts) >= since)
     for ts, track_id, nd, ref, max_ms, duration in (await s.execute(pb_q)).all():
         if max_ms is not None and max_ms >= listened_threshold_ms(duration):
-            bump(resolve_nd(track_id, nd, ref), 1, ts)
+            resolved_nd = resolve_nd(track_id, nd, ref)
+            if _is_excluded_event(excluded, raw_tid=track_id, resolved_tid=None, ref=ref, nd_song_id=resolved_nd or nd):
+                continue
+            bump(resolved_nd, 1, ts)
 
     sc_q = (
         select(
@@ -250,7 +290,10 @@ async def auto_song_counts(
     if since is not None:
         sc_q = sc_q.where(PlayEvent.ts >= since)
     for track_id, nd, ref, n, max_ts in (await s.execute(sc_q)).all():
-        bump(resolve_nd(track_id, nd, ref), int(n), max_ts)
+        resolved_nd = resolve_nd(track_id, nd, ref)
+        if _is_excluded_event(excluded, raw_tid=track_id, resolved_tid=None, ref=ref, nd_song_id=resolved_nd or nd):
+            continue
+        bump(resolved_nd, int(n), max_ts)
 
     lh_q = (
         select(
@@ -273,6 +316,9 @@ async def auto_song_counts(
             by_fp.get(key[2:]) if key.startswith("t:") else None
         )
         resolved = track_nd.get(tid) if tid is not None else None
+        sp_ref = f"sp:{spotify_id}" if spotify_id else (key if key.startswith("sp:") else None)
+        if excluded and excluded.matches(track_id=tid, ref=sp_ref, nd_song_id=resolved):
+            continue
         bump(resolved, int(n), max_ts)
 
     return counts, last
@@ -283,6 +329,8 @@ async def track_listens(
     user_id: int,
     nd_song_id: str,
     now: datetime,
+    *,
+    excluded: ExcludedTasteSet | None = None,
 ) -> list[tuple[datetime, int, bool]]:
     """All `(ts, ms, counted)` listens for one library song (`nd_song_id`), queried directly in SQL."""
     row = (await s.execute(
@@ -295,6 +343,8 @@ async def track_listens(
     if row is None:
         return []
     tid, track_ref, track_fp, track_dur = int(row[0]), row[1], row[2], row[3]
+    if excluded and excluded.matches(track_id=tid, ref=track_ref, nd_song_id=nd_song_id):
+        return []
 
     # Match `library()` resolution precedence: `by_ref[ref]` keeps the max `Track.id`,
     # `by_fingerprint` keeps the min `Track.id` that has a main `nd_song_id`.
@@ -461,6 +511,7 @@ async def history_overview_aggregates(
     heat_from: date,
     zone_name: str,
     trend_weeks: int,
+    excluded: ExcludedTasteSet | None = None,
 ) -> tuple[
     datetime | None,
     int,
@@ -472,11 +523,12 @@ async def history_overview_aggregates(
     list[tuple[str | None, str, int, int]],
 ]:
     """Run all `ListenHistory` aggregations for `stats.overview()` directly in PostgreSQL."""
+    hist_excl = await _history_exclude_conds(s, excluded)
     first_ts, imported = (await s.execute(
         select(
             func.min(ListenHistory.ts).filter(ListenHistory.ts <= now, ListenHistory.ms >= TOUCHED_MS),
             func.count(ListenHistory.id),
-        ).where(ListenHistory.user_id == user_id)
+        ).where(ListenHistory.user_id == user_id, *hist_excl)
     )).one()
     imported_n = int(imported or 0)
     if imported_n == 0:
@@ -488,7 +540,7 @@ async def history_overview_aggregates(
 
     streak_days = set(await s.scalars(
         select(local_day)
-        .where(ListenHistory.user_id == user_id, ListenHistory.ts <= now, ListenHistory.ms >= COUNTED_MS)
+        .where(ListenHistory.user_id == user_id, ListenHistory.ts <= now, ListenHistory.ms >= COUNTED_MS, *hist_excl)
         .distinct()
     ))
 
@@ -502,6 +554,7 @@ async def history_overview_aggregates(
                 ListenHistory.ts <= now,
                 ListenHistory.ts >= heat_utc_since,
                 ListenHistory.ms >= TOUCHED_MS,
+                *hist_excl,
             )
             .group_by(local_day)
             .having(local_day >= heat_from)
@@ -517,7 +570,7 @@ async def history_overview_aggregates(
             func.sum(ListenHistory.ms),
             func.sum(counted_case),
         )
-        .where(ListenHistory.user_id == user_id, ListenHistory.ts <= now, ListenHistory.ms >= TOUCHED_MS)
+        .where(ListenHistory.user_id == user_id, ListenHistory.ts <= now, ListenHistory.ms >= TOUCHED_MS, *hist_excl)
         .group_by(hr_expr, wd_expr)
     )
     if since is not None:
@@ -536,6 +589,7 @@ async def history_overview_aggregates(
                 ListenHistory.ts <= now,
                 ListenHistory.ts > week_since,
                 ListenHistory.ms >= COUNTED_MS,
+                *hist_excl,
             )
             .group_by(ListenHistory.spotify_id, ListenHistory.key, week_idx)
         )).all()
@@ -554,7 +608,7 @@ async def history_overview_aggregates(
             func.sum(ListenHistory.ms),
             func.sum(counted_case),
         )
-        .where(ListenHistory.user_id == user_id, ListenHistory.ts <= now, ListenHistory.ms >= TOUCHED_MS)
+        .where(ListenHistory.user_id == user_id, ListenHistory.ts <= now, ListenHistory.ms >= TOUCHED_MS, *hist_excl)
         .group_by(
             ListenHistory.spotify_id,
             ListenHistory.key,
@@ -587,6 +641,7 @@ async def history_overview_aggregates(
                     ListenHistory.ts >= prev_since,
                     ListenHistory.ts < since,
                     ListenHistory.ms >= TOUCHED_MS,
+                    *hist_excl,
                 )
                 .group_by(ListenHistory.spotify_id, ListenHistory.key)
             )).all()

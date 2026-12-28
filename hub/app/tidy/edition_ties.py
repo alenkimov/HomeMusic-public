@@ -19,12 +19,20 @@ from app.catalog.models import CatalogAlbum, CatalogTrack
 from app.catalog.release_editions import merge_release_editions, part_release_editions
 from app.identity.recordings import Recording
 from app.identity.tracklists import pair_positions_matrix
-from app.library.artists import Reader, reader_of
+from app.library.artists import NOBODY_KNOWN, Reader, reader_of
 from app.matching import versions
-from app.matching.normalize import effective_explicit, normalize_title, version_kind
+from app.matching.normalize import (
+    clean_edition_marker,
+    effective_explicit,
+    normalize_artist,
+    normalize_title,
+    version_kind,
+)
+from app.matching.score import artist_sim
 from app.models.accounts import User
 from app.models.artists import ArtistRef
 from app.models.catalog import ArtistCatalogRelease, CatalogRelease, CatalogReleaseRef
+from app.models.library import AlbumSplitDismissal
 from app.models.tidy import TidyProposal
 from app.tidy.edition_recheck import (
     ReleaseChanges,
@@ -93,6 +101,83 @@ def _deluxe_pairs_confirmed(
     return all(told(i, j) for i, j in pairs)
 
 
+def subset_dates_close(target: CatalogAlbum, source: CatalogAlbum) -> bool:
+    left, right = target.release_date, source.release_date
+    if left and right:
+        if abs((left - right).days) <= 45:
+            return True
+        return left.year == right.year and any(day.month == day.day == 1 for day in (left, right))
+    year_t = left.year if left else target.year
+    year_s = right.year if right else source.year
+    return bool(year_t and year_s and year_t == year_s)
+
+
+def _same_primary_artist(target: CatalogAlbum, source: CatalogAlbum, people: Reader | None) -> bool:
+    reader = people if people is not None else NOBODY_KNOWN
+    main_t, main_s = reader.main(target), reader.main(source)
+    if main_t and main_s and main_t == main_s:
+        return True
+    at, as_ = normalize_artist(target.artist), normalize_artist(source.artist)
+    return bool(at.text and as_.text and artist_sim(at, as_) >= 0.85)
+
+
+def _subset_evidence(
+    target: CatalogAlbum,
+    source: CatalogAlbum,
+    left: list[CatalogTrack],
+    right: list[CatalogTrack],
+    people: Reader | None = None,
+) -> tuple[str | None, bool]:
+    """Check whether unexpanded `source` is a strict regional/censored subset of unexpanded `target`."""
+    if versions.expanded(target.title) or versions.expanded(source.title):
+        return None, False
+    if edition_filters.is_compilation_or_mix_album(target) or edition_filters.is_compilation_or_mix_album(source):
+        return None, False
+    if edition_filters.is_live_album(target) != edition_filters.is_live_album(source):
+        return None, False
+    if edition_filters.is_remix_album(target) != edition_filters.is_remix_album(source):
+        return None, False
+    if (versions.edition_marks(target.title) - {"remaster"}) != (versions.edition_marks(source.title) - {"remaster"}):
+        return None, False
+    if clean_edition_marker(target.title) is False and effective_explicit(source.source, source.explicit, source.title) is True:
+        return None, False
+    nt_t = normalize_title(versions.without_expanded(target.title))
+    nt_s = normalize_title(versions.without_expanded(source.title))
+    if not nt_t.text or (nt_t.latin or nt_t.text) != (nt_s.latin or nt_s.text):
+        return None, False
+    if not _same_primary_artist(target, source, people):
+        return None, False
+    small_n, large_n = len(right), len(left)
+    diff = large_n - small_n
+    if small_n < 3 or diff < 1 or diff > max(4, large_n // 5) or small_n * 5 < large_n * 3:
+        return None, False
+    if not subset_dates_close(target, source):
+        return None, False
+    weights = edition_weights_matrix(right, left, people)
+    pairs = pair_positions_matrix(weights)
+    rec_weight = SAME_RECORDING_WEIGHT
+    if len(pairs) < small_n:
+        reordered = match_edition_tracks(right, left, people, allow_reissue_isrc=False)
+        if len(reordered) > len(pairs):
+            pairs = reordered
+    if len(pairs) < small_n:
+        reissue_weights = edition_weights_matrix(right, left, people, allow_reissue_isrc=True)
+        reissue_pairs = pair_positions_matrix(reissue_weights)
+        if len(reissue_pairs) < small_n:
+            reissue_reordered = match_edition_tracks(right, left, people, allow_reissue_isrc=True)
+            if len(reissue_reordered) > len(reissue_pairs):
+                reissue_pairs = reissue_reordered
+        if len(reissue_pairs) > len(pairs):
+            weights, pairs, rec_weight = reissue_weights, reissue_pairs, 80
+    if len(pairs) == small_n:
+        why = f"Неполное региональное издание · совпало треков {len(pairs)} из {small_n} · в полном издании на {diff} больше"
+        return why, _deluxe_pairs_confirmed(right, left, weights, pairs, same_recording_weight=rec_weight)
+    if small_n >= 10 and len(pairs) * 10 >= small_n * 9:
+        why = f"Неполное региональное издание · совпало треков {len(pairs)} из {small_n} · в полном издании на {diff} больше"
+        return why, False
+    return None, False
+
+
 def _evidence_and_confirmed(
     target: CatalogAlbum, source: CatalogAlbum, people: Reader | None = None,
 ) -> tuple[str | None, bool]:
@@ -102,7 +187,7 @@ def _evidence_and_confirmed(
     left, right = whole_tracklist(target), whole_tracklist(source)
     if target.record_type == source.record_type == "album":
         if not versions.expanded(source.title):
-            return None, False
+            return _subset_evidence(target, source, left, right, people)
         if edition_filters.is_compilation_or_mix_album(target) or edition_filters.is_compilation_or_mix_album(source):
             return None, False
         if edition_filters.is_live_album(target) != edition_filters.is_live_album(source):
@@ -175,6 +260,14 @@ def deluxe_confirmed(target: CatalogAlbum, source: CatalogAlbum, people: Reader 
         return False
     why, confirmed = _evidence_and_confirmed(target, source, people)
     return bool(why) and confirmed
+
+
+def subset_confirmed(target: CatalogAlbum, source: CatalogAlbum, people: Reader | None = None) -> bool:
+    """A smaller regional/censored album folded into its fuller identically titled edition by itself."""
+    if versions.expanded(source.title) or versions.expanded(target.title):
+        return False
+    why, confirmed = _evidence_and_confirmed(target, source, people)
+    return bool(why and why.startswith("Неполное региональное издание") and confirmed)
 
 
 def speed_confirmed(target: CatalogAlbum, source: CatalogAlbum, people: Reader | None = None) -> bool:
@@ -447,6 +540,7 @@ def _plan_cpu(
                     0 if not versions.expanded(m[1].title) else 1,
                     0 if not versions.edition_marks(m[1].title) else 1,
                     0 if m[3] else 1,
+                    -max((len(whole_tracklist(r)) for r in records.get(m[0], ())), default=len(whole_tracklist(m[1]))),
                     -len(records.get(m[0], ())),
                     m[1].release_date or date.max,
                     m[0],
@@ -496,6 +590,52 @@ async def plan(s: AsyncSession, records: dict[int, list[CatalogAlbum]], *, affec
                 kids_map[r.edition_of_id].append(r)
         for ident, root in roots_map.items():
             children_by_root[ident] = [root, *kids_map.get(ident, [])]
+
+    if edition_cands:
+        cand_ids = {i for ident, (target_id, _, _, _) in edition_cands.items() for i in (ident, target_id)}
+        rejected_pairs: set[tuple[int, int]] = set()
+        for sid, to_json in (await s.execute(
+            select(TidyProposal.subject_id, TidyProposal.to_json).where(
+                TidyProposal.kind == "album_edition",
+                TidyProposal.state.in_(("rejected", "reverted")),
+                TidyProposal.subject_id.in_(cand_ids),
+            )
+        )).all():
+            into = (to_json or {}).get("into")
+            if isinstance(into, int):
+                rejected_pairs.add((int(sid), into))
+                rejected_pairs.add((into, int(sid)))
+        alb_by_rel = dict((await s.execute(
+            select(CatalogRelease.id, CatalogRelease.album_id).where(
+                CatalogRelease.id.in_(cand_ids),
+                CatalogRelease.album_id.is_not(None),
+            )
+        )).all())
+        involved_album_ids = set(alb_by_rel.values())
+        dismissed_groups = (
+            [
+                set(ids)
+                for ids in await s.scalars(
+                    select(AlbumSplitDismissal.album_ids).where(
+                        AlbumSplitDismissal.album_ids.overlap(list(involved_album_ids))
+                    )
+                )
+                if ids
+            ]
+            if involved_album_ids
+            else []
+        )
+        edition_cands = {
+            ident: match
+            for ident, match in edition_cands.items()
+            if (ident, match[0]) not in rejected_pairs
+            and not (
+                (a := alb_by_rel.get(ident)) is not None
+                and (b := alb_by_rel.get(match[0])) is not None
+                and a != b
+                and any(a in grp and b in grp for grp in dismissed_groups)
+            )
+        }
 
     proposals: list[tuple[int, int, str, dict]] = []
     for ident, album in candidates:

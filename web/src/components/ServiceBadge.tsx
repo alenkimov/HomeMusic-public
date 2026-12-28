@@ -32,6 +32,8 @@ const SERVICES: Record<string, { name: string; aliases?: string[]; initials?: st
   qqmusic: { name: 'QQ Music' },
   musixmatch: { name: 'Musixmatch' },
   genius: { name: 'Genius' },
+  amalgama: { name: 'Amalgama-Lab', initials: 'AL' },
+  llm_human: { name: 'Литературный перевод', initials: 'ЛП' },
   ovh: { name: 'lyrics.ovh', initials: 'OVH' },
   llm: { name: 'ИИ Хаба', initials: 'ИИ' },
   musicbrainz: { name: 'MusicBrainz' },

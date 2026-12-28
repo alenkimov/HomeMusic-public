@@ -14,7 +14,7 @@ from app.config import get_settings
 
 log = logging.getLogger(__name__)
 
-CACHES = {"listen", "light", "covers"}  # filled again by themselves
+CACHES = {"listen", "light", "covers", "clips"}  # filled again by themselves
 
 
 def _merge(src: Path, dest: Path) -> None:

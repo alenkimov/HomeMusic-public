@@ -36,7 +36,11 @@ was known, including tracklists. The request cache in `catalog_cache` limits cal
 confirmed copies of an edition, including copies from the same provider, before suggesting related editions in
 «Наведение порядка». A decision and a manual merge go through the same operation. The combined album pairs
 tracks in order, at most once per edition. Additional recordings remain in the combined tracklist and each
-edition retains its own catalog records and tracklist.
+edition retains its own catalog records and tracklist. When one provider carries an abridged regional edition
+(such as an album missing censored tracks) whose tracks form a verified strict ordered subset of the fuller
+edition, or when two catalog roots already point to the same library album without conflicting dismissals, the
+Hub folds the subset into the fuller edition and unites their service badges (`app/tidy/edition_ties.py`,
+`app/catalog/release_editions.py`).
 
 Tidy can attach a single or EP automatically when the release planner identifies its album and every source
 track has a distinct album position backed by the same catalog recording or ISRC. The apply transaction checks
@@ -131,9 +135,13 @@ A copy of another file than the track's now (`file_uid`), or in a format this br
 
 The player prepares a selected track while the current one plays and switches the audio and queue together. See [ADR 0003](docs/adr/0003-prepare-playback-before-switching-tracks.md).
 
+Official music videos (`app/music_videos.py`, `music_video_cache`) are discovered without false positives by accepting only YouTube Music `MUSIC_VIDEO_TYPE_OMV` records (filtering out static `Art Track`, `Lyric Video`, and `Live` uploads) or iTunes-corroborated `musicVideo` duration matches. On watch, the Hub caches a `720p` H.264/AAC `+faststart` MP4 under `/data/staging/clips` (`2.5 GB` LRU cap) and hands byte-range playback off to Caddy via `X-Accel-Redirect` into an in-app `<dialog>` `<video>` player — avoiding cross-origin `<iframe>` blocks in Tauri/iOS WebViews and client ISP restrictions. Listeners can also mark individual tracks or whole playlists (such as sleep or ambient sounds) as excluded from taste (`app/taste_exclusions.py`, `taste_exclusions`), filtering them out of taste vectors, «Моя волна», daily/discovery mixes, social taste compatibility, and listening stats while keeping normal playback untouched.
+
 ## Lyrics & vocal karaoke
 
 Song words (`lyric_texts`) and karaoke timestamp layers (`lyric_timings`) are stored separately from raw provider snapshots (`lyrics_variants`, `lyrics_source_reads`) and materialized onto `lyrics` for instant player reads (`app/lyrics/judge.py`). Incoming provider and manual texts are stripped of watermarks, URLs, and non-repeated edge promos at ingest (`app/lyrics/clean.py`). Censor-masked variants (`***`) cluster with uncensored providers (`>= 92.5%` similarity), upgrading the canonical text and grafting clean words onto timed syllable spans. Every timing layer is scored on CPU against stored Whisper word timestamps (`track_audio_analyses.transcript_json`) for uniform offset and internal drift (`IQR`), while tracks lacking healthy word-level karaoke are aligned against the isolated vocal stem on GPU via `MMS_FA` (`app/vocal.py`, `aligner_ver = 2`). Manual text edits freeze words (`text_pinned`) without blocking GPU karaoke alignment, and the admin Shadow Stand (`/lyrics-lab`, `app/lyrics/lab.py`) previews «Before / After» karaoke on real library tracks before global rollout (`auto_v2`).
+
+Foreign lyrics are translated into Russian through a two-tier pipeline (`app/lyrics/human_translate.py`, `app/lyrics/translate.py` `prompt_ver = 3`): the Hub first looks up human translations on `Amalgama-Lab` and `Genius` (`translation_songs`) and aligns them 1:1 to canonical karaoke lines, falling back to a whole-song literary LLM translation that preserves idioms, rhyme feel, and exact line count while auto-upgrading older literal drafts on open. Song creation stories, verified artist quotes, credits, and sample relations are fetched from `Genius` (`app/song_facts.py`, `http2=False` via `app.net.make_client`), translated into natural Russian, and cached in `song_facts_cache`.
 
 ## Where a file comes from
 

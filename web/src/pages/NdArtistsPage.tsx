@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { api } from '../api/client';
 import type { NdArtistOut } from '../api/types';
 import { ArtistRow, artistLine } from '../components/Artist';
@@ -9,8 +9,10 @@ import { ContextMenu, menuAtButton, menuPressProps, useContextMenu, type MenuAt 
 import { NdArtistMenu } from '../components/EntityMenus';
 import { Icon } from '../components/Icon';
 import { ListBar } from '../components/ListBar';
+import { ListIndexRail } from '../components/ListIndexRail';
 import { useSearchField } from '../components/ListSearch';
 import { TrackTable } from '../components/TrackTable';
+import { VirtualRows, type VirtualRowsHandle } from '../components/VirtualRows';
 import {
   Empty,
   ErrorState,
@@ -24,6 +26,7 @@ import {
 import { useDesktop } from '../lib/desktop';
 import { tracksWord } from '../lib/format';
 import { useRememberScrollX } from '../lib/hooks';
+import { buildAlphaIndex } from '../lib/listIndexRail';
 import { ndArtistListId } from '../lib/playbackModes';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
@@ -40,16 +43,24 @@ const albumsWord = (n: number) => {
 };
 
 export function ArtistsPage() {
+  const desktop = useDesktop();
+  const listRef = useRef<VirtualRowsHandle>(null);
+  const [topIndex, setTopIndex] = useState(0);
   const res = useHubQuery({
     queryKey: qk.library.ndArtists(),
     queryFn: (s) => api.ndArtists(s),
     keep: 'nd-artists',
   });
   const sf = useSearchField('Найти исполнителя', '/artists');
+  const needle = sf.q.trim();
   const shown = useMemo(() => {
-    const needle = sf.q.trim().toLocaleLowerCase('ru');
-    return (res.data ?? []).filter((a) => !needle || a.name.toLocaleLowerCase('ru').includes(needle));
-  }, [res.data, sf.q]);
+    const q = needle.toLocaleLowerCase('ru');
+    return (res.data ?? []).filter((a) => !q || a.name.toLocaleLowerCase('ru').includes(q));
+  }, [res.data, needle]);
+  const indexModel = useMemo(
+    () => (needle ? null : buildAlphaIndex(shown, (a) => a.name)),
+    [shown, needle],
+  );
   return (
     <div>
       <ListBar
@@ -63,7 +74,7 @@ export function ArtistsPage() {
           alone: sf.alone,
           show: sf.show,
           close: sf.close,
-          field: sf.field(sf.q.trim() ? shown.length : null),
+          field: sf.field(needle ? shown.length : null),
         }}
       />
       {res.loading && !res.data ? (
@@ -71,15 +82,20 @@ export function ArtistsPage() {
       ) : res.error && !res.data ? (
         <ErrorState text={res.error} onRetry={() => res.reload()} />
       ) : !shown.length ? (
-        <Empty icon="user" title={sf.q.trim() ? 'Никого не нашлось' : 'В библиотеке пока нет исполнителей'} />
+        <Empty icon="user" title={needle ? 'Никого не нашлось' : 'В библиотеке пока нет исполнителей'} />
       ) : (
-        <ul>
-          {shown.map((a) => (
-            <li key={a.id}>
-              <LibArtistRow artist={a} />
-            </li>
-          ))}
-        </ul>
+        <>
+          <VirtualRows
+            items={shown}
+            rowKey={(a) => a.id}
+            estimate={60}
+            handleRef={listRef}
+            onTopIndexChange={setTopIndex}
+            className={indexModel ? (desktop ? 'pr-8' : 'pr-5') : undefined}
+            render={(a) => <LibArtistRow artist={a} />}
+          />
+          {indexModel && <ListIndexRail model={indexModel} topIndex={topIndex} handleRef={listRef} />}
+        </>
       )}
     </div>
   );

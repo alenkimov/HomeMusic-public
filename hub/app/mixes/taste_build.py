@@ -44,6 +44,8 @@ from app.models.mixes import MixSettings
 from app.models.plays import Dislike, PlayEvent
 from app.plays import user_events
 from app.song_ids import Ids
+from app.taste_exclusions import load_excluded_set
+from app.taste_exclusions import on_change as on_exclusions_change
 
 PROFILE_CACHE_TTL_S = 300.0
 _profile_cache: dict[tuple[int, str, str], tuple[float, tuple[object, ...], Profile, bool]] = {}
@@ -67,7 +69,8 @@ async def _profile_stamp(s: AsyncSession, user_id: int) -> tuple[object, ...]:
         )
     )).one()
     ms_upd = await s.scalar(select(MixSettings.updated_at).where(MixSettings.user_id == user_id))
-    return (int(ev_cnt or 0), ev_max, int(dl_cnt or 0), dl_max, int(dn_cnt or 0), dn_max, dn_upd, ms_upd)
+    excl = await load_excluded_set(s, user_id)
+    return (int(ev_cnt or 0), ev_max, int(dl_cnt or 0), dl_max, int(dn_cnt or 0), dn_max, dn_upd, ms_upd, excl.digest)
 
 
 def clear_profile_cache(user_id: int | None = None) -> None:
@@ -76,6 +79,9 @@ def clear_profile_cache(user_id: int | None = None) -> None:
         return
     for key in [k for k in _profile_cache if k[0] == user_id]:
         _profile_cache.pop(key, None)
+
+
+on_exclusions_change(clear_profile_cache)
 
 
 async def build_cached_profile(
@@ -161,10 +167,14 @@ async def build_profile(s: AsyncSession, user: User, now: datetime | None = None
     # Ordinary profile reads use the local ledger and never reinterpret network errors as unstars.
     if starred is not None:
         await reconcile(s, user, {"song": starred}, now=now)
+    excl = await load_excluded_set(s, user.id)
     favorites = await snapshot(s, user.id, now)
     late_skips: list[tuple[TasteTrack, float, float]] = []  # skips after 30 s without the length in the event
 
-    events = await user_events(s, user.id, HISTORY_DAYS, now=now)
+    events = [
+        e for e in await user_events(s, user.id, HISTORY_DAYS, now=now)
+        if not (excl and e.target_type == "track" and excl.matches(track_id=e.track_id, ref=e.ref, nd_song_id=e.nd_song_id))
+    ]
     await b.ids.prime([(e.ref, e.nd_song_id) for e in events if e.target_type == "track"] +
                       [(x.ref, x.nd_id) for x in favorites.values() if x.target_type == "track"])
     for e in events:
@@ -193,6 +203,8 @@ async def build_profile(s: AsyncSession, user: User, now: datetime | None = None
     for state in favorites.values():
         if state.target_type != "track" or not state.liked:
             continue
+        if excl and excl.matches_aliases(state.aliases or (), ref=state.ref, nd_song_id=state.nd_id):
+            continue
         t = await b.track(state.ref, state.nd_id)
         if t is None:
             continue
@@ -209,7 +221,11 @@ async def build_profile(s: AsyncSession, user: User, now: datetime | None = None
     for item, tr in rows:
         if quiet(item.query_json):
             continue
-        t = await b.track((item.query_json.get("meta") or {}).get("track_ref"), tr.nd_song_id)
+        dl_ref = (item.query_json.get("meta") or {}).get("track_ref")
+        tr_nd = tr.nd_song_id
+        if excl and excl.matches(track_id=tr.id, ref=dl_ref, nd_song_id=tr_nd):
+            continue
+        t = await b.track(dl_ref, tr_nd)
         if t is None or t.downloaded:
             continue
         t.downloaded = True  # no weight of its own (M4)

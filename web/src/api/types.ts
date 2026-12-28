@@ -586,6 +586,7 @@ export interface HubEventMap {
   /** an artist's page was put together anew (`hub/app/artist_pages.py`): a page of theirs open takes it, quietly —
    * `id` the Hub's artist, `refs` their records in the catalogs */
   artist: { id: number; refs: string[] };
+  taste: { exclusions_changed?: boolean };
   /** Pseudo event: the stream (re)connected after a drop; refetch state. */
   reconnect: Record<string, never>;
 }
@@ -763,3 +764,21 @@ export type TidyProposalOut = Omit<Schemas['TidyProposalOut'], 'show'> & {
 export type TidyWaitingOut = Schemas['WaitingOut'];
 
 export type TidyAlbumEvidence = Schemas['AlbumEvidenceOut'];
+
+// --- enrichment & taste exclusions -----------------------------------------------------------------
+
+export type TasteExclusionsOut = Schemas['TasteExclusionsOut'];
+
+export type TasteExclusionItemOut = Schemas['TasteExclusionItemOut'];
+
+export type TasteTrackExclusionIn = Schemas['TasteTrackExclusionIn'];
+
+export type SongFactsOut = Schemas['SongFactsOut'];
+
+export type SongFactAnnotationOut = Schemas['SongFactAnnotationOut'];
+
+export type SongFactRelationOut = Schemas['SongFactRelationOut'];
+
+export type MusicVideoOut = Schemas['MusicVideoOut'];
+
+export type MusicVideoPrepareOut = Schemas['MusicVideoPrepareOut'];

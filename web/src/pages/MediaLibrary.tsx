@@ -6,7 +6,7 @@ import { useDesktop } from '../lib/desktop';
 import { PinButton } from '../components/LibraryMarks';
 import { OrderEditor, SortHeaderButton, useOrderMode } from '../components/PlaylistOrder';
 import { request } from '../api/http';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api/client';
 import type { LikedArtistOut, NdLikedOut, NdSongOut, PlaylistPageOut, TrackOut } from '../api/types';
 import { TrackRow, TrackTableHeader, type ListSort } from '../components/catalog';
@@ -49,7 +49,9 @@ import {
   TrackMixMetaBadge,
   TransitionConnectorRow,
 } from '../components/PlaylistMixSheet';
-import { VirtualRows } from '../components/VirtualRows';
+import { ListIndexRail } from '../components/ListIndexRail';
+import { VirtualRows, type VirtualRowsHandle } from '../components/VirtualRows';
+import { buildTrackListIndex } from '../lib/listIndexRail';
 import { IOS_BROWSER } from '../lib/listenState';
 import { sortTracksHarmonically, toCamelot, normalizeMixTransition, syncPlaylistMixState, type MixTransitionConfig } from '../lib/playlistMix';
 
@@ -80,7 +82,10 @@ export interface SongListMixOptions<T extends TrackOut> {
   onInspect: (outTrack: T, inTrack: T) => void;
 }
 
-export function SongList<T extends TrackOut>({ tracks, extra, found, sort, onSort, period, listId, mix }: { period?: { label: string; of: Record<string, number> }; tracks: readonly T[]; extra?: (t: T, i: number) => Parameters<typeof TrackRow>[0]['menuExtra']; found?: Found[] | null; sort: ListSort; onSort: (next: ListSort) => void; listId?: string | null; mix?: SongListMixOptions<T> }) {
+export function SongList<T extends TrackOut>({ tracks, extra, found, sort, onSort, period, listId, mix, defaultDateIndex = false }: { period?: { label: string; of: Record<string, number> }; tracks: readonly T[]; extra?: (t: T, i: number) => Parameters<typeof TrackRow>[0]['menuExtra']; found?: Found[] | null; sort: ListSort; onSort: (next: ListSort) => void; listId?: string | null; mix?: SongListMixOptions<T>; defaultDateIndex?: boolean }) {
+  const desktop = useDesktop();
+  const listRef = useRef<VirtualRowsHandle>(null);
+  const [topIndex, setTopIndex] = useState(0);
   const setSort = onSort;
   const dated = useMemo(() => tracks.some((t) => t.added_at), [tracks]);
   const counts = usePlayCounts();
@@ -89,6 +94,10 @@ export function SongList<T extends TrackOut>({ tracks, extra, found, sort, onSor
     () => splitDisplayedRows(tracks, found, sort, sortCounts),
     [tracks, found, sort, sortCounts],
   );
+  const indexModel = useMemo(
+    () => buildTrackListIndex(primary, (row) => row.t, { sort, ranked, defaultDateWhenUnsorted: defaultDateIndex }),
+    [primary, sort, ranked, defaultDateIndex],
+  );
   const allRows = useMemo(() => (lyrics.length ? [...primary, ...lyrics] : primary), [primary, lyrics]);
   const displayed = useMemo(() => allRows.map(({ t }) => t), [allRows]);
   const queue = useMemo(() => plays(found || sort ? displayed : tracks), [displayed, tracks, found, sort]);
@@ -96,48 +105,53 @@ export function SongList<T extends TrackOut>({ tracks, extra, found, sort, onSor
   return (
     <>
       {primary.length > 0 && (
-        <TrackTable tracks={displayed} numbered album tags plays added={dated} periodPlays={!!period}>
-          <TrackTableHeader numbered album tags plays playsLabel={period?.label} added={dated} sort={ranked ? null : sort} onSort={setSort} />
-          <VirtualRows
-            items={primary}
-            rowKey={songRowKey}
-            render={({ t, i }, at) => {
-              const mixActive = Boolean(mix?.enabled && !IOS_BROWSER);
-              const mixConnectors = Boolean(mixActive && !found && !sort);
-              const nextRow = mixConnectors && at + 1 < primary.length ? primary[at + 1] : null;
-              const cfg: MixTransitionConfig = normalizeMixTransition(
-                t.library_track_id != null ? mix?.transitions?.[String(t.library_track_id)] : undefined,
-              );
-              return (
-                <>
-                  <TrackRow
-                    track={t}
-                    queue={queue}
-                    listId={listId}
-                    rows={displayed}
-                    showAlbum
-                    showTags
-                    showPlays
-                    playsOf={period ? (period.of[t.nd_song_id ?? ''] ?? 0) : undefined}
-                    showAdded={dated}
-                    menuExtra={extra?.(t, i)}
-                    note={mixActive ? <TrackMixMetaBadge track={t} /> : undefined}
-                    index={sort || ranked ? at + 1 : i + 1}
-                  />
-                  {nextRow && mix && (
-                    <TransitionConnectorRow
-                      outTrack={t}
-                      inTrack={nextRow.t}
-                      config={cfg}
-                      onOpen={() => mix.onInspect(t, nextRow.t)}
+        <div className={indexModel ? (desktop ? 'pr-8' : 'pr-5') : undefined}>
+          <TrackTable tracks={displayed} numbered album tags plays added={dated} periodPlays={!!period}>
+            <TrackTableHeader numbered album tags plays playsLabel={period?.label} added={dated} sort={ranked ? null : sort} onSort={setSort} />
+            <VirtualRows
+              items={primary}
+              rowKey={songRowKey}
+              handleRef={listRef}
+              onTopIndexChange={setTopIndex}
+              render={({ t, i }, at) => {
+                const mixActive = Boolean(mix?.enabled && !IOS_BROWSER);
+                const mixConnectors = Boolean(mixActive && !found && !sort);
+                const nextRow = mixConnectors && at + 1 < primary.length ? primary[at + 1] : null;
+                const cfg: MixTransitionConfig = normalizeMixTransition(
+                  t.library_track_id != null ? mix?.transitions?.[String(t.library_track_id)] : undefined,
+                );
+                return (
+                  <>
+                    <TrackRow
+                      track={t}
+                      queue={queue}
+                      listId={listId}
+                      rows={displayed}
+                      showAlbum
+                      showTags
+                      showPlays
+                      playsOf={period ? (period.of[t.nd_song_id ?? ''] ?? 0) : undefined}
+                      showAdded={dated}
+                      menuExtra={extra?.(t, i)}
+                      note={mixActive ? <TrackMixMetaBadge track={t} /> : undefined}
+                      index={sort || ranked ? at + 1 : i + 1}
                     />
-                  )}
-                </>
-              );
-            }}
-          />
-        </TrackTable>
+                    {nextRow && mix && (
+                      <TransitionConnectorRow
+                        outTrack={t}
+                        inTrack={nextRow.t}
+                        config={cfg}
+                        onOpen={() => mix.onInspect(t, nextRow.t)}
+                      />
+                    )}
+                  </>
+                );
+              }}
+            />
+          </TrackTable>
+        </div>
       )}
+      {indexModel && <ListIndexRail model={indexModel} topIndex={topIndex} handleRef={listRef} />}
       {lyrics.length > 0 && (
         <section aria-label="По тексту песни" className={primary.length > 0 ? 'pt-4' : undefined}>
           <div className="flex items-center gap-2 px-4 pb-2 text-xs font-semibold uppercase tracking-wider text-muted lg:px-6">
@@ -272,7 +286,7 @@ export function LikedPage({ artistId }: { artistId?: number }) {
             shownCount={shownCount}
             onSaveSelection={() => setSaving(true)}
           />
-          <SongList tracks={songs} found={shown} sort={sort} onSort={setSort} listId={effectiveListId} />
+          <SongList tracks={songs} found={shown} sort={sort} onSort={setSort} listId={effectiveListId} defaultDateIndex />
         </>
       )}
     </div>

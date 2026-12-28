@@ -39,6 +39,7 @@ from app.models.library import Track, TrackFile, TrackLink
 from app.models.plays import ListenHistory, PlayEvent
 from app.models.tags import Tag, TrackTag
 from app.schema import Schema
+from app.taste_exclusions import ExcludedTasteSet, load_excluded_set
 
 StatsPeriod = Literal["week", "month", "halfyear", "year", "all"]
 PERIODS: dict[StatsPeriod, int | None] = {"week": 7, "month": 30, "halfyear": 182, "year": 365, "all": None}
@@ -251,6 +252,7 @@ async def _version(s: AsyncSession, user_id: int) -> str:
         select(func.count(), digest(TrackLink.track_id, TrackLink.external_id)).where(TrackLink.service == "spotify"),
     ]
     said = [":".join(str(x) for x in (await s.execute(q)).one()) for q in parts]
+    said.append((await load_excluded_set(s, user_id)).digest)
     return "/".join(said)
 
 
@@ -295,13 +297,20 @@ async def plays(
         lh_q = lh_q.where(ListenHistory.ts > since)
     rows = (await s.execute(pe_q)).all()
     history = (await s.execute(lh_q)).all()
-    result = await asyncio.to_thread(_plays, lib, rows, history)
+    excl = await load_excluded_set(s, user_id)
+    result = await asyncio.to_thread(_plays, lib, rows, history, excluded=excl)
     if since is not None:
         return [p for p in result if p.ts > since]
     return result
 
 
-def _plays(lib: Library, rows: Sequence[Any], history: Sequence[Any]) -> list[Play]:
+def _plays(
+    lib: Library,
+    rows: Sequence[Any],
+    history: Sequence[Any],
+    *,
+    excluded: ExcludedTasteSet | None = None,
+) -> list[Play]:
     out: list[Play] = []
 
     def play(ts: datetime, ms: int, counted: bool, nd: str | None, ref: str | None, meta: dict[str, Any],
@@ -311,6 +320,11 @@ def _plays(lib: Library, rows: Sequence[Any], history: Sequence[Any]) -> list[Pl
             tid = lib.by_song.get(nd)
         if tid is None and ref:
             tid = lib.by_ref.get(ref)
+        if excluded and (
+            excluded.matches(track_id=tid, ref=ref, nd_song_id=nd)
+            or (track_id is not None and excluded.matches(track_id=track_id))
+        ):
+            return
         title, artist = str(meta.get("title") or ""), str(meta.get("artist_credit") or "")
         if tid is None and not title:
             return  # nothing to show it by
@@ -347,7 +361,11 @@ def _plays(lib: Library, rows: Sequence[Any], history: Sequence[Any]) -> list[Pl
     for ts, ms, key, spotify_id, title, artist, album, line, source in history:
         if ms < TOUCHED_MS:
             continue
-        out.append(Play(ts, ms, ms >= COUNTED_MS, _history_track(lib, spotify_id, key), key, title, artist, album,
+        htid = _history_track(lib, spotify_id, key)
+        sp_ref = f"sp:{spotify_id}" if spotify_id else (key if key.startswith("sp:") else None)
+        if excluded and excluded.matches(track_id=htid, ref=sp_ref):
+            continue
+        out.append(Play(ts, ms, ms >= COUNTED_MS, htid, key, title, artist, album,
                         uid=f"h:{line}", origin=source or "spotify"))
     out.sort(key=lambda p: p.ts)
     return out
@@ -422,8 +440,9 @@ async def overview(s: AsyncSession, user_id: int, *, period: StatsPeriod = "mont
     first: datetime | None = None
 
     track_durations = {tid: lt.duration_s for tid, lt in lib.tracks.items()}
+    excl = await load_excluded_set(s, user_id)
     event_listens = await stats_sql.play_event_listens(
-        s, user_id, now, track_durations=track_durations, by_song=lib.by_song, by_ref=lib.by_ref,
+        s, user_id, now, track_durations=track_durations, by_song=lib.by_song, by_ref=lib.by_ref, excluded=excl,
     )
     for ev in event_listens:
         tid = ev.track_id if ev.track_id in lib.tracks else None
@@ -431,6 +450,8 @@ async def overview(s: AsyncSession, user_id: int, *, period: StatsPeriod = "mont
             tid = lib.by_song.get(ev.nd_song_id)
         if tid is None and ev.ref:
             tid = lib.by_ref.get(ev.ref)
+        if excl and excl.matches(track_id=tid, ref=ev.ref, nd_song_id=ev.nd_song_id):
+            continue
         if tid is None and not ev.title:
             continue
         if first is None or ev.ts < first:
@@ -480,7 +501,7 @@ async def overview(s: AsyncSession, user_id: int, *, period: StatsPeriod = "mont
         hist_before,
     ) = await stats_sql.history_overview_aggregates(
         s, user_id, now, since=since, prev_since=prev_since, heat_from=heat_from,
-        zone_name=zone_name, trend_weeks=TREND_WEEKS,
+        zone_name=zone_name, trend_weeks=TREND_WEEKS, excluded=excl,
     )
     if hist_first is not None and (first is None or hist_first < first):
         first = hist_first
@@ -570,6 +591,7 @@ async def _grouped_history_counts(s: AsyncSession, user_id: int, now: datetime) 
 async def counts(s: AsyncSession, user_id: int) -> dict[str, int]:
     """Navidrome song id -> how many times the user listened to it, in all the time (the «Прослушивания» column)."""
     now = utcnow()
+    excl = await load_excluded_set(s, user_id)
     track_nd: dict[int, str | None] = {}
     by_song: dict[str, int] = {}
     by_ref: dict[str, int] = {}
@@ -628,6 +650,8 @@ async def counts(s: AsyncSession, user_id: int) -> dict[str, int]:
     for track_id, nd, ref, max_ms, duration in playbacks:
         if max_ms is not None and max_ms >= listened_threshold_ms(duration):
             resolved = resolve_nd(track_id, nd, ref)
+            if excl and excl.matches(track_id=track_id, ref=ref, nd_song_id=resolved or nd):
+                continue
             if resolved:
                 out[resolved] += 1
 
@@ -646,6 +670,8 @@ async def counts(s: AsyncSession, user_id: int) -> dict[str, int]:
     )).all()
     for track_id, nd, ref, n in scrobbles:
         resolved = resolve_nd(track_id, nd, ref)
+        if excl and excl.matches(track_id=track_id, ref=ref, nd_song_id=resolved or nd):
+            continue
         if resolved:
             out[resolved] += int(n)
 
@@ -655,6 +681,9 @@ async def counts(s: AsyncSession, user_id: int) -> dict[str, int]:
             by_fp.get(key[2:]) if key.startswith("t:") else None
         )
         resolved = track_nd.get(tid) if tid is not None else None
+        sp_ref = f"sp:{spotify_id}" if spotify_id else (key if key.startswith("sp:") else None)
+        if excl and excl.matches(track_id=tid, ref=sp_ref, nd_song_id=resolved):
+            continue
         if resolved:
             out[resolved] += n
 
@@ -667,7 +696,8 @@ async def auto(s: AsyncSession, user_id: int, kind: str, now: datetime | None = 
     now = now or utcnow()
     days = AUTO[kind][1]
     since = now - timedelta(days=days) if days else None
-    count, last = await stats_sql.auto_song_counts(s, user_id, now, since=since)
+    excl = await load_excluded_set(s, user_id)
+    count, last = await stats_sql.auto_song_counts(s, user_id, now, since=since, excluded=excl)
     if kind == "forgotten":
         edge = now - timedelta(days=FORGOTTEN_DAYS)
         count = {nd: n for nd, n in count.items() if n >= FORGOTTEN_PLAYS and last[nd] < edge}
@@ -678,7 +708,8 @@ async def auto(s: AsyncSession, user_id: int, kind: str, now: datetime | None = 
 async def track(s: AsyncSession, user_id: int, nd_song_id: str, now: datetime | None = None) -> StatsTrackOut:
     """One library song: its listens in all the time, the first and the last of them, the last 8 weeks."""
     now = now or utcnow()
-    mine = await stats_sql.track_listens(s, user_id, nd_song_id, now)
+    excl = await load_excluded_set(s, user_id)
+    mine = await stats_sql.track_listens(s, user_id, nd_song_id, now, excluded=excl)
     counted_list = [item for item in mine if item[2]]
     weeks = [0] * TREND_WEEKS
     for ts, _ms, _c in counted_list:

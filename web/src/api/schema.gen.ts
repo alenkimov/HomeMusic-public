@@ -7659,6 +7659,154 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/taste/exclusions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Exclusions */
+        get: operations["get_exclusions_api_taste_exclusions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/taste/exclusions/track": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Track Exclusion */
+        put: operations["put_track_exclusion_api_taste_exclusions_track_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/taste/exclusions/playlist/{playlist_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Playlist Exclusion */
+        put: operations["put_playlist_exclusion_api_taste_exclusions_playlist__playlist_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/song-facts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Song Facts */
+        get: operations["get_song_facts_api_song_facts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/video/info": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Info
+         * @description Resolve and cache an official YouTube music video for a track.
+         */
+        get: operations["info_api_video_info_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/video/prepare/{youtube_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Prepare
+         * @description Download and cache the HD 720p MP4 clip on the Hub before opening the player.
+         */
+        post: operations["prepare_api_video_prepare__youtube_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/video/stream/{youtube_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Stream
+         * @description Stream a Hub-cached MP4 music video, handing byte-range delivery off to Caddy when available.
+         */
+        get: operations["stream_api_video_stream__youtube_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/video/thumb/{youtube_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Thumb
+         * @description Return a Hub-proxied JPEG thumbnail for a music video.
+         */
+        get: operations["thumb_api_video_thumb__youtube_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -14571,6 +14719,41 @@ export interface components {
             /** Plays */
             plays: number;
         };
+        /** MusicVideoOut */
+        MusicVideoOut: {
+            /** Found */
+            found: boolean;
+            /** Youtube Id */
+            youtube_id: string | null;
+            /** Youtube Url */
+            youtube_url: string | null;
+            /** Title */
+            title: string | null;
+            /** Channel */
+            channel: string | null;
+            /** Duration S */
+            duration_s: number | null;
+            /** Thumbnail Url */
+            thumbnail_url: string | null;
+            /** Stream Url */
+            stream_url: string | null;
+            /**
+             * Ready
+             * @default false
+             */
+            ready: boolean;
+            /** Source */
+            source: string | null;
+        };
+        /** MusicVideoPrepareOut */
+        MusicVideoPrepareOut: {
+            /** Youtube Id */
+            youtube_id: string;
+            /** Ready */
+            ready: boolean;
+            /** Stream Url */
+            stream_url: string;
+        };
         /** NameIdIn */
         NameIdIn: {
             /** Name Id */
@@ -17500,6 +17683,88 @@ export interface components {
             /** Photo Url */
             photo_url: string | null;
         };
+        /** SongFactAnnotationOut */
+        SongFactAnnotationOut: {
+            /** Fragment */
+            fragment: string;
+            /** Body */
+            body: string;
+            /**
+             * Verified
+             * @default false
+             */
+            verified: boolean;
+            /** Author */
+            author: string | null;
+            /**
+             * Votes
+             * @default 0
+             */
+            votes: number;
+        };
+        /** SongFactRelationOut */
+        SongFactRelationOut: {
+            /** Kind */
+            kind: string;
+            /** Title */
+            title: string;
+            /** Artist */
+            artist: string;
+            /** Url */
+            url: string | null;
+        };
+        /** SongFactsOut */
+        SongFactsOut: {
+            /**
+             * Found
+             * @default false
+             */
+            found: boolean;
+            /** Genius Url */
+            genius_url: string | null;
+            /** Title */
+            title: string | null;
+            /** Artist */
+            artist: string | null;
+            /** About */
+            about: string | null;
+            /**
+             * Annotations
+             * @default []
+             */
+            annotations: components["schemas"]["SongFactAnnotationOut"][];
+            /**
+             * Relations
+             * @default []
+             */
+            relations: components["schemas"]["SongFactRelationOut"][];
+            /**
+             * Sampled In Count
+             * @default 0
+             */
+            sampled_in_count: number;
+            /**
+             * Producers
+             * @default []
+             */
+            producers: string[];
+            /**
+             * Writers
+             * @default []
+             */
+            writers: string[];
+            /** Recording Location */
+            recording_location: string | null;
+            /** Release Date */
+            release_date: string | null;
+            /** Language */
+            language: string | null;
+            /**
+             * Translated
+             * @default false
+             */
+            translated: boolean;
+        };
         /** SongIdsIn */
         SongIdsIn: {
             /** Ids */
@@ -17970,6 +18235,48 @@ export interface components {
             /** Artist Refs */
             artist_refs: string[];
         };
+        /** TasteExclusionItemOut */
+        TasteExclusionItemOut: {
+            /** Id */
+            id: number;
+            /**
+             * Target Type
+             * @enum {string}
+             */
+            target_type: "track" | "playlist";
+            /** Target Key */
+            target_key: string;
+            /** Track Id */
+            track_id: number | null;
+            /** Playlist Id */
+            playlist_id: number | null;
+            /** Ref */
+            ref: string | null;
+            /** Nd Song Id */
+            nd_song_id: string | null;
+            /** Title */
+            title: string | null;
+            /** Artist */
+            artist: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** TasteExclusionsOut */
+        TasteExclusionsOut: {
+            /** Playlist Ids */
+            playlist_ids: number[];
+            /** Track Ids */
+            track_ids: number[];
+            /** Refs */
+            refs: string[];
+            /** Nd Song Ids */
+            nd_song_ids: string[];
+            /** Items */
+            items: components["schemas"]["TasteExclusionItemOut"][];
+        };
         /** TasteOnboardingOut */
         TasteOnboardingOut: {
             /** Needed */
@@ -17990,6 +18297,26 @@ export interface components {
              * @enum {string}
              */
             source: "server" | "chart" | "search";
+        };
+        /** TastePlaylistExclusionIn */
+        TastePlaylistExclusionIn: {
+            /** Excluded */
+            excluded: boolean;
+        };
+        /** TasteTrackExclusionIn */
+        TasteTrackExclusionIn: {
+            /** Excluded */
+            excluded: boolean;
+            /** Track Id */
+            track_id?: number | null;
+            /** Ref */
+            ref?: string | null;
+            /** Nd Song Id */
+            nd_song_id?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Artist */
+            artist?: string | null;
         };
         /** TelegramChatOut */
         TelegramChatOut: {
@@ -34248,6 +34575,256 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WindowsLatestOut"];
+                };
+            };
+        };
+    };
+    get_exclusions_api_taste_exclusions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TasteExclusionsOut"];
+                };
+            };
+        };
+    };
+    put_track_exclusion_api_taste_exclusions_track_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TasteTrackExclusionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TasteExclusionsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_playlist_exclusion_api_taste_exclusions_playlist__playlist_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                playlist_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TastePlaylistExclusionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TasteExclusionsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_song_facts_api_song_facts_get: {
+        parameters: {
+            query?: {
+                track_id?: number | null;
+                nd_song_id?: string | null;
+                ref?: string | null;
+                artist?: string | null;
+                title?: string | null;
+                force?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SongFactsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    info_api_video_info_get: {
+        parameters: {
+            query?: {
+                track_id?: number | null;
+                nd_song_id?: string | null;
+                ref?: string | null;
+                artist?: string | null;
+                title?: string | null;
+                duration_s?: number | null;
+                force?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MusicVideoOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    prepare_api_video_prepare__youtube_id__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                youtube_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MusicVideoPrepareOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stream_api_video_stream__youtube_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                youtube_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    thumb_api_video_thumb__youtube_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                youtube_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

@@ -52,6 +52,13 @@ export function startQuerySync(): () => void {
   const offAppearance = hubEvents.on('appearance', () => {
     void queryClient.invalidateQueries({ queryKey: ['appearance'] });
   });
+  const offTaste = hubEvents.on('taste', () => {
+    void queryClient.invalidateQueries({ queryKey: qk.system.tasteExclusions() });
+    coalesceInvalidate('forYou', qk.forYou.all);
+    coalesceInvalidate('stats', qk.stats.all);
+    coalesceInvalidate('insights', qk.insights.all);
+    coalesceInvalidate('social', qk.social.all);
+  });
   const offReconnect = hubEvents.on('reconnect', () => {
     void queryClient.invalidateQueries({ queryKey: ['library'], type: 'inactive', refetchType: 'none' });
     void queryClient.invalidateQueries({ type: 'active' });
@@ -63,6 +70,7 @@ export function startQuerySync(): () => void {
     offTidy();
     offSearchHistory();
     offAppearance();
+    offTaste();
     offReconnect();
   };
 }

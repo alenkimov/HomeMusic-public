@@ -2,11 +2,13 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { api } from '../api/client';
 import type { ListenOut } from '../api/types';
 import { filePickerTarget, openFindFile } from '../lib/findFile';
-import { fmtNum } from '../lib/format';
+import { fmtDuration, fmtNum } from '../lib/format';
 import { imageUrl } from '../lib/img';
 import { artistTo, creditedOf, isUpload, type ListenTrack } from '../lib/listenTrack';
+import { openMusicVideo } from '../lib/musicVideo';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
+import { useHubReachable } from '../lib/reach';
 import { albumPath, enc, Link } from '../lib/router';
 import { copyImage, copyText } from '../lib/share';
 import { openTagsSheet, tagKey, tagLabel, useTrackTags, type Tag } from '../lib/tags';
@@ -16,6 +18,7 @@ import { ContextMenu, menuPressProps, useContextMenu } from './ContextMenu';
 import { AlbumMenu, CreditedArtistMenu, NdAlbumMenu } from './EntityMenus';
 import { FileRow } from './FileInfo';
 import { Icon } from './Icon';
+import { GeniusSongFactsCard } from './GeniusSongFactsCard';
 import { LikeButton } from './LikeButton';
 import { ServiceBadge } from './ServiceBadge';
 import { Cover, cx } from './ui';
@@ -160,6 +163,26 @@ export function PlayerDetails({
       {!isUpload(track) && (
         <SpotifyTrackPlays key={track.ref} track={track} songId={info?.nd_song_id || track.nd_song_id} cardStyle={cardStyle} unified={unified} />
       )}
+      {!isUpload(track) && (
+        <MusicVideoCard
+          key={`video:${track.ref}`}
+          track={track}
+          libraryId={libraryId}
+          songId={info?.nd_song_id || track.nd_song_id}
+          cardStyle={cardStyle}
+          unified={unified}
+        />
+      )}
+      {!isUpload(track) && (
+        <GeniusSongFactsCard
+          key={`facts:${track.ref}`}
+          track={track}
+          libraryId={libraryId}
+          songId={info?.nd_song_id || track.nd_song_id}
+          cardStyle={cardStyle}
+          unified={unified}
+        />
+      )}
       {!isUpload(track) && (versionTrackId != null || versionSongId) && (
         <OtherVersions
           key={versionTrackId ?? versionSongId}
@@ -283,6 +306,119 @@ function SpotifyTrackPlays({
         >
           <ServiceBadge service="spotify" label={`${fmtNum(count)} прослушиваний в Spotify`} size={16} />
         </div>
+      </div>
+    </div>
+  );
+}
+
+export function MusicVideoCard({
+  track,
+  libraryId,
+  songId,
+  cardStyle,
+  unified,
+}: {
+  track: ListenTrack;
+  libraryId?: number | null;
+  songId?: string | null;
+  cardStyle: PlayerCardStyle;
+  unified: boolean;
+}) {
+  const online = useHubReachable();
+  const key = `${libraryId ?? ''}:${songId ?? ''}:${track.ref}:${track.artist}:${track.title}`;
+  const { data } = useHubQuery({
+    queryKey: qk.system.musicVideo(key),
+    queryFn: (signal) =>
+      api.musicVideoInfo(
+        {
+          track_id: libraryId ?? null,
+          nd_song_id: songId ?? null,
+          ref: track.ref,
+          artist: track.artist,
+          title: track.title,
+          duration_s: track.duration_s ?? null,
+        },
+        signal,
+      ),
+    enabled: online && !isUpload(track),
+    staleTime: 10 * 60_000,
+  });
+
+  const found = !!data?.found;
+  const [wasWaiting] = useState(() => !found);
+  const [revealed, setRevealed] = useState(() => found);
+  const animate = wasWaiting && found;
+
+  useEffect(() => {
+    if (!found || revealed) return;
+    if (typeof requestAnimationFrame !== 'function') {
+      const timer = setTimeout(() => setRevealed(true), 0);
+      return () => clearTimeout(timer);
+    }
+    const frame = requestAnimationFrame(() => setRevealed(true));
+    return () => cancelAnimationFrame(frame);
+  }, [found, revealed]);
+
+  if (isUpload(track) || !data?.found) return null;
+
+  const duration = fmtDuration(data.duration_s);
+
+  return (
+    <div
+      className={cx(
+        'grid',
+        animate &&
+          'transition-[grid-template-rows,opacity,margin-top,margin-bottom,border-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+        revealed ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0',
+        unified
+          ? cx('mt-0', !revealed && '!border-transparent')
+          : cx('mx-4', revealed ? 'mt-3 [.hm-details>&]:mb-0' : 'mt-0 [.hm-details>&]:-mb-3'),
+      )}
+    >
+      <div className="min-h-0 overflow-hidden">
+        <button
+          type="button"
+          onClick={() =>
+            openMusicVideo({
+              track_id: libraryId ?? null,
+              nd_song_id: songId ?? null,
+              ref: track.ref,
+              title: track.title,
+              artist: track.artist,
+              duration_s: track.duration_s ?? null,
+              preloaded: data,
+            })
+          }
+          className={cx(
+            'group flex items-center gap-3.5 text-left transition-colors',
+            unified ? 'w-full px-4 py-3 hover:bg-fg/[0.05]' : cx('w-full px-4 py-3 hover:brightness-110', CARD_SURFACE[cardStyle]),
+            animate && 'transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+            revealed ? 'translate-y-0' : '-translate-y-1.5',
+          )}
+        >
+          <div className="relative aspect-video w-24 shrink-0 overflow-hidden rounded-lg bg-raised">
+            {data.thumbnail_url && (
+              <img src={data.thumbnail_url} alt="" className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105" />
+            )}
+            <span className="absolute inset-0 flex items-center justify-center bg-black/35 text-white">
+              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-black/60 backdrop-blur-sm">
+                <Icon name="play" size={15} filled className="translate-x-[1px]" />
+              </span>
+            </span>
+          </div>
+          <div className="min-w-0 flex-1">
+            <ServiceBadge service="youtube" label="Официальный клип" size={14} className="text-xs font-semibold text-muted" />
+            <div className="mt-0.5 truncate text-sm font-medium text-fg">{data.title || track.title}</div>
+            {(data.channel || duration) && (
+              <div className="mt-0.5 truncate text-xs text-muted">
+                {data.channel}
+                {data.channel && duration ? ' · ' : ''}
+                {duration && <span className="tabular-nums">{duration}</span>}
+              </div>
+            )}
+          </div>
+          <Icon name="chevron" size={18} className="shrink-0 text-muted transition-transform group-hover:translate-x-0.5" />
+        </button>
       </div>
     </div>
   );

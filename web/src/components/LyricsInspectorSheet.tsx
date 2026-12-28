@@ -315,7 +315,7 @@ export function LyricsInspectorSheet({
                           : trError
                             ? trError
                             : tr?.status === 'ready'
-                              ? `${tr.model || tr.provider_title || 'ИИ Хаба'}${tr.detected ? ` · с языка: ${langName(tr.detected)}` : ''}${tr.edited.length ? ` · правок: ${tr.edited.length}` : ''}`
+                              ? `${tr.provider && tr.provider !== 'llm' ? (tr.provider_title || 'Литературный перевод') : (tr.model || tr.provider_title || 'ИИ Хаба')}${tr.detected ? ` · с языка: ${langName(tr.detected)}` : ''}${tr.edited.length ? ` · правок: ${tr.edited.length}` : ''}`
                               : tr?.status === 'same'
                                 ? `Песня уже на выбранном языке (${langName(tr.detected)})`
                                 : tr?.status === 'skipped'

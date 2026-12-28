@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 
-from sqlalchemy import func, select, update
+from sqlalchemy import any_, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,8 +16,11 @@ from app.library.artists import Reader, reader_of
 from app.library.artwork import album_cover_url
 from app.matching import versions
 from app.matching.normalize import clean_isrc, isrc_conflicts, normalize_artist, normalize_title, same_version
+from app.matching.score import artist_sim
 from app.models.catalog import CatalogCleanIsrc, CatalogRelease, CatalogReleaseRef
-from app.models.library import Album, Track, TrackCatalogRef, TrackIsrc
+from app.models.library import Album, AlbumSplitDismissal, Track, TrackCatalogRef, TrackIsrc
+from app.models.plays import FavoriteSubject
+from app.models.tidy import TidyProposal
 
 
 async def _resolve_merged(s: AsyncSession, row: CatalogRelease | None) -> CatalogRelease | None:
@@ -568,6 +571,158 @@ async def addresses(
     return out_refs, out_local
 
 
+def _snapshot_meta(raw: CatalogAlbum | dict[str, object] | None) -> tuple[str, str, str, str, int]:
+    if isinstance(raw, CatalogAlbum):
+        count = raw.nb_tracks or (len(raw.tracks) if raw.tracks else 0)
+        return raw.title, raw.artist, raw.record_type, raw.source, count
+    if isinstance(raw, dict):
+        tracks = raw.get("tracks")
+        nb_raw = raw.get("nb_tracks")
+        tr_len = len(tracks) if isinstance(tracks, list) else 0
+        count = nb_raw if isinstance(nb_raw, int) and nb_raw >= tr_len else tr_len
+        return (
+            str(raw.get("title") or ""),
+            str(raw.get("artist") or ""),
+            str(raw.get("record_type") or ""),
+            str(raw.get("source") or ""),
+            count,
+        )
+    return "", "", "", "", 0
+
+
+def _track_title_key(title: str) -> str:
+    nt = normalize_title(title)
+    return nt.latin or nt.text or " ".join(title.casefold().split())
+
+
+def _snapshot_tracks_norm(raw: CatalogAlbum | dict[str, object] | None) -> list[str]:
+    if isinstance(raw, CatalogAlbum):
+        tracks = raw.tracks or []
+        if not tracks or (raw.nb_tracks is not None and raw.nb_tracks != len(tracks)):
+            return []
+        return [_track_title_key(t.title) for t in tracks]
+    if isinstance(raw, dict):
+        raw_tracks = raw.get("tracks")
+        nb_raw = raw.get("nb_tracks")
+        if not isinstance(raw_tracks, list) or not raw_tracks:
+            return []
+        if isinstance(nb_raw, int) and nb_raw != len(raw_tracks):
+            return []
+        return [_track_title_key(str(t.get("title") or "")) for t in raw_tracks if isinstance(t, dict)]
+    return []
+
+
+def compatible_album_root(
+    left: CatalogAlbum | dict[str, object] | None,
+    right: CatalogAlbum | dict[str, object] | None,
+) -> bool:
+    """True when two release snapshots share primary artist, base title, and compatible tracks/metadata."""
+    title_a, artist_a, kind_a, _, count_a = _snapshot_meta(left)
+    title_b, artist_b, kind_b, _, count_b = _snapshot_meta(right)
+    if not (title_a and title_b and artist_a and artist_b):
+        return False
+    na, nb = normalize_artist(artist_a), normalize_artist(artist_b)
+    if not na.text or not nb.text or artist_sim(na, nb) < 0.85:
+        return False
+    ta = normalize_title(versions.without_expanded(versions.release_title(title_a)))
+    tb = normalize_title(versions.without_expanded(versions.release_title(title_b)))
+    if not (ta.text and (ta.latin or ta.text) == (tb.latin or tb.text)):
+        return False
+    la, lb = _snapshot_tracks_norm(left), _snapshot_tracks_norm(right)
+    if not la or not lb:
+        return kind_a == kind_b and (count_a == count_b or count_a == 0 or count_b == 0)
+    ca, cb = Counter(la), Counter(lb)
+    matched = sum((ca & cb).values())
+    if matched * 5 >= max(len(la), len(lb)) * 4:
+        return True
+    exp_a, exp_b = versions.expanded(title_a), versions.expanded(title_b)
+    return kind_a == kind_b == "album" and exp_a != exp_b and matched == min(len(la), len(lb))
+
+
+async def _fold_duplicate_album_id_root(
+    s: AsyncSession,
+    release: CatalogRelease,
+    album: CatalogAlbum,
+    album_id: int,
+) -> CatalogRelease:
+    others = list(await s.scalars(select(CatalogRelease).where(
+        CatalogRelease.album_id == album_id,
+        CatalogRelease.merged_into_id.is_(None),
+        CatalogRelease.edition_of_id.is_(None),
+        CatalogRelease.id != release.id,
+    ).order_by(CatalogRelease.id)))
+    if not others:
+        return release
+    if await s.scalar(select(AlbumSplitDismissal.id).where(any_(AlbumSplitDismissal.album_ids) == album_id).limit(1)) is not None:
+        return release
+    other_ids = [row.id for row in others]
+    all_ids = [release.id, *other_ids]
+    blocked: set[int] = set()
+    for sid, to_json in (await s.execute(
+        select(TidyProposal.subject_id, TidyProposal.to_json).where(
+            TidyProposal.kind == "album_edition",
+            TidyProposal.state.in_(("rejected", "reverted")),
+            TidyProposal.subject_id.in_(all_ids),
+        )
+    )).all():
+        into = (to_json or {}).get("into")
+        if sid == release.id and into in other_ids:
+            blocked.add(int(into))
+        elif into == release.id and sid in other_ids:
+            blocked.add(int(sid))
+    ref_snaps: dict[int, dict[str, object]] = {}
+    need_snap = [row.id for row in others if row.album_json is None or not row.album_json.get("tracks")]
+    if need_snap:
+        for rid, snap in (await s.execute(
+            select(CatalogReleaseRef.release_id, CatalogReleaseRef.album_json).where(
+                CatalogReleaseRef.release_id.in_(need_snap),
+                CatalogReleaseRef.album_json.is_not(None),
+            ).order_by(CatalogReleaseRef.release_id, CatalogReleaseRef.ref)
+        )).all():
+            if isinstance(snap, dict) and (int(rid) not in ref_snaps or snap.get("tracks")):
+                ref_snaps[int(rid)] = snap
+
+    def snap_of(row: CatalogRelease) -> CatalogAlbum | dict[str, object] | None:
+        if row.id == release.id:
+            return album
+        if isinstance(row.album_json, dict) and row.album_json.get("tracks"):
+            return row.album_json
+        return ref_snaps.get(row.id) or row.album_json
+
+    compatible = [
+        row for row in others
+        if row.id not in blocked and compatible_album_root(album, snap_of(row))
+    ]
+    if not compatible:
+        return release
+    fav_ids = {
+        ident for raw_ref in await s.scalars(select(FavoriteSubject.ref).where(
+            FavoriteSubject.target_type == "album",
+            FavoriteSubject.ref.in_([str(release.id), *(str(r.id) for r in compatible)]),
+        ))
+        if raw_ref is not None and (ident := numeric_id(raw_ref)) is not None
+    }
+    pool = [release, *compatible]
+
+    def rank(row: CatalogRelease) -> tuple[bool, bool, int, bool, bool, int]:
+        title, _, _, _, count = _snapshot_meta(snap_of(row))
+        return (
+            row.is_clean_edition,
+            versions.expanded(title),
+            -count,
+            row.id not in fav_ids,
+            row.id == release.id,
+            row.id,
+        )
+
+    winner = min(pool, key=rank)
+    winner.album_id = album_id
+    for row in pool:
+        if row.id != winner.id:
+            await join_editions(s, row, winner)
+    return winner
+
+
 async def remember(
     s: AsyncSession, album: CatalogAlbum, external: Iterable[str], album_id: int | None = None,
     *, create: bool = True,
@@ -677,6 +832,9 @@ async def remember(
         if ref_row is not None and not ref_row.has_tracks:
             ref_row.album_json = kept_snapshot(album, ref_row.album_json)
             ref_row.has_tracks = True
+    if release.edition_of_id is None and root_row.id == release.id and album_id is not None:
+        await s.flush()
+        release = await _fold_duplicate_album_id_root(s, release, album, album_id)
     await s.flush()
     return release
 
