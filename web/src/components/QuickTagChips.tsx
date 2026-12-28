@@ -271,7 +271,7 @@ export function QuickTagChips({
     <div
       role="region"
       aria-label="Быстрый фильтр по настроению и жанру"
-      className="sticky top-[calc(var(--hm-page-bar-height)+var(--page-top))] z-10 flex items-center gap-2 bg-bg/95 px-4 py-2 backdrop-blur-md lg:px-6"
+      className="sticky top-[calc(var(--hm-page-bar-height)+var(--page-top))] z-10 flex items-center gap-1.5 bg-bg/95 px-4 py-1.5 backdrop-blur-md lg:px-6"
     >
       <div className="no-scrollbar flex min-w-0 flex-1 snap-x snap-proximity items-center gap-1.5 overflow-x-auto">
         {active && (
@@ -280,9 +280,9 @@ export function QuickTagChips({
             onClick={() => onChange({})}
             aria-label="Сбросить фильтр по тегам"
             title="Сбросить фильтр"
-            className="flex h-8 w-8 shrink-0 snap-start items-center justify-center rounded-full bg-fg/12 text-fg transition-[background-color,transform] duration-150 hover:bg-fg/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent active:scale-[0.96]"
+            className="relative flex h-[30px] w-[30px] shrink-0 snap-start items-center justify-center rounded-full bg-white/[0.10] text-fg transition-[background-color,transform] duration-150 after:content-[''] after:absolute after:-inset-y-1.5 after:inset-x-0 pointer-fine:after:hidden hover:bg-white/[0.16] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent active:scale-[0.96]"
           >
-            <Icon name="x" size={14} />
+            <Icon name="x" size={13} />
           </button>
         )}
         {items.map((item) => {
@@ -302,16 +302,16 @@ export function QuickTagChips({
                     : `${item.label} (${tracksWord(item.count)})`
               }
               className={cx(
-                'flex h-8 shrink-0 snap-start items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 text-[13px] font-medium transition-[background-color,color,transform] duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent active:scale-[0.97]',
+                "relative flex h-[30px] shrink-0 snap-start items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-xs font-semibold leading-none transition-[background-color,color,transform] duration-150 after:content-[''] after:absolute after:-inset-y-1.5 after:inset-x-0 pointer-fine:after:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent active:scale-[0.97]",
                 isYes
-                  ? 'bg-accent text-on-accent'
+                  ? 'bg-accent text-on-accent hover:brightness-105'
                   : isNo
-                    ? 'bg-danger/20 text-danger line-through hover:bg-danger/30'
-                    : 'bg-fg/[0.08] text-fg/90 hover:bg-fg/[0.14]',
+                    ? 'bg-danger/20 text-danger line-through hover:bg-danger/28'
+                    : 'bg-white/[0.10] text-fg hover:bg-white/[0.16]',
               )}
             >
               <span>{item.label}</span>
-              {isYes && <Icon name="x" size={12} className="opacity-75" />}
+              {isYes && <Icon name="x" size={11} className="opacity-75" />}
             </button>
           );
         })}
@@ -319,7 +319,7 @@ export function QuickTagChips({
           <button
             type="button"
             onClick={onSave}
-            className="flex h-8 shrink-0 snap-start items-center gap-1.5 whitespace-nowrap rounded-full border border-accent/40 bg-accent/10 px-3 text-xs font-semibold text-accent transition hover:bg-accent/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent active:scale-[0.97]"
+            className="relative flex h-[30px] shrink-0 snap-start items-center gap-1.5 whitespace-nowrap rounded-full bg-accent/16 px-3 text-xs font-semibold leading-none text-accent transition after:content-[''] after:absolute after:-inset-y-1.5 after:inset-x-0 pointer-fine:after:hidden hover:bg-accent/24 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent active:scale-[0.97]"
           >
             <Icon name="filter" size={13} />
             В подборку

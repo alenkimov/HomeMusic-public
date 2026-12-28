@@ -73,17 +73,18 @@ function useIosNativeKeyboardHeight(enabled: boolean): number {
   return enabled ? kbHeight : 0;
 }
 
-const FROSTED_PILL =
-  'border border-white/12 bg-[#222227]/88 text-fg/90 shadow-md backdrop-blur-xl hover:bg-[#2c2c33]';
+const TOUCH_HIT_AREA = "relative after:content-[''] after:absolute after:-inset-y-1.5 after:inset-x-0 pointer-fine:after:hidden";
 
 function TagFilterPill({
   item,
   showCount,
+  desktop = false,
   onSelect,
   preserveFocus = false,
 }: {
   item: QuickTagItem;
   showCount: boolean;
+  desktop?: boolean;
   onSelect: () => void;
   preserveFocus?: boolean;
 }) {
@@ -104,19 +105,23 @@ function TagFilterPill({
             : `${item.label} (${tracksWord(item.count)})`
       }
       className={cx(
-        'inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 text-[13px] transition active:scale-[0.97]',
+        'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-xs font-semibold leading-none transition active:scale-[0.97]',
+        desktop ? 'h-[30px]' : 'h-8',
+        TOUCH_HIT_AREA,
         isYes
-          ? 'bg-accent font-semibold text-on-accent shadow-md'
+          ? cx('bg-accent text-on-accent hover:brightness-105', !desktop && 'shadow-sm')
           : isNo
-            ? 'border border-danger/40 bg-danger/22 font-medium text-danger line-through shadow-md'
-            : cx('font-medium', FROSTED_PILL),
+            ? cx('bg-danger/20 text-danger line-through hover:bg-danger/28', !desktop && 'shadow-sm backdrop-blur-xl')
+            : desktop
+              ? 'bg-white/[0.10] text-fg hover:bg-white/[0.16]'
+              : 'bg-[#242429]/84 text-fg shadow-sm backdrop-blur-xl hover:bg-[#2e2e35]/90',
       )}
     >
       <span>{item.label}</span>
       {showCount && item.count > 0 && !isYes && (
         <span className="text-[11px] tabular-nums opacity-65">{item.count}</span>
       )}
-      {isYes && <Icon name="x" size={12} className="opacity-75" />}
+      {isYes && <Icon name="x" size={11} className="opacity-75" />}
     </button>
   );
 }
@@ -229,12 +234,13 @@ export function PlaylistFilterBar({
             style={{ bottom: liveStripBottom }}
             className="pointer-events-none fixed inset-x-0 z-40"
           >
-            <div className="pointer-events-auto no-scrollbar mx-auto flex max-w-(--app-w) items-center gap-2 overflow-x-auto px-3 py-1">
+            <div className="pointer-events-auto no-scrollbar mx-auto flex max-w-(--app-w) items-center gap-1.5 overflow-x-auto px-3 py-1">
               {matchingTags.map((item) => (
                 <TagFilterPill
                   key={item.key}
                   item={item}
                   showCount={hasQuery}
+                  desktop={false}
                   preserveFocus
                   onSelect={() => selectTag(item.key)}
                 />
@@ -259,6 +265,11 @@ export function PlaylistFilterBar({
     setAllTagsOpen(true);
   };
 
+  const pillSize = desktop ? 'h-[30px]' : 'h-8';
+  const inactivePill = desktop
+    ? 'bg-white/[0.10] text-fg hover:bg-white/[0.16]'
+    : 'bg-[#242429]/84 text-fg shadow-sm backdrop-blur-xl hover:bg-[#2e2e35]/90';
+
   const leadingPills = (
     <>
       {hasAnyFilter && (
@@ -267,22 +278,33 @@ export function PlaylistFilterBar({
           onClick={resetAll}
           aria-label="Сбросить все фильтры"
           title="Сбросить все фильтры"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/14 bg-[#222227]/88 text-fg shadow-md backdrop-blur-xl transition hover:bg-[#2c2c33] active:scale-[0.96]"
+          className={cx(
+            'flex shrink-0 items-center justify-center rounded-full transition active:scale-[0.96]',
+            desktop ? 'h-[30px] w-[30px]' : 'h-8 w-8',
+            TOUCH_HIT_AREA,
+            inactivePill,
+          )}
         >
-          <Icon name="x" size={14} />
+          <Icon name="x" size={13} />
         </button>
       )}
 
       {!(desktop && search.open) && (
         hasQuery ? (
-          <div className="inline-flex h-9 shrink-0 items-center gap-1 rounded-full bg-accent pl-3 pr-1.5 text-[13px] font-semibold text-on-accent shadow-md">
+          <div
+            className={cx(
+              'inline-flex shrink-0 items-center gap-1 rounded-full bg-accent pl-3 pr-1 text-xs font-semibold leading-none text-on-accent',
+              pillSize,
+              !desktop && 'shadow-sm',
+            )}
+          >
             <button
               type="button"
               onClick={() => search.show()}
               title={`Изменить запрос «${query}»`}
-              className="inline-flex min-w-0 max-w-[170px] items-center gap-1.5 truncate"
+              className={cx('inline-flex min-w-0 max-w-[170px] items-center gap-1.5 truncate', TOUCH_HIT_AREA)}
             >
-              <Icon name="search" size={14} className="shrink-0" />
+              <Icon name="search" size={13} className="shrink-0" />
               <span className="truncate">{query}</span>
             </button>
             <button
@@ -290,9 +312,12 @@ export function PlaylistFilterBar({
               onClick={() => search.clear?.()}
               aria-label="Сбросить текстовый поиск"
               title="Сбросить текстовый поиск"
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full transition hover:bg-black/15"
+              className={cx(
+                'flex h-5 w-5 shrink-0 items-center justify-center rounded-full transition hover:bg-black/15',
+                TOUCH_HIT_AREA,
+              )}
             >
-              <Icon name="x" size={13} stroke={2.4} />
+              <Icon name="x" size={12} stroke={2.4} />
             </button>
           </div>
         ) : (
@@ -300,11 +325,13 @@ export function PlaylistFilterBar({
             type="button"
             onClick={() => search.show()}
             className={cx(
-              'inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 text-[13px] font-medium transition active:scale-[0.97]',
-              FROSTED_PILL,
+              'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-xs font-semibold leading-none transition active:scale-[0.97]',
+              pillSize,
+              TOUCH_HIT_AREA,
+              inactivePill,
             )}
           >
-            <Icon name="search" size={14} />
+            <Icon name="search" size={13} />
             <span>Поиск</span>
           </button>
         )
@@ -316,11 +343,15 @@ export function PlaylistFilterBar({
         aria-expanded={allTagsOpen}
         onClick={openAllTags}
         className={cx(
-          'inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-white/12 bg-[#222227]/88 px-3.5 text-[13px] font-medium text-muted shadow-md backdrop-blur-xl transition hover:bg-[#2c2c33] hover:text-fg active:scale-[0.97]',
-          hasTagFilter && 'border-accent/40 text-accent hover:text-accent',
+          'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-xs font-semibold leading-none transition active:scale-[0.97]',
+          pillSize,
+          TOUCH_HIT_AREA,
+          hasTagFilter
+            ? cx('bg-accent/18 text-accent hover:bg-accent/26', !desktop && 'shadow-sm backdrop-blur-xl')
+            : inactivePill,
         )}
       >
-        <Icon name="tag" size={14} />
+        <Icon name="tag" size={13} />
         <span>Теги</span>
         {activeTagCount > 0 && (
           <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-bold leading-none text-on-accent tabular-nums">
@@ -333,7 +364,12 @@ export function PlaylistFilterBar({
         <button
           type="button"
           onClick={onSaveSelection}
-          className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-accent/40 bg-accent/14 px-3.5 text-[13px] font-semibold text-accent shadow-md backdrop-blur-xl transition hover:bg-accent/22 active:scale-[0.97]"
+          className={cx(
+            'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-accent/16 px-3 text-xs font-semibold leading-none text-accent transition hover:bg-accent/24 active:scale-[0.97]',
+            pillSize,
+            TOUCH_HIT_AREA,
+            !desktop && 'shadow-sm backdrop-blur-xl',
+          )}
         >
           <Icon name="filter" size={13} />
           <span>В подборку</span>
@@ -348,11 +384,11 @@ export function PlaylistFilterBar({
         <div
           role="region"
           aria-label="Поиск и фильтры"
-          className="sticky top-[calc(var(--hm-page-bar-height)+var(--page-top))] z-10 flex items-center gap-2 bg-bg/95 px-4 py-2 backdrop-blur-md lg:px-6"
+          className="sticky top-[calc(var(--hm-page-bar-height)+var(--page-top))] z-10 flex items-center gap-1.5 bg-bg/95 px-4 py-1.5 backdrop-blur-md lg:px-6"
         >
           <div
             ref={stripRef}
-            className="no-scrollbar overscroll-contain flex min-w-0 flex-1 items-center gap-2 overflow-x-auto"
+            className="no-scrollbar overscroll-contain flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto"
           >
             {search.open && (
               <div className="w-60 shrink-0 lg:w-72">
@@ -365,6 +401,7 @@ export function PlaylistFilterBar({
                 key={item.key}
                 item={item}
                 showCount={hasQuery}
+                desktop
                 preserveFocus={search.open}
                 onSelect={() => selectTag(item.key)}
               />
@@ -443,13 +480,14 @@ export function PlaylistFilterBar({
           aria-label="Поиск и фильтры"
           className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--tabbar-h)+var(--player-h,0px)+env(safe-area-inset-bottom)+6px)] z-30"
         >
-          <div className="pointer-events-auto no-scrollbar mx-auto flex max-w-(--app-w) items-center gap-2 overflow-x-auto px-3 py-1">
+          <div className="pointer-events-auto no-scrollbar mx-auto flex max-w-(--app-w) items-center gap-1.5 overflow-x-auto px-3 py-1">
             {leadingPills}
             {matchingTags.map((item) => (
               <TagFilterPill
                 key={item.key}
                 item={item}
                 showCount={hasQuery}
+                desktop={false}
                 onSelect={() => selectTag(item.key)}
               />
             ))}

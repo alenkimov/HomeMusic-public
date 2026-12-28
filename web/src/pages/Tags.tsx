@@ -70,7 +70,7 @@ export function TagsPage() {
           {sels.error ? (
             <ErrorState text={sels.error} onRetry={() => sels.reload()} />
           ) : !sels.data?.length ? (
-            <p className="px-4 pb-2 text-sm text-dim">Пока нет. Выберите теги в строке над списком и нажмите «Сохранить как подборку».</p>
+            <p className="px-4 pb-2 text-sm text-dim">Пока нет. Выберите теги в фильтре любого списка и нажмите «В подборку».</p>
           ) : (
             <ul className="px-2">
               {sels.data.map((x) => (

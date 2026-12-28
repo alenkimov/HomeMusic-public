@@ -319,6 +319,15 @@ export function filterOfQuery(q: URLSearchParams): TagFilter {
   return out;
 }
 
+export function queryOfFilter(f: TagFilter): string {
+  const yes = Object.keys(f).filter((k) => f[k] === 'yes');
+  const no = Object.keys(f).filter((k) => f[k] === 'no');
+  const params = new URLSearchParams();
+  if (yes.length) params.set('yes', yes.join(','));
+  if (no.length) params.set('no', no.join(','));
+  return params.toString();
+}
+
 /** In words: «японский, chill · без: Rock». */
 export function filterWords(f: TagFilter, byId: ReadonlyMap<number, Tag>): string {
   const name = (k: string) => (k === UNTAGGED ? 'без своих тегов' : (byId.get(Number(k))?.name ?? '?'));

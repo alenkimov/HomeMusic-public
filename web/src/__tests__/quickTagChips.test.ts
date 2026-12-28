@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { matchPlaylistTags } from '../components/QuickTagChips';
-import type { Tag } from '../lib/tags';
+import { filterOfQuery, queryOfFilter, type Tag } from '../lib/tags';
 
 function makeTag(id: number, name: string, group: Tag['group'] = 'genre', emoji: string | null = null): Tag {
   return { id, name, group, code: name.toLowerCase(), count: 10, emoji };
@@ -58,5 +58,22 @@ describe('QuickTagChips bilingual tag search', () => {
     const res = matchPlaylistTags('wave', ['201', '202', '203'], ['201', '202', '203'], richMap, richById, {});
     // Хардвейв has alias 'wave' (prefix priority 0), Синтвейв only contains 'wave' inside 'synthwave'/'retrowave' (priority 1)
     expect(res.map((t) => t.label)).toEqual(['Хардвейв', 'Синтвейв']);
+  });
+});
+
+describe('filterOfQuery and queryOfFilter', () => {
+  it('parses yes and no tag query params including untagged', () => {
+    expect(filterOfQuery(new URLSearchParams('yes=42'))).toEqual({ '42': 'yes' });
+    expect(filterOfQuery(new URLSearchParams('yes=42,untagged&no=7'))).toEqual({
+      '42': 'yes',
+      untagged: 'yes',
+      '7': 'no',
+    });
+  });
+
+  it('round-trips tag filters and formats empty filter as empty string', () => {
+    expect(queryOfFilter({})).toBe('');
+    const filter = { '42': 'yes', untagged: 'yes', '7': 'no' } as const;
+    expect(filterOfQuery(new URLSearchParams(queryOfFilter(filter)))).toEqual(filter);
   });
 });

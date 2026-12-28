@@ -7,9 +7,10 @@ import { api } from '../api/client';
 import type { ForYouOut, MixMode, TrackOut } from '../api/types';
 import { useListSort } from '../lib/listSort';
 import { Icon, type IconName } from '../components/Icon';
-import { BarWindow, InlineTagsPanel, ListBar } from '../components/ListBar';
+import { BarWindow, ListBar } from '../components/ListBar';
 import { useListSearch } from '../components/ListSearch';
-import { TagFilterChips } from '../components/Tags';
+import { PlaylistFilterBar } from '../components/PlaylistControls';
+import { SortHeaderButton } from '../components/PlaylistOrder';
 import { Button, Cover, Empty, ErrorState, Loading, HeroSkeleton, PageHeader, Segmented, Spinner } from '../components/ui';
 import { useHubEvent } from '../lib/events';
 import { fmtLength, tracksWord } from '../lib/format';
@@ -100,15 +101,18 @@ export function ForYouPage({ kind, mix }: { kind: string; mix?: number }) {
   }, [latest, kind]);
 
   const tracks = useMemo(() => d?.tracks ?? [], [d]);
-  const search = useListSearch(tracks);
+  const search = useListSearch(tracks, undefined, undefined, { keepQueryOnClose: true });
   const desktop = useDesktop();
   const [filter, setFilter] = useSavedTagFilter(`foryou:${kind}`);
-  const [tagsOpen, setTagsOpen] = useState(false);
   const [sort, setSort] = useListSort(`for-you:${kind}`);
   const shown = useShown(tracks, search.found, filter);
   const counts = usePlayCounts();
   const sortCounts = sort === 'most' || sort === 'least' ? counts : undefined;
   const songIds = useMemo(() => tracks.map(tagKey), [tracks]);
+  const shownSongIds = useMemo(
+    () => (shown ? shown.map((f) => songIds[f.index]) : songIds),
+    [shown, songIds],
+  );
   const title = d?.title ?? TITLES[kind] ?? 'Для вас';
   const icon = ICONS[kind] ?? 'chart';
 
@@ -137,7 +141,7 @@ export function ForYouPage({ kind, mix }: { kind: string; mix?: number }) {
   const mixBuilding = !!d.mix?.building || busy === 'rebuild';
   const issueBuilding = !!d.weekly?.building || busy === 'issue';
 
-  const extra =
+  const barWindow =
     d.mix?.current ? (
       <BarWindow icon="sliders" label="Режим микса">
         <Segmented<MixMode> label="Режим микса" value={d.mix.settings.mode} onChange={setMode} options={MODES} />
@@ -172,16 +176,22 @@ export function ForYouPage({ kind, mix }: { kind: string; mix?: number }) {
           </Button>
         )}
       </BarWindow>
-    ) : undefined;
+    ) : null;
+  const sortBtn = tracks.length > 1 ? <SortHeaderButton sort={sort} setSort={setSort} allowCustomOrder={false} /> : null;
+  const extra = barWindow || sortBtn ? (
+    <>
+      {barWindow}
+      {sortBtn}
+    </>
+  ) : undefined;
 
   const listId = forYouListId(kind);
   const effectiveListId = shown ? filteredListId(listId) : listId;
   const path = kind === 'mix' ? (mix ? '/mix/' + mix : '/mix') : kind === 'weekly' ? '/discoveries' : '/auto/' + kind;
-  const fyTagsCfg = tracks.length ? { songIds, filter, onChange: setFilter, count: list.length } : undefined;
-  const showInlineTags = desktop && tagsOpen && !!fyTagsCfg;
+  const reserveMobileFilter = !desktop && tracks.length > 0 && !search.open;
 
   return (
-    <div>
+    <div className={reserveMobileFilter ? 'pb-14' : undefined}>
       <ListBar
         title={title}
         kind="Для вас"
@@ -189,10 +199,8 @@ export function ForYouPage({ kind, mix }: { kind: string; mix?: number }) {
         tracks={playing}
         context={d.context}
         listId={effectiveListId}
-        search={tracks.length ? search : undefined}
-        tags={fyTagsCfg}
-        tagsOpen={tagsOpen}
-        onTagsToggle={() => setTagsOpen((v) => !v)}
+        searchAlone={search.alone}
+        onSearchClose={search.dismiss}
         extra={extra}
       />
       {!search.alone && (
@@ -203,12 +211,18 @@ export function ForYouPage({ kind, mix }: { kind: string; mix?: number }) {
           tracks={playing}
           context={d.context}
           listId={effectiveListId}
-          tagsPanel={showInlineTags ? <InlineTagsPanel tags={fyTagsCfg!} onClose={() => setTagsOpen(false)} /> : undefined}
         /></div>
       )}
       {tracks.length ? (
         <>
-          {!showInlineTags && <TagFilterChips filter={filter} onChange={setFilter} count={list.length} />}
+          <PlaylistFilterBar
+            search={search}
+            songIds={songIds}
+            shownSongIds={shownSongIds}
+            filter={filter}
+            onFilterChange={setFilter}
+            shownCount={list.length}
+          />
           <SongList tracks={tracks} found={shown} sort={sort} onSort={setSort} listId={effectiveListId} period={d.plays ? { label: d.plays_label ?? 'Прослушивания', of: d.plays } : undefined} />
         </>
       ) : kind === 'mix' ? (

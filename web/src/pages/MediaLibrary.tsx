@@ -6,13 +6,13 @@ import { useDesktop } from '../lib/desktop';
 import { PinButton } from '../components/LibraryMarks';
 import { OrderEditor, SortHeaderButton, useOrderMode } from '../components/PlaylistOrder';
 import { request } from '../api/http';
-import { Children, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api/client';
 import type { LikedArtistOut, NdLikedOut, NdSongOut, PlaylistPageOut, TrackOut } from '../api/types';
 import { TrackRow, TrackTableHeader, type ListSort } from '../components/catalog';
 import { TrackTable } from '../components/TrackTable';
 import { Icon } from '../components/Icon';
-import { InlineTagsPanel, ListBar } from '../components/ListBar';
+import { ListBar } from '../components/ListBar';
 import { useListSearch, type Found } from '../components/ListSearch';
 import { CoverView, ownCover } from '../components/PlaylistMenu';
 import { menuAtButton } from '../components/ContextMenu';
@@ -23,7 +23,7 @@ import { LIKED_MARK, PlaylistHero, playlistLook } from '../components/Playlist';
 import { useSession } from '../lib/session';
 import { listChanged, patch, useCardUpdates } from '../lib/cards';
 import { MixHeaderButton, PlaylistFilterBar } from '../components/PlaylistControls';
-import { SaveSelection, TagFilterChips } from '../components/Tags';
+import { SaveSelection } from '../components/Tags';
 import { Button, Empty, ErrorState, HeroSkeleton, IconButton, PageHeader } from '../components/ui';
 import { fmtLength, tracksWord } from '../lib/format';
 import { usePlayCounts } from '../lib/stats';
@@ -35,8 +35,8 @@ import { useCoalesced } from '../lib/hooks';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
 import { useHubReachable } from '../lib/reach';
-import { enc, navigate, useRoute } from '../lib/router';
-import { filterActive, filterOfQuery, filterWords, passes, selectionsChanged, tagKey, useTags, type TagFilter } from '../lib/tags';
+import { enc, navigate, ROUTE_EVENT, useRoute } from '../lib/router';
+import { filterActive, filterOfQuery, filterWords, passes, queryOfFilter, selectionsChanged, tagKey, useTags, type TagFilter } from '../lib/tags';
 import { useSavedTagFilter } from '../lib/tagFilterStore';
 import { attempt, confirmDialog, toast, toastError } from '../lib/ui';
 import { openPlaylistMenu, playlistMenuProps, type MenuPlaylist } from '../lib/playlistMenu';
@@ -58,12 +58,6 @@ import { sortTracksHarmonically, toCamelot, normalizeMixTransition, syncPlaylist
 // --- pieces ------------------------------------------------------------------------------------------------
 
 export { Hero, PlayPair } from '../components/PageHero';
-
-/** What else can be done with a list, in a row under its head (nothing: no row). */
-function ListActions({ children }: { children?: ReactNode }) {
-  if (!Children.toArray(children).length) return null;
-  return <div className="flex flex-wrap items-center gap-2 px-4 pb-3 lg:px-6">{children}</div>;
-}
 
 /** The rows of a list that the search and the tag filter leave (null: neither is on — the whole list). */
 export function useShown(tracks: readonly TrackOut[], found: Found[] | null, filter: TagFilter): Found[] | null {
@@ -324,25 +318,43 @@ export function SelectionPage({ id }: { id: string }) {
   useHubEvent('library', laterSrc);
   useHubEvent('reconnect', () => src.reload(true));
   const desktop = useDesktop();
-  const [filter, setFilter] = useState<TagFilter>({});
-  const [tagsOpen, setTagsOpen] = useState(false);
+  const queryKey = unsaved ? route.query.toString() : '';
+  const saved = sel.data?.filter;
+  const [filter, setFilter] = useState<TagFilter>(() => (unsaved ? filterOfQuery(route.query) : (saved ?? {})));
   const [sort, setSort] = useListSort(`selection:${id}`);
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState(false);
-  const saved = sel.data?.filter;
-  const [prevFilterSrc, setPrevFilterSrc] = useState<{ id: string | undefined; saved: TagFilter | undefined }>({ id, saved });
-  if (prevFilterSrc.id !== id || prevFilterSrc.saved !== saved) {
-    setPrevFilterSrc({ id, saved });
+  const [prevFilterSrc, setPrevFilterSrc] = useState<{ id: string | undefined; saved: TagFilter | undefined; queryKey: string }>({ id, saved, queryKey });
+  if (prevFilterSrc.id !== id || prevFilterSrc.saved !== saved || prevFilterSrc.queryKey !== queryKey) {
+    setPrevFilterSrc({ id, saved, queryKey });
     setFilter(unsaved ? filterOfQuery(route.query) : (saved ?? {}));
   }
+  const updateFilter = (next: TagFilter) => {
+    setFilter(next);
+    if (unsaved && typeof window !== 'undefined') {
+      const qs = queryOfFilter(next);
+      const target = `#/selection/library${qs ? `?${qs}` : ''}`;
+      setPrevFilterSrc({ id, saved, queryKey: qs });
+      if (window.location.hash !== target) {
+        window.history.replaceState(window.history.state, '', target);
+        window.dispatchEvent(new Event(ROUTE_EVENT));
+      }
+    }
+  };
   const tracks = useMemo(() => src.data?.tracks ?? [], [src.data]);
-  const search = useListSearch(tracks);
+  const search = useListSearch(tracks, undefined, undefined, { keepQueryOnClose: true });
   const shown = useShown(tracks, search.found, filter);
   const counts = usePlayCounts();
   const sortCounts = sort === 'most' || sort === 'least' ? counts : undefined;
   const songIds = useMemo(() => tracks.map(tagKey), [tracks]);
+  const shownSongIds = useMemo(
+    () => (shown ? shown.map((f) => songIds[f.index]) : songIds),
+    [shown, songIds],
+  );
+  const hasTags = filterActive(filter);
+  const activeWords = hasTags ? (tags.loaded ? filterWords(filter, tags.byId) : 'Подборка по тегам') : '';
   const changed = !unsaved && !!saved && JSON.stringify(Object.entries(saved).sort(([a], [b]) => a.localeCompare(b))) !== JSON.stringify(Object.entries(filter).sort(([a], [b]) => a.localeCompare(b)));
-  const name = unsaved ? 'Вся библиотека' : (sel.data?.name ?? 'Подборка');
+  const name = unsaved ? (activeWords || 'Вся библиотека') : (sel.data?.name ?? 'Подборка');
 
   const save = async () => {
     if (!sel.data) return;
@@ -365,48 +377,79 @@ export function SelectionPage({ id }: { id: string }) {
   if ((sel.loading && !sel.data && !unsaved) || (src.loading && !src.data)) return (<><PageHeader hero title="Подборка" back="/tags" /><HeroSkeleton /></>);
   if (!unsaved && !sel.data) return (<><PageHeader hero title="Подборка" back="/tags" /><ErrorState text={sel.error ?? 'Подборка не найдена'} onRetry={() => sel.reload()} /></>);
   if (!src.data) return (<><PageHeader hero title={name} back="/tags" /><ErrorState text={src.error ?? 'Не удалось получить треки'} onRetry={() => src.reload()} /></>);
-  const displayedFound = shown ?? (filterActive(filter) ? [] : null);
-  const playing = orderedDisplayedTracks(tracks, displayedFound, sort, sortCounts);
+  const displayedFound = shown ?? (hasTags ? [] : null);
+  const playing = plays(orderedDisplayedTracks(tracks, displayedFound, sort, sortCounts));
   const list = shown ? shown.map((f) => tracks[f.index]) : tracks;
+  const totalDuration = list.reduce((n, t) => n + (t.duration_s ?? 0), 0);
   const listId = selectionListId(id);
-  const effectiveListId = search.found ? (filteredListId(listId) ?? filteredListId('selection')) : listId;
-  const selTagsCfg = { songIds, filter, onChange: setFilter, onSave: unsaved ? () => setSaving(true) : undefined, count: list.length };
-  const showInlineTags = desktop && tagsOpen;
+  const effectiveListId = shown ? (filteredListId(listId) ?? filteredListId('selection')) : listId;
+  const reserveMobileFilter = !desktop && tracks.length > 0 && !search.open;
   return (
-    <div>
+    <div className={reserveMobileFilter ? 'pb-14' : undefined}>
       {saving && <SaveSelection scope="library" filter={filter} onClose={() => setSaving(false)} onSaved={(r) => navigate(`/selection/${r.id}`, { replace: true })} />}
       <ListBar
         title={name}
-        kind={unsaved ? 'Фильтр по тегам' : 'Подборка'}
+        kind={unsaved ? 'Подборка по тегам' : 'Сохранённая подборка'}
         back="/tags"
         tracks={playing}
         context="selection"
         listId={effectiveListId}
         pin={!unsaved ? <PinButton target={{ kind: 'playlist', path: `/selection/${enc(id)}`, title: name }} /> : undefined}
         offline={!unsaved && list.length ? { key: `selection:${id}`, to: `/selection/${enc(id)}`, tracks: plays(list) } : undefined}
-        search={search}
-        tags={selTagsCfg}
-        tagsOpen={tagsOpen}
-        onTagsToggle={() => setTagsOpen((v) => !v)}
+        searchAlone={search.alone}
+        onSearchClose={search.dismiss}
+        extra={
+          !unsaved || tracks.length > 1 ? (
+            <>
+              {!unsaved && changed && hasTags && (
+                <Button small variant="primary" busy={busy} onClick={() => void save()}>
+                  Сохранить
+                </Button>
+              )}
+              {!unsaved && (
+                <IconButton
+                  icon="trash"
+                  size={20}
+                  label="Удалить подборку"
+                  onClick={() => void drop()}
+                  className="text-muted hover:text-danger"
+                />
+              )}
+              {tracks.length > 1 && <SortHeaderButton sort={sort} setSort={setSort} allowCustomOrder={false} />}
+            </>
+          ) : undefined
+        }
       />
-      {!search.alone && <PlaylistHero
-        playlist={{ title: name, kind: unsaved ? 'Фильтр по тегам' : 'Подборка по тегам', owners: [me.username], mark: { icon: 'filter' } }}
-        facts={[unsaved ? null : src.data.title, filterActive(filter) ? filterWords(filter, tags.byId) : 'теги не выбраны', `${tracksWord(list.length)}${list.length ? ` · ${fmtLength(list.reduce((n, t) => n + (t.duration_s ?? 0), 0))}` : ''}`]}
-        tracks={playing}
-        context="selection"
-        listId={effectiveListId}
-        tagsPanel={showInlineTags ? <InlineTagsPanel tags={selTagsCfg} onClose={() => setTagsOpen(false)} /> : undefined}
-      />}
-      <ListActions>
-        {!unsaved && changed && filterActive(filter) && (
-          <Button small variant="primary" busy={busy} onClick={() => void save()}>
-            Сохранить изменения
-          </Button>
-        )}
-        {!unsaved && <IconButton icon="trash" size={24} label="Удалить подборку" onClick={() => void drop()} className="text-muted hover:text-danger" />}
-      </ListActions>
-      {!showInlineTags && <TagFilterChips filter={filter} onChange={setFilter} count={list.length} />}
-      <SongList tracks={tracks} found={displayedFound} sort={sort} onSort={setSort} listId={effectiveListId} />
+      {!search.alone && (
+        <PlaylistHero
+          playlist={{ title: name, kind: unsaved ? 'Подборка по тегам' : 'Сохранённая подборка', owners: [me.username], mark: { icon: 'filter' } }}
+          facts={[
+            unsaved ? (hasTags ? src.data.title : 'теги не выбраны') : src.data.title,
+            !unsaved ? (hasTags ? activeWords : 'теги не выбраны') : null,
+            shown ? `${tracksWord(list.length)} из ${tracks.length}` : tracksWord(list.length),
+            totalDuration ? fmtLength(totalDuration) : null,
+          ]}
+          tracks={playing}
+          context="selection"
+          listId={effectiveListId}
+        />
+      )}
+      {tracks.length > 0 ? (
+        <>
+          <PlaylistFilterBar
+            search={search}
+            songIds={songIds}
+            shownSongIds={shownSongIds}
+            filter={filter}
+            onFilterChange={updateFilter}
+            shownCount={list.length}
+            onSaveSelection={unsaved ? () => setSaving(true) : undefined}
+          />
+          <SongList tracks={tracks} found={displayedFound} sort={sort} onSort={setSort} listId={effectiveListId} />
+        </>
+      ) : (
+        <Empty icon="filter" title="Библиотека пуста" text="Пока нет треков для фильтрации." />
+      )}
     </div>
   );
 }
