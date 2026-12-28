@@ -83,12 +83,30 @@ $pendingPath = Join-Path $Root '.git\homemusic-update-pending'
 $deployedPath = Join-Path $Root '.git\homemusic-deployed'
 $lock = $null
 function Invoke-Docker([string[]]$DockerArgs) {
+    $isComposeBuild = $DockerArgs.Count -ge 2 -and $DockerArgs[0] -eq 'compose' -and $DockerArgs[1] -eq 'build'
     if ($script:UseWslDocker) {
         $escaped = ($DockerArgs | ForEach-Object { "'" + ($_ -replace "'", "'\''") + "'" }) -join ' '
-        $envPrefix = if ($env:HM_COMMIT) { "HM_COMMIT='$($env:HM_COMMIT)' " } else { '' }
-        & wsl -d Ubuntu -- bash -lc "cd '$($script:WslRoot)' && ${envPrefix}docker $escaped"
+        $envParts = @()
+        if ($env:HM_COMMIT) { $envParts += "HM_COMMIT='$($env:HM_COMMIT)'" }
+        if ($isComposeBuild) { $envParts += 'DOCKER_CONFIG=/tmp/homemusic-anon-docker' }
+        $envPrefix = if ($envParts.Count) { ($envParts -join ' ') + ' ' } else { '' }
+        $prep = if ($isComposeBuild) { 'mkdir -p /tmp/homemusic-anon-docker && ' } else { '' }
+        & wsl -d Ubuntu -- bash -lc "cd '$($script:WslRoot)' && ${prep}${envPrefix}docker $escaped"
     } else {
-        & docker @DockerArgs
+        $prevDockerConfig = $env:DOCKER_CONFIG
+        if ($isComposeBuild) {
+            $anonDir = Join-Path ([IO.Path]::GetTempPath()) 'homemusic-anon-docker'
+            New-Item -ItemType Directory -Force -Path $anonDir | Out-Null
+            $env:DOCKER_CONFIG = $anonDir
+        }
+        try {
+            & docker @DockerArgs
+        } finally {
+            if ($isComposeBuild) {
+                if ($null -eq $prevDockerConfig) { Remove-Item Env:DOCKER_CONFIG -ErrorAction SilentlyContinue }
+                else { $env:DOCKER_CONFIG = $prevDockerConfig }
+            }
+        }
     }
 }
 
@@ -166,6 +184,19 @@ try {
     if ($changed | Where-Object { $_ -match '^embedder/' }) { $build += 'embedder' }
     if ($changed | Where-Object { $_ -match '^gateway/tunnel/' }) { $build += 'tunnel' }
     if ($build.Count) {
+        # preserve last working images for instant ~3s rollback if /healthz fails after build
+        if ($build -contains 'hub') {
+            Invoke-Docker @('image', 'inspect', 'homemusic-hub:local') *> $null
+            if ($LASTEXITCODE -eq 0) {
+                Invoke-Docker @('tag', 'homemusic-hub:local', 'homemusic-hub:rollback') *> $null
+            }
+        }
+        if ($build -contains 'embedder') {
+            Invoke-Docker @('image', 'inspect', 'homemusic-embedder:local') *> $null
+            if ($LASTEXITCODE -eq 0) {
+                Invoke-Docker @('tag', 'homemusic-embedder:local', 'homemusic-embedder:rollback') *> $null
+            }
+        }
         Write-Log ('Сборка: ' + ($build -join ', '))
         # the commit built goes into the image: «Меню» → «О сервере» says it
         $env:HM_COMMIT = (git rev-parse --short HEAD).Trim()
@@ -184,6 +215,21 @@ try {
         }
     }
     if (-not $ok) {
+        $rolledBack = $false
+        if ($build -contains 'hub') {
+            Invoke-Docker @('image', 'inspect', 'homemusic-hub:rollback') *> $null
+            if ($LASTEXITCODE -eq 0) {
+                Write-Log 'ОШИБКА: новый Хаб не прошёл проверку /healthz — мгновенный откат на homemusic-hub:rollback...'
+                Invoke-Docker @('tag', 'homemusic-hub:rollback', 'homemusic-hub:local') *> $null
+                if ($LASTEXITCODE -eq 0) {
+                    Invoke-Docker @('compose', 'up', '-d', '--force-recreate', 'hub', 'hub-worker') *> $null
+                    if ($LASTEXITCODE -eq 0) { $rolledBack = $true }
+                }
+            }
+        }
+        if ($rolledBack) {
+            throw "Новый Хаб не ответил за 3 минуты — выполнен откат на homemusic-hub:rollback. Проверьте логи: docker logs --tail 100 homemusic_hub"
+        }
         throw "Хаб не ответил за 3 минуты: docker logs --tail 100 homemusic_hub. Вернуть прежнюю версию: git reset --hard $head; docker compose up -d --build"
     }
     Set-Content $deployedPath (git rev-parse HEAD).Trim() -ErrorAction Stop

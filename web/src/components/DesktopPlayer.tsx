@@ -8,7 +8,7 @@ import { cycleRepeat, cycleShuffle, getListenState, hasNext, hasPrev, next, prev
 import { listPolicy } from '../lib/playbackModes';
 import { isUpload, type ListenTrack } from '../lib/listenTrack';
 import { useSeek } from '../lib/seek';
-import { Link } from '../lib/router';
+import { Link, ROUTE_EVENT, parseHash } from '../lib/router';
 import { openShare, prefetchTrackLinks } from '../lib/shareTrack';
 import { useTrackLyrics } from '../lib/trackLyrics';
 import { PlayLine } from './FileInfo';
@@ -205,6 +205,7 @@ export interface DockTopSlotInput {
   aim: number | null;
   hasTimedLyrics: boolean;
   dockLyricEnabled: boolean;
+  lyricsOnScreen: boolean;
   playing: boolean;
   topHovered: boolean;
   topFocused: boolean;
@@ -216,8 +217,68 @@ export interface DockTopSlotInput {
 export function resolveDockTopSlot(input: DockTopSlotInput): DockTopSlotMode {
   if (input.aim !== null && input.hasTimedLyrics) return 'seek_lyric';
   const topActive = input.topHovered || input.topFocused || input.touchRevealed || input.noHoverDevice;
-  if (!input.dockLyricEnabled || !input.playing || !input.hasTimedLyrics || topActive) return 'buttons';
+  if (!input.dockLyricEnabled || input.lyricsOnScreen || !input.playing || !input.hasTimedLyrics || topActive) return 'buttons';
   return 'karaoke';
+}
+
+const ON_SCREEN_LYRICS_SELECTOR = '[data-player-panel="lyrics"], [data-focus-lyric], .hm-fs-lyrics';
+
+export function isOnScreenLyricsVisible(): boolean {
+  if (typeof document !== 'undefined' && typeof document.querySelector === 'function') {
+    if (document.querySelector(ON_SCREEN_LYRICS_SELECTOR) !== null) return true;
+  }
+  if (typeof window !== 'undefined' && window.location) {
+    if (parseHash(window.location.hash || '').path === '/lyrics-lab') return true;
+  }
+  return false;
+}
+
+function subscribeOnScreenLyrics(cb: () => void): () => void {
+  let disposed = false;
+  let scheduled = false;
+  const notify = () => {
+    if (disposed || scheduled) return;
+    scheduled = true;
+    queueMicrotask(() => {
+      scheduled = false;
+      if (!disposed) cb();
+    });
+  };
+
+  let observer: MutationObserver | null = null;
+  if (typeof MutationObserver === 'function' && typeof document !== 'undefined') {
+    const target = document.body || document.documentElement;
+    if (target && typeof target.nodeType === 'number') {
+      observer = new MutationObserver(notify);
+      observer.observe(target, {
+        attributes: true,
+        childList: true,
+        subtree: true,
+        attributeFilter: ['data-player-panel', 'data-focus-lyric', 'class'],
+      });
+    }
+  }
+
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('hashchange', notify);
+    window.addEventListener('popstate', notify);
+    window.addEventListener(ROUTE_EVENT, notify);
+  }
+
+  return () => {
+    disposed = true;
+    observer?.disconnect();
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('hashchange', notify);
+      window.removeEventListener('popstate', notify);
+      window.removeEventListener(ROUTE_EVENT, notify);
+    }
+  };
+}
+
+/** Tracks whether lyrics are already displayed on screen so dock karaoke auto-disables to keep transport buttons visible. */
+export function useOnScreenLyricsVisible(): boolean {
+  return useSyncExternalStore(subscribeOnScreenLyrics, isOnScreenLyricsVisible, () => false);
 }
 
 export type StepPreviewData =
@@ -292,6 +353,7 @@ function DockControls() {
   const noHoverDevice = useSyncExternalStore(subscribeHoverNone, getHoverNone, () => false);
 
   const dockLyricEnabled = useDockLyricEnabled();
+  const lyricsOnScreen = useOnScreenLyricsVisible();
   const refId = track?.ref;
   const songId = info?.nd_song_id ?? track?.nd_song_id;
   const lyrics = useTrackLyrics(refId, songId);
@@ -305,6 +367,7 @@ function DockControls() {
     aim,
     hasTimedLyrics,
     dockLyricEnabled,
+    lyricsOnScreen,
     playing: phase === 'playing',
     topHovered,
     topFocused,

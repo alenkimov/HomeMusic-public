@@ -1,0 +1,13 @@
+# Prebuilt public Hub image override for self-hosters (updates in ~20s without compiling from source).
+# Start or update anytime:
+#   docker compose -f docker-compose.yml -f docker-compose.ghcr.yml up -d --pull always
+# Public GHCR package — no GitHub login required.
+
+services:
+  hub:
+    image: ghcr.io/alenkimov/homemusic-hub:latest
+    pull_policy: always
+
+  hub-worker:
+    image: ghcr.io/alenkimov/homemusic-hub:latest
+    pull_policy: always

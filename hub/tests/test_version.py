@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import re
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app import version
 from app.db import session_scope
 from app.models.accounts import User
+from tests.support import app_client
 from tests.test_flow import env as env
 from tests.test_flow import src_mp3 as src_mp3
 
@@ -52,14 +53,22 @@ def test_the_repository_has_a_version_and_its_release():
 
 
 async def test_the_api_says_the_version_and_the_admin_more(env):
+    async with app_client(env["app"], login=None) as anon:
+        pub = await anon.get("/api/version")
+        assert pub.status_code == 200
+        pub_body = pub.json()
+        assert pub_body["version"] == version.version() and pub_body["releases"]
+        assert (await anon.get("/api/admin/about")).status_code == 401
     client = env["client"]
     body = (await client.get("/api/version")).json()
     assert body["version"] == version.version() and body["releases"]
     async with session_scope() as s:
+        await s.execute(update(User).values(role="user"))
         u = await s.scalar(select(User).limit(1))
         u.is_admin = False
     assert (await client.get("/api/admin/about")).status_code == 403
     async with session_scope() as s:
+        await s.execute(update(User).values(role="admin"))
         u = await s.scalar(select(User).limit(1))
         u.is_admin = True
     about = (await client.get("/api/admin/about")).json()

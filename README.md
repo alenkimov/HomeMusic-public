@@ -12,7 +12,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/alenkimov/HomeMusic-public/releases/latest"><img src="https://img.shields.io/badge/release-v2026.12.74-039541?style=flat-square" alt="v2026.12.74" /></a>
+  <a href="https://github.com/alenkimov/HomeMusic-public/releases/latest"><img src="https://img.shields.io/github/v/release/alenkimov/HomeMusic-public?style=flat-square&color=039541&label=release" alt="GitHub Release" /></a>
   <a href="#скачать-приложения"><img src="https://img.shields.io/badge/apps-Android%20%C2%B7%20iPhone%20%C2%B7%20Windows-1ED760?style=flat-square&logoColor=white" alt="Android · iPhone · Windows" /></a>
   <a href="docker-compose.yml"><img src="https://img.shields.io/badge/deploy-Docker%20Compose-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker Compose" /></a>
   <a href="docs/ai-and-gpu.md"><img src="https://img.shields.io/badge/NVIDIA%20GPU-optional-76B900?style=flat-square&logo=nvidia&logoColor=white" alt="GPU Optional" /></a>
@@ -137,8 +137,10 @@ python3 -c "import os, base64; print(base64.urlsafe_b64encode(os.urandom(32)).de
 # 3. Если на машине НЕТ NVIDIA GPU — скройте embedder локальным override и задайте EMBEDDER_URL= в .env:
 printf 'services:\n  embedder:\n    profiles: ["gpu-only"]\n' > docker-compose.override.yml
 
-# 4. Поднимите стек
+# 4. Поднимите стек (или за ~20 секунд без сборки Хаба из исходников через готовый GHCR-образ)
 docker compose up -d --build
+# Готовый образ Хаба (обновление без компиляции):
+# docker compose -f docker-compose.yml -f docker-compose.ghcr.yml up -d --pull always
 
 # 5. Создайте первого админа Navidrome (логин/пароль как в .env) и проверьте Хаб:
 curl -fsS -X POST http://localhost:4533/auth/createAdmin \

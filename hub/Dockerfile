@@ -23,7 +23,7 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 MALLOC_ARENA_MAX=2 \
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg git libchromaprint-tools ca-certificates tzdata postgresql-client-17 \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=deno /deno /usr/local/bin/deno
-COPY --from=ghcr.io/astral-sh/uv:0.9.5 /uv /usr/local/bin/uv
+RUN /usr/local/bin/pip install --no-cache-dir --root-user-action=ignore uv==0.9.5
 WORKDIR /app
 COPY hub/pyproject.toml hub/uv.lock ./
 # uv's cache is kept between builds (BuildKit): a new uv.lock downloads only what changed

@@ -11,9 +11,6 @@ on:
         description: "Android versionCode (optional; auto-derived from VERSION)"
         required: false
         default: ""
-  push:
-    tags:
-      - "v*"
 
 permissions:
   contents: write
@@ -49,7 +46,7 @@ jobs:
           VNAME=$(tr -d '\r\n' < VERSION)
           VCODE="${{ inputs.version_code }}"
           if [ -z "$VCODE" ]; then
-            VCODE=$(python3 -c "import re; m=re.match(r'^(\d{4})\.(\d{1,2})\.(\d{1,2})$', '$VNAME'); print(int(m[1])*10000+int(m[2])*100+int(m[3]) if m else 1)")
+            VCODE=$(python3 -c "import re; m=re.match(r'^(\d{4})\.(\d{1,2})\.(\d+)$', '$VNAME'); print(int(m[1])*10000+int(m[2])*100+int(m[3]) if m else 1)")
           fi
           echo "HM_VERSION_NAME=$VNAME" >> "$GITHUB_ENV"
           echo "HM_VERSION_CODE=$VCODE" >> "$GITHUB_ENV"

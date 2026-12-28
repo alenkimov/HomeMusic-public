@@ -1,6 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import type { DockTopSlotInput, resolveDockTopSlot as ResolveDockTopSlotFn, resolveStepPreview as ResolveStepPreviewFn } from '../components/DesktopPlayer';
-import type { resolveDockKaraokeSlot as ResolveDockKaraokeSlotFn } from '../components/SeekLine';
+import type {
+  DockTopSlotInput,
+  isOnScreenLyricsVisible as IsOnScreenLyricsVisibleFn,
+  resolveDockTopSlot as ResolveDockTopSlotFn,
+  resolveStepPreview as ResolveStepPreviewFn,
+} from '../components/DesktopPlayer';
+import type { resolveDockKaraokeLine as ResolveDockKaraokeLineFn } from '../components/SeekLine';
 import type { LyricsLine } from '../lib/lyrics';
 
 function makeStorage(): Storage {
@@ -28,25 +33,38 @@ function makeStorage(): Storage {
 }
 
 let resolveDockTopSlot: typeof ResolveDockTopSlotFn;
+let isOnScreenLyricsVisible: typeof IsOnScreenLyricsVisibleFn;
 let resolveStepPreview: typeof ResolveStepPreviewFn;
-let resolveDockKaraokeSlot: typeof ResolveDockKaraokeSlotFn;
+let resolveDockKaraokeLine: typeof ResolveDockKaraokeLineFn;
 let dockWordHoldMs: number;
+let querySelectorSpy: ReturnType<typeof vi.fn>;
+let mockHash = '#/home';
 
 beforeAll(async () => {
   vi.stubGlobal('__HM_BUILD__', 'dev');
   vi.stubGlobal('localStorage', makeStorage());
   vi.stubGlobal('sessionStorage', makeStorage());
   vi.stubGlobal('navigator', { userAgent: 'vitest', onLine: true });
+  querySelectorSpy = vi.fn(() => null);
   vi.stubGlobal('document', {
     documentElement: { dataset: {} },
     visibilityState: 'visible',
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
-    querySelector: vi.fn(() => null),
+    querySelector: querySelectorSpy,
     querySelectorAll: vi.fn(() => []),
   });
   vi.stubGlobal('window', {
-    location: { hash: '#/home', origin: 'http://localhost', pathname: '/' },
+    location: {
+      get hash() {
+        return mockHash;
+      },
+      set hash(v: string) {
+        mockHash = v;
+      },
+      origin: 'http://localhost',
+      pathname: '/',
+    },
     history: { state: null, pushState: vi.fn(), replaceState: vi.fn() },
     matchMedia: vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
     addEventListener: vi.fn(),
@@ -63,8 +81,9 @@ beforeAll(async () => {
     import('../components/SeekLine'),
   ]);
   resolveDockTopSlot = dockMod.resolveDockTopSlot;
+  isOnScreenLyricsVisible = dockMod.isOnScreenLyricsVisible;
   resolveStepPreview = dockMod.resolveStepPreview;
-  resolveDockKaraokeSlot = seekLineMod.resolveDockKaraokeSlot;
+  resolveDockKaraokeLine = seekLineMod.resolveDockKaraokeLine;
   dockWordHoldMs = seekLineMod.DOCK_WORD_HOLD_MS;
 });
 
@@ -77,6 +96,7 @@ function baseTopInput(overrides: Partial<DockTopSlotInput> = {}): DockTopSlotInp
     aim: null,
     hasTimedLyrics: true,
     dockLyricEnabled: true,
+    lyricsOnScreen: false,
     playing: true,
     topHovered: false,
     topFocused: false,
@@ -87,7 +107,7 @@ function baseTopInput(overrides: Partial<DockTopSlotInput> = {}): DockTopSlotInp
 }
 
 describe('resolveDockTopSlot', () => {
-  it('prioritizes seek_lyric over hover, focus, pause, and karaoke toggle when timed lyrics exist', () => {
+  it('prioritizes seek_lyric over hover, focus, pause, on-screen lyrics, and karaoke toggle when timed lyrics exist', () => {
     expect(resolveDockTopSlot(baseTopInput({ aim: 42 }))).toBe('seek_lyric');
     expect(
       resolveDockTopSlot(
@@ -97,6 +117,7 @@ describe('resolveDockTopSlot', () => {
           topFocused: true,
           touchRevealed: true,
           noHoverDevice: true,
+          lyricsOnScreen: true,
           playing: false,
           dockLyricEnabled: false,
         }),
@@ -108,22 +129,40 @@ describe('resolveDockTopSlot', () => {
     expect(resolveDockTopSlot(baseTopInput({ aim: 15, hasTimedLyrics: false }))).toBe('buttons');
   });
 
-  it('shows buttons when hovered, focused, touch-revealed, no-hover device, paused, disabled, or no lyrics', () => {
+  it('shows buttons when hovered, focused, touch-revealed, no-hover device, lyricsOnScreen, paused, disabled, or no lyrics', () => {
     expect(resolveDockTopSlot(baseTopInput({ topHovered: true }))).toBe('buttons');
     expect(resolveDockTopSlot(baseTopInput({ topFocused: true }))).toBe('buttons');
     expect(resolveDockTopSlot(baseTopInput({ touchRevealed: true }))).toBe('buttons');
     expect(resolveDockTopSlot(baseTopInput({ noHoverDevice: true }))).toBe('buttons');
+    expect(resolveDockTopSlot(baseTopInput({ lyricsOnScreen: true }))).toBe('buttons');
     expect(resolveDockTopSlot(baseTopInput({ playing: false }))).toBe('buttons');
     expect(resolveDockTopSlot(baseTopInput({ dockLyricEnabled: false }))).toBe('buttons');
     expect(resolveDockTopSlot(baseTopInput({ hasTimedLyrics: false }))).toBe('buttons');
   });
 
-  it('activates karaoke mode only when playing with timed lyrics, enabled setting, no aim, and inactive controls', () => {
+  it('activates karaoke mode only when playing with timed lyrics, enabled setting, no on-screen lyrics, no aim, and inactive controls', () => {
     expect(resolveDockTopSlot(baseTopInput())).toBe('karaoke');
   });
 });
 
-describe('resolveDockKaraokeSlot', () => {
+describe('isOnScreenLyricsVisible', () => {
+  it('detects on-screen lyrics selectors and /lyrics-lab route', () => {
+    mockHash = '#/home';
+    querySelectorSpy.mockReturnValueOnce(null);
+    expect(isOnScreenLyricsVisible()).toBe(false);
+
+    querySelectorSpy.mockReturnValueOnce({});
+    expect(isOnScreenLyricsVisible()).toBe(true);
+    expect(querySelectorSpy).toHaveBeenCalledWith('[data-player-panel="lyrics"], [data-focus-lyric], .hm-fs-lyrics');
+
+    querySelectorSpy.mockReturnValueOnce(null);
+    mockHash = '#/lyrics-lab?track=1';
+    expect(isOnScreenLyricsVisible()).toBe(true);
+    mockHash = '#/home';
+  });
+});
+
+describe('resolveDockKaraokeLine', () => {
   const wordTimedLines: LyricsLine[] = [
     {
       t: 3000,
@@ -156,79 +195,69 @@ describe('resolveDockKaraokeSlot', () => {
   ];
 
   it('returns null when there are no lines', () => {
-    expect(resolveDockKaraokeSlot([], 1000)).toBeNull();
+    expect(resolveDockKaraokeLine([], 1000)).toBeNull();
   });
 
-  it('returns calm music-break symbol during intro and instrumental gaps instead of null', () => {
-    expect(resolveDockKaraokeSlot(wordTimedLines, 1200)).toEqual({
-      text: '♪',
-      word: false,
-      muted: true,
-      key: 'music-break',
+  it('returns interlude state during intro and instrumental gaps', () => {
+    expect(resolveDockKaraokeLine(wordTimedLines, 1200)).toEqual({
+      kind: 'interlude',
+      left: 1800,
+      total: 3000,
     });
-    expect(resolveDockKaraokeSlot(wordTimedLines, 9000)).toEqual({
-      text: '♪',
-      word: false,
-      muted: true,
-      key: 'music-break',
+    expect(resolveDockKaraokeLine(wordTimedLines, 9000)).toEqual({
+      kind: 'interlude',
+      left: 6000,
+      total: 8500,
     });
   });
 
-  it('joins multi-syllable words and holds the word for 900ms across vocal breaths', () => {
+  it('returns the full word-timed line instead of a single isolated word', () => {
     expect(dockWordHoldMs).toBe(900);
-    expect(resolveDockKaraokeSlot(wordTimedLines, 3100)).toEqual({
-      text: 'Hello',
-      word: true,
-      muted: false,
-      key: '0:0:Hello',
+    expect(resolveDockKaraokeLine(wordTimedLines, 3100)).toEqual({
+      kind: 'line',
+      index: 0,
+      line: wordTimedLines[0],
     });
-    // Word ended at 3700ms; still held at 4500ms (+800ms <= 900ms)
-    expect(resolveDockKaraokeSlot(wordTimedLines, 4500)).toEqual({
-      text: 'Hello',
-      word: true,
-      muted: false,
-      key: '0:0:Hello',
+    expect(resolveDockKaraokeLine(wordTimedLines, 4500)).toEqual({
+      kind: 'line',
+      index: 0,
+      line: wordTimedLines[0],
     });
-    // At 4700ms (+1000ms > 900ms) switches to calm ♪ until 'world' starts at 5000ms
-    expect(resolveDockKaraokeSlot(wordTimedLines, 4700)).toEqual({
-      text: '♪',
-      word: false,
-      muted: true,
-      key: 'music-break',
+    expect(resolveDockKaraokeLine(wordTimedLines, 5200)).toEqual({
+      kind: 'line',
+      index: 0,
+      line: wordTimedLines[0],
     });
   });
 
-  it('handles line-timed lyrics with 900ms hold and outro break fallback', () => {
-    expect(resolveDockKaraokeSlot(wordTimedLines, 15500)).toEqual({
-      text: 'Second verse',
-      word: false,
-      muted: false,
-      key: '1:Second verse',
+  it('holds line-timed lyrics for 900ms across breaths and transitions to interlude on longer gaps/outro', () => {
+    expect(resolveDockKaraokeLine(wordTimedLines, 15500)).toEqual({
+      kind: 'line',
+      index: 1,
+      line: wordTimedLines[1],
     });
-    expect(resolveDockKaraokeSlot(wordTimedLines, 17800)).toEqual({
-      text: 'Second verse',
-      word: false,
-      muted: false,
-      key: '1:Second verse',
+    // Ended at 17000ms; still held at 17800ms (+800ms <= 900ms)
+    expect(resolveDockKaraokeLine(wordTimedLines, 17800)).toEqual({
+      kind: 'line',
+      index: 1,
+      line: wordTimedLines[1],
     });
-    expect(resolveDockKaraokeSlot(wordTimedLines, 18000)).toEqual({
-      text: '♪',
-      word: false,
-      muted: true,
-      key: 'music-break',
+    // At 18000ms (+1000ms > 900ms) switches to interlude until next line at 20000ms
+    expect(resolveDockKaraokeLine(wordTimedLines, 18000)).toEqual({
+      kind: 'interlude',
+      left: 2000,
+      total: 3000,
     });
-    // Line 2 has no explicit end: shown at 20500, fades to ♪ after outro grace period
-    expect(resolveDockKaraokeSlot(wordTimedLines, 20500)).toEqual({
-      text: 'Closing line',
-      word: false,
-      muted: false,
-      key: '2:Closing line',
+    // Line 2 has no explicit end: shown at 20500, transitions to interlude after outro grace period
+    expect(resolveDockKaraokeLine(wordTimedLines, 20500)).toEqual({
+      kind: 'line',
+      index: 2,
+      line: wordTimedLines[2],
     });
-    expect(resolveDockKaraokeSlot(wordTimedLines, 30000)).toEqual({
-      text: '♪',
-      word: false,
-      muted: true,
-      key: 'music-break',
+    expect(resolveDockKaraokeLine(wordTimedLines, 30000)).toEqual({
+      kind: 'interlude',
+      left: 0,
+      total: 0,
     });
   });
 });

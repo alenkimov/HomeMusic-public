@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends
 
 from app import updates, version
-from app.auth import admin_user, current_user
+from app.auth import admin_user
 from app.config import get_settings
 from app.models.accounts import User
 from app.schema import Schema
@@ -56,7 +56,7 @@ class UpdatesOut(Schema):
 
 
 @router.get("/api/version", response_model=HubVersionOut)
-async def current(_: User = Depends(current_user)):
+async def current():
     return HubVersionOut(version=version.version(), releases=[HubReleaseOut.model_validate(r) for r in version.releases()])
 
 

@@ -326,7 +326,7 @@ function DockLyricCard() {
       <SwitchHeader
         icon="lyrics"
         title="Караоке вместо кнопок плеера"
-        subtitle="Слова песни на месте кнопок управления на ПК — при наведении мыши возвращаются кнопки"
+        subtitle="Полная строка караоке на месте кнопок управления на ПК (когда текст не открыт на экране)"
         checked={enabled}
         onToggle={() => setDockLyricEnabled(!enabled)}
       />
@@ -350,11 +350,14 @@ function DockLyricCard() {
           <span
             aria-hidden={!enabled}
             className={cx(
-              'pointer-events-none absolute inset-0 flex items-center justify-center truncate px-2 text-[13px] font-medium text-fg transition-opacity duration-150',
+              'pointer-events-none absolute inset-0 flex items-center justify-center px-2 text-[13.5px] font-bold tracking-tight transition-opacity duration-150',
               enabled ? 'opacity-100 group-hover:opacity-0 group-focus-within:opacity-0' : 'opacity-0',
             )}
           >
-            светит незнакомая звезда
+            <span className="truncate">
+              <span className="text-fg">Только я гулял в ней, </span>
+              <span className="text-fg/35">будто бы в Нью-Йорке</span>
+            </span>
           </span>
         </div>
         <div className="mt-1 flex items-center gap-2.5">
