@@ -1,16 +1,15 @@
-import { insightsApi, type GeneratorStats, type ListeningOut } from '../../api/insights';
+import type { ReactNode } from 'react';
+import type { GeneratorStats, ListeningOut } from '../../api/insights';
 import { BarsByDay, type DayBar } from '../../components/charts/BarsByDay';
 import { Heatmap } from '../../components/charts/Heatmap';
 import { SOURCE_GROUPS, seriesColor, sourceGroup } from '../../components/charts/palette';
 import { ShareBar } from '../../components/charts/ShareBar';
-import { ErrorState, Loading, Notice } from '../../components/ui';
 import { ServiceText } from '../../components/ServiceBadge';
-import { fmtDay, fmtListened, fmtNum, fmtPct, fmtStamp, fmtWhen, plural, seedKindLabel, sourceLabel, waveOriginLabel } from '../../lib/format';
-import { useHubQuery } from '../../lib/query';
-import { qk } from '../../lib/queryKeys';
-import { periodOf, periodRange, trackLink } from '../../lib/insights';
-import { navigate, useRoute } from '../../lib/router';
-import { Block, Columns, Line, PeriodPicker, ScrollTable, ShowAll, Tile, Tiles, trackName } from './common';
+import { Notice } from '../../components/ui';
+import { fmtDay, fmtNum, fmtPct, fmtStamp, fmtWhen, plural, seedKindLabel, sourceLabel, waveOriginLabel } from '../../lib/format';
+import { trackLink } from '../../lib/insights';
+import { navigate } from '../../lib/router';
+import { Line, ScrollTable, ShowAll, trackName } from './common';
 
 /** Shares of a code → count map, colored by rank. */
 export function codeShares(map: Record<string, number>, label: (code: string) => string) {
@@ -22,21 +21,19 @@ export function codeShares(map: Record<string, number>, label: (code: string) =>
 const codeLine = (map: Record<string, number>, label: (code: string) => string) =>
   Object.entries(map).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${label(k)} ${v}`).join(' · ') || '—';
 
-export function ListeningTab({ userId }: { userId: number }) {
-  const p = periodOf(useRoute().query);
-  const res = useHubQuery({
-    queryKey: qk.insights.listening({ userId, p }),
-    queryFn: (s) => insightsApi.listening(userId, periodRange(p), s),
-  });
+function Card({ title, right, children }: { title: string; right?: ReactNode; children: ReactNode }) {
   return (
-    <>
-      <PeriodPicker />
-      {res.loading ? <Loading /> : res.error || !res.data ? <ErrorState text={res.error ?? 'Нет данных'} onRetry={() => res.reload()} /> : <Listening d={res.data} userId={userId} />}
-    </>
+    <section className="min-w-0 rounded-2xl bg-surface p-4">
+      <div className="flex items-center pb-3">
+        <h2 className="flex-1 text-sm font-bold">{title}</h2>
+        {right}
+      </div>
+      {children}
+    </section>
   );
 }
 
-function Listening({ d, userId }: { d: ListeningOut; userId: number }) {
+export function ProfileListeningExtras({ d, userId, canManage }: { d: ListeningOut; userId: number; canManage: boolean }) {
   const t = d.totals;
   const mix = d.recommendations.mix;
   const wave = d.recommendations.wave;
@@ -51,112 +48,58 @@ function Listening({ d, userId }: { d: ListeningOut; userId: number }) {
 
   return (
     <>
-      <Tiles>
-        <Tile value={fmtNum(t.counted_listens)} label="прослушиваний" hint={`по событиям: ${t.heard_events}`} />
-        <Tile value={fmtListened(t.listened_ms)} label="время" />
-        <Tile value={fmtPct(t.finished, t.starts)} label="дослушано" />
-        <Tile value={fmtPct(t.early_skips, t.starts)} label="ранних пропусков" />
-        <Tile value={fmtNum(t.new_tracks)} label="новых песен" />
-        <Tile value={fmtNum(t.active_days)} label="активных дней" />
-      </Tiles>
-      <p className="px-4 pt-1.5 text-xs text-muted">
-        По событиям (дослушал или пропустил после 30 с): {fmtNum(t.heard_events)} · начато {fmtNum(t.starts)} · песен {fmtNum(t.unique_tracks)},
-        исполнителей {fmtNum(t.unique_artists)} ({fmtNum(t.new_artists)} новых)
-      </p>
-
-      <Columns>
-        <Block title="По дням">
-          <BarsByDay days={bars} series={SOURCE_GROUPS.map((g) => ({ id: g.id, label: g.label, color: g.color }))} />
-        </Block>
-        <Block title="Источники">
-          <ShareBar parts={sources.map((s, i) => ({ id: s.source, label: <ServiceText text={sourceLabel(s.source)} />, value: s.heard, color: seriesColor(i, sources.length) }))} />
-          <div className="mt-3">
-            <ScrollTable
-              rows={sources}
-              rowKey={(r) => r.source}
-              cols={[
-                { label: 'Источник', cell: (r) => <ServiceText text={sourceLabel(r.source)} /> },
-                { label: 'Запуски', cell: (r) => fmtNum(r.launches), align: 'right' },
-                { label: 'Прослуш.', cell: (r) => fmtNum(r.heard), align: 'right' },
-                { label: 'Дослуш.', cell: (r) => fmtPct(r.finished, r.starts), align: 'right' },
-                { label: 'Ранн. проп.', cell: (r) => fmtPct(r.early_skips, r.starts), align: 'right' },
-              ]}
-            />
-          </div>
-        </Block>
-      </Columns>
-
-      <Block title="Рекомендации">
-        <div className="space-y-3 text-sm">
-          <div>
-            <div className="font-semibold">Микс дня</div>
-            <p className="text-muted">
-              собрано {fmtNum(mix.built)}, запускал {fmtNum(mix.launched_mixes)} {plural(mix.launched_mixes, ['микс', 'микса', 'миксов'])}, {fmtNum(mix.launches)}{' '}
-              {plural(mix.launches, ['запуск', 'запуска', 'запусков'])}, {fmtNum(mix.heard)} прослушано, прижилось {fmtNum(mix.adopted)}
-            </p>
-            <p className="text-xs text-muted">
-              знакомое: начато {fmtNum(mix.familiar.started)}, прослушано {fmtNum(mix.familiar.heard)} · новое: начато {fmtNum(mix.new.started)}, прослушано{' '}
-              {fmtNum(mix.new.heard)} · ♥ {mix.likes} · 👎 {mix.dislikes}
-            </p>
-          </div>
-          <div>
-            <div className="font-semibold">Моя волна</div>
-            <p className="text-muted">
-              {fmtNum(wave.launches)} {plural(wave.launches, ['запуск', 'запуска', 'запусков'])}
-              {wave.restarts ? ` (+${wave.restarts} ${plural(wave.restarts, ['перезапуск', 'перезапуска', 'перезапусков'])})` : ''}: {codeLine(wave.by_origin, waveOriginLabel)}
-            </p>
-            <p className="text-xs text-muted">
-              сиды: {codeLine(wave.by_seed_kind, seedKindLabel)} · прослушано {fmtNum(wave.heard)} · прижилось {fmtNum(wave.adopted)} · ♥ {wave.likes} · 👎 {wave.dislikes}
-            </p>
-          </div>
+      {(bars.length > 0 || sources.length > 0) && (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          {bars.length > 0 && (
+            <Card title="По дням">
+              <BarsByDay days={bars} series={SOURCE_GROUPS.map((g) => ({ id: g.id, label: g.label, color: g.color }))} />
+            </Card>
+          )}
+          {sources.length > 0 && (
+            <Card title="Откуда слушали">
+              <ShareBar parts={sources.map((s, i) => ({ id: s.source, label: <ServiceText text={sourceLabel(s.source)} />, value: s.heard, color: seriesColor(i, sources.length) }))} />
+              <div className="mt-3">
+                <ScrollTable
+                  rows={sources}
+                  rowKey={(r) => r.source}
+                  cols={[
+                    { label: 'Источник', cell: (r) => <ServiceText text={sourceLabel(r.source)} /> },
+                    { label: 'Запуски', cell: (r) => fmtNum(r.launches), align: 'right' },
+                    { label: 'Прослуш.', cell: (r) => fmtNum(r.heard), align: 'right' },
+                    { label: 'Дослуш.', cell: (r) => fmtPct(r.finished, r.starts), align: 'right' },
+                    { label: 'Ранн. проп.', cell: (r) => fmtPct(r.early_skips, r.starts), align: 'right' },
+                  ]}
+                />
+              </div>
+            </Card>
+          )}
         </div>
-      </Block>
+      )}
 
-      <Block title="Генераторы (микс и волна)">
-        <ScrollTable<GeneratorStats & { list: string }>
-          rows={[...mix.by_generator.map((g) => ({ ...g, list: 'Микс' })), ...wave.by_generator.map((g) => ({ ...g, list: 'Волна' }))]}
-          rowKey={(r) => `${r.list}:${r.generator}`}
-          cols={[
-            { label: 'Генератор', cell: (r) => r.title || r.generator },
-            { label: 'Где', cell: (r) => r.list },
-            { label: 'Предложено', cell: (r) => fmtNum(r.offered), align: 'right' },
-            { label: 'Начато', cell: (r) => fmtNum(r.started), align: 'right' },
-            { label: 'Прослуш.', cell: (r) => fmtNum(r.heard), align: 'right' },
-            { label: 'Ранн. проп.', cell: (r) => fmtNum(r.early_skips), align: 'right' },
-            { label: '♥', cell: (r) => fmtNum(r.liked), align: 'right' },
-          ]}
-        />
-      </Block>
+      {d.heatmap.length > 0 && (
+        <Card title="Часы по дням недели">
+          <Heatmap rows={d.heatmap} />
+        </Card>
+      )}
 
-      <Block title="Когда слушает">
-        <Heatmap rows={d.heatmap} />
-      </Block>
-
-      <Columns>
-        <Block title="Топ песен">
+      {d.discoveries.length > 0 && (
+        <Card title="Открытия" right={<span className="text-xs text-muted">услышано впервые</span>}>
           <ShowAll
-            items={d.top_tracks}
+            items={d.discoveries}
             render={(x, i) => (
-              <Line key={x.key ?? i} title={trackName(x)} sub={fmtListened(x.listened_ms)} value={fmtNum(x.heard)} onClick={x.key ? () => navigate(trackLink(userId, x.key!)) : undefined} />
+              <Line
+                key={x.key ?? i}
+                title={trackName(x)}
+                sub={<>{fmtDay(x.first_heard_at)} · <ServiceText text={sourceLabel(x.source)} /></>}
+                onClick={canManage && x.key ? () => navigate(trackLink(userId, x.key!)) : undefined}
+              />
             )}
           />
-        </Block>
-        <Block title="Топ исполнителей">
-          <ShowAll items={d.top_artists} render={(x) => <Line key={x.artist} title={x.artist} sub={`${x.tracks} ${plural(x.tracks, ['песня', 'песни', 'песен'])}`} value={fmtNum(x.heard)} />} />
-        </Block>
-      </Columns>
+        </Card>
+      )}
 
-      <Block title="Открытия" right={<span className="text-xs text-muted">впервые за всю историю</span>}>
-        <ShowAll
-          items={d.discoveries}
-          render={(x, i) => (
-            <Line key={x.key ?? i} title={trackName(x)} sub={<>{fmtDay(x.first_heard_at)} · <ServiceText text={sourceLabel(x.source)} /></>} onClick={x.key ? () => navigate(trackLink(userId, x.key!)) : undefined} />
-          )}
-        />
-      </Block>
-
-      <Columns>
-        <Block title="♥ и 👎 за период">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <Card title="Реакции за период">
           <ul className="divide-y divide-line/50">
             <Line title="♥ поставлено" value={fmtNum(t.likes)} />
             <Line title="♥ снято" value={fmtNum(t.unlikes)} />
@@ -164,8 +107,8 @@ function Listening({ d, userId }: { d: ListeningOut; userId: number }) {
             <Line title="👎 исполнителям" value={fmtNum(t.dislikes_artist)} />
             <Line title="Скачано" value={fmtNum(t.downloads)} />
           </ul>
-        </Block>
-        <Block title="Клиенты и устройства">
+        </Card>
+        <Card title="Клиенты и устройства">
           <ShowAll
             items={d.clients}
             render={(c) => (
@@ -177,33 +120,85 @@ function Listening({ d, userId }: { d: ListeningOut; userId: number }) {
               />
             )}
           />
-          <p className="mt-1 text-xs text-muted">справа — прослушано / начато</p>
-        </Block>
-      </Columns>
+          {d.clients.length > 0 && <p className="mt-1 text-xs text-muted">справа — прослушано / начато</p>}
+        </Card>
+      </div>
 
-      <Block title="Качество данных">
-        <div className="space-y-2">
-          {q.inferred_launches > 0 && (
-            <Notice>
-              {q.inferred_launches} {plural(q.inferred_launches, ['запуск определён', 'запуска определены', 'запусков определены'])} приблизительно (старые события без id запуска).
-            </Notice>
-          )}
-          {!!q.inferred_playlist_mixes && <Notice>{q.inferred_playlist_mixes} запусков плейлиста отнесены к миксу приблизительно (по составу песен).</Notice>}
-          {q.reconstructed_waves > 0 && (
-            <Notice>
-              {q.reconstructed_waves} {plural(q.reconstructed_waves, ['сессия волны восстановлена', 'сессии волны восстановлены', 'сессий волны восстановлены'])} по событиям — с чего запускали,
-              неизвестно.
-            </Notice>
-          )}
-          <ul className="divide-y divide-line/50 text-sm">
-            <Line title="События без контекста" value={fmtNum(q.events_without_context)} />
-            <Line title="События без id попытки (старые клиенты)" value={fmtNum(q.events_without_playback)} />
-            <Line title={<ServiceText text="Из истории Navidrome" />} value={fmtNum(q.scrobbles)} />
-            <Line title="Старые «дослушал» без замера" value={fmtNum(q.legacy_finishes)} />
-            <Line title="Первое событие" value={fmtStamp(q.first_event_at)} />
-          </ul>
-        </div>
-      </Block>
+      {canManage && (
+        <details className="group rounded-2xl bg-surface p-4">
+          <summary className="cursor-pointer select-none text-sm font-bold text-fg">Подробности рекомендаций, генераторов и событий</summary>
+          <div className="mt-4 space-y-5">
+            <section>
+              <h3 className="pb-2 text-sm font-bold">Рекомендации</h3>
+              <div className="space-y-3 text-sm">
+                <div>
+                  <div className="font-semibold">Микс дня</div>
+                  <p className="text-muted">
+                    собрано {fmtNum(mix.built)}, запускал {fmtNum(mix.launched_mixes)} {plural(mix.launched_mixes, ['микс', 'микса', 'миксов'])}, {fmtNum(mix.launches)}{' '}
+                    {plural(mix.launches, ['запуск', 'запуска', 'запусков'])}, {fmtNum(mix.heard)} прослушано, прижилось {fmtNum(mix.adopted)}
+                  </p>
+                  <p className="text-xs text-muted">
+                    знакомое: начато {fmtNum(mix.familiar.started)}, прослушано {fmtNum(mix.familiar.heard)} · новое: начато {fmtNum(mix.new.started)}, прослушано{' '}
+                    {fmtNum(mix.new.heard)} · ♥ {mix.likes} · 👎 {mix.dislikes}
+                  </p>
+                </div>
+                <div>
+                  <div className="font-semibold">Моя волна</div>
+                  <p className="text-muted">
+                    {fmtNum(wave.launches)} {plural(wave.launches, ['запуск', 'запуска', 'запусков'])}
+                    {wave.restarts ? ` (+${wave.restarts} ${plural(wave.restarts, ['перезапуск', 'перезапуска', 'перезапусков'])})` : ''}: {codeLine(wave.by_origin, waveOriginLabel)}
+                  </p>
+                  <p className="text-xs text-muted">
+                    сиды: {codeLine(wave.by_seed_kind, seedKindLabel)} · прослушано {fmtNum(wave.heard)} · прижилось {fmtNum(wave.adopted)} · ♥ {wave.likes} · 👎 {wave.dislikes}
+                  </p>
+                </div>
+              </div>
+            </section>
+
+            <section>
+              <h3 className="pb-2 text-sm font-bold">Генераторы (микс и волна)</h3>
+              <ScrollTable<GeneratorStats & { list: string }>
+                rows={[...mix.by_generator.map((g) => ({ ...g, list: 'Микс' })), ...wave.by_generator.map((g) => ({ ...g, list: 'Волна' }))]}
+                rowKey={(r) => `${r.list}:${r.generator}`}
+                cols={[
+                  { label: 'Генератор', cell: (r) => r.title || r.generator },
+                  { label: 'Где', cell: (r) => r.list },
+                  { label: 'Предложено', cell: (r) => fmtNum(r.offered), align: 'right' },
+                  { label: 'Начато', cell: (r) => fmtNum(r.started), align: 'right' },
+                  { label: 'Прослуш.', cell: (r) => fmtNum(r.heard), align: 'right' },
+                  { label: 'Ранн. проп.', cell: (r) => fmtNum(r.early_skips), align: 'right' },
+                  { label: '♥', cell: (r) => fmtNum(r.liked), align: 'right' },
+                ]}
+              />
+            </section>
+
+            <section>
+              <h3 className="pb-2 text-sm font-bold">Качество данных</h3>
+              <div className="space-y-2">
+                {q.inferred_launches > 0 && (
+                  <Notice>
+                    {q.inferred_launches} {plural(q.inferred_launches, ['запуск определён', 'запуска определены', 'запусков определены'])} приблизительно (старые события без id запуска).
+                  </Notice>
+                )}
+                {!!q.inferred_playlist_mixes && <Notice>{q.inferred_playlist_mixes} запусков плейлиста отнесены к миксу приблизительно (по составу песен).</Notice>}
+                {q.reconstructed_waves > 0 && (
+                  <Notice>
+                    {q.reconstructed_waves} {plural(q.reconstructed_waves, ['сессия волны восстановлена', 'сессии волны восстановлены', 'сессий волны восстановлены'])} по событиям — с чего запускали,
+                    неизвестно.
+                  </Notice>
+                )}
+                <ul className="divide-y divide-line/50 text-sm">
+                  <Line title="События без контекста" value={fmtNum(q.events_without_context)} />
+                  <Line title="События без id попытки (старые клиенты)" value={fmtNum(q.events_without_playback)} />
+                  <Line title={<ServiceText text="Из истории Navidrome" />} value={fmtNum(q.scrobbles)} />
+                  <Line title="Старые «дослушал» без замера" value={fmtNum(q.legacy_finishes)} />
+                  <Line title="Первое событие" value={fmtStamp(q.first_event_at)} />
+                </ul>
+              </div>
+            </section>
+          </div>
+        </details>
+      )}
     </>
   );
 }

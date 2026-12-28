@@ -23,6 +23,7 @@ export function UnderlineTabs<T extends string>({
   onChange,
   right,
   className,
+  idPrefix,
 }: {
   label: string;
   value: T;
@@ -30,6 +31,7 @@ export function UnderlineTabs<T extends string>({
   onChange: (v: T) => void;
   right?: ReactNode;
   className?: string;
+  idPrefix?: string;
 }) {
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -51,6 +53,7 @@ export function UnderlineTabs<T extends string>({
           return (
             <button
               key={opt.value}
+              id={idPrefix ? `${idPrefix}-${opt.value}` : undefined}
               type="button"
               role="tab"
               aria-selected={active}

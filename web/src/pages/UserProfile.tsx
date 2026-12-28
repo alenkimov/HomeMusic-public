@@ -3,6 +3,7 @@ import { api } from '../api/client';
 import type { AdminUserDetailOut, PlaylistOut, UserProfileOut } from '../api/types';
 import { EditProfileSheet } from '../components/EditProfileSheet';
 import { Icon } from '../components/Icon';
+import { ProfileStatsTab } from '../components/ProfileStatsTab';
 import { UnderlineTabs, type UnderlineTabOption } from '../components/ProfileTabs';
 import { QuotaMetersList } from '../components/QuotaMeters';
 import { TasteEuler } from '../components/TasteEuler';
@@ -28,18 +29,16 @@ import { qk } from '../lib/queryKeys';
 import { Link, navigate, ROUTE_EVENT, useRoute } from '../lib/router';
 import { useSession } from '../lib/session';
 import { attempt } from '../lib/ui';
-import { ListeningTab } from './insights/Listening';
 import { MapTab } from './insights/MapTab';
 import { MixesTab, WavesTab } from './insights/Recs';
 import { TasteTab } from './insights/Taste';
 
-type ProfileTab = 'overview' | 'compat' | 'manage';
-type ManageSub = 'access' | 'activity' | 'listening' | 'taste' | 'map' | 'mixes' | 'waves';
+type ProfileTab = 'overview' | 'stats' | 'compat' | 'manage';
+type ManageSub = 'access' | 'activity' | 'taste' | 'map' | 'mixes' | 'waves';
 
 const MANAGE_SUBS: ReadonlyArray<{ value: ManageSub; label: string }> = [
   { value: 'access', label: 'Права и квоты' },
   { value: 'activity', label: 'Аккаунт и ИИ' },
-  { value: 'listening', label: 'Прослушивания' },
   { value: 'taste', label: 'Вкус' },
   { value: 'map', label: 'Карта' },
   { value: 'mixes', label: 'Миксы' },
@@ -69,7 +68,8 @@ function ambientBannerStyle(username: string): string {
   ].join(', ');
 }
 
-function parseProfileTab(raw: string | null, isMe: boolean, canManage: boolean): ProfileTab {
+function parseProfileTab(raw: string | null, subRaw: string | null, isMe: boolean, canManage: boolean, canSeeStats: boolean): ProfileTab {
+  if ((raw === 'stats' || (raw === 'manage' && subRaw === 'listening')) && canSeeStats) return 'stats';
   if (raw === 'compat' && !isMe) return 'compat';
   if (raw === 'manage' && canManage) return 'manage';
   return 'overview';
@@ -93,7 +93,8 @@ export function UserProfilePage({ id }: { id: number | 'me' }) {
 
   const isMe = u ? u.is_me : id === 'me' || id === me.id;
   const canManage = me.is_admin;
-  const tab = parseProfileTab(route.query.get('tab'), isMe, canManage);
+  const canSeeStats = isMe || Boolean(u ? u.show_stats : true) || canManage;
+  const tab = parseProfileTab(route.query.get('tab'), route.query.get('sub'), isMe, canManage, canSeeStats);
   const sub = parseManageSub(route.query.get('sub'));
 
   const setProfileTab = (next: ProfileTab, nextSub?: ManageSub) => {
@@ -110,6 +111,9 @@ export function UserProfilePage({ id }: { id: number | 'me' }) {
 
   const tabs = useMemo<UnderlineTabOption<ProfileTab>[]>(() => {
     const list: UnderlineTabOption<ProfileTab>[] = [{ value: 'overview', label: 'Обзор' }];
+    if (isMe || Boolean(u?.show_stats) || canManage) {
+      list.push({ value: 'stats', label: 'Статистика' });
+    }
     if (!isMe) {
       list.push({
         value: 'compat',
@@ -123,7 +127,7 @@ export function UserProfilePage({ id }: { id: number | 'me' }) {
       list.push({ value: 'manage', label: 'Управление' });
     }
     return list;
-  }, [isMe, canManage, u?.compatibility?.score_pct]);
+  }, [isMe, canManage, u?.show_stats, u?.compatibility?.score_pct]);
 
   const toggleSavePlaylist = async (p: PlaylistOut) => {
     setSavingPl(p.id);
@@ -273,6 +277,7 @@ export function UserProfilePage({ id }: { id: number | 'me' }) {
 
               {/* Bluesky-style Horizontal Underline Tabs */}
               <UnderlineTabs
+                idPrefix="profile-tab"
                 label="Разделы профиля"
                 value={tab}
                 options={tabs}
@@ -282,8 +287,10 @@ export function UserProfilePage({ id }: { id: number | 'me' }) {
           </section>
 
           {/* Tab Panel Content */}
-          <div className="mx-auto max-w-5xl px-4 pt-6 sm:px-6">
-            {tab === 'compat' && !u.is_me ? (
+          <div role="tabpanel" aria-labelledby={`profile-tab-${tab}`} className="mx-auto max-w-5xl px-4 pt-6 sm:px-6">
+            {tab === 'stats' && canSeeStats ? (
+              <ProfileStatsTab userId={u.id} isMe={u.is_me} canManage={canManage} />
+            ) : tab === 'compat' && !u.is_me ? (
               u.compatibility ? (
                 <TasteEuler
                   compat={u.compatibility}
@@ -306,7 +313,9 @@ export function UserProfilePage({ id }: { id: number | 'me' }) {
               <OverviewPanel
                 u={u}
                 savingPl={savingPl}
+                canSeeStats={canSeeStats}
                 onToggleSavePlaylist={toggleSavePlaylist}
+                onOpenStats={() => setProfileTab('stats')}
                 onOpenCompat={() => setProfileTab('compat')}
               />
             )}
@@ -346,12 +355,16 @@ export function UserProfilePage({ id }: { id: number | 'me' }) {
 function OverviewPanel({
   u,
   savingPl,
+  canSeeStats,
   onToggleSavePlaylist,
+  onOpenStats,
   onOpenCompat,
 }: {
   u: UserProfileOut;
   savingPl: string | null;
+  canSeeStats: boolean;
   onToggleSavePlaylist: (p: PlaylistOut) => Promise<void>;
+  onOpenStats: () => void;
   onOpenCompat: () => void;
 }) {
   return (
@@ -361,11 +374,11 @@ function OverviewPanel({
         <section className="space-y-5">
           <div className="flex items-baseline justify-between gap-2">
             <h2 className="hm-section-name">Статистика</h2>
-            {u.is_me && (
-              <Link to="/stats" className="inline-flex items-center gap-1 text-xs font-semibold text-accent hover:underline">
+            {canSeeStats && (
+              <button type="button" onClick={onOpenStats} className="inline-flex items-center gap-1 text-xs font-semibold text-accent hover:underline">
                 Подробная статистика
                 <Icon name="chevron" size={14} />
-              </Link>
+              </button>
             )}
           </div>
 
@@ -557,9 +570,7 @@ function AdminManagePanel({
         onChange={onSelectSub}
       />
 
-      {sub === 'listening' ? (
-        <ListeningTab userId={userId} />
-      ) : sub === 'taste' ? (
+      {sub === 'taste' ? (
         <TasteTab userId={userId} />
       ) : sub === 'map' ? (
         <MapTab userId={userId} />

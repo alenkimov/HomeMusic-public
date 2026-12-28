@@ -120,7 +120,8 @@ export const qk = {
   },
   stats: {
     all: ['stats'] as const,
-    page: (period: string, by: string, limit?: number) => ['stats', 'page', period, by, limit ?? 'default'] as const,
+    page: (period: string, by: string, limit?: number, userId?: number) => ['stats', 'page', period, by, limit ?? 'default', userId ?? 'me'] as const,
+    listening: (period: string, userId?: number) => ['stats', 'listening', period, userId ?? 'me'] as const,
     track: (id: string) => ['stats', 'track', id] as const,
   },
   insights: {

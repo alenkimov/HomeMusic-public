@@ -9,9 +9,12 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import stats
+from app.api.schemas.insights import InsightsListeningOut
 from app.auth import current_user
 from app.db import get_session
+from app.insights import analytics
 from app.models.accounts import User
+from app.models.base import utcnow
 from app.schema import Schema
 
 router = APIRouter(prefix="/api/stats", tags=["stats"])
@@ -28,12 +31,36 @@ class StatsImportOut(Schema):
     listens: int  # of the added: 30 seconds and longer
 
 
+async def _target(s: AsyncSession, viewer: User, user_id: int | None) -> User:
+    try:
+        return await stats.resolve_target_user(s, viewer, user_id)
+    except stats.StatsAccessError as exc:
+        raise HTTPException(exc.status_code, exc.detail) from exc
+
+
 @router.get("")
 async def page(period: stats.StatsPeriod = "month",
                by: str = Query("plays", pattern="^(plays|time)$"), tz: str = Query("UTC", max_length=64),
-               limit: int = Query(5, ge=1, le=500), user: User = Depends(current_user),
+               limit: int = Query(5, ge=1, le=500), user_id: int | None = Query(None, ge=1),
+               user: User = Depends(current_user),
                s: AsyncSession = Depends(get_session, scope="function")) -> stats.StatsOut:
-    return await stats.overview(s, user.id, period=period, by=by, timezone=tz, limit=limit)
+    target = await _target(s, user, user_id)
+    return await stats.overview(s, target.id, period=period, by=by, timezone=tz, limit=limit)
+
+
+@router.get("/listening", response_model=InsightsListeningOut)
+async def listening_details(
+    period: stats.StatsPeriod = "month",
+    tz: str = Query("UTC", max_length=64),
+    user_id: int | None = Query(None, ge=1),
+    user: User = Depends(current_user),
+    s: AsyncSession = Depends(get_session, scope="function"),
+) -> InsightsListeningOut:
+    target = await _target(s, user, user_id)
+    now = utcnow()
+    start, end, zone_name = stats.period_dates(period, tz, now)
+    data = await analytics.listening(s, target, start, end, zone_name, now)
+    return InsightsListeningOut.model_validate(data)
 
 
 @router.get("/counts")

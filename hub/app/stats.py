@@ -33,6 +33,7 @@ from app import stats_sql
 from app.listening_summary import listened_threshold_ms
 from app.made import Made
 from app.matching.normalize import fingerprint
+from app.models.accounts import User
 from app.models.base import utcnow
 from app.models.library import Track, TrackFile, TrackLink
 from app.models.plays import ListenHistory, PlayEvent
@@ -119,6 +120,33 @@ class StatsTrackOut(Schema):
     weeks: list[int]
     first_at: str | None
     last_at: str | None
+
+
+class StatsAccessError(Exception):
+    def __init__(self, status_code: int, detail: str) -> None:
+        super().__init__(detail)
+        self.status_code, self.detail = status_code, detail
+
+
+async def resolve_target_user(s: AsyncSession, viewer: User, user_id: int | None) -> User:
+    if user_id is None or user_id == viewer.id:
+        return viewer
+    target = await s.get(User, user_id)
+    if target is None:
+        raise StatsAccessError(404, "Пользователь не найден")
+    if not target.show_stats and not viewer.is_admin:
+        raise StatsAccessError(403, "Пользователь скрыл свою музыкальную статистику")
+    return target
+
+
+def period_dates(period: StatsPeriod, timezone: str, now: datetime | None = None) -> tuple[date, date, str]:
+    try:
+        zone, zone_name = ZoneInfo(timezone), timezone
+    except (KeyError, ValueError):
+        zone, zone_name = ZoneInfo("UTC"), "UTC"
+    today = (now or utcnow()).replace(tzinfo=UTC).astimezone(zone).date()
+    days = PERIODS[period]
+    return today - timedelta(days=(days - 1) if days is not None else 3 * 365), today, zone_name
 
 
 VARIOUS = {"various artists", "various", "va", "разные исполнители", "сборник"}

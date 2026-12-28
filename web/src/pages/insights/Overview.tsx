@@ -63,7 +63,7 @@ export function InsightsOverviewPage() {
             <ScrollTable<OverviewRow>
               rows={users}
               rowKey={(r) => r.user.id}
-              onRow={(r) => navigate(`/user/${r.user.id}?tab=manage&sub=listening${p !== '30' ? `&p=${p}` : ''}`)}
+              onRow={(r) => navigate(`/user/${r.user.id}?tab=stats`)}
               cols={[
                 { label: 'Имя', cell: (r) => (r.user.excluded ? `${r.user.username} (вне итогов)` : r.user.username) },
                 { label: 'Прослуш.', cell: (r) => fmtNum(r.counted_listens), align: 'right' },

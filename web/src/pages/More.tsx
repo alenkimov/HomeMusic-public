@@ -451,7 +451,7 @@ export function MorePage() {
                     )}
                   </span>
                   <span className="block truncate text-[13px] text-muted">
-                    {[roleLabel, me.email].filter(Boolean).join(' · ')} · профиль
+                    {[roleLabel, me.email].filter(Boolean).join(' · ')} · профиль и статистика
                   </span>
                 </span>
               </Link>
@@ -459,7 +459,6 @@ export function MorePage() {
             </li>
           </Group>
           <Group title="Моя музыка">
-            <Item icon="chart" to="/stats" title="Статистика" />
             <Item icon="history" to="/history" title="История" />
             <Item icon="download" to="/downloads" title="Загрузки" value={downloads > 0 ? `качается ${downloads > 99 ? '99+' : downloads}` : undefined} badge={review ? (review > 999 ? '999+' : String(review)) : undefined} badgeTone="warn" />
             <Item icon="upload" to="/upload" title="Загрузить файлы" />

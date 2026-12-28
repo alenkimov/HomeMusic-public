@@ -143,7 +143,7 @@ import type {
   ArtistPick,
   TrackArtistsOut,
   CoversOut,
-  Answer,
+  Answer, Schemas,
 } from './types';
 
 import {
@@ -772,7 +772,8 @@ export const api = {
   releasesCount: () => request<Answer<'/api/releases/count', 'get'>>('GET', '/api/releases/count'),
   releasesSeen: (ids: number[]) => request<OkOut>('POST', '/api/releases/seen', { json: { ids } }),
   // «Статистика» (lib/stats.ts)
-  stats: (q: { period: StatsPeriod; by: StatsBy; limit: number }, signal?: AbortSignal) => request<StatsOut>('GET', withQuery('/api/stats', { ...q, tz: timeZone() }), { signal }),
+  stats: (q: { period: StatsPeriod; by: StatsBy; limit: number; user_id?: number }, signal?: AbortSignal) => request<StatsOut>('GET', withQuery('/api/stats', { ...q, tz: timeZone() }), { signal }),
+  statsListening: (q: { period: StatsPeriod; user_id?: number }, signal?: AbortSignal) => request<Schemas['InsightsListeningOut']>('GET', withQuery('/api/stats/listening', { ...q, tz: timeZone() }), { signal }),
   statsTrack: (ndSongId: string) => request<StatsTrackOut>('GET', withQuery('/api/stats/track', { nd_song_id: ndSongId })),
   statsCounts: () => request<Record<string, number>>('GET', '/api/stats/counts'),
   statsImport: (files: File[], onProgress?: (f: number) => void) => {

@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { navigate, useRoute } from '../lib/router';
 
-const VALID_SUBS = new Set(['listening', 'taste', 'map', 'mixes', 'waves']);
+const VALID_SUBS = new Set(['taste', 'map', 'mixes', 'waves']);
 
 /**
  * Legacy `/admin/user/:id?tab=…` route: unified into `/user/:id?tab=manage&sub=…`
@@ -12,6 +12,11 @@ export function AdminUserPage({ id }: { id: number }) {
   useEffect(() => {
     const oldTab = route.query.get('tab');
     const params = new URLSearchParams(route.query);
+    if (oldTab === 'listening') {
+      params.set('tab', 'stats');
+      navigate(`/user/${id}?${params.toString()}`, { replace: true });
+      return;
+    }
     params.set('tab', 'manage');
     if (oldTab && VALID_SUBS.has(oldTab)) {
       params.set('sub', oldTab);

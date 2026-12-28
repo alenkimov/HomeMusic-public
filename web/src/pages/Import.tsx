@@ -307,7 +307,7 @@ export function ImportsPage({ from = null, token = false }: { from?: ImportSourc
           Открыть предпросмотр
         </Button>
       </form>
-      <Link to="/stats" className="card mx-4 lg:mx-6 mt-3 flex items-center gap-3 p-4 hover:bg-hover">
+      <Link to="/user/me?tab=stats" className="card mx-4 lg:mx-6 mt-3 flex items-center gap-3 p-4 hover:bg-hover">
         <ServiceIcon service="spotify" size={22} />
         <span className="min-w-0 flex-1">
           <span className="block text-sm font-semibold">История прослушиваний</span>
