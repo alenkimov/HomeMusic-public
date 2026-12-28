@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { currentApiAccount, request } from '../api/http';
+import { ApiError, currentApiAccount, request } from '../api/http';
 import { queryClient } from './queryClient';
 
 export interface CustomAppIcon {
@@ -45,9 +45,11 @@ export const DEFAULT_APPEARANCE: AppearanceData = {
 const APPEARANCE_PATH = '/api/auth/appearance';
 const USER_CACHE_PREFIX = 'hm-appearance-v2:';
 const LAST_CACHE_KEY = 'hm-appearance-last';
+const PENDING_PREFIX = 'hm-appearance-pending:';
 const BUILTIN_ICON_IDS = new Set(['plectrum', 'resonance', 'crystal', 'overlap', 'spirit']);
 
 const lastAppearanceEvents = new EventTarget();
+let onlineFlushWindow: Window | null = null;
 
 export const appearanceQueryKey = (uid?: number) => ['appearance', uid] as const;
 
@@ -225,6 +227,7 @@ export function getAppearanceSnapshot(uid?: number): AppearanceData {
 }
 
 export function useAppearance(uid?: number): AppearanceData {
+  ensureOnlineFlushListener();
   const last = useSyncExternalStore(
     subscribeLastAppearance,
     readStableLastAppearance,
@@ -238,8 +241,10 @@ export function useAppearance(uid?: number): AppearanceData {
       initialDataUpdatedAt: 0,
       staleTime: 60_000,
       queryFn: async ({ signal }) => {
+        await flushPendingAppearance(uid);
         const res = await request<AppearanceData>('GET', APPEARANCE_PATH, { signal });
-        const clean = sanitizeAppearance(res);
+        const pending = readPendingAppearance(uid);
+        const clean = sanitizeAppearance(pending ? { ...res, ...pending } : res);
         if (uid != null) writeCachedAppearance(uid, clean);
         return clean;
       },
@@ -253,6 +258,98 @@ function resolveTargetUid(uid?: number): number | undefined {
   return uid ?? currentApiAccount() ?? undefined;
 }
 
+function pendingAppearanceKey(uid: number | undefined): string {
+  return `${PENDING_PREFIX}${uid ?? 'last'}`;
+}
+
+function sanitizePendingPatch(raw: unknown): AppearancePatch | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const patch: AppearancePatch = {};
+  if (typeof obj.accent === 'string') {
+    patch.accent = isPresetAccent(obj.accent)
+      ? obj.accent
+      : (normalizeHex(obj.accent) ?? PRESET_ACCENTS.green[1]);
+  }
+  if (Array.isArray(obj.custom_accents)) {
+    patch.custom_accents = dedupeCustomAccents(obj.custom_accents.filter((x): x is string => typeof x === 'string'));
+  }
+  if (typeof obj.icon === 'string' && obj.icon) {
+    patch.icon = obj.icon;
+  }
+  return Object.keys(patch).length > 0 ? patch : null;
+}
+
+export function readPendingAppearance(uid?: number): AppearancePatch | null {
+  const targetUid = resolveTargetUid(uid);
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const raw = localStorage.getItem(pendingAppearanceKey(targetUid));
+    if (!raw) return null;
+    return sanitizePendingPatch(JSON.parse(raw));
+  } catch (err) {
+    console.debug('appearance pending read skipped', err);
+    return null;
+  }
+}
+
+function writePendingAppearance(uid: number | undefined, patch: AppearancePatch | null): void {
+  const key = pendingAppearanceKey(uid);
+  try {
+    if (typeof localStorage === 'undefined') return;
+    if (!patch || Object.keys(patch).length === 0) {
+      localStorage.removeItem(key);
+    } else {
+      localStorage.setItem(key, JSON.stringify(patch));
+    }
+  } catch (err) {
+    console.debug('appearance pending write skipped', err);
+  }
+}
+
+function mergePendingAppearance(uid: number | undefined, cleanPatch: AppearancePatch): void {
+  const existing = readPendingAppearance(uid);
+  const merged = sanitizePendingPatch({ ...existing, ...cleanPatch });
+  writePendingAppearance(uid, merged);
+}
+
+function isValidationError(err: unknown): boolean {
+  return err instanceof ApiError && (err.status === 400 || err.status === 422);
+}
+
+export async function flushPendingAppearance(uid?: number): Promise<void> {
+  const targetUid = resolveTargetUid(uid);
+  const pending = readPendingAppearance(targetUid);
+  if (!pending) return;
+
+  try {
+    const res = await request<AppearanceData | undefined>('PUT', APPEARANCE_PATH, { json: pending });
+    const latest = readPendingAppearance(targetUid);
+    if (latest && JSON.stringify(latest) === JSON.stringify(pending)) {
+      writePendingAppearance(targetUid, null);
+    }
+    const base = getAppearanceSnapshot(targetUid);
+    saveAppearanceState(targetUid, res ?? { ...base, ...pending });
+  } catch (err) {
+    if (isValidationError(err)) {
+      writePendingAppearance(targetUid, null);
+      return;
+    }
+    console.debug('appearance pending flush deferred', err);
+  }
+}
+
+function ensureOnlineFlushListener(): void {
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+  if (onlineFlushWindow === window) return;
+  onlineFlushWindow = window;
+  window.addEventListener('online', () => {
+    void flushPendingAppearance();
+  });
+}
+
+ensureOnlineFlushListener();
+
 function saveAppearanceState(uid: number | undefined, next: AppearanceData): AppearanceData {
   const clean = sanitizeAppearance(next);
   if (uid != null) queryClient.setQueryData(appearanceQueryKey(uid), clean);
@@ -261,6 +358,7 @@ function saveAppearanceState(uid: number | undefined, next: AppearanceData): App
 }
 
 export async function putAppearance(patch: AppearancePatch, uid?: number): Promise<AppearanceData> {
+  ensureOnlineFlushListener();
   const targetUid = resolveTargetUid(uid);
   const cleanPatch: AppearancePatch = {};
   if (patch.accent !== undefined) {
@@ -280,13 +378,20 @@ export async function putAppearance(patch: AppearancePatch, uid?: number): Promi
     await queryClient.cancelQueries({ queryKey: appearanceQueryKey(targetUid) });
   }
   const optimistic = saveAppearanceState(targetUid, { ...prev, ...cleanPatch });
+  const existingPending = readPendingAppearance(targetUid);
+  const payload = existingPending ? { ...existingPending, ...cleanPatch } : cleanPatch;
 
   try {
-    const res = await request<AppearanceData | undefined>('PUT', APPEARANCE_PATH, { json: cleanPatch });
+    const res = await request<AppearanceData | undefined>('PUT', APPEARANCE_PATH, { json: payload });
+    if (existingPending) writePendingAppearance(targetUid, null);
     return saveAppearanceState(targetUid, res ?? optimistic);
   } catch (err) {
-    saveAppearanceState(targetUid, prev);
-    throw err;
+    if (isValidationError(err)) {
+      saveAppearanceState(targetUid, prev);
+      throw err;
+    }
+    mergePendingAppearance(targetUid, cleanPatch);
+    return optimistic;
   }
 }
 

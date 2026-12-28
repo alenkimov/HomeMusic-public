@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
-import { APP_ICONS } from '../lib/appIcon';
+import { APP_ICONS, resolveIconSelection } from '../lib/appIcon';
 import { PRESET_ACCENTS, normalizeHex, putAppearance, type PresetAccent } from '../lib/appearance';
+import { buildAnimatedBuiltinPath, useBeatLevels } from '../lib/beatIcon';
 import { Link } from '../lib/router';
 import { useSession } from '../lib/session';
 import { toastError } from '../lib/ui';
@@ -13,6 +14,12 @@ import { cx } from './ui';
 export function LogoAppearanceMenu({ nativeWin }: { nativeWin: boolean }) {
   const { me } = useSession();
   const { appearance, busy: accentBusy, saveCustomAccent, removeCustomAccent } = useAccentActions(me.id);
+  const resolvedIcon = resolveIconSelection(appearance.icon, appearance.custom_icons);
+  const beat = useBeatLevels(!resolvedIcon.custom);
+  const animatedPath =
+    !resolvedIcon.custom && (beat.bass > 0.005 || beat.mid > 0.005)
+      ? buildAnimatedBuiltinPath(resolvedIcon.builtin, beat.bass, beat.mid)
+      : undefined;
   const anchorRef = useRef<HTMLSpanElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuPos, setMenuPos] = useState<FloatingPos | null>(null);
@@ -65,7 +72,7 @@ export function LogoAppearanceMenu({ nativeWin }: { nativeWin: boolean }) {
           onContextMenu={openContextMenu}
           className="flex h-9 items-center gap-2 rounded-full px-1.5 text-fg transition-opacity hover:opacity-90"
         >
-          <AppLogoMark size={26} />
+          <AppLogoMark size={26} customPath={animatedPath} />
           {!nativeWin && <span className="hidden text-[15px] font-bold tracking-tight xl:inline">HomeMusic</span>}
         </Link>
       </span>

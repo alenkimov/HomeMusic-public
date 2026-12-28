@@ -128,6 +128,21 @@ cat > /tmp/ios-work/build/Info-xtool.plist <<EOF
 </plist>
 EOF
 
+python3 - <<'PY'
+import plistlib
+p = "/tmp/ios-work/build/Info-xtool.plist"
+with open(p, "rb") as f: d = plistlib.load(f)
+alts = {
+    f"Alt-{i}-{c}": {"CFBundleIconFiles": [f"Alt-{i}-{c}"], "UIPrerenderedIcon": True}
+    for i in ("plectrum", "resonance", "crystal", "overlap", "spirit")
+    for c in ("green", "blue", "orange", "lavender", "pink", "mono", "red", "gold", "cyan", "indigo")
+    if not (i == "plectrum" and c == "green")
+}
+d["CFBundleIcons"]["CFBundleAlternateIcons"] = alts
+d["CFBundleIcons~ipad"]["CFBundleAlternateIcons"] = alts
+with open(p, "wb") as f: plistlib.dump(d, f, sort_keys=False)
+PY
+
 cd /tmp/ios-work
 xtool dev build -c release --ipa
 python3 - <<'PY'
@@ -135,6 +150,9 @@ import struct, sys, zipfile
 
 ipa_path = "/tmp/ios-work/xtool/HomeMusic.ipa"
 with zipfile.ZipFile(ipa_path, "r") as zf:
+    names = set(zf.namelist())
+    for req in ("Payload/HomeMusic.app/Alt-plectrum-blue@2x.png", "Payload/HomeMusic.app/Alt-spirit-lavender@3x.png"):
+        assert req in names, f"Missing alternate icon in IPA: {req}"
     binary = zf.read("Payload/HomeMusic.app/HomeMusic")
 
 _, _, _, _, ncmds, _, _, _ = struct.unpack_from("<IIIIIIII", binary, 0)

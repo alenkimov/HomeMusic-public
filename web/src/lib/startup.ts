@@ -83,7 +83,7 @@ export function startupFacts(facts: Record<string, number | boolean | string>) {
   if (sent) tell(facts);
   else extra = { ...extra, ...facts };
 }
-if (typeof window !== 'undefined') {
+if (typeof window !== 'undefined' && typeof window.setTimeout === 'function') {
   window.setTimeout(() => {
     const started = performance.now();
     storeSizes().then(

@@ -142,11 +142,13 @@ export function AppLogoMark({
   size = 26,
   iconId,
   customIcon,
+  customPath,
   className,
 }: {
   size?: number;
   iconId?: string;
   customIcon?: CustomAppIcon | null;
+  customPath?: string;
   className?: string;
 }) {
   const { builtin, custom } = useResolvedAppIcon(iconId, customIcon);
@@ -179,7 +181,7 @@ export function AppLogoMark({
       <path
         fill="currentColor"
         fillRule={spec.evenOdd ? 'evenodd' : undefined}
-        d={spec.path}
+        d={customPath ?? spec.path}
       />
     </svg>
   );

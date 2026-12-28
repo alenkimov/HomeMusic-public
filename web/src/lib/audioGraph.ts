@@ -28,6 +28,8 @@ let filters: BiquadFilterNode[] = [];
 let limiter: DynamicsCompressorNode | null = null;
 let analyser: AnalyserNode | null = null;
 let analyserBuf: Float32Array<ArrayBuffer> | null = null;
+let freqBuf: Uint8Array<ArrayBuffer> | null = null;
+let midScratch: Uint8Array<ArrayBuffer> | null = null;
 const decks = new WeakMap<HTMLAudioElement, DeckNodes>();
 const deckTargets = new WeakMap<HTMLAudioElement, { lufs: number | null; peak: number | null }>();
 const fallbackMultipliers = new WeakMap<HTMLAudioElement, number>();
@@ -104,6 +106,8 @@ function ensureContext(): AudioContext | null {
     limiter = comp;
     analyser = an;
     analyserBuf = new Float32Array(new ArrayBuffer(an.fftSize * 4));
+    freqBuf = new Uint8Array(new ArrayBuffer(an.frequencyBinCount));
+    midScratch = new Uint8Array(new ArrayBuffer(an.frequencyBinCount));
     applyEqNodes();
     return ac;
   } catch {
@@ -276,6 +280,53 @@ export function readAudioGraphRms(): number | null {
   let sum = 0;
   for (let i = 0; i < analyserBuf.length; i++) sum += analyserBuf[i] * analyserBuf[i];
   return Math.min(1, Math.sqrt(sum / analyserBuf.length) * 3.2);
+}
+
+/** Read real-time normalized bass (kick ~35..190 Hz) and mid (vocal/snare ~350..3600 Hz) energy (0..1). */
+export function readAudioBeatBands(): { bass: number; mid: number } | null {
+  if (!ctx || !analyser || !freqBuf || ctx.state !== 'running') return null;
+  analyser.getByteFrequencyData(freqBuf);
+
+  const sampleRate = ctx.sampleRate > 0 ? ctx.sampleRate : 48_000;
+  const hzPerBin = sampleRate / analyser.fftSize;
+
+  const bassStart = Math.max(1, Math.floor(35 / hzPerBin));
+  const bassEnd = Math.min(freqBuf.length - 1, Math.max(bassStart, Math.round(190 / hzPerBin)));
+  let bassPeak = 0;
+  let bassSqSum = 0;
+  for (let i = bassStart; i <= bassEnd; i++) {
+    const v = freqBuf[i] / 255;
+    if (v > bassPeak) bassPeak = v;
+    bassSqSum += v * v;
+  }
+  const bassCount = bassEnd - bassStart + 1;
+  const bassRms = Math.sqrt(bassSqSum / bassCount);
+  const bassRaw = 0.6 * bassPeak + 0.4 * bassRms;
+  const bassFloor = 85 / 255;
+  const bassClamped = Math.max(0, Math.min(1, (bassRaw - bassFloor) / (1 - bassFloor)));
+  const bass = Math.max(0, Math.min(1, Math.pow(bassClamped, 1.35)));
+
+  const midStart = Math.max(bassEnd + 1, Math.ceil(350 / hzPerBin));
+  const midEnd = Math.min(freqBuf.length - 1, Math.max(midStart, Math.floor(3600 / hzPerBin)));
+  const midCount = midEnd - midStart + 1;
+  let midSum = 0;
+  for (let i = 0; i < midCount; i++) {
+    const byte = freqBuf[midStart + i];
+    midSum += byte;
+    if (midScratch) midScratch[i] = byte;
+  }
+  const midAvg = midSum / (midCount * 255);
+  let midQ75 = midAvg;
+  if (midScratch) {
+    const slice = midScratch.subarray(0, midCount);
+    slice.sort();
+    midQ75 = slice[Math.floor(midCount * 0.75)] / 255;
+  }
+  const midRaw = 0.55 * midQ75 + 0.45 * midAvg;
+  const midFloor = 65 / 255;
+  const mid = Math.max(0, Math.min(1, (midRaw - midFloor) / (1 - midFloor)));
+
+  return { bass, mid };
 }
 
 /** Expose limiter ref check for diagnostics/tests. */

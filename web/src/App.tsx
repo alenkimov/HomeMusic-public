@@ -3,6 +3,7 @@ import './components/collection.css';
 import { accentHex, useAccent } from './components/Accent';
 import { AppLogoTile } from './components/AppLogo';
 import { useFaviconSync } from './lib/appIcon';
+import { useWindowsBeatSync } from './lib/beatIcon';
 import { PageScrollbar } from './components/PageScrollbar';
 import { startupStep } from './lib/startup';
 import { useVersionLabelsSync } from './lib/versionLabels';
@@ -532,6 +533,7 @@ export function App() {
   const uid = me?.id;
   const accent = useAccent(uid);
   useFaviconSync(accentHex(accent), uid);
+  useWindowsBeatSync(accentHex(accent), uid);
   useEffect(() => uid != null ? watchManualQueue() : undefined, [uid]);
   // the kept lists, as subscriptions: brought up to date when the app opens for the account
   useEffect(() => { if (uid != null) void initOffline().then(() => syncKept()); }, [uid]);

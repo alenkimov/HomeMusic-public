@@ -8,6 +8,7 @@ import { getNativeIos } from '../lib/nativeIos';
 import { useOfflineBannerState } from '../lib/netNotice';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
+import { useUpdateState } from '../lib/update';
 import { useVersion } from '../lib/version';
 import { Icon, type IconName } from './Icon';
 import { cx } from './ui';
@@ -30,10 +31,17 @@ const TABS: Array<{ id: Tab; to: string; label: string; icon: IconName }> = [
 /** The tab a route's own tab shows under: the downloads live in «Меню». */
 const shownTab = (t: Tab | null): Tab | null => (t && !TABS.some((x) => x.id === t) ? 'more' : t);
 
+export function resolveMoreTabAppearance(showOffline: boolean, hasAnyUpdate: boolean): { icon: IconName; toneClass?: string } {
+  if (showOffline) return { icon: 'wifiOff', toneClass: 'text-info' };
+  if (hasAnyUpdate) return { icon: 'install', toneClass: 'text-accent' };
+  return { icon: 'menu' };
+}
+
 export function TabBar({ active: routeTab, last }: { active: Tab | null; last: Partial<Record<Tab, string>> }) {
   const activeDownloads = useActiveDownloads();
   const fresh = useVersion().fresh; // a release not opened yet: a dot on «Меню»
   const { showOffline } = useOfflineBannerState();
+  const webUpdate = useUpdateState();
   const nativeAndroid = getNativeAndroid();
   const nativeIos = getNativeIos();
   const androidLatest = useHubQuery({
@@ -53,6 +61,8 @@ export function TabBar({ active: routeTab, last }: { active: Tab | null; last: P
     (nativeAndroid && androidLatest?.available && androidLatest.version_code > androidCode)
     || isIosUpdateAvailable(nativeIos, iosLatest),
   );
+  const hasAnyUpdate = hasAppUpdate || Boolean(webUpdate.available);
+  const moreLook = resolveMoreTabAppearance(showOffline, hasAnyUpdate);
   const active = shownTab(routeTab);
 
   return (
@@ -84,27 +94,24 @@ export function TabBar({ active: routeTab, last }: { active: Tab | null; last: P
               >
                 <span className="relative">
                   <Icon
-                    name={t.id === 'more' && showOffline ? 'wifiOff' : t.icon}
+                    name={t.id === 'more' ? moreLook.icon : t.icon}
                     size={24}
                     stroke={on ? 2.4 : 2}
-                    className={t.id === 'more' && showOffline ? 'text-info' : undefined}
+                    className={t.id === 'more' ? moreLook.toneClass : undefined}
                   />
                   {t.id === 'more' && activeDownloads > 0 && (
                     <span className="absolute -right-2.5 -top-1.5 min-w-4 rounded-full bg-accent px-1 text-center text-[10px] font-bold leading-4 text-on-accent">
                       {activeDownloads > 99 ? '99+' : activeDownloads}
                     </span>
                   )}
-                  {t.id === 'more' && !activeDownloads && showOffline && (
-                    <span className="absolute -right-1 -top-0.5 size-2 rounded-full bg-info" aria-label="Без сети" />
-                  )}
-                  {t.id === 'more' && !activeDownloads && !showOffline && (fresh || hasAppUpdate) && (
+                  {t.id === 'more' && !activeDownloads && !showOffline && !hasAnyUpdate && fresh && (
                     <span
                       className="absolute -right-1 -top-0.5 size-2 rounded-full bg-accent"
-                      aria-label={hasAppUpdate ? 'Есть обновление' : 'Что нового'}
+                      aria-label="Что нового"
                     />
                   )}
                 </span>
-                <span className={cx(on && 'font-semibold', t.id === 'more' && showOffline && 'text-info')}>{t.label}</span>
+                <span className={cx(on && 'font-semibold', t.id === 'more' && moreLook.toneClass)}>{t.label}</span>
               </Link>
             </li>
           );

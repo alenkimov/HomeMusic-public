@@ -365,6 +365,11 @@ struct RpcRequest {
     png48: Option<String>,
     png64: Option<String>,
     png256: Option<String>,
+    bass: Option<f32>,
+    mid: Option<f32>,
+    active: Option<bool>,
+    icon: Option<String>,
+    accent: Option<String>,
 }
 
 impl Default for RpcRequest {
@@ -388,6 +393,11 @@ impl Default for RpcRequest {
             png48: None,
             png64: None,
             png256: None,
+            bass: None,
+            mid: None,
+            active: None,
+            icon: None,
+            accent: None,
         }
     }
 }
@@ -498,11 +508,58 @@ fn handle_updater_rpc(app: &AppHandle, state: &Arc<PlayerState>, req: &RpcReques
     }
 }
 
+fn handle_appearance_rpc(app: &AppHandle, req: &RpcRequest) -> Option<Value> {
+    match req.cmd.as_str() {
+        "setAppIcon" => {
+            let Some(p32) = req.png32.as_deref() else {
+                return Some(json!({ "ok": false, "error": "Не передана иконка 32x32" }));
+            };
+            let Some(p64) = req.png64.as_deref() else {
+                return Some(json!({ "ok": false, "error": "Не передана иконка 64x64" }));
+            };
+            let Some(p256) = req.png256.as_deref() else {
+                return Some(json!({ "ok": false, "error": "Не передана иконка 256x256" }));
+            };
+            let res = match app_icon::apply_app_icon(
+                app,
+                req.key.as_deref(),
+                app_icon::IconFrames {
+                    png16: req.png16.as_deref(),
+                    png24: req.png24.as_deref(),
+                    png32: p32,
+                    png48: req.png48.as_deref(),
+                    png64: p64,
+                    png256: p256,
+                },
+            ) {
+                Ok(()) => json!({ "ok": true }),
+                Err(err) => json!({ "ok": false, "error": err }),
+            };
+            Some(res)
+        }
+        "setBeatLevels" => {
+            app_icon::set_beat_levels(
+                app,
+                req.active.unwrap_or(false),
+                req.bass.unwrap_or(0.0),
+                req.mid.unwrap_or(0.0),
+                req.icon.as_deref(),
+                req.accent.as_deref(),
+            );
+            Some(json!({ "ok": true }))
+        }
+        _ => None,
+    }
+}
+
 fn handle_rpc(app: &AppHandle, state: &Arc<PlayerState>, req: RpcRequest) -> Value {
     if let Some(res) = handle_window_rpc(app, &req.cmd) {
         return res;
     }
     if let Some(res) = handle_updater_rpc(app, state, &req) {
+        return res;
+    }
+    if let Some(res) = handle_appearance_rpc(app, &req) {
         return res;
     }
     match req.cmd.as_str() {
@@ -619,32 +676,6 @@ fn handle_rpc(app: &AppHandle, state: &Arc<PlayerState>, req: RpcRequest) -> Val
                 }
             }
             json!({ "ok": true })
-        }
-        "setAppIcon" => {
-            let Some(p32) = req.png32.as_deref() else {
-                return json!({ "ok": false, "error": "Не передана иконка 32x32" });
-            };
-            let Some(p64) = req.png64.as_deref() else {
-                return json!({ "ok": false, "error": "Не передана иконка 64x64" });
-            };
-            let Some(p256) = req.png256.as_deref() else {
-                return json!({ "ok": false, "error": "Не передана иконка 256x256" });
-            };
-            match app_icon::apply_app_icon(
-                app,
-                req.key.as_deref(),
-                app_icon::IconFrames {
-                    png16: req.png16.as_deref(),
-                    png24: req.png24.as_deref(),
-                    png32: p32,
-                    png48: req.png48.as_deref(),
-                    png64: p64,
-                    png256: p256,
-                },
-            ) {
-                Ok(()) => json!({ "ok": true }),
-                Err(err) => json!({ "ok": false, "error": err }),
-            }
         }
         _ => json!({ "ok": false, "error": "Неизвестная команда" }),
     }
@@ -924,7 +955,11 @@ fn build_tray(app: &AppHandle, state: &Arc<PlayerState>) -> tauri::Result<()> {
             }
         });
 
-    if let Some(icon) = app_icon::load_saved_tray_icon().or_else(|| app.default_window_icon().cloned()) {
+    if let Some(icon) = app_icon::load_saved_tray_icon().or_else(|| {
+        let def = app.default_window_icon().cloned()?;
+        app_icon::cache_fallback_tray_icon(&def);
+        Some(def)
+    }) {
         builder = builder.icon(icon);
     }
     builder.build(app)?;
@@ -1048,7 +1083,11 @@ fn build_main_window(app: &tauri::App, state: &Arc<PlayerState>) -> tauri::Resul
     }
 
     let win = win_builder.build()?;
-    if let Some(icon) = app_icon::load_saved_window_icon().or_else(|| app.default_window_icon().cloned()) {
+    if let Some(icon) = app_icon::load_saved_window_icon().or_else(|| {
+        let def = app.default_window_icon().cloned()?;
+        app_icon::cache_fallback_window_icon(&def);
+        Some(def)
+    }) {
         let _ = win.set_icon(icon);
     }
     app_icon::restore_saved_win32_hicons(&win);

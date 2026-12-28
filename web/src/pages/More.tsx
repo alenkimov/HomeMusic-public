@@ -31,12 +31,14 @@ import { useActiveDownloads } from '../lib/activeDownloads';
 import { useOfflineBannerState } from '../lib/netNotice';
 import { Link, useRoute } from '../lib/router';
 import { openAndroidUpdate } from '../lib/androidUpdate';
+import { setBeatIconEnabled, useBeatIconEnabled } from '../lib/beatIcon';
 import { isIosUpdateAvailable, openIosUpdate } from '../lib/iosUpdate';
 import { openWindowsUpdate } from '../lib/windowsUpdate';
 import { IOS, IOS_BROWSER } from '../lib/listenState';
 import { getNativeAndroid, isAndroidBrowser } from '../lib/nativeAndroid';
 import { getNativeIos, iosNativeVersionName, openIosServerPrompt } from '../lib/nativeIos';
 import { getNativeWindows, isWindowsBrowser, openWindowsServerPrompt } from '../lib/nativeWindows';
+import { applyUpdateNow, useUpdateState } from '../lib/update';
 import { WEB_VERSION, useVersion } from '../lib/version';
 import { confirmDialog } from '../lib/ui';
 
@@ -55,6 +57,7 @@ window.addEventListener('beforeinstallprompt', (e) => {
 export function MorePage() {
   const { me, logout } = useSession();
   const dockLyric = useDockLyricEnabled();
+  const beatIcon = useBeatIconEnabled();
   const forYouStyle = useForYouStyle();
   const playerCardStyle = usePlayerCardStyle();
   const playback = usePlaybackSettings();
@@ -129,13 +132,22 @@ export function MorePage() {
   const winHasUpdate = Boolean(
     nativeWin && windowsLatest?.available && (windowsLatest.version_code ?? 0) > winVersionCode,
   );
+  const webUpdate = useUpdateState();
+  const hasNativeUpdate = iosHasUpdate || androidHasUpdate || winHasUpdate;
   const appUpdate = iosHasUpdate
-    ? { version: iosLatest?.version_name, open: openIosUpdate }
+    ? { version: iosLatest?.version_name, badge: undefined as string | undefined, disabled: false, open: openIosUpdate }
     : androidHasUpdate
-      ? { version: androidLatest?.version_name, open: openAndroidUpdate }
+      ? { version: androidLatest?.version_name, badge: undefined as string | undefined, disabled: false, open: openAndroidUpdate }
       : winHasUpdate
-        ? { version: windowsLatest?.version_name, open: openWindowsUpdate }
-        : null;
+        ? { version: windowsLatest?.version_name, badge: undefined as string | undefined, disabled: false, open: openWindowsUpdate }
+        : webUpdate.available
+          ? {
+              version: undefined,
+              badge: webUpdate.applying ? 'Обновляем…' : 'Обновить',
+              disabled: webUpdate.applying,
+              open: () => { void applyUpdateNow(); },
+            }
+          : null;
   const apkSizeLabel = androidLatest?.size_bytes
     ? `${(androidLatest.size_bytes / (1024 * 1024)).toFixed(1).replace('.', ',')} МБ`
     : undefined;
@@ -232,70 +244,38 @@ export function MorePage() {
                 />
               </div>
             </li>
-            <li>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={dockLyric}
-                onClick={() => setDockLyricEnabled(!dockLyric)}
-                className="flex w-full items-center gap-3 rounded-lg px-2 py-2.5 text-left text-[15px] transition-colors duration-150 hover:bg-fg/[0.06] active:bg-fg/[0.11]"
-              >
-                <span className="grid size-6 shrink-0 place-items-center text-muted">
-                  <Icon name="lyrics" size={17} />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate">Слово караоке над полосой</span>
-                  <span className="block text-xs text-muted">Текущее слово над полосой перемотки в плеере на ПК</span>
-                </span>
-                <span className={cx('relative h-6 w-10 shrink-0 rounded-full transition-colors', dockLyric ? 'bg-accent' : 'bg-fg/20')}>
-                  <span className={cx('absolute top-0.5 h-5 w-5 rounded-full bg-bg transition-[left]', dockLyric ? 'left-[18px]' : 'left-0.5')} />
-                </span>
-              </button>
-            </li>
+            <SwitchItem
+              icon="lyrics"
+              title="Слово караоке над полосой"
+              subtitle="Текущее слово над полосой перемотки в плеере на ПК"
+              checked={dockLyric}
+              onToggle={() => setDockLyricEnabled(!dockLyric)}
+            />
+            <SwitchItem
+              icon="wave"
+              title="Живая иконка под бит"
+              subtitle="Движение полосок логотипа в шапке и иконки в трее Windows в такт музыке"
+              checked={beatIcon}
+              onToggle={() => setBeatIconEnabled(!beatIcon)}
+            />
           </Group>
           <Group title="Воспроизведение">
             {!IOS_BROWSER && (
-              <li>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={playback.normalizeLoudness}
-                  onClick={() => updatePlaybackSettings({ normalizeLoudness: !playback.normalizeLoudness })}
-                  className="flex w-full items-center gap-3 rounded-lg px-2 py-2.5 text-left text-[15px] transition-colors duration-150 hover:bg-fg/[0.06] active:bg-fg/[0.11]"
-                >
-                  <span className="grid size-6 shrink-0 place-items-center text-muted">
-                    <Icon name="volume" size={17} />
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate">Выравнивание громкости</span>
-                    <span className="block text-xs text-muted">Единый уровень −14 LUFS без перегруза по пикам</span>
-                  </span>
-                  <span className={cx('relative h-6 w-10 shrink-0 rounded-full transition-colors', playback.normalizeLoudness ? 'bg-accent' : 'bg-fg/20')}>
-                    <span className={cx('absolute top-0.5 h-5 w-5 rounded-full bg-bg transition-[left]', playback.normalizeLoudness ? 'left-[18px]' : 'left-0.5')} />
-                  </span>
-                </button>
-              </li>
+              <SwitchItem
+                icon="volume"
+                title="Выравнивание громкости"
+                subtitle="Единый уровень −14 LUFS без перегруза по пикам"
+                checked={playback.normalizeLoudness}
+                onToggle={() => updatePlaybackSettings({ normalizeLoudness: !playback.normalizeLoudness })}
+              />
             )}
-            <li>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={playback.smartTransitions}
-                onClick={() => updatePlaybackSettings({ smartTransitions: !playback.smartTransitions })}
-                className="flex w-full items-center gap-3 rounded-lg px-2 py-2.5 text-left text-[15px] transition-colors duration-150 hover:bg-fg/[0.06] active:bg-fg/[0.11]"
-              >
-                <span className="grid size-6 shrink-0 place-items-center text-muted">
-                  <Icon name="sparkle" size={17} />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate">Умные переходы</span>
-                  <span className="block text-xs text-muted">Пропуск тишины в начале и конце; внутри альбома паузы сохраняются</span>
-                </span>
-                <span className={cx('relative h-6 w-10 shrink-0 rounded-full transition-colors', playback.smartTransitions ? 'bg-accent' : 'bg-fg/20')}>
-                  <span className={cx('absolute top-0.5 h-5 w-5 rounded-full bg-bg transition-[left]', playback.smartTransitions ? 'left-[18px]' : 'left-0.5')} />
-                </span>
-              </button>
-            </li>
+            <SwitchItem
+              icon="sparkle"
+              title="Умные переходы"
+              subtitle="Пропуск тишины в начале и конце; внутри альбома паузы сохраняются"
+              checked={playback.smartTransitions}
+              onToggle={() => updatePlaybackSettings({ smartTransitions: !playback.smartTransitions })}
+            />
             {!IOS_BROWSER && (
               <li className="flex flex-wrap items-center gap-3 px-2 py-2.5 text-[15px]">
                 <span className="grid size-6 shrink-0 place-items-center text-muted">
@@ -441,14 +421,19 @@ export function MorePage() {
       {appUpdate && (
         <button
           type="button"
+          disabled={appUpdate.disabled}
           onClick={appUpdate.open}
-          className="mb-4 flex min-h-11 w-full items-center gap-3 rounded-xl border border-accent/30 bg-accent/12 px-3.5 py-2.5 text-left text-sm text-fg transition-colors hover:bg-accent/18 active:bg-accent/24"
+          className="mb-4 flex min-h-11 w-full items-center gap-3 rounded-xl border border-accent/30 bg-accent/12 px-3.5 py-2.5 text-left text-sm text-fg transition-colors hover:bg-accent/18 active:bg-accent/24 disabled:opacity-70"
         >
           <Icon name="install" size={18} className="shrink-0 text-accent" />
           <span className="min-w-0 flex-1 truncate font-medium">
             {appUpdate.version ? `Доступно обновление приложения · v${appUpdate.version}` : 'Доступно обновление приложения'}
           </span>
-          <Icon name="chevron" size={16} className="shrink-0 text-accent/80" />
+          {appUpdate.badge ? (
+            <Badge solid size="md" tone="accent">{appUpdate.badge}</Badge>
+          ) : (
+            <Icon name="chevron" size={16} className="shrink-0 text-accent/80" />
+          )}
         </button>
       )}
       <div className="grid items-start gap-(--section-gap) @[46rem]:grid-cols-2 @[46rem]:gap-x-10">
@@ -506,7 +491,7 @@ export function MorePage() {
             </Group>
           )}
           <Group title="Управление">
-            <Item icon="sliders" to="/more?section=settings" title="Настройки" value={appUpdate ? 'Есть обновление' : undefined} />
+            <Item icon="sliders" to="/more?section=settings" title="Настройки" value={hasNativeUpdate ? 'Есть обновление' : undefined} />
             <Item icon="transfer" to="/more?section=import" title="Перенести музыку" />
             {me.is_admin && <Item icon="menu" to="/more?section=admin" title="Администрирование" />}
           </Group>
@@ -520,6 +505,43 @@ export function MorePage() {
         </Link>
       </p>
     </div>
+  );
+}
+
+function SwitchItem({
+  icon,
+  title,
+  subtitle,
+  checked,
+  onToggle,
+}: {
+  icon: IconName;
+  title: string;
+  subtitle: string;
+  checked: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <li>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        onClick={onToggle}
+        className="flex min-h-11 w-full items-center gap-3 rounded-lg px-2 py-2.5 text-left text-[15px] transition-colors duration-150 hover:bg-fg/[0.06] active:bg-fg/[0.11]"
+      >
+        <span className="grid size-6 shrink-0 place-items-center text-muted">
+          <Icon name={icon} size={17} />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate">{title}</span>
+          <span className="block text-xs text-muted">{subtitle}</span>
+        </span>
+        <span className={cx('relative h-6 w-10 shrink-0 rounded-full transition-colors', checked ? 'bg-accent' : 'bg-fg/20')}>
+          <span className={cx('absolute top-0.5 h-5 w-5 rounded-full bg-bg transition-[left]', checked ? 'left-[18px]' : 'left-0.5')} />
+        </span>
+      </button>
+    </li>
   );
 }
 

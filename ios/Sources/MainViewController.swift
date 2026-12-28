@@ -60,6 +60,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
 
     private var pageReady = false
     private var pendingRoute: String?
+    private var pendingAlternateIcon: String??
     private var deckLoadSeq: [Int: Int] = [:]
     private var bgTransitionTask: UIBackgroundTaskIdentifier = .invalid
     private var bgTransitionTimer: Timer?
@@ -361,6 +362,20 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
 
     @objc private func handleScreenshotOrForeground(_ note: Notification) {
         recoverWebViewSurface(isScreenshot: note.name == UIApplication.userDidTakeScreenshotNotification)
+        if note.name == UIApplication.didBecomeActiveNotification, let pending = pendingAlternateIcon {
+            applyAlternateAppIcon(pending)
+        }
+    }
+
+    private func applyAlternateAppIcon(_ target: String?) {
+        guard UIApplication.shared.supportsAlternateIcons else { return }
+        guard UIApplication.shared.applicationState == .active else {
+            pendingAlternateIcon = .some(target)
+            return
+        }
+        pendingAlternateIcon = nil
+        guard UIApplication.shared.alternateIconName != target else { return }
+        UIApplication.shared.setAlternateIconName(target) { _ in }
     }
 
     private func recoverWebViewSurface(isScreenshot: Bool) {
@@ -770,6 +785,12 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
             let disabled = (body["disabled"] as? Bool) ?? false
             DispatchQueue.main.async {
                 UIApplication.shared.isIdleTimerDisabled = disabled
+            }
+        case "setAlternateIcon":
+            let rawName = (body["iconName"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let target: String? = (rawName == nil || rawName!.isEmpty || rawName == "Alt-plectrum-green") ? nil : rawName
+            DispatchQueue.main.async { [weak self] in
+                self?.applyAlternateAppIcon(target)
             }
         case "searchBarSync":
             let visible = (body["visible"] as? Bool) ?? false

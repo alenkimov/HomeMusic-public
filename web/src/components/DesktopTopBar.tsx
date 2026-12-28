@@ -22,13 +22,15 @@ import { enc, Link, navigate, useHistoryNav, useRoute } from '../lib/router';
 import { useSession } from '../lib/session';
 import { spotifyURL } from '../lib/spotify';
 import { confirmDialog } from '../lib/ui';
+import { applyUpdateNow, useUpdateState } from '../lib/update';
 import { useVersion } from '../lib/version';
+import { applyWindowsUpdateNow, openWindowsUpdate, useWindowsUpdateState, type WindowsUpdatePhase } from '../lib/windowsUpdate';
 import { FloatingPanel, placeFloatingPanel, type FloatingPos } from './FloatingPanel';
 import { Icon, type IconName } from './Icon';
 import { LogoAppearanceMenu } from './LogoAppearanceMenu';
 import { SearchPill } from './SearchPill';
 import { FOCUS_SEARCH } from './TabBar';
-import { cx } from './ui';
+import { Spinner, cx } from './ui';
 
 interface WinHostWindow extends Window {
   __hmWinMaximized?: (max: boolean) => void;
@@ -383,6 +385,150 @@ function TopBarAccountMenu({ nativeWin, routeFull }: { nativeWin: boolean; route
   );
 }
 
+export type TopBarUpdateAction =
+  | { kind: 'win_applying' }
+  | { kind: 'win_downloading'; pct: number | null }
+  | { kind: 'win_waiting' }
+  | { kind: 'win_available'; versionName?: string | null }
+  | { kind: 'web_available'; applying: boolean };
+
+export interface TopBarUpdateInput {
+  nativeWin: boolean;
+  winPhase: WindowsUpdatePhase;
+  winDownloadedBytes: number;
+  winTotalBytes: number;
+  winSkippedCode: number | null;
+  winLatestAvailable: boolean;
+  winLatestCode: number;
+  winLatestVersion?: string | null;
+  winCurrentCode: number;
+  webAvailable: string | null;
+  webApplying: boolean;
+}
+
+export function resolveTopBarUpdate(input: TopBarUpdateInput): TopBarUpdateAction | null {
+  if (input.nativeWin) {
+    if (input.winPhase === 'applying') return { kind: 'win_applying' };
+    if (input.winPhase === 'downloading') {
+      const pct = input.winTotalBytes > 0
+        ? Math.min(100, Math.max(0, Math.round((input.winDownloadedBytes / input.winTotalBytes) * 100)))
+        : null;
+      return { kind: 'win_downloading', pct };
+    }
+    if (input.winPhase === 'waiting_track') return { kind: 'win_waiting' };
+    const winHasUpdate = Boolean(
+      input.winLatestAvailable
+      && input.winLatestCode > input.winCurrentCode
+      && input.winSkippedCode !== input.winLatestCode,
+    );
+    if (winHasUpdate) return { kind: 'win_available', versionName: input.winLatestVersion };
+  }
+  if (input.webAvailable) {
+    return { kind: 'web_available', applying: input.webApplying };
+  }
+  return null;
+}
+
+function TopBarUpdatePill({ nativeWin, online }: { nativeWin: boolean; online: boolean }) {
+  const windowsLatest = useHubQuery({
+    queryKey: qk.system.windowsLatest(),
+    queryFn: (s) => api.windowsLatest(s),
+    enabled: online && nativeWin,
+    keep: 'menu:windows',
+  }).data;
+  const winState = useWindowsUpdateState();
+  const webUpdate = useUpdateState();
+
+  const action = resolveTopBarUpdate({
+    nativeWin,
+    winPhase: winState.phase,
+    winDownloadedBytes: winState.downloadedBytes,
+    winTotalBytes: winState.totalBytes,
+    winSkippedCode: winState.skippedCode,
+    winLatestAvailable: Boolean(windowsLatest?.available),
+    winLatestCode: windowsLatest?.version_code ?? 0,
+    winLatestVersion: windowsLatest?.version_name,
+    winCurrentCode: windowsNativeVersionCode(),
+    webAvailable: webUpdate.available,
+    webApplying: webUpdate.applying,
+  });
+
+  if (!action) return null;
+
+  const pillBase = 'mr-1 inline-flex h-8 w-8 shrink-0 items-center justify-center gap-1.5 rounded-full text-xs font-semibold transition-[filter,background-color,transform] duration-150 xl:w-auto xl:px-3';
+  const accentPill = cx(pillBase, 'bg-accent text-on-accent hover:brightness-110 active:scale-95');
+
+  if (action.kind === 'win_applying') {
+    return (
+      <div role="status" aria-live="polite" title="Обновляем и перезапускаем…" className={cx(pillBase, 'bg-[#1f1f1f] text-fg')}>
+        <Spinner size={13} className="shrink-0 text-accent" />
+        <span className="hidden xl:inline">Обновляем…</span>
+      </div>
+    );
+  }
+
+  if (action.kind === 'win_downloading') {
+    return (
+      <button
+        type="button"
+        onClick={openWindowsUpdate}
+        aria-label={action.pct !== null ? `Загрузка обновления ${action.pct}%` : 'Загрузка обновления'}
+        title="Открыть окно обновления"
+        className={cx(pillBase, 'bg-[#1f1f1f] text-fg hover:bg-[#2a2a2a] active:scale-95')}
+      >
+        <Spinner size={13} className="shrink-0 text-accent" />
+        <span className="hidden xl:inline tabular-nums">
+          {action.pct !== null ? `Загрузка ${action.pct}%` : 'Загрузка…'}
+        </span>
+      </button>
+    );
+  }
+
+  if (action.kind === 'win_waiting') {
+    return (
+      <button
+        type="button"
+        onClick={() => void applyWindowsUpdateNow()}
+        aria-label="Перезапустить для обновления"
+        title="Обновление скачано — нажмите для перезапуска"
+        className={accentPill}
+      >
+        <Icon name="refresh" size={14} className="shrink-0" />
+        <span className="hidden xl:inline">Перезапустить →</span>
+      </button>
+    );
+  }
+
+  if (action.kind === 'win_available') {
+    return (
+      <button
+        type="button"
+        onClick={openWindowsUpdate}
+        aria-label="Доступно обновление"
+        title={action.versionName ? `Обновить до v${action.versionName}` : 'Доступно обновление'}
+        className={accentPill}
+      >
+        <Icon name="install" size={14} className="shrink-0" />
+        <span className="hidden xl:inline">Обновить →</span>
+      </button>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      disabled={action.applying}
+      onClick={() => void applyUpdateNow()}
+      aria-label={action.applying ? 'Обновляем…' : 'Обновить приложение'}
+      title={action.applying ? 'Обновляем…' : 'Доступна новая версия — нажмите для обновления'}
+      className={cx(accentPill, 'disabled:opacity-70')}
+    >
+      {action.applying ? <Spinner size={13} className="shrink-0" /> : <Icon name="refresh" size={14} className="shrink-0" />}
+      <span className="hidden xl:inline">{action.applying ? 'Обновляем…' : 'Обновить →'}</span>
+    </button>
+  );
+}
+
 function TopBarRight({ nativeWin, frameless, maximized, routePath, routeFull }: {
   nativeWin: boolean; frameless: boolean; maximized: boolean; routePath: string; routeFull: string;
 }) {
@@ -411,6 +557,7 @@ function TopBarRight({ nativeWin, frameless, maximized, routePath, routeFull }: 
           <span>Без сети</span>
         </Link>
       )}
+      <TopBarUpdatePill nativeWin={nativeWin} online={online} />
       <Link to="/downloads" aria-label="Загрузки" title="Загрузки" aria-current={onDownloads ? 'page' : undefined} className={cx(iconBtn, onDownloads ? 'bg-[#1f1f1f] text-white' : 'text-muted hover:text-fg')}>
         <Icon name="download" size={19} />
         {activeDownloads > 0 ? (

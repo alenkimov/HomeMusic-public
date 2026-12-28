@@ -3,10 +3,12 @@ import {
   contrastOnAccent,
   getAppearanceSnapshot,
   hasLastCachedAppearance,
+  normalizeHex,
   relativeLuminance,
   subscribeLastAppearance,
   type CustomAppIcon,
 } from './appearance';
+import { isNativeIos, postIosCommand } from './nativeIos';
 import { isNativeWindows, postWindowsCommand } from './nativeWindows';
 import { queryClient } from './queryClient';
 
@@ -23,13 +25,16 @@ export interface AppIconSpec {
 export const DEFAULT_APP_ICON: AppIconId = 'plectrum';
 
 const APP_ICON_STORAGE_KEY = 'hm-app-icon';
+const BEAT_ICON_STORAGE_KEY = 'hm-beat-icon';
+const IOS_ALT_ICON_STORAGE_KEY = 'hm-ios-alt-icon';
 const iconEvents = new EventTarget();
+const beatIconEvents = new EventTarget();
 
-const PLECTRUM_OUTER =
+export const PLECTRUM_OUTER =
   'M 240 128 C 240 154, 168 224, 98 224 C 50 224, 28 186, 28 128 C 28 70, 50 32, 98 32 C 168 32, 240 102, 240 128 Z';
 const PLECTRUM_CUTOUT =
   'M 74 94 A 14 14 0 0 1 102 94 L 102 162 A 14 14 0 0 1 74 162 Z M 126 115 A 14 14 0 0 1 154 115 L 154 141 A 14 14 0 0 1 126 141 Z';
-const SPIRIT_OUTER =
+export const SPIRIT_OUTER =
   'M 26 138 V 58 A 20 20 0 0 1 60 44 L 92 76 Q 128 86, 164 76 L 196 44 A 20 20 0 0 1 230 58 V 138 C 230 198, 188 228, 128 228 C 68 228, 26 198, 26 138 Z';
 const SPIRIT_CUTOUT =
   'M 61 144 A 25 25 0 1 1 111 144 A 25 25 0 1 1 61 144 Z M 145 144 A 25 25 0 1 1 195 144 A 25 25 0 1 1 145 144 Z';
@@ -109,6 +114,129 @@ export function useAppIcon(): AppIconId {
     getAppIcon,
     () => DEFAULT_APP_ICON,
   );
+}
+
+export function getBeatIconEnabled(): boolean {
+  try {
+    if (typeof localStorage === 'undefined') return true;
+    const raw = localStorage.getItem(BEAT_ICON_STORAGE_KEY);
+    return raw !== '0' && raw !== 'false';
+  } catch (err) {
+    console.debug('beatIcon storage skipped', err);
+    return true;
+  }
+}
+
+export function setBeatIconEnabled(enabled: boolean): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(BEAT_ICON_STORAGE_KEY, enabled ? '1' : '0');
+    }
+  } catch (err) {
+    console.debug('beatIcon storage skipped', err);
+  }
+  beatIconEvents.dispatchEvent(new Event('change'));
+}
+
+export function useBeatIconEnabled(): boolean {
+  return useSyncExternalStore(
+    (cb) => {
+      beatIconEvents.addEventListener('change', cb);
+      return () => beatIconEvents.removeEventListener('change', cb);
+    },
+    getBeatIconEnabled,
+    () => true,
+  );
+}
+
+export const IOS_ICON_SWATCHES = [
+  ['green', '#42d675'],
+  ['blue', '#65aeff'],
+  ['orange', '#ff914d'],
+  ['lavender', '#af91f5'],
+  ['pink', '#f782ab'],
+  ['mono', '#f2f2f2'],
+  ['red', '#ff5252'],
+  ['gold', '#ffd166'],
+  ['cyan', '#2ec4b6'],
+  ['indigo', '#6c63ff'],
+] as const;
+
+function hexToRgb(hex: string): [number, number, number] {
+  const norm = normalizeHex(hex) ?? '#42d675';
+  return [
+    Number.parseInt(norm.slice(1, 3), 16),
+    Number.parseInt(norm.slice(3, 5), 16),
+    Number.parseInt(norm.slice(5, 7), 16),
+  ];
+}
+
+function nearestIosSwatch(accentHex: string): (typeof IOS_ICON_SWATCHES)[number][0] {
+  const [r, g, b] = hexToRgb(accentHex);
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  if (max === 0 || (max - min) / max < 0.16) return 'mono';
+
+  let best: (typeof IOS_ICON_SWATCHES)[number][0] = 'green';
+  let bestDist = Number.POSITIVE_INFINITY;
+  for (const [name, swatchHex] of IOS_ICON_SWATCHES) {
+    const [sr, sg, sb] = hexToRgb(swatchHex);
+    const dr = r - sr;
+    const dg = g - sg;
+    const db = b - sb;
+    const dist = 2 * dr * dr + 4 * dg * dg + 3 * db * db;
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = name;
+    }
+  }
+  return best;
+}
+
+export function resolveIosAlternateIconName(
+  builtin: AppIconId,
+  custom: CustomAppIcon | null,
+  accentHex: string,
+): string | null {
+  const icon = custom ? 'plectrum' : builtin;
+  const swatch = nearestIosSwatch(accentHex);
+  if (icon === 'plectrum' && swatch === 'green') return null;
+  return `Alt-${icon}-${swatch}`;
+}
+
+export function syncNativeIosAppIcon(iconName: string | null): boolean {
+  if (!isNativeIos()) return false;
+  const encoded = iconName ?? '';
+  let stored: string | null = null;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      stored = localStorage.getItem(IOS_ALT_ICON_STORAGE_KEY);
+    }
+  } catch (err) {
+    console.debug('ios alt icon storage read skipped', err);
+  }
+  if (stored === encoded) return false;
+  if (stored === null && iconName === null) {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(IOS_ALT_ICON_STORAGE_KEY, '');
+      }
+    } catch (err) {
+      console.debug('ios alt icon storage write skipped', err);
+    }
+    return false;
+  }
+  const sent = postIosCommand('setAlternateIcon', { iconName });
+  if (sent) {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(IOS_ALT_ICON_STORAGE_KEY, encoded);
+      }
+    } catch (err) {
+      console.debug('ios alt icon storage write skipped', err);
+    }
+  }
+  return sent;
 }
 
 export function resolveIconSelection(
@@ -351,7 +479,7 @@ export async function syncNativeWindowsIcon(
   postWindowsCommand('setAppIcon', payload);
 }
 
-function getEffectiveIconState(uid: number | undefined, localIconId: AppIconId): {
+export function getEffectiveIconState(uid: number | undefined, localIconId: AppIconId): {
   builtin: AppIconId;
   custom: CustomAppIcon | null;
 } {
@@ -374,7 +502,7 @@ function getFaviconSourceKey(uid: number | undefined, localIconId: AppIconId): s
   return `builtin:${uid ?? 'last'}:${builtin}`;
 }
 
-function subscribeFaviconSource(cb: () => void): () => void {
+export function subscribeFaviconSource(cb: () => void): () => void {
   const unsubCache = queryClient.getQueryCache().subscribe((event) => {
     if (event.query.queryKey[0] === 'appearance') cb();
   });
@@ -387,6 +515,59 @@ function subscribeFaviconSource(cb: () => void): () => void {
   };
 }
 
+function useIosAlternateIconSync(
+  builtin: AppIconId,
+  custom: CustomAppIcon | null,
+  accentHex: string,
+): void {
+  useEffect(() => {
+    if (!isNativeIos() || typeof window === 'undefined' || typeof document === 'undefined') return;
+    const iconName = resolveIosAlternateIconName(builtin, custom, accentHex);
+    const encoded = iconName ?? '';
+    let stored: string | null = null;
+    try {
+      if (typeof localStorage !== 'undefined') {
+        stored = localStorage.getItem(IOS_ALT_ICON_STORAGE_KEY);
+      }
+    } catch (err) {
+      console.debug('ios alt icon storage read skipped', err);
+    }
+    if (stored === encoded) return;
+    if (stored === null && iconName === null) {
+      try {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem(IOS_ALT_ICON_STORAGE_KEY, '');
+        }
+      } catch (err) {
+        console.debug('ios alt icon storage write skipped', err);
+      }
+      return;
+    }
+
+    let timer: ReturnType<typeof globalThis.setTimeout> | undefined;
+    const schedule = () => {
+      if (timer !== undefined) {
+        globalThis.clearTimeout(timer);
+        timer = undefined;
+      }
+      if (document.visibilityState !== 'visible') return;
+      timer = globalThis.setTimeout(() => {
+        timer = undefined;
+        if (document.visibilityState === 'visible') {
+          syncNativeIosAppIcon(iconName);
+        }
+      }, 1500);
+    };
+
+    schedule();
+    document.addEventListener('visibilitychange', schedule);
+    return () => {
+      if (timer !== undefined) globalThis.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', schedule);
+    };
+  }, [accentHex, builtin, custom]);
+}
+
 export function useFaviconSync(accentHex: string, uid?: number): void {
   const localIconId = useAppIcon();
   const sourceKey = useSyncExternalStore(
@@ -394,13 +575,13 @@ export function useFaviconSync(accentHex: string, uid?: number): void {
     () => getFaviconSourceKey(uid, localIconId),
     () => DEFAULT_APP_ICON,
   );
+  const { builtin, custom } = getEffectiveIconState(uid, localIconId);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
     const link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
     if (!link) return;
 
-    const { builtin, custom } = getEffectiveIconState(uid, localIconId);
     if (!custom) {
       faviconSeq += 1;
       link.type = 'image/svg+xml';
@@ -421,5 +602,7 @@ export function useFaviconSync(accentHex: string, uid?: number): void {
       }
     });
     void syncNativeWindowsIcon(`custom:${custom.id}`, accentHex, custom);
-  }, [accentHex, uid, localIconId, sourceKey]);
+  }, [accentHex, builtin, custom, sourceKey]);
+
+  useIosAlternateIconSync(builtin, custom, accentHex);
 }
