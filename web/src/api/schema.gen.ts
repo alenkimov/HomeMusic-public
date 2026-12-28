@@ -2467,7 +2467,8 @@ export interface paths {
         /**
          * Analyze Candidates Endpoint
          * @description Prepare up to 6 candidates, compare them against the catalog 30s preview and each other, cluster identical
-         *     recordings, detect censor-cut loudness gaps inside clusters, and pick the Hub's recommended candidate.
+         *     recordings, detect censor-cut loudness gaps inside clusters, verify cluster vocals against track lyrics via GPU,
+         *     and pick the Hub's recommended candidate.
          */
         post: operations["analyze_candidates_endpoint_api_quality_track__track_id__analyze_post"];
         delete?: never;
@@ -8337,6 +8338,12 @@ export interface components {
              * @default
              */
             note: string;
+            /** Lyrics Verdict */
+            lyrics_verdict: ("match" | "partial" | "mismatch" | "instrumental") | null;
+            /** Lyrics Match */
+            lyrics_match: number | null;
+            /** Vocal Ratio */
+            vocal_ratio: number | null;
         };
         /** AndroidLatestOut */
         AndroidLatestOut: {
@@ -8390,6 +8397,27 @@ export interface components {
              * @default []
              */
             custom_icons: components["schemas"]["CustomAppIconOut"][];
+            /**
+             * Translate Lyrics
+             * @default true
+             */
+            translate_lyrics: boolean;
+            /**
+             * Translate Lang
+             * @default ru
+             */
+            translate_lang: string;
+            /**
+             * Translate Mode
+             * @default below
+             * @enum {string}
+             */
+            translate_mode: "below" | "replace";
+            /**
+             * Translate Skip
+             * @default []
+             */
+            translate_skip: string[];
         };
         /** AppearanceUpdateIn */
         AppearanceUpdateIn: {
@@ -8399,6 +8427,14 @@ export interface components {
             custom_accents?: string[] | null;
             /** Icon */
             icon?: string | null;
+            /** Translate Lyrics */
+            translate_lyrics?: boolean | null;
+            /** Translate Lang */
+            translate_lang?: string | null;
+            /** Translate Mode */
+            translate_mode?: ("below" | "replace") | null;
+            /** Translate Skip */
+            translate_skip?: string[] | null;
         };
         /** AppendIn */
         AppendIn: {
@@ -9324,6 +9360,12 @@ export interface components {
             detail: string;
             /** Checked At */
             checked_at: string;
+            /** Lyrics Verdict */
+            lyrics_verdict: ("match" | "partial" | "mismatch" | "instrumental") | null;
+            /** Lyrics Match */
+            lyrics_match: number | null;
+            /** Vocal Ratio */
+            vocal_ratio: number | null;
         };
         /** CandidateOut */
         CandidateOut: {

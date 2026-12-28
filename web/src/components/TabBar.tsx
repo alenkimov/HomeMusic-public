@@ -31,6 +31,10 @@ const TABS: Array<{ id: Tab; to: string; label: string; icon: IconName }> = [
 /** The tab a route's own tab shows under: the downloads live in «Меню». */
 const shownTab = (t: Tab | null): Tab | null => (t && !TABS.some((x) => x.id === t) ? 'more' : t);
 
+export function shouldFocusSearchOnTabTap(tabId: Tab, isAlreadyActive: boolean, target: string): boolean {
+  return tabId === 'search' && isAlreadyActive && (target === '/search' || target.startsWith('/search?'));
+}
+
 export function resolveMoreTabAppearance(showOffline: boolean, hasAnyUpdate: boolean): { icon: IconName; toneClass?: string } {
   if (showOffline) return { icon: 'wifiOff', toneClass: 'text-info' };
   if (hasAnyUpdate) return { icon: 'install', toneClass: 'text-accent' };
@@ -76,14 +80,14 @@ export function TabBar({ active: routeTab, last }: { active: Tab | null; last: P
         {TABS.map((t) => {
           const on = active === t.id;
           const target = on ? t.to : (last[t.id] ?? t.to);
-          const opensSearchPage = t.id === 'search' && (target === '/search' || target.startsWith('/search?'));
+          const focusSearch = shouldFocusSearchOnTabTap(t.id, on, target);
           return (
             <li key={t.id} className="flex-1">
               <Link
                 to={target}
                 aria-current={on ? 'page' : undefined}
                 onClick={
-                  opensSearchPage
+                  focusSearch
                     ? () => {
                         primeMobileSearchFocus();
                         window.dispatchEvent(new Event(FOCUS_SEARCH));

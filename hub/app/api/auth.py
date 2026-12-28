@@ -130,6 +130,10 @@ async def set_appearance(
             accent=body.accent,
             custom_accents=body.custom_accents,
             icon=body.icon,
+            translate_lyrics=body.translate_lyrics,
+            translate_lang=body.translate_lang,
+            translate_mode=body.translate_mode,
+            translate_skip=body.translate_skip,
         )
     except ValueError as e:
         raise HTTPException(400, str(e)) from e

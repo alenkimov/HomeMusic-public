@@ -1,5 +1,4 @@
-import { AccentPicker } from '../components/Accent';
-import { AppIconPicker } from '../components/AppLogo';
+import { AppearanceShowcase } from '../components/AppearanceShowcase';
 import { BackgroundPolicyCard } from '../components/BackgroundPolicyCard';
 import { NowPlayingCard } from '../components/NowPlayingCard';
 import { PasskeysCard } from '../components/PasskeysCard';
@@ -17,9 +16,6 @@ import { offlineSupported, useKeptLists } from '../lib/offline';
 import { BrandIcon } from '../components/BrandIcon';
 import { Icon, type IconName } from '../components/Icon';
 import { IconButton, PageHeader, Badge, Segmented, cx } from '../components/ui';
-import { setDockLyricEnabled, useDockLyricEnabled } from '../components/SeekLine';
-import { setForYouStyle, useForYouStyle, type ForYouStyle } from '../components/ForYouTiles';
-import { setPlayerCardStyle, usePlayerCardStyle, type PlayerCardStyle } from '../components/PlayerDetails';
 import { activeEqLabel, openEqualizer, useEqualizer } from '../lib/equalizer';
 import {
   CROSSFADE_STEPS,
@@ -31,7 +27,6 @@ import { useActiveDownloads } from '../lib/activeDownloads';
 import { useOfflineBannerState } from '../lib/netNotice';
 import { Link, useRoute } from '../lib/router';
 import { openAndroidUpdate } from '../lib/androidUpdate';
-import { setBeatIconEnabled, useBeatIconEnabled } from '../lib/beatIcon';
 import { isIosUpdateAvailable, openIosUpdate } from '../lib/iosUpdate';
 import { openWindowsUpdate } from '../lib/windowsUpdate';
 import { IOS, IOS_BROWSER } from '../lib/listenState';
@@ -56,17 +51,14 @@ window.addEventListener('beforeinstallprompt', (e) => {
 
 export function MorePage() {
   const { me, logout } = useSession();
-  const dockLyric = useDockLyricEnabled();
-  const beatIcon = useBeatIconEnabled();
-  const forYouStyle = useForYouStyle();
-  const playerCardStyle = usePlayerCardStyle();
   const playback = usePlaybackSettings();
   const eq = useEqualizer();
   const section = useRoute().query.get('section');
   const adminOpen = me.is_admin && section === 'admin';
   const settings = section === 'settings';
   const importing = section === 'import';
-  const overview = !adminOpen && !settings && !importing;
+  const appearanceOpen = section === 'appearance';
+  const overview = !adminOpen && !settings && !importing && !appearanceOpen;
   const [canInstall, setCanInstall] = useState(!!deferredInstall);
   const downloads = useActiveDownloads();
   const { showOffline } = useOfflineBannerState();
@@ -182,7 +174,10 @@ export function MorePage() {
 
   if (!overview) {
     return <div className="mx-auto max-w-2xl pb-6">
-      <PageHeader title={adminOpen ? 'Администрирование' : importing ? 'Перенести музыку' : 'Настройки'} back="/more" />
+      <PageHeader
+        title={adminOpen ? 'Администрирование' : importing ? 'Перенести музыку' : appearanceOpen ? 'Оформление' : 'Настройки'}
+        back="/more"
+      />
       <div className="space-y-6 px-3 sm:px-5">
         {adminOpen ? (
           <Group>
@@ -197,68 +192,13 @@ export function MorePage() {
             <Item icon="transfer" brand="vk" to="/import?from=vk" title="ВКонтакте" />
             <Item icon="transfer" brand="spotify" to="/import?from=spotify" title="Spotify" />
           </Group>
+        ) : appearanceOpen ? (
+          <AppearanceShowcase meId={me.id} />
         ) : <>
-          <PasskeysCard />
-          <AccentPicker id={me.id} />
-          <AppIconPicker id={me.id} />
-          <Group title="Интерфейс">
-            <li className="flex flex-wrap items-center gap-3 px-2 py-2.5 text-[15px]">
-              <span className="grid size-6 shrink-0 place-items-center text-muted">
-                <Icon name="sparkle" size={17} />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate">Оформление «Для вас»</span>
-                <span className="block text-xs text-muted">Плитки со значками или графические обложки</span>
-              </span>
-              <Segmented<ForYouStyle>
-                label="Оформление раздела «Для вас»"
-                value={forYouStyle}
-                onChange={setForYouStyle}
-                options={[
-                  { value: 'cards', label: 'Плитки' },
-                  { value: 'sleeves', label: 'Обложки' },
-                ]}
-              />
-            </li>
-            <li className="px-2 py-2.5 text-[15px]">
-              <div className="flex items-center gap-3">
-                <span className="grid size-6 shrink-0 place-items-center text-muted">
-                  <Icon name="disc" size={17} />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate">Фон карточек в плеере</span>
-                  <span className="block text-xs text-muted">Блоки исполнителей, альбома, файла и тегов под обложкой</span>
-                </span>
-              </div>
-              <div className="pl-9 pt-2">
-                <Segmented<PlayerCardStyle>
-                  label="Фон карточек в плеере"
-                  value={playerCardStyle}
-                  onChange={setPlayerCardStyle}
-                  options={[
-                    { value: 'solid', label: 'Глухой' },
-                    { value: 'liquid', label: 'iOS Liquid Glass' },
-                    { value: 'smoked', label: 'Тёмное стекло' },
-                    { value: 'unified', label: 'Единая панель' },
-                  ]}
-                />
-              </div>
-            </li>
-            <SwitchItem
-              icon="lyrics"
-              title="Слово караоке над полосой"
-              subtitle="Текущее слово над полосой перемотки в плеере на ПК"
-              checked={dockLyric}
-              onToggle={() => setDockLyricEnabled(!dockLyric)}
-            />
-            <SwitchItem
-              icon="wave"
-              title="Живая иконка под бит"
-              subtitle="Движение полосок логотипа в шапке и иконки в трее Windows в такт музыке"
-              checked={beatIcon}
-              onToggle={() => setBeatIconEnabled(!beatIcon)}
-            />
+          <Group>
+            <Item icon="sparkle" to="/more?section=appearance" title="Оформление" value="Цвета, иконка, плеер" />
           </Group>
+          <PasskeysCard />
           <Group title="Воспроизведение">
             {!IOS_BROWSER && (
               <SwitchItem
@@ -491,6 +431,7 @@ export function MorePage() {
             </Group>
           )}
           <Group title="Управление">
+            <Item icon="sparkle" to="/more?section=appearance" title="Оформление" value="Цвета, иконка, плеер" />
             <Item icon="sliders" to="/more?section=settings" title="Настройки" value={hasNativeUpdate ? 'Есть обновление' : undefined} />
             <Item icon="transfer" to="/more?section=import" title="Перенести музыку" />
             {me.is_admin && <Item icon="menu" to="/more?section=admin" title="Администрирование" />}

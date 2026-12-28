@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../api/client';
 import { dismissAndroidUpdate, skipAndroidUpdate, useAndroidUpdateState } from '../lib/androidUpdate';
@@ -6,6 +6,7 @@ import { useBackDismiss } from '../lib/backDismiss';
 import { getNativeAndroid, type HomeMusicAndroidBridge } from '../lib/nativeAndroid';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
+import { useSheetSwipeDismiss } from '../lib/topPull';
 import { useVersion } from '../lib/version';
 import { Icon } from './Icon';
 import { ReleaseNotesList, fmtVersion, formatMegabytes, pickReleases } from './ReleaseNotesList';
@@ -48,7 +49,11 @@ function AndroidUpdateSheetInner({ nativeApp }: { nativeApp: HomeMusicAndroidBri
   }, [nativeApp, latest, latestCode]);
 
   const headingId = useId();
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const backdropRef = useRef<HTMLButtonElement>(null);
   useBackDismiss(open, later);
+  useSheetSwipeDismiss({ enabled: open, sheetRef, scrollRef, backdropRef, onClose: later });
 
   useEffect(() => {
     if (!open) return;
@@ -74,17 +79,28 @@ function AndroidUpdateSheetInner({ nativeApp }: { nativeApp: HomeMusicAndroidBri
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center overflow-hidden overscroll-contain sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby={headingId}
     >
-      <button type="button" aria-label="Закрыть" className="absolute inset-0 bg-black/70" onClick={later} />
-      <div className="anim-up pb-safe relative flex max-h-[86dvh] w-full max-w-md flex-col rounded-t-3xl bg-surface shadow-2xl sm:rounded-3xl">
-        <div aria-hidden="true" className="mx-auto mt-3 h-1 w-10 shrink-0 rounded-full bg-fg/25" />
-        <h2 id={headingId} className="px-5 pb-4 pt-3.5 text-center text-[22px] font-bold tracking-tight">
-          Найдено обновление
-        </h2>
+      <button
+        ref={backdropRef}
+        type="button"
+        aria-label="Закрыть"
+        className="absolute inset-0 touch-none overflow-hidden overscroll-contain bg-black/70"
+        onClick={later}
+      />
+      <div
+        ref={sheetRef}
+        className="anim-up pb-safe relative flex max-h-[86dvh] w-full max-w-md flex-col overflow-hidden overscroll-contain rounded-t-3xl bg-surface shadow-2xl sm:rounded-3xl"
+      >
+        <div className="shrink-0 touch-none select-none">
+          <div aria-hidden="true" className="mx-auto mt-3 h-1 w-10 shrink-0 rounded-full bg-fg/25" />
+          <h2 id={headingId} className="px-5 pb-4 pt-3.5 text-center text-[22px] font-bold tracking-tight">
+            Найдено обновление
+          </h2>
+        </div>
 
         <div className="mx-4 flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-line/60 bg-bg/55">
           <div className="flex items-center gap-2.5 border-b border-line/60 px-4 py-3">
@@ -95,7 +111,7 @@ function AndroidUpdateSheetInner({ nativeApp }: { nativeApp: HomeMusicAndroidBri
             {sizeLabel && <span className="shrink-0 text-xs text-dim tabular-nums">{sizeLabel}</span>}
           </div>
 
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3.5">
+          <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3.5">
             <ReleaseNotesList
               releases={picked}
               fallback="Доступна новая сборка приложения HomeMusic для Android."

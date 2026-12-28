@@ -12,7 +12,7 @@ import { isNativeIos, postIosCommand } from './nativeIos';
 import { isNativeWindows, postWindowsCommand } from './nativeWindows';
 import { queryClient } from './queryClient';
 
-export type AppIconId = 'plectrum' | 'resonance' | 'crystal' | 'overlap' | 'spirit';
+export type AppIconId = 'plectrum' | 'crystal' | 'spirit';
 
 export interface AppIconSpec {
   id: AppIconId;
@@ -39,6 +39,11 @@ export const SPIRIT_OUTER =
 const SPIRIT_CUTOUT =
   'M 61 144 A 25 25 0 1 1 111 144 A 25 25 0 1 1 61 144 Z M 145 144 A 25 25 0 1 1 195 144 A 25 25 0 1 1 145 144 Z';
 
+export const CRYSTAL_REST_PATH =
+  'M 47 128 A 19 19 0 1 1 85 128 A 19 19 0 1 1 47 128 Z ' +
+  'M 109 128 A 19 19 0 1 1 147 128 A 19 19 0 1 1 109 128 Z ' +
+  'M 171 128 A 19 19 0 1 1 209 128 A 19 19 0 1 1 171 128 Z';
+
 export const APP_ICONS: readonly AppIconSpec[] = [
   {
     id: 'plectrum',
@@ -48,25 +53,11 @@ export const APP_ICONS: readonly AppIconSpec[] = [
     path: `${PLECTRUM_OUTER} ${PLECTRUM_CUTOUT}`,
   },
   {
-    id: 'resonance',
-    label: 'Резонанс',
-    subtitle: 'Стереоволна',
-    evenOdd: false,
-    path: 'M 25.28 111.73 A 104 104 0 0 1 230.72 111.73 C 188 148, 158 150, 128 114 C 98 78, 68 80, 25.28 111.73 Z M 230.72 144.27 A 104 104 0 0 1 25.28 144.27 C 68 108, 98 106, 128 142 C 158 178, 188 176, 230.72 144.27 Z',
-  },
-  {
     id: 'crystal',
     label: 'Кристалл',
-    subtitle: 'Hi-Fi ромб',
+    subtitle: 'Три точки → кристалл',
     evenOdd: false,
-    path: 'M 100.42 38.2 A 21 21 0 0 1 130.12 67.9 L 67.9 130.12 A 21 21 0 0 1 38.2 100.42 Z M 175.38 50.93 A 21 21 0 0 1 205.07 80.62 L 80.62 205.07 A 21 21 0 0 1 50.93 175.38 Z M 188.1 125.88 A 21 21 0 0 1 217.8 155.58 L 155.58 217.8 A 21 21 0 0 1 125.88 188.1 Z',
-  },
-  {
-    id: 'overlap',
-    label: 'Созвучие',
-    subtitle: 'Два мира',
-    evenOdd: true,
-    path: 'M 20 150 A 78 78 0 1 1 176 150 A 78 78 0 1 1 20 150 Z M 80 106 A 78 78 0 1 1 236 106 A 78 78 0 1 1 80 106 Z',
+    path: CRYSTAL_REST_PATH,
   },
   {
     id: 'spirit',

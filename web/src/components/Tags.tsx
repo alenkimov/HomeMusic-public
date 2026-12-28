@@ -303,7 +303,7 @@ export function TagFilterBody({ songIds, filter, onChange, onSave, wrap }: ListT
               {g.title}
               {g.tags.length > 5 && <span className="font-normal"> · {g.tags.length}</span>}
             </div>
-            <div className={wrap ? 'flex flex-wrap gap-1.5' : 'no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto px-4'}>
+            <div className={wrap ? 'flex flex-wrap gap-1.5' : 'no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto overflow-y-hidden touch-pan-x overscroll-x-contain px-4'}>
               {all.map((t) => chip(String(t.id), tagLabel(t), count(t)))}
               {rest > 0 && (
                 <button type="button" onClick={() => setWhole((w) => [...w, g.id])} className="flex h-8 shrink-0 items-center rounded-full px-3 text-sm text-muted transition-[color,transform] duration-150 hover:text-fg active:scale-[0.96]">
@@ -316,7 +316,7 @@ export function TagFilterBody({ songIds, filter, onChange, onSave, wrap }: ListT
           </div>
         );
       })}
-      {filterActive(filter) && onSave && (
+      {wrap && filterActive(filter) && onSave && (
         <button type="button" onClick={onSave} className="flex items-center gap-1.5 text-sm text-accent hover:underline">
           <Icon name="filter" size={15} />
           Сохранить как подборку

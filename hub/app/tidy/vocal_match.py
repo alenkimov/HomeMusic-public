@@ -22,7 +22,7 @@ import re
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.library import acoustic, verify
+from app.library import acoustic, verify, vocal_candidates
 from app.library.layout import library_abs
 from app.lyrics.vocal_math import (
     MIN_VOCAL_RATIO_WRONG,
@@ -41,7 +41,7 @@ from app.lyrics.vocal_math import (
 )
 from app.models.base import utcnow
 from app.models.library import Track, TrackAudioAnalysis, TrackFile
-from app.models.lyrics import Lyrics, LyricsVariant
+from app.models.lyrics import Lyrics
 from app.models.tidy import TidyProposal
 from app.tidy import ai, kind_common, kind_files, kinds
 from app.tidy.scan_subjects import albums_of, track_show, with_open_proposal
@@ -104,37 +104,14 @@ def _is_troll_placeholder_lyrics(l_lines: list[str], w_lines: list[str], *, voca
     return len(unique_lines) <= 2 and len(l_words) <= 10 and len(w_words) >= 24
 
 
-def _variant_lines(var: LyricsVariant) -> list[str]:
-    if var.lines_json:
-        return [str(item.get("text") or "") for item in var.lines_json if isinstance(item, dict)]
-    if var.plain:
-        return var.plain.splitlines()
-    return []
-
-
 async def _corroborated_external_lyric_sources(
-    s: AsyncSession, track_id: int, l_lines: list[str], primary_source: str | None,
+    s: AsyncSession, track_id: int, l_lines: list[str], primary_source: str | None, *, text_id: int | None = None,
 ) -> int:
-    """Count distinct external human/catalog lyric providers corroborating `l_lines` (`similarity >= 0.72`)."""
-    sources: set[str] = set()
-    if primary_source and primary_source not in ("whisper", "aligned", "manual", "none", "instrumental"):
-        sources.add(primary_source)
-    rows = list(await s.scalars(
-        select(LyricsVariant).where(
-            LyricsVariant.track_id == track_id,
-            LyricsVariant.source.not_in(("whisper", "aligned", "manual", "none", "instrumental")),
-        )
-    ))
-    for var in rows:
-        if var.source in sources:
-            continue
-        v_lines = _variant_lines(var)
-        if not v_lines:
-            continue
-        sim, _ = vocal_lyrics_similarity(l_lines, v_lines, cleaned_w=v_lines)
-        if sim >= 0.72:
-            sources.add(var.source)
-    return len(sources)
+    """Count distinct external human/catalog lyric providers corroborating `l_lines`."""
+    ext_count, _is_manual_lt = await vocal_candidates.corroborated_external_sources(
+        s, track_id, l_lines, primary_source=primary_source, text_id=text_id,
+    )
+    return ext_count
 
 
 async def reconcile_wrong_lyrics(s: AsyncSession, budget: ai.Budget | None) -> tuple[int, int]:
@@ -202,8 +179,13 @@ async def reconcile_wrong_lyrics(s: AsyncSession, budget: ai.Budget | None) -> t
             prop.by = "rule"
             prop.why = "Заглушка из 1–2 строк вместо текста песни"
             continue
-        ext_count = await _corroborated_external_lyric_sources(s, track.id, l_lines, lyr.source)
-        if ext_count >= 2 and dist_words <= 1:
+        target = await vocal_candidates.load_track_lyrics_target(s, track.id)
+        mismatch = (
+            vocal_candidates.evaluate_consensus_mismatch(target, raw_w_lines, vocal_ratio=vr)
+            if target is not None
+            else None
+        )
+        if mismatch is not None:
             sim_prev = main_file.preview_likeness
             if sim_prev is None and main_file.preview_checked_at is None and acoustic.available():
                 fpath = library_abs(main_file.path)
@@ -215,9 +197,8 @@ async def reconcile_wrong_lyrics(s: AsyncSession, budget: ai.Budget | None) -> t
                         sim_prev = await verify.preview_likeness(fpath, pref)
                         main_file.preview_likeness = sim_prev
                         main_file.preview_checked_at = utcnow()
-            if sim_prev is not None and sim_prev < verify.PREVIEW_MATCH:
+            if sim_prev is None or sim_prev < verify.PREVIEW_MATCH:
                 if ("track", track.id) not in wf_busy:
-                    pct_note = f" (превью {round(sim_prev * 100)}%)"
                     created += await kinds.offer(
                         s,
                         kind="wrong_file",
@@ -235,7 +216,7 @@ async def reconcile_wrong_lyrics(s: AsyncSession, budget: ai.Budget | None) -> t
                         },
                         by="rule",
                         sure=False,
-                        why=f"Текст подтверждён {ext_count} источниками, но аудио поёт другую песню{pct_note}",
+                        why=vocal_candidates.format_consensus_wrong_file_why(mismatch, preview_sim=sim_prev),
                     )
                     wf_busy.add(("track", track.id))
                 await s.delete(prop)

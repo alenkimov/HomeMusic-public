@@ -219,9 +219,17 @@ class AppearanceOut(Schema):
     custom_accents: list[str] = []
     icon: str = "plectrum"
     custom_icons: list[CustomAppIconOut] = []
+    translate_lyrics: bool = True
+    translate_lang: str = "ru"
+    translate_mode: Literal["below", "replace"] = "below"
+    translate_skip: list[str] = []
 
 
 class AppearanceUpdateIn(Schema):
     accent: str | None = None
     custom_accents: list[str] | None = None
     icon: str | None = None
+    translate_lyrics: bool | None = None
+    translate_lang: str | None = None
+    translate_mode: Literal["below", "replace"] | None = None
+    translate_skip: list[str] | None = None

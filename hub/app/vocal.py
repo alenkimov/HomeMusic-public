@@ -28,7 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import activity, audit, background_policy, relay, tags, vocal_queue
 from app.db import session_scope
 from app.events import bus
-from app.library import versions
+from app.library import verify, versions, vocal_candidates
 from app.library.layout import library_abs
 from app.lyrics import archive, judge, parse, translate
 from app.lyrics import service as lyrics_service
@@ -197,6 +197,78 @@ async def _activate_aligned(
         ref_type="lyrics_variant",
         ref_id=variant.id,
     )
+
+
+async def _flag_lyrics_or_audio_mismatch(
+    s: AsyncSession,
+    track: Track,
+    file: TrackFile,
+    lyr: Lyrics,
+    req: VocalRequest,
+    res: embedder.VocalAnalysis,
+    transcript_lines: list[dict[str, object]],
+    *,
+    lhash: str | None,
+    is_manual: bool,
+) -> None:
+    if not transcript_lines:
+        return
+    whisper_texts = [str(x.get("text") or "") for x in transcript_lines]
+    vr = float(res.vocal_ratio)
+    target = await vocal_candidates.load_track_lyrics_target(s, track.id)
+    mismatch = (
+        vocal_candidates.evaluate_consensus_mismatch(target, whisper_texts, vocal_ratio=vr)
+        if target is not None
+        else None
+    )
+    if mismatch is not None and (file.preview_likeness is None or file.preview_likeness < verify.PREVIEW_MATCH):
+        busy_wf = await with_open_proposal(s, kind="wrong_file", track_ids={track.id})
+        if ("track", track.id) not in busy_wf:
+            albums = await albums_of(s, [track])
+            await kinds.offer(
+                s,
+                kind="wrong_file",
+                subject_type="track",
+                subject_id=track.id,
+                was={"file_uid": file.uid},
+                to={"action": "replace"},
+                show={
+                    **track_show(track, albums),
+                    "file_uid": file.uid,
+                    "preview_sim": file.preview_likeness,
+                    "source": file.source,
+                    "bitrate_kbps": file.bitrate_kbps,
+                    "codec": file.codec,
+                },
+                by="rule",
+                sure=False,
+                why=vocal_candidates.format_consensus_wrong_file_why(mismatch, preview_sim=file.preview_likeness),
+            )
+        return
+    if is_manual:
+        return
+    bucket, sim_score = vocal_match.classify_match(req.lines, whisper_texts, vocal_ratio=vr)
+    if bucket == "wrong" and vr >= 0.08:
+        busy_wrong = await with_open_proposal(s, kind="wrong_lyrics", track_ids={track.id})
+        if ("track", track.id) not in busy_wrong:
+            albums = await albums_of(s, [track])
+            pct = round(sim_score * 100)
+            await kinds.offer(
+                s,
+                kind="wrong_lyrics",
+                subject_type="track",
+                subject_id=track.id,
+                was={"hash": lhash, "variant_id": lyr.variant_id, "file_uid": file.uid},
+                to={"clear": True},
+                show={
+                    **track_show(track, albums),
+                    "match_ratio": sim_score,
+                    "whisper_preview": "\n".join(whisper_texts[:4]),
+                },
+                by="rule",
+                sure=False,
+                why=f"Текст не совпадает с голосом в записи (сходство {pct}%) — можно убрать чужой текст",
+            )
 
 
 async def apply_vocal_result(
@@ -397,35 +469,11 @@ async def apply_vocal_result(
                         actor_label="Meta MMS Aligner" if res.forced_aligned else "BS-RoFormer + Whisper",
                     )
 
-        # 3c. Lyrics clearly disagree with the vocal track -> two-stage check (Stage 1 math; grey zone handled by LLM in Tidy).
-        elif not is_manual:
-            whisper_texts = [str(x.get("text") or "") for x in transcript_lines]
-            bucket, sim_score = vocal_match.classify_match(req.lines, whisper_texts, vocal_ratio=float(res.vocal_ratio))
-            if (
-                bucket == "wrong"
-                and float(res.vocal_ratio) >= 0.08
-                and transcript_lines
-            ):
-                busy_wrong = await with_open_proposal(s, kind="wrong_lyrics", track_ids={track.id})
-                if ("track", track.id) not in busy_wrong:
-                    albums = await albums_of(s, [track])
-                    pct = round(sim_score * 100)
-                    await kinds.offer(
-                        s,
-                        kind="wrong_lyrics",
-                        subject_type="track",
-                        subject_id=track.id,
-                        was={"hash": lhash, "variant_id": lyr.variant_id, "file_uid": file.uid},
-                        to={"clear": True},
-                        show={
-                            **track_show(track, albums),
-                            "match_ratio": sim_score,
-                            "whisper_preview": "\n".join(whisper_texts[:4]),
-                        },
-                        by="rule",
-                        sure=False,
-                        why=f"Текст не совпадает с голосом в записи (сходство {pct}%) — можно убрать чужой текст",
-                    )
+        # 3c. Lyrics disagree with vocals: consensus/manual lyrics flag `wrong_file`, single-source lyrics flag `wrong_lyrics`.
+        else:
+            await _flag_lyrics_or_audio_mismatch(
+                s, track, file, lyr, req, res, transcript_lines, lhash=lhash, is_manual=is_manual,
+            )
 
     # 4. Audio censorship detected on isolated vocal stem -> offer `censored_audio` in Tidy.
     if censor_dicts:

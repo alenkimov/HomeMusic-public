@@ -70,7 +70,7 @@ class VerifiedCandidate:
     note: str
 
 
-def _codec_rank(codec: str | None) -> int:
+def codec_rank(codec: str | None) -> int:
     c = (codec or "").lower()
     if c in ("flac", "alac", "wav"):
         return 3
@@ -175,7 +175,7 @@ def _quality_key(sample: CandidateSample, preview_sim: float | None, censored_ga
         bool(sample.trusted_uncensored) if guard else True,
         sample.blown_from_kbps is None,
         round(preview_sim, 2) if preview_sim is not None else 0.0,
-        _codec_rank(sample.codec),
+        codec_rank(sample.codec),
         sample.bitrate_kbps or 0,
         round(sample.meta_score, 3),
     )

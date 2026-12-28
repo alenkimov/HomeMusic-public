@@ -28,6 +28,7 @@ vi.mock('../lib/reach', async (importOriginal) => {
   };
 });
 
+import { setApiAccount } from '../api/http';
 import { PLECTRUM_OUTER, getAppIconSpec, resolveIosAlternateIconName } from '../lib/appIcon';
 import {
   DEFAULT_APPEARANCE,
@@ -35,6 +36,7 @@ import {
   getAppearanceSnapshot,
   putAppearance,
   readPendingAppearance,
+  sanitizeAppearance,
   writeCachedAppearance,
 } from '../lib/appearance';
 import {
@@ -42,6 +44,7 @@ import {
   getBeatIconEnabled,
   setBeatIconEnabled,
 } from '../lib/beatIcon';
+import { setTranslatePrefs, translatePrefs } from '../lib/lyrics';
 import { queryClient } from '../lib/queryClient';
 import { hubFetch } from '../lib/reach';
 
@@ -99,6 +102,10 @@ describe('offline appearance, beat icon geometry, and iOS alternate icon resolve
       custom_accents: [],
       icon: 'spirit',
       custom_icons: [],
+      translate_lyrics: true,
+      translate_lang: 'ru',
+      translate_mode: 'below' as const,
+      translate_skip: [],
     };
     vi.mocked(hubFetch).mockResolvedValueOnce(
       new Response(JSON.stringify(serverMerged), {
@@ -139,9 +146,19 @@ describe('offline appearance, beat icon geometry, and iOS alternate icon resolve
     expect(spirit).toContain('A 25.0 25.0');
     expect(spirit).toContain('A 28.0 28.0');
 
-    const resonance = buildAnimatedBuiltinPath('resonance', 1, 0.5);
-    expect(resonance).not.toContain('NaN');
-    expect(resonance).toContain('128 96.0');
+    expect(buildAnimatedBuiltinPath('crystal', 0, 0)).toBe(getAppIconSpec('crystal').path);
+    expect(getAppIconSpec('crystal').path).toContain('M 47 128 A 19 19');
+
+    const crystalFull = buildAnimatedBuiltinPath('crystal', 1, 1);
+    expect(crystalFull).not.toContain('NaN');
+    expect(crystalFull).toContain('A 21.0 21.0');
+    expect(crystalFull).toContain('M 100.4 38.2 A 21.0 21.0 0 0 1 130.1 67.9');
+    expect(crystalFull).toContain('M 175.4 50.9 A 21.0 21.0 0 0 1 205.1 80.6');
+    expect(crystalFull).toContain('M 188.1 125.9 A 21.0 21.0 0 0 1 217.8 155.6');
+
+    const crystalMidZero = buildAnimatedBuiltinPath('crystal', 0.5, 0);
+    expect(crystalMidZero).not.toContain('NaN');
+    expect(crystalMidZero).toContain('A 20.1 20.1 0 1 1');
   });
 
   it('defaults beat icon preference to true and persists toggles', () => {
@@ -156,7 +173,7 @@ describe('offline appearance, beat icon geometry, and iOS alternate icon resolve
 
   it('resolves iOS alternate home screen icon names accurately', () => {
     expect(resolveIosAlternateIconName('plectrum', null, '#42d675')).toBeNull();
-    expect(resolveIosAlternateIconName('resonance', null, '#af91f5')).toBe('Alt-resonance-lavender');
+    expect(resolveIosAlternateIconName('crystal', null, '#af91f5')).toBe('Alt-crystal-lavender');
     expect(
       resolveIosAlternateIconName(
         'plectrum',
@@ -245,5 +262,70 @@ describe('offline appearance, beat icon geometry, and iOS alternate icon resolve
     expect(bands!.bass).toBeLessThanOrEqual(1);
     expect(bands!.mid).toBeGreaterThan(0.3);
     expect(bands!.mid).toBeLessThanOrEqual(1);
+  });
+
+  it('defaults Russian lyrics translation to ON, ignores legacy hm-lyrics-translate, and syncs toggles per account offline-first', async () => {
+    setApiAccount(null);
+    // Legacy per-client storage with on: false must be ignored.
+    storage.data.set('hm-lyrics-translate', JSON.stringify({ on: false, lang: 'en', mode: 'replace', skip: ['ja'] }));
+    // Pre-v108 cached appearance snapshot without translate_lyrics must sanitize to true.
+    expect(sanitizeAppearance({ accent: 'blue', icon: 'spirit' })).toMatchObject({
+      accent: 'blue',
+      icon: 'spirit',
+      translate_lyrics: true,
+      translate_lang: 'ru',
+      translate_mode: 'below',
+      translate_skip: [],
+    });
+
+    expect(translatePrefs()).toEqual({ on: true, lang: 'ru', mode: 'below', skip: [] });
+
+    const uid = 11;
+    setApiAccount(uid);
+    writeCachedAppearance(uid, DEFAULT_APPEARANCE);
+    expect(translatePrefs()).toEqual({ on: true, lang: 'ru', mode: 'below', skip: [] });
+
+    // Toggle off while offline: updates account snapshot, translatePrefs(), and pending patch.
+    vi.mocked(hubFetch).mockRejectedValueOnce(new TypeError('Offline'));
+    setTranslatePrefs({ on: false, lang: 'EN', mode: 'replace', skip: ['JA', 'en-US', 'ja'] });
+
+    expect(translatePrefs()).toEqual({
+      on: false,
+      lang: 'en',
+      mode: 'replace',
+      skip: ['ja', 'en-us'],
+    });
+    expect(getAppearanceSnapshot(uid)).toMatchObject({
+      translate_lyrics: false,
+      translate_lang: 'en',
+      translate_mode: 'replace',
+      translate_skip: ['ja', 'en-us'],
+    });
+    await vi.waitFor(() => {
+      expect(readPendingAppearance(uid)).toEqual({
+        translate_lyrics: false,
+        translate_lang: 'en',
+        translate_mode: 'replace',
+        translate_skip: ['ja', 'en-us'],
+      });
+    });
+
+    // Reconnect flush persists the translation settings to /api/auth/appearance.
+    vi.mocked(hubFetch).mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          ...DEFAULT_APPEARANCE,
+          translate_lyrics: false,
+          translate_lang: 'en',
+          translate_mode: 'replace',
+          translate_skip: ['ja', 'en-us'],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+    await flushPendingAppearance(uid);
+    expect(readPendingAppearance(uid)).toBeNull();
+    expect(translatePrefs().on).toBe(false);
+    setApiAccount(null);
   });
 });

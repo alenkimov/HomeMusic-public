@@ -16,7 +16,7 @@ from app import accounts
 from app.models.system import AppSetting
 
 PRESET_ACCENTS = ("green", "blue", "orange", "lavender", "pink", "mono")
-BUILTIN_ICONS = ("plectrum", "resonance", "crystal", "overlap", "spirit")
+BUILTIN_ICONS = ("plectrum", "crystal", "spirit")
 MAX_CUSTOM_ACCENTS = 12
 MAX_CUSTOM_ICONS = 8
 ICON_UPLOAD_MAX_BYTES = 5 * 1024 * 1024
@@ -24,9 +24,15 @@ ICON_RENDER_PX = 256
 DEFAULT_ACCENT = "green"
 DEFAULT_ICON = "plectrum"
 DEFAULT_ICON_LABEL = "Своя иконка"
+DEFAULT_TRANSLATE_LYRICS = True
+DEFAULT_TRANSLATE_LANG = "ru"
+TRANSLATE_MODES = ("below", "replace")
+DEFAULT_TRANSLATE_MODE = "below"
+MAX_TRANSLATE_SKIP = 16
 
 _HEX3_RE = re.compile(r"^#([0-9a-f]{3})$")
 _HEX6_RE = re.compile(r"^#[0-9a-f]{6}$")
+_LANG_RE = re.compile(r"^[a-z]{2,8}(?:-[a-z0-9]{2,8})?$")
 
 
 class CustomIconEntry(TypedDict):
@@ -41,6 +47,10 @@ class AppearanceState(TypedDict):
     custom_accents: list[str]
     icon: str
     custom_icons: list[CustomIconEntry]
+    translate_lyrics: bool
+    translate_lang: str
+    translate_mode: str
+    translate_skip: list[str]
 
 
 def normalize_hex_color(raw: str) -> str:
@@ -71,6 +81,33 @@ def normalize_custom_accents(items: list[str]) -> list[str]:
             result.append(color)
             if len(result) > MAX_CUSTOM_ACCENTS:
                 raise ValueError("В палитре можно сохранить не более 12 своих цветов")
+    return result
+
+
+def normalize_translate_lang(raw: str) -> str:
+    lang = raw.strip().lower()
+    if _LANG_RE.match(lang):
+        return lang
+    raise ValueError("Некорректный код языка перевода")
+
+
+def normalize_translate_mode(raw: str) -> str:
+    mode = raw.strip().lower()
+    if mode in TRANSLATE_MODES:
+        return mode
+    raise ValueError("Режим перевода должен быть «below» или «replace»")
+
+
+def normalize_translate_skip(items: list[str]) -> list[str]:
+    seen: set[str] = set()
+    result: list[str] = []
+    for item in items:
+        lang = normalize_translate_lang(item)
+        if lang not in seen:
+            seen.add(lang)
+            result.append(lang)
+            if len(result) > MAX_TRANSLATE_SKIP:
+                raise ValueError("Можно выбрать не более 16 знакомых языков")
     return result
 
 
@@ -153,11 +190,53 @@ def _sanitize_state(raw: dict[str, object] | None) -> AppearanceState:
         elif candidate.startswith("custom:") and candidate[len("custom:"):] in seen_ids:
             icon = candidate
 
+    raw_translate_lyrics = raw.get("translate_lyrics") if raw else None
+    translate_lyrics = (
+        raw_translate_lyrics if isinstance(raw_translate_lyrics, bool) else DEFAULT_TRANSLATE_LYRICS
+    )
+
+    translate_lang = DEFAULT_TRANSLATE_LANG
+    raw_translate_lang = raw.get("translate_lang") if raw else None
+    if isinstance(raw_translate_lang, str):
+        try:
+            translate_lang = normalize_translate_lang(raw_translate_lang)
+        except ValueError:
+            translate_lang = DEFAULT_TRANSLATE_LANG
+
+    translate_mode = DEFAULT_TRANSLATE_MODE
+    raw_translate_mode = raw.get("translate_mode") if raw else None
+    if isinstance(raw_translate_mode, str):
+        try:
+            translate_mode = normalize_translate_mode(raw_translate_mode)
+        except ValueError:
+            translate_mode = DEFAULT_TRANSLATE_MODE
+
+    translate_skip: list[str] = []
+    seen_skip: set[str] = set()
+    raw_translate_skip = raw.get("translate_skip") if raw else None
+    if isinstance(raw_translate_skip, list):
+        for item in raw_translate_skip:
+            if not isinstance(item, str):
+                continue
+            try:
+                lang = normalize_translate_lang(item)
+            except ValueError:
+                continue
+            if lang not in seen_skip:
+                seen_skip.add(lang)
+                translate_skip.append(lang)
+                if len(translate_skip) >= MAX_TRANSLATE_SKIP:
+                    break
+
     return {
         "accent": accent,
         "custom_accents": custom_accents,
         "icon": icon,
         "custom_icons": custom_icons,
+        "translate_lyrics": translate_lyrics,
+        "translate_lang": translate_lang,
+        "translate_mode": translate_mode,
+        "translate_skip": translate_skip,
     }
 
 
@@ -167,6 +246,10 @@ def _as_dict(state: AppearanceState) -> dict[str, object]:
         "custom_accents": list(state["custom_accents"]),
         "icon": state["icon"],
         "custom_icons": [dict(item) for item in state["custom_icons"]],
+        "translate_lyrics": state["translate_lyrics"],
+        "translate_lang": state["translate_lang"],
+        "translate_mode": state["translate_mode"],
+        "translate_skip": list(state["translate_skip"]),
     }
 
 
@@ -189,9 +272,13 @@ async def update_appearance(
     s: AsyncSession,
     user_id: int,
     *,
-    accent: str | None,
-    custom_accents: list[str] | None,
-    icon: str | None,
+    accent: str | None = None,
+    custom_accents: list[str] | None = None,
+    icon: str | None = None,
+    translate_lyrics: bool | None = None,
+    translate_lang: str | None = None,
+    translate_mode: str | None = None,
+    translate_skip: list[str] | None = None,
 ) -> dict[str, object]:
     await accounts.lock_user(s, user_id)
     state = _sanitize_state(await accounts.get_appearance(s, user_id))
@@ -207,6 +294,14 @@ async def update_appearance(
         ):
             raise ValueError("Выбранная иконка не найдена")
         state["icon"] = candidate
+    if translate_lyrics is not None:
+        state["translate_lyrics"] = bool(translate_lyrics)
+    if translate_lang is not None:
+        state["translate_lang"] = normalize_translate_lang(translate_lang)
+    if translate_mode is not None:
+        state["translate_mode"] = normalize_translate_mode(translate_mode)
+    if translate_skip is not None:
+        state["translate_skip"] = normalize_translate_skip(translate_skip)
     return await _save_state(s, user_id, state)
 
 

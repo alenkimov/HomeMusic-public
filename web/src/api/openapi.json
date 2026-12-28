@@ -6925,7 +6925,7 @@
      "file picker"
     ],
     "summary": "Analyze Candidates Endpoint",
-    "description": "Prepare up to 6 candidates, compare them against the catalog 30s preview and each other, cluster identical\nrecordings, detect censor-cut loudness gaps inside clusters, and pick the Hub's recommended candidate.",
+    "description": "Prepare up to 6 candidates, compare them against the catalog 30s preview and each other, cluster identical\nrecordings, detect censor-cut loudness gaps inside clusters, verify cluster vocals against track lyrics via GPU,\nand pick the Hub's recommended candidate.",
     "operationId": "analyze_candidates_endpoint_api_quality_track__track_id__analyze_post",
     "parameters": [
      {
@@ -23038,6 +23038,45 @@
       "type": "string",
       "title": "Note",
       "default": ""
+     },
+     "lyrics_verdict": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "match",
+         "partial",
+         "mismatch",
+         "instrumental"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Lyrics Verdict"
+     },
+     "lyrics_match": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Lyrics Match"
+     },
+     "vocal_ratio": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Vocal Ratio"
      }
     },
     "type": "object",
@@ -23052,7 +23091,10 @@
      "like_current",
      "verdict_current",
      "censored_gaps",
-     "note"
+     "note",
+     "lyrics_verdict",
+     "lyrics_match",
+     "vocal_ratio"
     ],
     "title": "AnalyzedCandidateOut"
    },
@@ -23178,6 +23220,33 @@
       "type": "array",
       "title": "Custom Icons",
       "default": []
+     },
+     "translate_lyrics": {
+      "type": "boolean",
+      "title": "Translate Lyrics",
+      "default": true
+     },
+     "translate_lang": {
+      "type": "string",
+      "title": "Translate Lang",
+      "default": "ru"
+     },
+     "translate_mode": {
+      "type": "string",
+      "enum": [
+       "below",
+       "replace"
+      ],
+      "title": "Translate Mode",
+      "default": "below"
+     },
+     "translate_skip": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Translate Skip",
+      "default": []
      }
     },
     "type": "object",
@@ -23185,7 +23254,11 @@
      "accent",
      "custom_accents",
      "icon",
-     "custom_icons"
+     "custom_icons",
+     "translate_lyrics",
+     "translate_lang",
+     "translate_mode",
+     "translate_skip"
     ],
     "title": "AppearanceOut"
    },
@@ -23226,6 +23299,57 @@
        }
       ],
       "title": "Icon"
+     },
+     "translate_lyrics": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Translate Lyrics"
+     },
+     "translate_lang": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Translate Lang"
+     },
+     "translate_mode": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "below",
+         "replace"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Translate Mode"
+     },
+     "translate_skip": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Translate Skip"
      }
     },
     "type": "object",
@@ -25677,6 +25801,45 @@
      "checked_at": {
       "type": "string",
       "title": "Checked At"
+     },
+     "lyrics_verdict": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "match",
+         "partial",
+         "mismatch",
+         "instrumental"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Lyrics Verdict"
+     },
+     "lyrics_match": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Lyrics Match"
+     },
+     "vocal_ratio": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Vocal Ratio"
      }
     },
     "type": "object",
@@ -25685,7 +25848,10 @@
      "likeness",
      "censor_count",
      "detail",
-     "checked_at"
+     "checked_at",
+     "lyrics_verdict",
+     "lyrics_match",
+     "vocal_ratio"
     ],
     "title": "CandidateCheckOut"
    },

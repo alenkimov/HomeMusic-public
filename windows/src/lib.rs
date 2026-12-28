@@ -696,9 +696,7 @@ fn is_download_installer_path(path: &str) -> bool {
 
 fn build_appearance_submenus(app: &AppHandle) -> tauri::Result<(Submenu<tauri::Wry>, Submenu<tauri::Wry>)> {
     let icon_plectrum = MenuItem::with_id(app, "icon:plectrum", "Медиатор", true, None::<&str>)?;
-    let icon_resonance = MenuItem::with_id(app, "icon:resonance", "Резонанс", true, None::<&str>)?;
     let icon_crystal = MenuItem::with_id(app, "icon:crystal", "Кристалл", true, None::<&str>)?;
-    let icon_overlap = MenuItem::with_id(app, "icon:overlap", "Созвучие", true, None::<&str>)?;
     let icon_spirit = MenuItem::with_id(app, "icon:spirit", "Аудио-кот", true, None::<&str>)?;
     let icon_sep = PredefinedMenuItem::separator(app)?;
     let icon_custom = MenuItem::with_id(app, "icon_custom", "Своя иконка…", true, None::<&str>)?;
@@ -708,9 +706,7 @@ fn build_appearance_submenus(app: &AppHandle) -> tauri::Result<(Submenu<tauri::W
         true,
         &[
             &icon_plectrum,
-            &icon_resonance,
             &icon_crystal,
-            &icon_overlap,
             &icon_spirit,
             &icon_sep,
             &icon_custom,

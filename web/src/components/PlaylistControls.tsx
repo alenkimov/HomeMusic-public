@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { tracksWord } from '../lib/format';
 import { useDesktop } from '../lib/desktop';
 import { useMobileKeyboardOpen } from '../lib/mobileSearch';
 import { supportsIosNativeSearchBar } from '../lib/nativeIos';
+import { usePillWaveEnabled, usePillWaveScroll } from '../lib/pillWave';
 import { useSelectionCount } from '../lib/selection';
 import { filterActive, passes, useTags, type TagFilter } from '../lib/tags';
 import { FloatingPanel, placeFloatingPanel, type FloatingPos } from './FloatingPanel';
@@ -75,6 +76,37 @@ function useIosNativeKeyboardHeight(enabled: boolean): number {
 
 const TOUCH_HIT_AREA = "relative after:content-[''] after:absolute after:-inset-y-1.5 after:inset-x-0 pointer-fine:after:hidden";
 
+function MobilePillScroller({
+  ariaLabel,
+  className,
+  style,
+  pillWave,
+  children,
+}: {
+  ariaLabel: string;
+  className: string;
+  style?: CSSProperties;
+  pillWave: boolean;
+  children: ReactNode;
+}) {
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  usePillWaveScroll(scrollerRef, pillWave);
+
+  return (
+    <div role="region" aria-label={ariaLabel} style={style} className={className}>
+      <div
+        ref={scrollerRef}
+        className={cx(
+          'pointer-events-auto no-scrollbar mx-auto flex max-w-(--app-w) items-center gap-1.5 overflow-x-auto overflow-y-hidden touch-pan-x overscroll-x-contain px-3',
+          pillWave ? 'py-2' : 'py-1.5',
+        )}
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
+
 function TagFilterPill({
   item,
   showCount,
@@ -105,7 +137,7 @@ function TagFilterPill({
             : `${item.label} (${tracksWord(item.count)})`
       }
       className={cx(
-        'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-xs font-semibold leading-none transition active:scale-[0.97]',
+        'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-xs font-semibold leading-none transition-[background-color,color,filter,opacity,scale] active:scale-[0.97]',
         desktop ? 'h-[30px]' : 'h-8',
         TOUCH_HIT_AREA,
         isYes
@@ -147,6 +179,7 @@ export function PlaylistFilterBar({
   onSaveSelection?: () => void;
 }) {
   const desktop = useDesktop();
+  const pillWave = usePillWaveEnabled();
   const selectionCount = useSelectionCount();
   const overlayPresent = useBlockingOverlayPresent();
   const tags = useTags();
@@ -228,25 +261,23 @@ export function PlaylistFilterBar({
           {search.renderField ? search.renderField(shownCount) : search.field}
         </SearchDockContext.Provider>
         {!overlayPresent && matchingTags.length > 0 && typeof document !== 'undefined' && createPortal(
-          <div
-            role="region"
-            aria-label="Подходящие теги"
+          <MobilePillScroller
+            ariaLabel="Подходящие теги"
             style={{ bottom: liveStripBottom }}
             className="pointer-events-none fixed inset-x-0 z-40"
+            pillWave={pillWave}
           >
-            <div className="pointer-events-auto no-scrollbar mx-auto flex max-w-(--app-w) items-center gap-1.5 overflow-x-auto px-3 py-1">
-              {matchingTags.map((item) => (
-                <TagFilterPill
-                  key={item.key}
-                  item={item}
-                  showCount={hasQuery}
-                  desktop={false}
-                  preserveFocus
-                  onSelect={() => selectTag(item.key)}
-                />
-              ))}
-            </div>
-          </div>,
+            {matchingTags.map((item) => (
+              <TagFilterPill
+                key={item.key}
+                item={item}
+                showCount={hasQuery}
+                desktop={false}
+                preserveFocus
+                onSelect={() => selectTag(item.key)}
+              />
+            ))}
+          </MobilePillScroller>,
           document.body,
         )}
       </>
@@ -279,7 +310,7 @@ export function PlaylistFilterBar({
           aria-label="Сбросить все фильтры"
           title="Сбросить все фильтры"
           className={cx(
-            'flex shrink-0 items-center justify-center rounded-full transition active:scale-[0.96]',
+            'flex shrink-0 items-center justify-center rounded-full transition-[background-color,color,filter,opacity,scale] active:scale-[0.96]',
             desktop ? 'h-[30px] w-[30px]' : 'h-8 w-8',
             TOUCH_HIT_AREA,
             inactivePill,
@@ -325,7 +356,7 @@ export function PlaylistFilterBar({
             type="button"
             onClick={() => search.show()}
             className={cx(
-              'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-xs font-semibold leading-none transition active:scale-[0.97]',
+              'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-xs font-semibold leading-none transition-[background-color,color,filter,opacity,scale] active:scale-[0.97]',
               pillSize,
               TOUCH_HIT_AREA,
               inactivePill,
@@ -343,7 +374,7 @@ export function PlaylistFilterBar({
         aria-expanded={allTagsOpen}
         onClick={openAllTags}
         className={cx(
-          'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-xs font-semibold leading-none transition active:scale-[0.97]',
+          'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-xs font-semibold leading-none transition-[background-color,color,filter,opacity,scale] active:scale-[0.97]',
           pillSize,
           TOUCH_HIT_AREA,
           hasTagFilter
@@ -359,22 +390,6 @@ export function PlaylistFilterBar({
           </span>
         )}
       </button>
-
-      {hasTagFilter && onSaveSelection && (
-        <button
-          type="button"
-          onClick={onSaveSelection}
-          className={cx(
-            'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-accent/16 px-3 text-xs font-semibold leading-none text-accent transition hover:bg-accent/24 active:scale-[0.97]',
-            pillSize,
-            TOUCH_HIT_AREA,
-            !desktop && 'shadow-sm backdrop-blur-xl',
-          )}
-        >
-          <Icon name="filter" size={13} />
-          <span>В подборку</span>
-        </button>
-      )}
     </>
   );
 
@@ -384,11 +399,11 @@ export function PlaylistFilterBar({
         <div
           role="region"
           aria-label="Поиск и фильтры"
-          className="sticky top-[calc(var(--hm-page-bar-height)+var(--page-top))] z-10 flex items-center gap-1.5 bg-bg/95 px-4 py-1.5 backdrop-blur-md lg:px-6"
+          className="sticky top-[calc(var(--hm-page-bar-height)+var(--page-top))] z-10 flex items-center gap-1.5 bg-bg/95 px-4 backdrop-blur-md lg:px-6"
         >
           <div
             ref={stripRef}
-            className="no-scrollbar overscroll-contain flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto"
+            className="no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto overflow-y-hidden touch-pan-x overscroll-x-contain py-1.5"
           >
             {search.open && (
               <div className="w-48 shrink-0 lg:w-56">
@@ -470,31 +485,29 @@ export function PlaylistFilterBar({
           songIds={songIds}
           filter={filter}
           onChange={onFilterChange}
-          onSave={onSaveSelection ? () => { setAllTagsOpen(false); onSaveSelection(); } : undefined}
+          onSave={undefined}
           count={shownCount}
           wrap={false}
         />
       </Sheet>
 
       {!hiddenByOverlay && typeof document !== 'undefined' && createPortal(
-        <div
-          role="region"
-          aria-label="Поиск и фильтры"
+        <MobilePillScroller
+          ariaLabel="Поиск и фильтры"
           className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--tabbar-h)+var(--player-h,0px)+env(safe-area-inset-bottom)+6px)] z-30"
+          pillWave={pillWave}
         >
-          <div className="pointer-events-auto no-scrollbar mx-auto flex max-w-(--app-w) items-center gap-1.5 overflow-x-auto px-3 py-1">
-            {leadingPills}
-            {matchingTags.map((item) => (
-              <TagFilterPill
-                key={item.key}
-                item={item}
-                showCount={hasQuery}
-                desktop={false}
-                onSelect={() => selectTag(item.key)}
-              />
-            ))}
-          </div>
-        </div>,
+          {leadingPills}
+          {matchingTags.map((item) => (
+            <TagFilterPill
+              key={item.key}
+              item={item}
+              showCount={hasQuery}
+              desktop={false}
+              onSelect={() => selectTag(item.key)}
+            />
+          ))}
+        </MobilePillScroller>,
         document.body,
       )}
     </>

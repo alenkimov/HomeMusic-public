@@ -169,6 +169,7 @@ export function ProposalCard({ p, busy, onDecide, journal, lit, cards }: {
 
   // what changes, without the track's name: under the track's own row
   const coverage = p.show.coverage;
+  const showWithPreview: TidyProposalOut['show'] & { preview_sim?: number | null } = p.show;
   const change: ReactNode = p.kind === 'lyrics' ? (
     <>
       {(p.show.lines ?? []).map((line, i) => {
@@ -203,7 +204,9 @@ export function ProposalCard({ p, busy, onDecide, journal, lit, cards }: {
         ? 'В аудиофайле обнаружена цензура'
         : p.kind === 'truncated_audio'
           ? 'Похоже, аудиофайл обрезан'
-          : 'Файл в библиотеке не похож на запись из каталога'}
+          : showWithPreview.preview_sim == null && /текст|вокал/i.test(p.why ?? '')
+            ? 'Вокал в файле не совпадает с текстом песни'
+            : 'Файл в библиотеке не похож на запись из каталога'}
     </span>
   ) : p.kind === 'wrong_lyrics' ? (
     <span className="block text-[14px] font-semibold text-warn">

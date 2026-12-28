@@ -17,7 +17,7 @@ from app.db import session_scope
 from app.errors import EXTERNAL_ERRORS
 from app.events import bus
 from app.jobs.scan_schedule import enqueue_scan
-from app.library import acoustic, probe, quality, upgrade, verify
+from app.library import acoustic, probe, quality, upgrade, verify, vocal_candidates
 from app.library.files import main_of
 from app.library.importer import TrackAlreadyFiled
 from app.library.layout import library_abs
@@ -335,6 +335,114 @@ async def _search_replacement_candidates(
     return out
 
 
+async def _verify_candidate_audio(
+    kind: str,
+    dl_path: Path,
+    cur_abs: Path,
+    info: probe.ProbeInfo,
+    snap_track: Track,
+    preview_ref: verify.PreviewRef | None,
+    lyrics_target: vocal_candidates.LyricsTarget | None,
+    l_lines: list[str],
+    expected_duration_s: int | None,
+) -> tuple[bool, float | None, str, str]:
+    """Verify a downloaded replacement against preview and/or GPU vocal-lyrics analysis.
+
+    Returns `(verified_ok, verified_sim, check_verdict, detail)`.
+    """
+    verified_sim: float | None = None
+    verified_ok = False
+    lyrics_probe: vocal_candidates.CandidateLyricsProbe | None = None
+    has_censor_hits = False
+
+    if preview_ref is not None:
+        verified_sim = await verify.preview_likeness(dl_path, preview_ref)
+        verified_ok = verified_sim is not None and verified_sim >= verify.PREVIEW_MATCH
+
+    can_gpu = embedder.configured() and lyrics_target is not None
+    if can_gpu and lyrics_target is not None:
+        try:
+            raw_bytes = await asyncio.to_thread(dl_path.read_bytes)
+            async with embedder.EmbedderClient() as client:
+                vres = await client.analyze_vocal_bytes(
+                    raw_bytes,
+                    suffix=dl_path.suffix or ".audio",
+                    lyrics_lines=lyrics_target.lines,
+                    expected_duration_ms=(expected_duration_s * 1000 if expected_duration_s else None),
+                )
+            lyrics_probe = vocal_candidates.evaluate_vocal_against_lyrics(lyrics_target, vres)
+            chits = vocal_repair.filter_censor_hits(
+                vres.censor_hits, duration_ms=round(info.duration_s * 1000), whisper_words=vres.words,
+            )
+            has_censor_hits = bool(chits)
+        except (*EXTERNAL_ERRORS, embedder.EmbedderDown, OSError, TimeoutError, ValueError) as exc:
+            log.debug("auto_replace: GPU vocal probe failed for %s: %r", snap_track.id, exc)
+
+    if lyrics_probe is not None and lyrics_probe.lyrics_verdict in ("mismatch", "instrumental"):
+        return (
+            False,
+            verified_sim,
+            vocal_candidates.check_verdict_of(lyrics_probe),
+            vocal_candidates.format_lyrics_detail(lyrics_probe),
+        )
+
+    if preview_ref is None and kind == "wrong_file" and lyrics_probe is not None:
+        censored_block = bool(snap_track.explicit and has_censor_hits)
+        verified_ok = (
+            lyrics_probe.lyrics_verdict == "match"
+            and lyrics_probe.distinctive_words >= vocal_candidates.LYRICS_MATCH_MIN_DIST_WORDS
+            and not censored_block
+        )
+    elif preview_ref is None and kind == "truncated_audio" and l_lines and embedder.configured():
+        if await asyncio.to_thread(cur_abs.is_file):
+            fp_cur, fp_cand = await asyncio.gather(acoustic.of_file(cur_abs), acoustic.of_file(dl_path))
+            alike = (
+                round(await asyncio.to_thread(acoustic.likeness, fp_cur[0], fp_cand[0]), 3)
+                if fp_cur and fp_cand
+                else None
+            )
+            if alike is not None and alike >= acoustic.ALIKE and lyrics_probe is not None:
+                verified_ok = (
+                    lyrics_probe.lyrics_verdict == "match"
+                    and lyrics_probe.distinctive_words >= 6
+                    and not has_censor_hits
+                )
+                verified_sim = alike
+            elif alike is not None and alike >= acoustic.ALIKE and lyrics_probe is None:
+                try:
+                    raw_bytes = await asyncio.to_thread(dl_path.read_bytes)
+                    async with embedder.EmbedderClient() as client:
+                        vres = await client.analyze_vocal_bytes(
+                            raw_bytes, suffix=dl_path.suffix or ".audio", lyrics_lines=l_lines,
+                        )
+                    w_lines = [" ".join(w.w for w in vres.words)]
+                    if float(vres.vocal_ratio) >= vocal_math.MIN_VOCAL_RATIO_WRONG and vocal_math.is_whisper_usable(w_lines):
+                        ov, mw = vocal_math.distinctive_word_overlap(l_lines, w_lines, title=snap_track.title)
+                        chits = vocal_repair.filter_censor_hits(
+                            vres.censor_hits, duration_ms=round(info.duration_s * 1000), whisper_words=vres.words,
+                        )
+                        verified_ok = mw >= 6 and ov >= 0.45 and not chits
+                        verified_sim = alike
+                except (*EXTERNAL_ERRORS, embedder.EmbedderDown, OSError, TimeoutError, ValueError):
+                    verified_ok = False
+
+    if verified_ok:
+        detail = (
+            f"Подтверждено · {vocal_candidates.format_lyrics_detail(lyrics_probe)}"
+            if lyrics_probe is not None
+            else "Подтверждено"
+        )
+        return (True, verified_sim, "clean", detail)
+    if lyrics_probe is not None:
+        return (
+            False,
+            verified_sim,
+            vocal_candidates.check_verdict_of(lyrics_probe),
+            vocal_candidates.format_lyrics_detail(lyrics_probe),
+        )
+    return (False, verified_sim, "wrong_audio", "Не прошло сверку с превью/вокалом")
+
+
 async def replace_confirmed_bad_files(
     *,
     limit: int = 20,
@@ -385,6 +493,7 @@ async def replace_confirmed_bad_files(
             already_refs = set(await s.scalars(select(CandidateCheck.ref).where(CandidateCheck.track_id == track.id)))
             lyr = await s.get(Lyrics, track.id)
             l_lines = kind_common.text_lines(lyr) if (lyr is not None and lyr.kind != "none" and lyr.source != "whisper") else []
+            lyrics_target = await vocal_candidates.load_track_lyrics_target(s, track.id)
             cat = track.catalog if isinstance(track.catalog, dict) else {}
             prev_url = cat.get("preview_url") if isinstance(cat.get("preview_url"), str) else None
             snap_track = Track(
@@ -400,9 +509,9 @@ async def replace_confirmed_bad_files(
             kind = prop.kind
 
         preview_ref = await verify.fetch_preview_ref(ref=snap_track.ref, preview_url=prev_url, isrc=snap_track.isrc) if acoustic.available() else None
-        # `wrong_file` requires acoustic verification against an official catalog preview; `truncated_audio` may also
-        # verify against the existing partial file's Chromaprint + full-song vocal overlap.
-        if preview_ref is None and not (kind == "truncated_audio" and l_lines and embedder.configured() and acoustic.available()):
+        can_lyrics_wrong_file = kind == "wrong_file" and lyrics_target is not None and embedder.configured()
+        can_lyrics_truncated = kind == "truncated_audio" and bool(l_lines) and embedder.configured() and acoustic.available()
+        if preview_ref is None and not can_lyrics_wrong_file and not can_lyrics_truncated:
             continue
 
         candidates = await _search_replacement_candidates(
@@ -458,48 +567,27 @@ async def replace_confirmed_bad_files(
                         )
                     continue
 
-                verified_sim: float | None = None
-                verified_ok = False
-                if preview_ref is not None:
-                    verified_sim = await verify.preview_likeness(dl_path, preview_ref)
-                    verified_ok = verified_sim is not None and verified_sim >= verify.PREVIEW_MATCH
-                elif kind == "truncated_audio" and l_lines and embedder.configured() and await asyncio.to_thread(cur_abs.is_file):
-                    fp_cur, fp_cand = await asyncio.gather(acoustic.of_file(cur_abs), acoustic.of_file(dl_path))
-                    alike = (
-                        round(await asyncio.to_thread(acoustic.likeness, fp_cur[0], fp_cand[0]), 3)
-                        if fp_cur and fp_cand
-                        else None
-                    )
-                    if alike is not None and alike >= acoustic.ALIKE:
-                        try:
-                            raw_bytes = await asyncio.to_thread(dl_path.read_bytes)
-                            async with embedder.EmbedderClient() as client:
-                                vres = await client.analyze_vocal_bytes(
-                                    raw_bytes, suffix=dl_path.suffix or ".audio", lyrics_lines=l_lines,
-                                )
-                            w_lines = [" ".join(w.w for w in vres.words)]
-                            if float(vres.vocal_ratio) >= vocal_math.MIN_VOCAL_RATIO_WRONG and vocal_math.is_whisper_usable(w_lines):
-                                ov, mw = vocal_math.distinctive_word_overlap(l_lines, w_lines, title=snap_track.title)
-                                chits = vocal_repair.filter_censor_hits(
-                                    vres.censor_hits, duration_ms=round(info.duration_s * 1000), whisper_words=vres.words,
-                                )
-                                verified_ok = mw >= 6 and ov >= 0.45 and not chits
-                                verified_sim = alike
-                        except (embedder.EmbedderDown, OSError, ValueError):
-                            verified_ok = False
-
+                verified_ok, verified_sim, check_verdict, check_detail = await _verify_candidate_audio(
+                    kind, dl_path, cur_abs, info, snap_track, preview_ref, lyrics_target, l_lines, cat_dur,
+                )
                 if not verified_ok:
                     async with session_scope() as s:
                         await _save_candidate_check(
                             s, track_id=snap_track.id, cand_ref=cand_ref, cand=cand,
-                            verdict="wrong_audio", duration_s=round(info.duration_s),
+                            verdict=check_verdict, duration_s=round(info.duration_s),
                             codec=info.codec, bitrate_kbps=info.bitrate_kbps,
-                            likeness=verified_sim, detail="Не прошло сверку с превью/вокалом",
+                            likeness=verified_sim, detail=check_detail,
                         )
                     continue
 
                 fmt = _fmt_quality(info.codec, info.bitrate_kbps)
-                label_ru = "полный файл" if kind == "truncated_audio" else "верный файл по превью"
+                label_ru = (
+                    "полный файл"
+                    if kind == "truncated_audio"
+                    else "верный файл по превью"
+                    if preview_ref is not None
+                    else "верный файл по вокалу"
+                )
                 reason = f"Автозамена на {label_ru} ({cand.provider}, {fmt})"
                 swapped = False
                 try:
@@ -560,7 +648,7 @@ async def replace_confirmed_bad_files(
                             s, track_id=snap_track.id, cand_ref=cand_ref, cand=cand,
                             verdict="clean", duration_s=round(info.duration_s),
                             codec=info.codec, bitrate_kbps=info.bitrate_kbps,
-                            likeness=verified_sim, detail=f"Подтверждено · {fmt}",
+                            likeness=verified_sim, detail=f"{check_detail} · {fmt}",
                         )
                         live_prop.undo_json = {
                             "replaced": True,

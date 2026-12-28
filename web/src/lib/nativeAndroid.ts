@@ -279,12 +279,12 @@ export function initNativeAndroidBridge(callbacks: NativeAppCallbacks) {
         break;
       case 'openCustomIconDialog': {
         const notPrevented = window.dispatchEvent(new CustomEvent('hm:open-custom-icon', { cancelable: true }));
-        if (notPrevented) appCallbacks?.onOpenRoute('/more?section=settings');
+        if (notPrevented) appCallbacks?.onOpenRoute('/more?section=appearance');
         break;
       }
       case 'openCustomAccentDialog': {
         const notPrevented = window.dispatchEvent(new CustomEvent('hm:open-custom-accent', { cancelable: true }));
-        if (notPrevented) appCallbacks?.onOpenRoute('/more?section=settings');
+        if (notPrevented) appCallbacks?.onOpenRoute('/more?section=appearance');
         break;
       }
     }

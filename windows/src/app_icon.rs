@@ -930,6 +930,69 @@ pub(crate) fn render_beat_spirit_rgba(
     out
 }
 
+#[inline]
+fn in_diag_capsule(x: f32, y: f32, cx: f32, cy: f32, half_len: f32, r2: f32) -> bool {
+    let s = std::f32::consts::FRAC_1_SQRT_2;
+    let px = x - cx;
+    let py = y - cy;
+    let proj = ((px - py) * s).clamp(-half_len, half_len);
+    let dx = px - proj * s;
+    let dy = py + proj * s;
+    dx * dx + dy * dy <= r2
+}
+
+pub(crate) fn render_beat_crystal_rgba(
+    size: usize,
+    accent: (u8, u8, u8),
+    bass: f32,
+    mid: f32,
+) -> Vec<u8> {
+    if size == 0 {
+        return Vec::new();
+    }
+    let b = bass.clamp(0.0, 1.0);
+    let m = mid.clamp(0.0, 1.0);
+    let t = (b.max(m) * 1.15).clamp(0.0, 1.0);
+    let r = 19.0 + t * 2.0;
+    let r2 = r * r;
+
+    let cx1 = 66.0 + t * 18.16;
+    let cy1 = 128.0 - t * 43.84;
+    let cx3 = 190.0 - t * 18.16;
+    let cy3 = 128.0 + t * 43.84;
+    let h1 = m * 31.11 * std::f32::consts::SQRT_2;
+    let h2 = b * 62.22 * std::f32::consts::SQRT_2;
+
+    let inv_size = 256.0 / (size as f32);
+    let mut out = vec![0u8; size * size * 4];
+
+    for py in 0..size {
+        for px in 0..size {
+            let mut hits = 0u32;
+            for sy in 0..4usize {
+                let v = ((py as f32) + ((sy as f32) + 0.5) * 0.25) * inv_size;
+                let y = (v - 128.0) / 1.08 + 128.0;
+                for sx in 0..4usize {
+                    let u = ((px as f32) + ((sx as f32) + 0.5) * 0.25) * inv_size;
+                    let x = (u - 128.0) / 1.08 + 128.0;
+                    if in_diag_capsule(x, y, cx1, cy1, h1, r2)
+                        || in_diag_capsule(x, y, 128.0, 128.0, h2, r2)
+                        || in_diag_capsule(x, y, cx3, cy3, h1, r2)
+                    {
+                        hits += 1;
+                    }
+                }
+            }
+            if hits > 0 {
+                let idx = (py * size + px) * 4;
+                let a = ((hits * 255 + 8) / 16).min(255) as u8;
+                out[idx..idx + 4].copy_from_slice(&[accent.0, accent.1, accent.2, a]);
+            }
+        }
+    }
+    out
+}
+
 fn render_beat_cached_pulse_rgba(size: usize, bass: f32, mid: f32) -> Option<Vec<u8>> {
     if size == 0 {
         return None;
@@ -1011,6 +1074,7 @@ fn render_beat_frame(
 ) -> Vec<u8> {
     match icon {
         "plectrum" => render_beat_plectrum_rgba(size, accent, bass, mid),
+        "crystal" => render_beat_crystal_rgba(size, accent, bass, mid),
         "spirit" => render_beat_spirit_rgba(size, accent, bass, mid),
         _ => render_beat_cached_pulse_rgba(size, bass, mid)
             .unwrap_or_else(|| render_beat_plectrum_rgba(size, accent, bass, mid)),
@@ -1390,5 +1454,36 @@ mod tests {
         assert_eq!(px_at(&loud, 10, 17), [242, 242, 242, 255]);
         // Center nose bridge (path 128, 144 -> px=16, py=17) stays dark accent
         assert_eq!(px_at(&idle, 16, 17), [10, 12, 14, 255]);
+    }
+
+    #[test]
+    fn render_beat_crystal_rgba_morphs_three_dots_into_diagonal_diamond() {
+        let accent = (101, 174, 255);
+        let idle = render_beat_crystal_rgba(32, accent, 0.0, 0.0);
+        let loud = render_beat_crystal_rgba(32, accent, 1.0, 1.0);
+
+        assert_eq!(idle.len(), 32 * 32 * 4);
+        assert_eq!(loud.len(), 32 * 32 * 4);
+
+        let px_at = |buf: &[u8], x: usize, y: usize| -> [u8; 4] {
+            let idx = (y * 32 + x) * 4;
+            [buf[idx], buf[idx + 1], buf[idx + 2], buf[idx + 3]]
+        };
+
+        // At rest: 3 horizontal dots at (66, 128), (128, 128), (190, 128) -> px = 7, 16, 24 at py = 16
+        assert_eq!(px_at(&idle, 7, 16), [101, 174, 255, 255]);
+        assert_eq!(px_at(&idle, 16, 16), [101, 174, 255, 255]);
+        assert_eq!(px_at(&idle, 24, 16), [101, 174, 255, 255]);
+        // Clear gaps between horizontal dots at rest (97, 128 -> px=12; 159, 128 -> px=20)
+        assert_eq!(px_at(&idle, 12, 16), [0, 0, 0, 0]);
+        assert_eq!(px_at(&idle, 20, 16), [0, 0, 0, 0]);
+        // Diagonal middle-bar tip (path 190.2, 65.8 -> viewBox 195.2, 60.8 -> px=24, py=7) is empty at rest
+        assert_eq!(px_at(&idle, 24, 7), [0, 0, 0, 0]);
+
+        // At full beat: diagonal middle-bar tip and center are solid accent
+        assert_eq!(px_at(&loud, 16, 16), [101, 174, 255, 255]);
+        assert_eq!(px_at(&loud, 24, 7), [101, 174, 255, 255]);
+        // Bottom-left / top-right gap stays transparent
+        assert_eq!(px_at(&loud, 24, 24), [0, 0, 0, 0]);
     }
 }

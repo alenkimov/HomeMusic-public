@@ -134,7 +134,7 @@ p = "/tmp/ios-work/build/Info-xtool.plist"
 with open(p, "rb") as f: d = plistlib.load(f)
 alts = {
     f"Alt-{i}-{c}": {"CFBundleIconFiles": [f"Alt-{i}-{c}"], "UIPrerenderedIcon": True}
-    for i in ("plectrum", "resonance", "crystal", "overlap", "spirit")
+    for i in ("plectrum", "crystal", "spirit")
     for c in ("green", "blue", "orange", "lavender", "pink", "mono", "red", "gold", "cyan", "indigo")
     if not (i == "plectrum" and c == "green")
 }

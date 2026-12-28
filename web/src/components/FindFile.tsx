@@ -13,7 +13,7 @@ import { invalidateTrackEdited, queryClient } from '../lib/queryClient';
 import { qk } from '../lib/queryKeys';
 import { attempt, confirmDialog, toast, toastError } from '../lib/ui';
 import { fileRef } from './candidate';
-import { CandidateAiBadges } from './CandidateAiBadges';
+import { CandidateAiBadges, LyricsVerdictPill, type CandidateCheckWithLyrics, type VocalLyricsBadgeFields } from './CandidateAiBadges';
 import { FileInfo, fileWords } from './FileInfo';
 import { FindFileDeck, type Interval, type PreviewState } from './FindFileDeck';
 import { Icon } from './Icon';
@@ -70,6 +70,27 @@ function PickerTarget({ track }: { track: FileSought }) {
         <div role="status" aria-label="Открываем трек" className="flex justify-center py-4"><Spinner /></div>}
     </Sheet>
   );
+}
+
+type AnalyzedCandidateWithLyrics = AnalyzedCandidateOut & VocalLyricsBadgeFields;
+type FileAnalyzeWithLyricsOut = Omit<FileAnalyzeOut, 'items'> & { items: Record<string, AnalyzedCandidateWithLyrics> };
+
+function pickDiverseRefs(cands: FileRow[]): string[] {
+  const chosenRefs: string[] = [];
+  const seenProviders = new Set<string>();
+  for (const r of cands) {
+    if (chosenRefs.length >= 5) break;
+    const prov = r.source ?? '';
+    if (!seenProviders.has(prov)) {
+      seenProviders.add(prov);
+      chosenRefs.push(r.ref);
+    }
+  }
+  for (const r of cands) {
+    if (chosenRefs.length >= 5) break;
+    if (!chosenRefs.includes(r.ref)) chosenRefs.push(r.ref);
+  }
+  return chosenRefs;
 }
 
 function candidateRow(c: Candidate): FileRow {
@@ -213,8 +234,9 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
   });
   const statuses = [...asked.sources, ...asked.reuploads];
   const [prepared, setPrepared] = useState<Record<string, PickOut>>({});
-  const [analysis, setAnalysis] = useState<FileAnalyzeOut | null>(null);
+  const [analysis, setAnalysis] = useState<FileAnalyzeWithLyricsOut | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
+  const autoAnalyzedRef = useRef(false);
   const [extra, setExtra] = useState<string[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [comparisonRef, setComparisonRef] = useState<string | null>(null);
@@ -329,28 +351,12 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
     return result;
   }
 
-  async function analyzeTop() {
-    if (analyzing || saving) return;
-    // Pick up to 5 diverse candidates (spread across providers + reuploads) for consensus comparison.
-    const allCands = [...rows.values()].filter((r) => r.ref !== CURRENT && !r.ref.startsWith('upload:'));
-    const chosenRefs: string[] = [];
-    const seenProviders = new Set<string>();
-    for (const r of allCands) {
-      if (chosenRefs.length >= 5) break;
-      const prov = r.source ?? '';
-      if (!seenProviders.has(prov)) {
-        seenProviders.add(prov);
-        chosenRefs.push(r.ref);
-      }
-    }
-    for (const r of allCands) {
-      if (chosenRefs.length >= 5) break;
-      if (!chosenRefs.includes(r.ref)) chosenRefs.push(r.ref);
-    }
-    if (!chosenRefs.length) return;
+  const hasCurrent = current != null;
+  const runAnalyze = useCallback(async (chosenRefs: string[]) => {
+    if (analyzing || saving || !chosenRefs.length) return;
     setAnalyzing(true);
     try {
-      const res = await attempt(() => api.fileAnalyze(id, chosenRefs));
+      const res: FileAnalyzeWithLyricsOut | undefined = await attempt(() => api.fileAnalyze(id, chosenRefs));
       if (!res) return;
       setAnalysis(res);
       setPrepared((prev) => {
@@ -360,11 +366,16 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
       });
       if (res.recommended_ref && !selected) {
         setSelected(res.recommended_ref);
-        if (current) setComparisonRef(CURRENT);
+        if (hasCurrent) setComparisonRef(CURRENT);
       }
     } finally {
       setAnalyzing(false);
     }
+  }, [analyzing, saving, id, selected, hasCurrent]);
+
+  function analyzeTop() {
+    const allCands = [...rows.values()].filter((r) => r.ref !== CURRENT && !r.ref.startsWith('upload:'));
+    void runAnalyze(pickDiverseRefs(allCands));
   }
 
   async function download(row: FileRow, play = false) {
@@ -461,7 +472,53 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
     ? '1.75rem minmax(0,1fr) minmax(7rem,.5fr) 3rem 8rem'
     : '1rem minmax(0,1fr) auto' };
   const searching = sources.loading || reuploads.loading;
-  const analyzableCount = [...rows.values()].filter((r) => r.ref !== CURRENT && !r.ref.startsWith('upload:')).length;
+  const checkedMap: Record<string, CandidateCheckWithLyrics> | undefined = mine.data?.checked;
+  const analyzableCandidates = [...rows.values()].filter((r) => r.ref !== CURRENT && !r.ref.startsWith('upload:'));
+  const analyzableCount = analyzableCandidates.length;
+  const hasAnyChecked = analyzableCandidates.some((r) => checkedMap?.[r.ref] != null);
+  const autoAnalyzeRefs = pickDiverseRefs(analyzableCandidates);
+  const autoAnalyzeKey = autoAnalyzeRefs.join('\n');
+
+  useEffect(() => {
+    if (autoAnalyzedRef.current) return;
+    if (!hasCurrent || searching || analyzing || saving || pending.length > 0 || analysis) return;
+    if (!autoAnalyzeKey) return;
+    if (hasAnyChecked) {
+      autoAnalyzedRef.current = true;
+      return;
+    }
+    const refs = autoAnalyzeKey.split('\n');
+    const timer = window.setTimeout(() => {
+      if (autoAnalyzedRef.current) return;
+      autoAnalyzedRef.current = true;
+      void runAnalyze(refs);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [hasCurrent, searching, analyzing, saving, pending.length, analysis, autoAnalyzeKey, hasAnyChecked, runAnalyze]);
+
+  const orderedRows = [...rows.values()];
+  if (analysis != null || hasAnyChecked) {
+    const orderIndex = new Map(orderedRows.map((r, i) => [r.ref, i]));
+    const tierOf = (r: FileRow): number => {
+      if (r.ref === CURRENT) return -1;
+      const live = analysis?.items[r.ref];
+      const cached = checkedMap?.[r.ref];
+      const lv = live?.lyrics_verdict ?? cached?.lyrics_verdict ?? null;
+      if (live?.recommended) return 0;
+      if (lv === 'mismatch' || lv === 'instrumental' || live?.matches_preview === false) return 3;
+      if (lv === 'match') return 1;
+      return 2;
+    };
+    const matchOf = (r: FileRow): number =>
+      analysis?.items[r.ref]?.lyrics_match ?? checkedMap?.[r.ref]?.lyrics_match ?? -1;
+    orderedRows.sort((a, b) => {
+      const td = tierOf(a) - tierOf(b);
+      if (td !== 0) return td;
+      const md = matchOf(b) - matchOf(a);
+      if (md !== 0) return md;
+      return (orderIndex.get(a.ref) ?? 0) - (orderIndex.get(b.ref) ?? 0);
+    });
+  }
   const clusterHasCensored = (cluster: string) =>
     analysis != null && Object.values(analysis.items).some((it) => it.cluster === cluster && it.censored_gaps > 0);
 
@@ -485,8 +542,8 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
             <span className="flex-1" />
             {analyzableCount > 0 && (
               <Button variant="secondary" small icon="sparkle" busy={analyzing} disabled={pending.length > 0 || saving}
-                title="Скачать до 5 лучших вариантов, сравнить их с эталоном каталога и между собой"
-                onClick={() => void analyzeTop()}>
+                title="Скачать лучшие варианты, сверить их с превью каталога и послушать вокал через ИИ на совпадение с текстом"
+                onClick={analyzeTop}>
                 {analysis ? 'Проверить ещё раз' : 'Проверить варианты'}
               </Button>
             )}
@@ -529,7 +586,7 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
             </div>
           )}
           <ul aria-label="Файлы для трека" className="px-2 py-1">
-            {[...rows.values()].map((row, index) => {
+            {orderedRows.map((row, index) => {
               const isMain = main?.ref === row.ref;
               const isOther = other?.ref === row.ref;
               const playing = player.on?.ref === row.ref;
@@ -561,7 +618,12 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
                       {analysis?.items[row.ref] && (
                         <CandidateAnalysisBadges info={analysis.items[row.ref]} peerCensored={clusterHasCensored(analysis.items[row.ref].cluster)} />
                       )}
-                      {row.ref !== CURRENT && <CandidateAiBadges check={mine.data?.checked?.[row.ref]} />}
+                      {row.ref !== CURRENT && (
+                        <CandidateAiBadges
+                          check={checkedMap?.[row.ref]}
+                          hideLyrics={Boolean(analysis?.items[row.ref]?.lyrics_verdict)}
+                        />
+                      )}
                       {!desktop && <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted">
                         <FileCell row={row} />{row.duration_s ? <span>{fmtDuration(row.duration_s)}</span> : null}
                       </div>}
@@ -645,7 +707,7 @@ function FileCell({ row }: { row: FileRow }) {
     : <FileInfo info={row} />;
 }
 
-function CandidateAnalysisBadges({ info, peerCensored }: { info: AnalyzedCandidateOut; peerCensored: boolean }) {
+function CandidateAnalysisBadges({ info, peerCensored }: { info: AnalyzedCandidateWithLyrics; peerCensored: boolean }) {
   const pill = 'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium';
   return (
     <div className="mt-1 flex flex-wrap items-center gap-1">
@@ -653,6 +715,9 @@ function CandidateAnalysisBadges({ info, peerCensored }: { info: AnalyzedCandida
         <span className={cx(pill, 'bg-accent/15 text-accent')}>
           <Icon name="sparkle" size={11} />Выбор Хаба
         </span>
+      )}
+      {info.lyrics_verdict && (
+        <LyricsVerdictPill verdict={info.lyrics_verdict} match={info.lyrics_match} />
       )}
       {info.cluster_size >= 2 && (
         <span className={cx(pill, 'bg-fg/10 text-muted')}>

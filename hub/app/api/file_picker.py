@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from mutagen import MutagenError
 from pydantic import Field
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.background import BackgroundTask
 
@@ -36,7 +36,7 @@ from app.imports.core import reconcile_filed
 from app.jobs.download_items import item_links, item_out
 from app.jobs.queue import notify
 from app.jobs.scan_schedule import enqueue_scan
-from app.library import acoustic, probe, tagger, upgrade, verify
+from app.library import acoustic, probe, tagger, upgrade, verify, vocal_candidates
 from app.library.catalog_tracks import of_catalog
 from app.library.files import main_of
 from app.library.importer import TrackAlreadyFiled, cleanup_dir, copy_limited, staging_dir_for
@@ -63,6 +63,9 @@ class CandidateCheckOut(Schema):
     censor_count: int = 0
     detail: str = ""
     checked_at: str
+    lyrics_verdict: vocal_candidates.LyricsVerdict | None = None
+    lyrics_match: float | None = None
+    vocal_ratio: float | None = None
 
 
 class FindFileTrackOut(Schema):
@@ -136,6 +139,9 @@ class AnalyzedCandidateOut(Schema):
     verdict_current: str | None = None
     censored_gaps: int = 0
     note: str = ""
+    lyrics_verdict: vocal_candidates.LyricsVerdict | None = None
+    lyrics_match: float | None = None
+    vocal_ratio: float | None = None
 
 
 class AnalyzeOut(Schema):
@@ -193,16 +199,19 @@ async def track_file(track_id: int, user: User = Depends(require_perm("manage_fi
     track = await _track(s, track_id)
     file = await main_of(s, track_id)
     checks = await uncensor_audio.checks_for_track(s, track_id)
-    checked = {
-        c.ref: CandidateCheckOut(
+    checked: dict[str, CandidateCheckOut] = {}
+    for c in checks:
+        badge = vocal_candidates.parse_check_vocal(c)
+        checked[c.ref] = CandidateCheckOut(
             verdict=c.verdict,
             likeness=c.likeness,
             censor_count=c.censor_count,
             detail=c.detail,
             checked_at=c.checked_at.isoformat(),
+            lyrics_verdict=badge.lyrics_verdict,
+            lyrics_match=badge.lyrics_match,
+            vocal_ratio=badge.vocal_ratio,
         )
-        for c in checks
-    }
     return FindFileTrackOut(track_id=track_id, file_uid=file.uid if file else None, title=track.title, artist=track.artist,
                         duration_s=track.duration_s, cover_url=_cover(track), codec=file.codec if file else None,
                         bitrate_kbps=file.bitrate_kbps if file else None, source=file.source if file else None,
@@ -415,18 +424,22 @@ async def compare(track_id: int, body: CompareIn, user: User = Depends(require_p
 async def analyze_candidates_endpoint(track_id: int, body: AnalyzeIn, user: User = Depends(require_perm("manage_files")),
                                       s: AsyncSession = Depends(get_session, scope="function")):
     """Prepare up to 6 candidates, compare them against the catalog 30s preview and each other, cluster identical
-    recordings, detect censor-cut loudness gaps inside clusters, and pick the Hub's recommended candidate."""
+    recordings, detect censor-cut loudness gaps inside clusters, verify cluster vocals against track lyrics via GPU,
+    and pick the Hub's recommended candidate."""
     track = await _track(s, track_id)
     current_file = await main_of(s, track_id)
     current_path = library_abs(current_file.path) if current_file is not None else None
     track_ref = track.ref
     track_isrc = track.isrc
+    track_duration_s = track.duration_s
     catalog_preview = (track.catalog or {}).get("preview_url") if isinstance(track.catalog, dict) else None
     query = TrackQuery(artist=track.artist, title=track.title, duration_s=track.duration_s,
                        isrc=track.isrc, explicit=track.explicit)
+    refs = list(dict.fromkeys(body.refs))[:6]
+    lyrics_target = await vocal_candidates.load_track_lyrics_target(s, track_id)
+    cached_probes = await vocal_candidates.load_cached_checks(s, track_id, refs)
     await s.commit()
 
-    refs = list(dict.fromkeys(body.refs))[:6]
     gate = asyncio.Semaphore(3)
     mcfg = get_settings().cfg.matching
 
@@ -466,17 +479,48 @@ async def analyze_candidates_endpoint(track_id: int, body: AnalyzeIn, user: User
         )
         for ref, cand, audio, info in ready_items
     ]
+    guard = needs_uncensored(query)
     verified = await verify.analyze_candidates(
         samples,
         preview=preview,
         current_path=current_path,
-        guard_uncensored=needs_uncensored(query),
+        guard_uncensored=guard,
     )
+    paths_by_key = {ref: audio.path for ref, _cand, audio, _info in ready_items}
+    probes = await vocal_candidates.probe_clusters_against_lyrics(
+        verified,
+        paths_by_key,
+        lyrics_target,
+        expected_duration_s=track_duration_s,
+        cached_by_key=cached_probes,
+    )
+    if probes:
+        verified = vocal_candidates.apply_lyrics_probes(
+            verified, samples, probes, has_preview=preview is not None, guard_uncensored=guard,
+        )
+        meta_by_key = {
+            ref: vocal_candidates.CandidateMeta(
+                provider=cand.provider,
+                title=cand.title,
+                artist=cand.artist,
+                duration_s=round(info.duration_s) if info.duration_s else cand.duration_s,
+                codec=info.codec,
+                bitrate_kbps=info.bitrate_kbps or cand.bitrate_kbps,
+            )
+            for ref, cand, _audio, info in ready_items
+        }
+        try:
+            await vocal_candidates.persist_candidate_probes(s, track_id, verified, probes, meta_by_key)
+            await s.commit()
+        except SQLAlchemyError as exc:
+            await s.rollback()
+            log.debug("file_picker: failed persisting candidate vocal probes for %s: %r", track_id, exc)
     by_ref_ready = {ref: (cand, info) for ref, cand, _audio, info in ready_items}
     out_items: dict[str, AnalyzedCandidateOut] = {}
     recommended_ref: str | None = None
     for v in verified:
         cand, info = by_ref_ready[v.key]
+        probe_res = probes.get(v.key)
         if v.recommended:
             recommended_ref = v.key
         out_items[v.key] = AnalyzedCandidateOut(
@@ -491,6 +535,9 @@ async def analyze_candidates_endpoint(track_id: int, body: AnalyzeIn, user: User
             verdict_current=v.verdict_current,
             censored_gaps=v.censored_gaps,
             note=v.note,
+            lyrics_verdict=probe_res.lyrics_verdict if probe_res is not None else None,
+            lyrics_match=probe_res.lyrics_match if probe_res is not None else None,
+            vocal_ratio=probe_res.vocal_ratio if probe_res is not None else None,
         )
     return AnalyzeOut(has_preview=preview is not None, recommended_ref=recommended_ref, items=out_items, failed=failed)
 

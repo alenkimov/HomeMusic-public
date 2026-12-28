@@ -28,6 +28,28 @@ const IDLE_LEVELS: BeatLevels = { bass: 0, mid: 0, active: false };
 const clamp01 = (v: number): number => (Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0);
 const fmt = (v: number): string => v.toFixed(1);
 
+function crystalCapsulePath(cx: number, cy: number, diagOffset: number, radius: number): string {
+  const rs = fmt(radius);
+  if (diagOffset <= 0.05) {
+    return (
+      `M ${fmt(cx - radius)} ${fmt(cy)} ` +
+      `A ${rs} ${rs} 0 1 1 ${fmt(cx + radius)} ${fmt(cy)} ` +
+      `A ${rs} ${rs} 0 1 1 ${fmt(cx - radius)} ${fmt(cy)} Z`
+    );
+  }
+  const k = radius * Math.SQRT1_2;
+  const p1x = cx + diagOffset;
+  const p1y = cy - diagOffset;
+  const p2x = cx - diagOffset;
+  const p2y = cy + diagOffset;
+  return (
+    `M ${fmt(p1x - k)} ${fmt(p1y - k)} ` +
+    `A ${rs} ${rs} 0 0 1 ${fmt(p1x + k)} ${fmt(p1y + k)} ` +
+    `L ${fmt(p2x + k)} ${fmt(p2y + k)} ` +
+    `A ${rs} ${rs} 0 0 1 ${fmt(p2x - k)} ${fmt(p2y - k)} Z`
+  );
+}
+
 export function buildAnimatedBuiltinPath(id: AppIconId, bass: number, mid: number): string {
   const b = clamp01(bass);
   const m = clamp01(mid);
@@ -60,28 +82,19 @@ export function buildAnimatedBuiltinPath(id: AppIconId, bass: number, mid: numbe
         `M ${fmt(170 - r2)} 144 A ${r2s} ${r2s} 0 1 1 ${fmt(170 + r2)} 144 A ${r2s} ${r2s} 0 1 1 ${fmt(170 - r2)} 144 Z`
       );
     }
-    case 'resonance': {
-      const topMid = fmt(114 - b * 18);
-      const botMid = fmt(142 + m * 18);
-      const topSide = fmt(148 - m * 8);
-      const botSide = fmt(108 + b * 8);
+    case 'crystal': {
+      const t = clamp01(Math.max(b, m) * 1.15);
+      const r = 19 + t * 2;
+      const cx1 = 66 + t * 18.16;
+      const cy1 = 128 - t * 43.84;
+      const cx3 = 190 - t * 18.16;
+      const cy3 = 128 + t * 43.84;
       return (
-        `M 25.28 111.73 A 104 104 0 0 1 230.72 111.73 C 188 ${topSide}, 158 ${topSide}, 128 ${topMid} C 98 78, 68 80, 25.28 111.73 Z ` +
-        `M 230.72 144.27 A 104 104 0 0 1 25.28 144.27 C 68 ${botSide}, 98 ${botSide}, 128 ${botMid} C 158 178, 188 176, 230.72 144.27 Z`
+        `${crystalCapsulePath(cx1, cy1, m * 31.11, r)} ` +
+        `${crystalCapsulePath(128, 128, b * 62.22, r)} ` +
+        `${crystalCapsulePath(cx3, cy3, m * 31.11, r)}`
       );
     }
-    case 'overlap': {
-      const r1 = 78 - b * 4;
-      const r2 = 78 + m * 4;
-      const r1s = fmt(r1);
-      const r2s = fmt(r2);
-      return (
-        `M ${fmt(98 - r1)} 150 A ${r1s} ${r1s} 0 1 1 ${fmt(98 + r1)} 150 A ${r1s} ${r1s} 0 1 1 ${fmt(98 - r1)} 150 Z ` +
-        `M ${fmt(158 - r2)} 106 A ${r2s} ${r2s} 0 1 1 ${fmt(158 + r2)} 106 A ${r2s} ${r2s} 0 1 1 ${fmt(158 - r2)} 106 Z`
-      );
-    }
-    case 'crystal':
-      return getAppIconSpec('crystal').path;
   }
 }
 

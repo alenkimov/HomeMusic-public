@@ -119,7 +119,14 @@ describe('appIcon store, appearance helpers, and frameless favicon', () => {
       custom_accents: ['#00aaff', '#123456'],
       icon: 'plectrum',
       custom_icons: [{ id: 'c1', label: 'My Icon', tint: true, data_url: 'data:image/png;base64,AAA' }],
+      translate_lyrics: true,
+      translate_lang: 'ru',
+      translate_mode: 'below',
+      translate_skip: [],
     });
+
+    expect(sanitizeAppearance({ icon: 'resonance' }).icon).toBe('plectrum');
+    expect(sanitizeAppearance({ icon: 'overlap' }).icon).toBe('plectrum');
   });
 
   it('defaults to plectrum when unset, invalid, or storage throws', () => {
@@ -127,6 +134,12 @@ describe('appIcon store, appearance helpers, and frameless favicon', () => {
     expect(getAppIcon()).toBe('plectrum');
 
     localStorage.setItem('hm-app-icon', 'unknown-icon');
+    expect(getAppIcon()).toBe('plectrum');
+
+    localStorage.setItem('hm-app-icon', 'resonance');
+    expect(getAppIcon()).toBe('plectrum');
+
+    localStorage.setItem('hm-app-icon', 'overlap');
     expect(getAppIcon()).toBe('plectrum');
 
     localStorage.setItem('hm-app-icon', '');
@@ -158,6 +171,7 @@ describe('appIcon store, appearance helpers, and frameless favicon', () => {
     expect(useAppIcon()).toBe('spirit');
     expect(hookNotifications).toBe(before + 1);
 
+    expect(APP_ICONS.map((item) => item.id)).toEqual(['plectrum', 'crystal', 'spirit']);
     for (const spec of APP_ICONS) {
       setAppIcon(spec.id);
       expect(getAppIcon()).toBe(spec.id);
@@ -200,10 +214,10 @@ describe('appIcon store, appearance helpers, and frameless favicon', () => {
   });
 
   it('syncs link[rel="icon"] href via useFaviconSync', () => {
-    setAppIcon('overlap');
+    setAppIcon('crystal');
     useFaviconSync('#af91f5');
     expect(storage.iconLink.type).toBe('image/svg+xml');
-    expect(storage.iconLink.href).toBe(buildFaviconSvgDataUri('overlap', '#af91f5'));
+    expect(storage.iconLink.href).toBe(buildFaviconSvgDataUri('crystal', '#af91f5'));
   });
 
   it('remains safe in useFaviconSync under jsdom when window.HomeMusicWindows is mocked', async () => {
@@ -342,7 +356,7 @@ describe('appIcon store, appearance helpers, and frameless favicon', () => {
 
     // Image error logs to console.debug and does not invoke bridge.
     const debugSpy = vi.spyOn(console, 'debug').mockImplementation(() => {});
-    const errored = syncNativeWindowsIcon('resonance', '#ff5b5b');
+    const errored = syncNativeWindowsIcon('spirit', '#ff5b5b');
     pendingImages[3].onerror?.('decode failed');
     await errored;
     expect(debugSpy).toHaveBeenCalledTimes(1);

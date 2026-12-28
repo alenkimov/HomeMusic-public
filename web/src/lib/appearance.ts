@@ -10,17 +10,27 @@ export interface CustomAppIcon {
   data_url: string;
 }
 
+export type TranslateMode = 'below' | 'replace';
+
 export interface AppearanceData {
   accent: string;
   custom_accents: string[];
   icon: string;
   custom_icons: CustomAppIcon[];
+  translate_lyrics: boolean;
+  translate_lang: string;
+  translate_mode: TranslateMode;
+  translate_skip: string[];
 }
 
 export interface AppearancePatch {
   accent?: string;
   custom_accents?: string[];
   icon?: string;
+  translate_lyrics?: boolean;
+  translate_lang?: string;
+  translate_mode?: TranslateMode;
+  translate_skip?: string[];
 }
 
 export const PRESET_ACCENTS = {
@@ -40,13 +50,19 @@ export const DEFAULT_APPEARANCE: AppearanceData = {
   custom_accents: [],
   icon: 'plectrum',
   custom_icons: [],
+  translate_lyrics: true,
+  translate_lang: 'ru',
+  translate_mode: 'below',
+  translate_skip: [],
 };
 
 const APPEARANCE_PATH = '/api/auth/appearance';
-const USER_CACHE_PREFIX = 'hm-appearance-v2:';
-const LAST_CACHE_KEY = 'hm-appearance-last';
+const USER_CACHE_PREFIX = 'hm-appearance-v3:';
+const LAST_CACHE_KEY = 'hm-appearance-last-v3';
 const PENDING_PREFIX = 'hm-appearance-pending:';
-const BUILTIN_ICON_IDS = new Set(['plectrum', 'resonance', 'crystal', 'overlap', 'spirit']);
+const BUILTIN_ICON_IDS = new Set(['plectrum', 'crystal', 'spirit']);
+const LANG_CODE_RE = /^[a-z]{2,8}(?:-[a-z0-9]{2,8})?$/;
+const MAX_TRANSLATE_SKIP = 16;
 
 const lastAppearanceEvents = new EventTarget();
 let onlineFlushWindow: Window | null = null;
@@ -103,6 +119,31 @@ export function dedupeCustomAccents(list: readonly string[]): string[] {
   return out;
 }
 
+function normalizeTranslateLang(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const clean = raw.trim().toLowerCase();
+  return LANG_CODE_RE.test(clean) ? clean : null;
+}
+
+function normalizeTranslateMode(raw: unknown): TranslateMode | null {
+  if (typeof raw !== 'string') return null;
+  const clean = raw.trim().toLowerCase();
+  return clean === 'below' || clean === 'replace' ? clean : null;
+}
+
+function dedupeTranslateSkip(list: readonly unknown[]): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of list) {
+    const lang = normalizeTranslateLang(item);
+    if (!lang || seen.has(lang)) continue;
+    seen.add(lang);
+    out.push(lang);
+    if (out.length >= MAX_TRANSLATE_SKIP) break;
+  }
+  return out;
+}
+
 function sanitizeCustomIcons(raw: unknown): CustomAppIcon[] {
   if (!Array.isArray(raw)) return [];
   const out: CustomAppIcon[] = [];
@@ -152,11 +193,21 @@ export function sanitizeAppearance(raw: unknown): AppearanceData {
     }
   }
 
+  const translateLyrics =
+    typeof obj.translate_lyrics === 'boolean' ? obj.translate_lyrics : DEFAULT_APPEARANCE.translate_lyrics;
+  const translateLang = normalizeTranslateLang(obj.translate_lang) ?? DEFAULT_APPEARANCE.translate_lang;
+  const translateMode = normalizeTranslateMode(obj.translate_mode) ?? DEFAULT_APPEARANCE.translate_mode;
+  const translateSkip = Array.isArray(obj.translate_skip) ? dedupeTranslateSkip(obj.translate_skip) : [];
+
   return {
     accent,
     custom_accents: customAccents,
     icon,
     custom_icons: customIcons,
+    translate_lyrics: translateLyrics,
+    translate_lang: translateLang,
+    translate_mode: translateMode,
+    translate_skip: translateSkip,
   };
 }
 
@@ -277,6 +328,20 @@ function sanitizePendingPatch(raw: unknown): AppearancePatch | null {
   if (typeof obj.icon === 'string' && obj.icon) {
     patch.icon = obj.icon;
   }
+  if (typeof obj.translate_lyrics === 'boolean') {
+    patch.translate_lyrics = obj.translate_lyrics;
+  }
+  const translateLang = normalizeTranslateLang(obj.translate_lang);
+  if (translateLang) {
+    patch.translate_lang = translateLang;
+  }
+  const translateMode = normalizeTranslateMode(obj.translate_mode);
+  if (translateMode) {
+    patch.translate_mode = translateMode;
+  }
+  if (Array.isArray(obj.translate_skip)) {
+    patch.translate_skip = dedupeTranslateSkip(obj.translate_skip);
+  }
   return Object.keys(patch).length > 0 ? patch : null;
 }
 
@@ -372,12 +437,25 @@ export async function putAppearance(patch: AppearancePatch, uid?: number): Promi
   if (patch.icon !== undefined) {
     cleanPatch.icon = patch.icon;
   }
-
-  const prev = getAppearanceSnapshot(targetUid);
-  if (targetUid != null) {
-    await queryClient.cancelQueries({ queryKey: appearanceQueryKey(targetUid) });
+  if (patch.translate_lyrics !== undefined) {
+    cleanPatch.translate_lyrics = Boolean(patch.translate_lyrics);
   }
+  if (patch.translate_lang !== undefined) {
+    cleanPatch.translate_lang = normalizeTranslateLang(patch.translate_lang) ?? DEFAULT_APPEARANCE.translate_lang;
+  }
+  if (patch.translate_mode !== undefined) {
+    cleanPatch.translate_mode = normalizeTranslateMode(patch.translate_mode) ?? DEFAULT_APPEARANCE.translate_mode;
+  }
+  if (patch.translate_skip !== undefined) {
+    cleanPatch.translate_skip = dedupeTranslateSkip(patch.translate_skip);
+  }
+
+  const cancelPromise = targetUid != null
+    ? queryClient.cancelQueries({ queryKey: appearanceQueryKey(targetUid) })
+    : null;
+  const prev = getAppearanceSnapshot(targetUid);
   const optimistic = saveAppearanceState(targetUid, { ...prev, ...cleanPatch });
+  if (cancelPromise) await cancelPromise;
   const existingPending = readPendingAppearance(targetUid);
   const payload = existingPending ? { ...existingPending, ...cleanPatch } : cleanPatch;
 

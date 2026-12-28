@@ -81,6 +81,39 @@ def test_prepare_custom_icon_data_url_normalization_and_rejection() -> None:
         appearance.prepare_custom_icon_data_url(b"not-an-image")
 
 
+def test_translate_normalization_and_legacy_sanitize_state() -> None:
+    assert appearance.normalize_translate_lang(" RU ") == "ru"
+    assert appearance.normalize_translate_lang("en-US") == "en-us"
+    for bad_lang in ("", "1", "r", "russian_long", "ru!"):
+        with pytest.raises(ValueError, match="Некорректный код языка"):
+            appearance.normalize_translate_lang(bad_lang)
+
+    assert appearance.normalize_translate_mode(" BELOW ") == "below"
+    assert appearance.normalize_translate_mode("Replace") == "replace"
+    with pytest.raises(ValueError, match="Режим перевода"):
+        appearance.normalize_translate_mode("overlay")
+
+    assert appearance.normalize_translate_skip(["JA", "en-US", "ja"]) == ["ja", "en-us"]
+    with pytest.raises(ValueError, match="не более 16"):
+        appearance.normalize_translate_skip([f"l{chr(97 + i)}" for i in range(17)])
+
+    # Legacy DB rows without translate_lyrics or with non-bool must upgrade to True
+    assert appearance._sanitize_state(None) == {
+        "accent": "green",
+        "custom_accents": [],
+        "icon": "plectrum",
+        "custom_icons": [],
+        "translate_lyrics": True,
+        "translate_lang": "ru",
+        "translate_mode": "below",
+        "translate_skip": [],
+    }
+    assert appearance._sanitize_state({"icon": "resonance"})["icon"] == "plectrum"
+    assert appearance._sanitize_state({"icon": "overlap"})["icon"] == "plectrum"
+    assert appearance._sanitize_state({"accent": "blue", "translate_lyrics": "false"})["translate_lyrics"] is True
+    assert appearance._sanitize_state({"translate_lyrics": False})["translate_lyrics"] is False
+
+
 @pytest.fixture
 async def db_env(hub_env):
     db.init_engine()
@@ -106,6 +139,10 @@ async def test_legacy_row_compatibility_and_sanitization(db_env) -> None:
                 "custom_accents": [],
                 "icon": "plectrum",
                 "custom_icons": [],
+                "translate_lyrics": True,
+                "translate_lang": "ru",
+                "translate_mode": "below",
+                "translate_skip": [],
             }
 
             async with db.session_scope() as s:
@@ -116,6 +153,10 @@ async def test_legacy_row_compatibility_and_sanitization(db_env) -> None:
                     "custom_accents": ["#abc", "bad", "#AABBCC"],
                     "icon": "custom:missing",
                     "custom_icons": [{"id": "bad", "data_url": "http://evil.test/x.png"}],
+                    "translate_lyrics": "false",
+                    "translate_lang": "123!",
+                    "translate_mode": "sideways",
+                    "translate_skip": ["JA", "bad!", "en-US", "ja"],
                 }
 
             sanitized = await client.get("/api/auth/appearance")
@@ -125,6 +166,10 @@ async def test_legacy_row_compatibility_and_sanitization(db_env) -> None:
                 "custom_accents": ["#aabbcc"],
                 "icon": "plectrum",
                 "custom_icons": [],
+                "translate_lyrics": True,
+                "translate_lang": "ru",
+                "translate_mode": "below",
+                "translate_skip": ["ja", "en-us"],
             }
 
 
@@ -146,26 +191,36 @@ async def test_appearance_endpoints_per_account_isolation_and_sse(db_env, monkey
                     "custom_accents": [],
                     "icon": "plectrum",
                     "custom_icons": [],
+                    "translate_lyrics": True,
+                    "translate_lang": "ru",
+                    "translate_mode": "below",
+                    "translate_skip": [],
                 }
 
                 # Custom hex accent + palette + builtin icon
                 put_res = await alice.put(
                     "/api/auth/appearance",
-                    json={"accent": "#abc", "custom_accents": ["#abc", "#42D675"], "icon": "resonance"},
+                    json={"accent": "#abc", "custom_accents": ["#abc", "#42D675"], "icon": "crystal"},
                 )
                 assert put_res.status_code == 200
                 assert put_res.json() == {
                     "accent": "#aabbcc",
                     "custom_accents": ["#aabbcc", "#42d675"],
-                    "icon": "resonance",
+                    "icon": "crystal",
                     "custom_icons": [],
+                    "translate_lyrics": True,
+                    "translate_lang": "ru",
+                    "translate_mode": "below",
+                    "translate_skip": [],
                 }
                 assert json.loads(alice_q.get_nowait()) == {"event": "appearance", "data": {}}
                 assert bob_q.empty()
 
-                # Invalid accent / icon / empty custom icon rejection
+                # Invalid accent / icon / removed builtin / empty custom icon rejection
                 assert (await alice.put("/api/auth/appearance", json={"accent": "invalid"})).status_code == 400
                 assert (await alice.put("/api/auth/appearance", json={"icon": "custom:nope"})).status_code == 400
+                assert (await alice.put("/api/auth/appearance", json={"icon": "resonance"})).status_code == 400
+                assert (await alice.put("/api/auth/appearance", json={"icon": "overlap"})).status_code == 400
 
                 # Upload invalid / empty / too small / oversized custom icon
                 empty_res = await alice.post("/api/auth/appearance/icons", files={"file": ("empty.png", b"", "image/png")})
@@ -208,6 +263,10 @@ async def test_appearance_endpoints_per_account_isolation_and_sse(db_env, monkey
                     "custom_accents": [],
                     "icon": "plectrum",
                     "custom_icons": [],
+                    "translate_lyrics": True,
+                    "translate_lang": "ru",
+                    "translate_mode": "below",
+                    "translate_skip": [],
                 }
                 assert bob_q.empty()
 
@@ -219,6 +278,10 @@ async def test_appearance_endpoints_per_account_isolation_and_sse(db_env, monkey
                     "custom_accents": ["#aabbcc", "#42d675"],
                     "icon": "plectrum",
                     "custom_icons": [],
+                    "translate_lyrics": True,
+                    "translate_lang": "ru",
+                    "translate_mode": "below",
+                    "translate_skip": [],
                 }
                 assert json.loads(alice_q.get_nowait()) == {"event": "appearance", "data": {}}
             finally:
@@ -247,3 +310,59 @@ async def test_custom_icon_limit_8(db_env) -> None:
             )
             assert ninth.status_code == 400
             assert "до 8 своих иконок" in ninth.json()["detail"]
+
+
+async def test_translate_lyrics_account_persistence_and_validation(db_env) -> None:
+    with offline_respx() as router:
+        _mock_navidrome(router, ND)
+        app = create_app()
+        async with (
+            app_client(app, login=("tr_alice", "pw")) as alice,
+            app_client(app, login=("tr_bob", "pw")) as bob,
+        ):
+            alice_id = (await alice.get("/api/auth/me")).json()["id"]
+            alice_q = events.bus.subscribe(alice_id)
+            try:
+                initial = await alice.get("/api/auth/appearance")
+                assert initial.status_code == 200
+                assert initial.json()["translate_lyrics"] is True
+                assert initial.json()["translate_lang"] == "ru"
+                assert initial.json()["translate_mode"] == "below"
+                assert initial.json()["translate_skip"] == []
+
+                updated = await alice.put(
+                    "/api/auth/appearance",
+                    json={
+                        "translate_lyrics": False,
+                        "translate_lang": " EN ",
+                        "translate_mode": "replace",
+                        "translate_skip": ["JA", "en-US", "ja"],
+                    },
+                )
+                assert updated.status_code == 200
+                assert updated.json()["translate_lyrics"] is False
+                assert updated.json()["translate_lang"] == "en"
+                assert updated.json()["translate_mode"] == "replace"
+                assert updated.json()["translate_skip"] == ["ja", "en-us"]
+                assert json.loads(alice_q.get_nowait()) == {"event": "appearance", "data": {}}
+
+                reloaded = await alice.get("/api/auth/appearance")
+                assert reloaded.status_code == 200
+                assert reloaded.json()["translate_lyrics"] is False
+                assert reloaded.json()["translate_lang"] == "en"
+                assert reloaded.json()["translate_mode"] == "replace"
+                assert reloaded.json()["translate_skip"] == ["ja", "en-us"]
+
+                # Bob still defaults to Russian translation ON
+                bob_res = await bob.get("/api/auth/appearance")
+                assert bob_res.status_code == 200
+                assert bob_res.json()["translate_lyrics"] is True
+                assert bob_res.json()["translate_lang"] == "ru"
+
+                # Invalid translation values are rejected
+                assert (await alice.put("/api/auth/appearance", json={"translate_lang": "bad!"})).status_code == 400
+                assert (await alice.put("/api/auth/appearance", json={"translate_mode": "bad"})).status_code == 422
+                too_many = [f"l{chr(97 + i)}" for i in range(17)]
+                assert (await alice.put("/api/auth/appearance", json={"translate_skip": too_many})).status_code == 400
+            finally:
+                events.bus.unsubscribe(alice_id, alice_q)

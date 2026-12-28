@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { handoffIosIpaDownload } from '../components/IosUpdateSheet';
 import {
   closeIosUpdate,
   dismissIosUpdate,
@@ -182,5 +183,60 @@ describe('iosUpdate state & URL resolution', () => {
     expect(isIosUpdateAvailable(null, { available: true, version_name: '2026.12.106', version_code: 20261306 })).toBe(
       false,
     );
+  });
+
+  it('hands off IPA download via native openExternal bridge and delays dismiss by 250ms', () => {
+    vi.useFakeTimers();
+    try {
+      const postMessage = vi.fn();
+      const windowOpen = vi.fn();
+      const onDone = vi.fn();
+      const ipaUrl = resolveIosIpaUrl('/api/ios/HomeMusic.ipa', 'https://music.example.com');
+
+      Object.assign(globalThis, {
+        window: {
+          open: windowOpen,
+          webkit: { messageHandlers: { homemusic: { postMessage } } },
+        },
+      });
+
+      handoffIosIpaDownload(ipaUrl, onDone);
+
+      expect(postMessage).toHaveBeenCalledTimes(1);
+      expect(postMessage).toHaveBeenCalledWith({
+        cmd: 'openExternal',
+        url: 'https://music.example.com/api/ios/HomeMusic.ipa',
+      });
+      expect(windowOpen).not.toHaveBeenCalled();
+      expect(onDone).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(249);
+      expect(onDone).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(1);
+      expect(onDone).toHaveBeenCalledTimes(1);
+
+      // Falls back to window.open when native bridge handler is unavailable.
+      const fallbackOpen = vi.fn();
+      const onDoneFallback = vi.fn();
+      Object.assign(globalThis, {
+        window: {
+          open: fallbackOpen,
+        },
+      });
+
+      handoffIosIpaDownload(ipaUrl, onDoneFallback);
+
+      expect(fallbackOpen).toHaveBeenCalledWith(
+        'https://music.example.com/api/ios/HomeMusic.ipa',
+        '_blank',
+        'noopener,noreferrer',
+      );
+      expect(onDoneFallback).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(250);
+      expect(onDoneFallback).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

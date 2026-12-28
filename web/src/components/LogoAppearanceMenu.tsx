@@ -65,9 +65,9 @@ export function LogoAppearanceMenu({ nativeWin }: { nativeWin: boolean }) {
     <>
       <span ref={anchorRef} className="inline-flex">
         <Link
-          to="/home"
-          aria-label="HomeMusic — на главную"
-          title="HomeMusic · ПКМ — иконка и цвет"
+          to="/more?section=appearance"
+          aria-label="Оформление HomeMusic"
+          title="Оформление · ПКМ — быстрое меню"
           onClick={closeMenu}
           onContextMenu={openContextMenu}
           className="flex h-9 items-center gap-2 rounded-full px-1.5 text-fg transition-opacity hover:opacity-90"
@@ -217,12 +217,12 @@ export function LogoAppearanceMenu({ nativeWin }: { nativeWin: boolean }) {
           <hr aria-hidden="true" className="my-2.5 border-line/70" />
 
           <Link
-            to="/more?section=settings"
+            to="/more?section=appearance"
             onClick={closeMenu}
-            className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-medium text-muted transition-colors hover:bg-fg/[0.08] hover:text-fg"
+            className="flex min-h-11 items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-medium text-muted transition-colors hover:bg-fg/[0.08] hover:text-fg"
           >
-            <Icon name="sliders" size={15} className="shrink-0" />
-            <span>Все настройки оформления…</span>
+            <Icon name="sparkle" size={15} className="shrink-0" />
+            <span>Все настройки оформления →</span>
           </Link>
         </div>
       </FloatingPanel>

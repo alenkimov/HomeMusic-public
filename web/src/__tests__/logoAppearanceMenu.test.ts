@@ -75,12 +75,12 @@ describe('native tray appearance actions in __hmNativeAction', () => {
       onOpenRoute,
     });
 
-    // Without a mounted LogoAppearanceMenu listener, falls back to settings route.
+    // Without a mounted LogoAppearanceMenu listener, falls back to appearance route.
     win.__hmNativeAction?.('openCustomIconDialog');
     win.__hmNativeAction?.('openCustomAccentDialog');
     expect(onOpenRoute).toHaveBeenCalledTimes(2);
-    expect(onOpenRoute).toHaveBeenNthCalledWith(1, '/more?section=settings');
-    expect(onOpenRoute).toHaveBeenNthCalledWith(2, '/more?section=settings');
+    expect(onOpenRoute).toHaveBeenNthCalledWith(1, '/more?section=appearance');
+    expect(onOpenRoute).toHaveBeenNthCalledWith(2, '/more?section=appearance');
 
     // When LogoAppearanceMenu handles and cancels the custom event, skips route navigation.
     onOpenRoute.mockClear();

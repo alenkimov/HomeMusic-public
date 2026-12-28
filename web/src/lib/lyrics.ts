@@ -1,5 +1,14 @@
 import { useSyncExternalStore } from 'react';
+import { currentApiAccount } from '../api/http';
 import type { Schemas } from '../api/types';
+import {
+  getAppearanceSnapshot,
+  putAppearance,
+  subscribeLastAppearance,
+  type AppearanceData,
+  type AppearancePatch,
+} from './appearance';
+import { queryClient } from './queryClient';
 
 /** Lyrics of a library track as the Hub keeps them (`/api/lyrics`, hub `app/lyrics`). */
 
@@ -156,7 +165,7 @@ export type LyricsTranslators = Schemas['TranslatorsOut'];
 
 export type LyricsBgTranslateStatus = Schemas['BgTranslateStatusOut'];
 
-/** How this listener wants translations (kept in the browser): on or off, into what language, under each line or
+/** How this listener wants translations (synced per account): on or off, into what language, under each line or
  * in its place, and the languages they read — songs in those are left alone. */
 export interface TranslatePrefs {
   on: boolean;
@@ -165,45 +174,54 @@ export interface TranslatePrefs {
   skip: string[];
 }
 
-const PREFS_KEY = 'hm-lyrics-translate';
-const PREFS_DEFAULT: TranslatePrefs = { on: false, lang: 'ru', mode: 'below', skip: [] };
+const PREFS_DEFAULT: TranslatePrefs = { on: true, lang: 'ru', mode: 'below', skip: [] };
 
-function loadPrefs(): TranslatePrefs {
-  try {
-    const v = JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}') as Partial<TranslatePrefs>;
-    return {
-      on: v.on === true,
-      lang: typeof v.lang === 'string' && v.lang ? v.lang : 'ru',
-      mode: v.mode === 'replace' ? 'replace' : 'below',
-      skip: Array.isArray(v.skip) ? v.skip.filter((x) => typeof x === 'string') : [],
-    };
-  } catch {
-    return PREFS_DEFAULT;
-  }
+let cachedPrefsKey = '1|ru|below|';
+let cachedPrefs: TranslatePrefs = PREFS_DEFAULT;
+
+function prefsFromAppearance(a: AppearanceData): TranslatePrefs {
+  const key = `${a.translate_lyrics ? 1 : 0}|${a.translate_lang}|${a.translate_mode}|${a.translate_skip.join(',')}`;
+  if (key === cachedPrefsKey) return cachedPrefs;
+  cachedPrefsKey = key;
+  cachedPrefs = {
+    on: a.translate_lyrics,
+    lang: a.translate_lang,
+    mode: a.translate_mode,
+    skip: a.translate_skip,
+  };
+  return cachedPrefs;
 }
 
-let prefs = loadPrefs();
-const prefSubs = new Set<() => void>();
+function subscribeTranslatePrefs(cb: () => void): () => void {
+  const offLast = subscribeLastAppearance(cb);
+  const offQuery = queryClient.getQueryCache().subscribe((event) => {
+    if (event.query.queryKey[0] === 'appearance') cb();
+  });
+  return () => {
+    offLast();
+    offQuery();
+  };
+}
 
 export function setTranslatePrefs(next: Partial<TranslatePrefs>) {
-  prefs = { ...prefs, ...next };
-  try {
-    localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
-  } catch {
-    /* storage unavailable: the choice lives until the page is closed */
-  }
-  prefSubs.forEach((f) => f());
+  const patch: AppearancePatch = {};
+  if (next.on !== undefined) patch.translate_lyrics = next.on;
+  if (next.lang !== undefined) patch.translate_lang = next.lang;
+  if (next.mode !== undefined) patch.translate_mode = next.mode;
+  if (next.skip !== undefined) patch.translate_skip = next.skip;
+  if (Object.keys(patch).length === 0) return;
+  void putAppearance(patch).catch((err) => {
+    console.debug('translate prefs sync failed', err);
+  });
 }
 
 /** The translation as it is set now, outside a component (`lib/offline.ts`: a kept track's text is kept with it). */
-export const translatePrefs = (): TranslatePrefs => prefs;
+export const translatePrefs = (): TranslatePrefs =>
+  prefsFromAppearance(getAppearanceSnapshot(currentApiAccount() ?? undefined));
 
 export const useTranslatePrefs = (): TranslatePrefs =>
   useSyncExternalStore(
-    (cb) => {
-      prefSubs.add(cb);
-      return () => void prefSubs.delete(cb);
-    },
-    () => prefs,
+    subscribeTranslatePrefs,
+    translatePrefs,
     () => PREFS_DEFAULT,
   );
