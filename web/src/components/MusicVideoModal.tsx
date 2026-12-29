@@ -15,10 +15,10 @@ import { fmtDuration } from '../lib/format';
 import { pause } from '../lib/listenControls';
 import {
   closeMusicVideo,
-  isSafeYoutubeEmbedUrl,
   isValidYoutubeId,
   launchYoutubeVideoApp,
   openExternalUrl,
+  resolveYoutubeEmbedUrl,
   useMusicVideoTarget,
   videoThumbnailCandidates,
   youtubeSearchUrl,
@@ -71,6 +71,14 @@ function MusicVideoStage({
   const failedThumbs = failedThumbState?.scope === thumbScope ? failedThumbState.urls : [];
   const activeThumb = thumbCandidates.find((u) => !failedThumbs.includes(u)) ?? null;
   const fallbackSearchUrl = youtubeSearchUrl(target.artist, target.title);
+  const [iframeLoaded, setIframeLoaded] = useState(false);
+  const [isSlow, setIsSlow] = useState(false);
+
+  useEffect(() => {
+    if (!desktop || !youtubeId || iframeLoaded) return;
+    const timer = setTimeout(() => setIsSlow(true), 7000);
+    return () => clearTimeout(timer);
+  }, [desktop, youtubeId, iframeLoaded]);
 
   if (infoLoading) {
     return (
@@ -95,19 +103,52 @@ function MusicVideoStage({
   }
 
   if (desktop) {
-    const embedUrl =
-      (isSafeYoutubeEmbedUrl(videoInfo.embed_url) ? videoInfo.embed_url : null) ??
-      `https://www.youtube-nocookie.com/embed/${youtubeId}?autoplay=1&playsinline=1&rel=0`;
+    const embedUrl = resolveYoutubeEmbedUrl(youtubeId, videoInfo.embed_url);
     return (
-      <iframe
-        key={youtubeId}
-        src={embedUrl}
-        title={videoInfo.title || target.title}
-        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-        referrerPolicy="strict-origin-when-cross-origin"
-        allowFullScreen
-        className="aspect-video w-full border-0 bg-black"
-      />
+      <div className="relative aspect-video w-full overflow-hidden bg-black">
+        <iframe
+          key={youtubeId}
+          src={embedUrl}
+          title={videoInfo.title || target.title}
+          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+          referrerPolicy="strict-origin-when-cross-origin"
+          allowFullScreen
+          onLoad={() => setIframeLoaded(true)}
+          className="h-full w-full border-0 bg-black"
+        />
+        {!iframeLoaded && (
+          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/60 px-6 text-center">
+            {activeThumb && (
+              <img
+                key={activeThumb}
+                src={activeThumb}
+                alt=""
+                referrerPolicy="no-referrer"
+                onError={() => setFailedThumbState({ scope: thumbScope, urls: [...failedThumbs, activeThumb] })}
+                className="absolute inset-0 h-full w-full object-cover opacity-45"
+              />
+            )}
+            {isSlow ? (
+              <div className="pointer-events-auto relative z-10 flex flex-col items-center gap-3 rounded-2xl bg-black/85 px-4 py-3 shadow-lg">
+                <Spinner size={24} className="text-fg" />
+                <p className="text-sm font-medium text-fg">Клип долго загружается с YouTube</p>
+                <Button
+                  variant="primary"
+                  small
+                  icon="external"
+                  onClick={() => launchYoutubeVideoApp(videoInfo, target)}
+                >
+                  Открыть на YouTube
+                </Button>
+              </div>
+            ) : (
+              <div className="relative z-10 flex flex-col items-center gap-3">
+                <Spinner size={24} className="text-fg" />
+              </div>
+            )}
+          </div>
+        )}
+      </div>
     );
   }
 
@@ -265,6 +306,7 @@ function ActiveMusicVideoModal({ target }: { target: MusicVideoTarget }) {
         </header>
 
         <MusicVideoStage
+          key={videoInfo?.youtube_id ?? 'pending'}
           target={target}
           videoInfo={videoInfo}
           infoLoading={!videoInfo && infoQuery.loading}
@@ -275,9 +317,13 @@ function ActiveMusicVideoModal({ target }: { target: MusicVideoTarget }) {
         />
 
         <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-2.5">
-          <div className="min-w-0 truncate text-xs text-muted">
+          <button
+            type="button"
+            onClick={() => launchYoutubeVideoApp(videoInfo ?? { found: false }, target)}
+            className="min-w-0 truncate text-left text-xs text-muted transition-colors hover:text-fg hover:underline"
+          >
             Официальный клип · YouTube
-          </div>
+          </button>
           <button
             type="button"
             onClick={() => launchYoutubeVideoApp(videoInfo ?? { found: false }, target)}

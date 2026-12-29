@@ -366,7 +366,7 @@ async def test_batch_returns_fresh_facts_videos_and_spotify_plays(enrich_env):
     assert found["video"]["found"] is True
     assert found["video"]["thumbnail_url"] == "/api/video/thumb/gOMhN-hfMtY"
     assert found["video"]["direct_thumbnail_url"] == "https://img.youtube.com/vi/gOMhN-hfMtY/hqdefault.jpg"
-    assert found["video"]["embed_url"] == "https://www.youtube-nocookie.com/embed/gOMhN-hfMtY?autoplay=1&playsinline=1&rel=0"
+    assert found["video"]["embed_url"] == "https://www.youtube.com/embed/gOMhN-hfMtY?autoplay=1&playsinline=1&rel=0"
     assert found["video"]["app_url"] == "youtube://www.youtube.com/watch?v=gOMhN-hfMtY"
 
     empty = items["empty"]

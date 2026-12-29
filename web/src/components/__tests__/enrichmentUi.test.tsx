@@ -196,7 +196,9 @@ import {
   isSafeYoutubeAppUrl,
   isSafeYoutubeEmbedUrl,
   isValidYoutubeId,
+  openExternalUrl,
   openMusicVideo,
+  resolveYoutubeEmbedUrl,
 } from '../../lib/musicVideo';
 import {
   isPlaylistExcludedFromTaste,
@@ -508,7 +510,7 @@ describe('MusicVideoCard & MusicVideoModal (Variant A)', () => {
     expect(modalHtml).toContain('<dialog');
     expect(modalHtml).toContain('closedby="any"');
     expect(modalHtml).toContain('<iframe');
-    expect(modalHtml).toContain('src="https://www.youtube-nocookie.com/embed/MV_3Dpw-BRY?autoplay=1&amp;playsinline=1&amp;rel=0"');
+    expect(modalHtml).toContain('src="https://www.youtube.com/embed/MV_3Dpw-BRY?autoplay=1&amp;playsinline=1&amp;rel=0"');
     expect(modalHtml).toContain('Официальный клип · YouTube');
     expect(modalHtml).toContain('Открыть на YouTube');
     expect(modalHtml).toContain('Закрыть клип');
@@ -516,6 +518,8 @@ describe('MusicVideoCard & MusicVideoModal (Variant A)', () => {
     expect(modalHtml).not.toContain('HD 720p');
     expect(modalHtml).not.toContain('Подготавливаем');
 
+    // Interactive desktop modal checks moved to top-level describe('MusicVideoModal YouTube domain & Windows external links')
+    // to keep function SLOC within CS-01 limits.
     openMusicVideo({
       track_id: 42,
       title: 'Unknown Song',
@@ -930,6 +934,158 @@ describe('taste exclusions helpers', () => {
     state.setPlaylistExcluded.mockRejectedValueOnce(boom);
     expect(await togglePlaylistTasteExclusion(7, true)).toBeNull();
     expect(state.toastError).toHaveBeenCalledWith(boom);
+  });
+});
+
+describe('MusicVideoModal YouTube domain & Windows external links', () => {
+  beforeEach(() => {
+    resetHarness();
+    state.online = true;
+    state.reachEpoch = 0;
+    state.desktop = true;
+    state.nativeIos = false;
+    state.keptImage = undefined;
+    state.musicVideo = makeMusicVideo({
+      found: true,
+      youtube_id: 'MV_3Dpw-BRY',
+      youtube_url: 'https://www.youtube.com/watch?v=MV_3Dpw-BRY',
+      title: 'Kavinsky - Nightcall',
+      channel: 'Kavinsky',
+      duration_s: 254,
+      thumbnail_url: '/api/video/thumb/MV_3Dpw-BRY',
+      direct_thumbnail_url: 'https://img.youtube.com/vi/MV_3Dpw-BRY/hqdefault.jpg',
+      embed_url: 'https://www.youtube-nocookie.com/embed/MV_3Dpw-BRY?autoplay=1&playsinline=1&rel=0',
+      app_url: 'youtube://www.youtube.com/watch?v=MV_3Dpw-BRY',
+    });
+    state.musicVideoLoading = false;
+    state.musicVideoError = undefined;
+    state.pause.mockReset();
+    state.postIosCommand.mockReset();
+    state.postIosCommand.mockImplementation(() => state.nativeIos);
+    state.windowOpen.mockReset();
+    closeMusicVideo();
+  });
+
+  it('keeps outer slow-loading overlay pointer-events-none with pointer-events-auto helper card and supports both footer buttons', () => {
+    const windowsSend = vi.fn(async () => ({ ok: true }));
+    vi.stubGlobal('window', {
+      open: state.windowOpen,
+      location: { origin: 'https://music.example.test' },
+      HomeMusicWindows: {
+        versionName: '1.0.0',
+        versionCode: 1,
+        serverUrl: 'https://music.example.test',
+        send: windowsSend,
+      },
+    });
+    openMusicVideo({
+      track_id: 42,
+      title: 'Nightcall',
+      artist: 'Kavinsky',
+      preloaded: state.musicVideo,
+    });
+
+    vi.useFakeTimers();
+    try {
+      let modalTree = renderWithHarness(() => <MusicVideoModal />);
+      let iframes = findElements(modalTree, (el) => el.type === 'iframe');
+      expect(iframes).toHaveLength(1);
+      expect((iframes[0].props as { src: string }).src).toBe(
+        'https://www.youtube.com/embed/MV_3Dpw-BRY?autoplay=1&playsinline=1&rel=0&origin=https%3A%2F%2Fmusic.example.test',
+      );
+      expect(findElements(modalTree, (el) => el.type === 'img')).toHaveLength(1);
+
+      vi.advanceTimersByTime(7000);
+      modalTree = renderWithHarness(() => <MusicVideoModal />);
+      const outerOverlay = findElements(
+        modalTree,
+        (el) =>
+          el.type === 'div' &&
+          typeof (el.props as { className?: string }).className === 'string' &&
+          (el.props as { className: string }).className.includes('pointer-events-none') &&
+          (el.props as { className: string }).className.includes('inset-0'),
+      );
+      expect(outerOverlay).toHaveLength(1);
+      const helperCard = findElements(
+        modalTree,
+        (el) =>
+          el.type === 'div' &&
+          typeof (el.props as { className?: string }).className === 'string' &&
+          (el.props as { className: string }).className.includes('pointer-events-auto') &&
+          (el.props as { className: string }).className.includes('bg-black/85'),
+      );
+      expect(helperCard).toHaveLength(1);
+      expect(JSON.stringify(modalTree)).toContain('Клип долго загружается с YouTube');
+
+      const footerLeftBtn = findElements(
+        modalTree,
+        (el) => el.type === 'button' && JSON.stringify(el.props).includes('Официальный клип · YouTube'),
+      )[0];
+      const footerRightBtn = findElements(
+        modalTree,
+        (el) => el.type === 'button' && JSON.stringify(el.props).includes('ServiceBadge') === false &&
+          JSON.stringify(el.props).includes('Открыть на YouTube') &&
+          typeof (el.props as { className?: string }).className === 'string' &&
+          (el.props as { className: string }).className.includes('bg-raised'),
+      )[0];
+      expect(footerLeftBtn).toBeDefined();
+      expect(footerRightBtn).toBeDefined();
+
+      (footerLeftBtn.props as { onClick: () => void }).onClick();
+      (footerRightBtn.props as { onClick: () => void }).onClick();
+      expect(windowsSend).toHaveBeenCalledTimes(2);
+      expect(windowsSend).toHaveBeenNthCalledWith(1, 'openExternal', {
+        url: 'https://www.youtube.com/watch?v=MV_3Dpw-BRY',
+      });
+      expect(windowsSend).toHaveBeenNthCalledWith(2, 'openExternal', {
+        url: 'https://www.youtube.com/watch?v=MV_3Dpw-BRY',
+      });
+      expect(state.windowOpen).not.toHaveBeenCalled();
+
+      iframes = findElements(modalTree, (el) => el.type === 'iframe');
+      (iframes[0].props as { onLoad: () => void }).onLoad();
+      modalTree = renderWithHarness(() => <MusicVideoModal />);
+      expect(findElements(modalTree, (el) => el.type === 'img')).toHaveLength(0);
+      expect(JSON.stringify(modalTree)).not.toContain('Клип долго загружается с YouTube');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('canonicalizes embed URLs from scratch, strips untrusted parts, and routes openExternalUrl through Windows bridge', () => {
+    vi.stubGlobal('window', {
+      open: state.windowOpen,
+      location: { origin: 'https://music.example.test' },
+    });
+    expect(
+      resolveYoutubeEmbedUrl('abc12345678', 'https://www.youtube-nocookie.com/embed/abc12345678?autoplay=0&start=42&evil=1#frag'),
+    ).toBe('https://www.youtube.com/embed/abc12345678?autoplay=1&playsinline=1&rel=0&start=42&origin=https%3A%2F%2Fmusic.example.test');
+    expect(
+      resolveYoutubeEmbedUrl('abc12345678', 'https://user:pass@www.youtube-nocookie.com:8443/embed/abc12345678?start=99#x'),
+    ).toBe('https://www.youtube.com/embed/abc12345678?autoplay=1&playsinline=1&rel=0&origin=https%3A%2F%2Fmusic.example.test');
+    expect(
+      resolveYoutubeEmbedUrl('bad-id', 'https://www.youtube-nocookie.com/embed/abc12345678?start=15'),
+    ).toBe('https://www.youtube.com/embed/abc12345678?autoplay=1&playsinline=1&rel=0&start=15&origin=https%3A%2F%2Fmusic.example.test');
+    expect(resolveYoutubeEmbedUrl('bad-id', 'https://evil.example/embed/abc12345678')).toBe('about:blank');
+
+    expect(isSafeYoutubeEmbedUrl('https://www.youtube.com:8443/embed/MV_3Dpw-BRY')).toBe(false);
+    expect(isSafeYoutubeEmbedUrl('https://user:pass@www.youtube.com/embed/MV_3Dpw-BRY')).toBe(false);
+
+    const windowsSend = vi.fn(async () => ({ ok: true }));
+    vi.stubGlobal('window', {
+      open: state.windowOpen,
+      HomeMusicWindows: {
+        versionName: '1.0.0',
+        versionCode: 1,
+        serverUrl: 'https://music.example.test',
+        send: windowsSend,
+      },
+    });
+    openExternalUrl('https://www.youtube.com/watch?v=abc12345678');
+    expect(windowsSend).toHaveBeenCalledWith('openExternal', {
+      url: 'https://www.youtube.com/watch?v=abc12345678',
+    });
+    expect(state.windowOpen).not.toHaveBeenCalled();
   });
 });
 

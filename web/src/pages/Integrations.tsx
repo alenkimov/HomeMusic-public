@@ -5,6 +5,8 @@ import { Icon } from '../components/Icon';
 import { ServiceBadge, ServiceIcon, serviceName } from '../components/ServiceBadge';
 import { Button, ErrorState, Field, IconButton, Notice, PageHeader, Sheet, SkeletonRows, cx } from '../components/ui';
 import { parseTime } from '../lib/format';
+import { isSafeHttpUrl, openExternalUrl } from '../lib/musicVideo';
+import { isNativeWindows } from '../lib/nativeWindows';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
 import { useSession } from '../lib/session';
@@ -163,8 +165,9 @@ export function IntegrationsPage() {
   }, [grant, reload]);
 
   async function connectAccount(provider: 'yandex' | 'spotify') {
-    const tab = provider === 'spotify' ? window.open('about:blank', '_blank') : null;
-    if (provider === 'spotify' && !tab) {
+    const openExternally = provider === 'spotify' && isNativeWindows();
+    const tab = provider === 'spotify' && !openExternally ? window.open('about:blank', '_blank') : null;
+    if (provider === 'spotify' && !openExternally && !tab) {
       toast('Разрешите открыть окно входа Spotify', 'error');
       return;
     }
@@ -176,7 +179,13 @@ export function IntegrationsPage() {
       tab?.close();
       return;
     }
-    if (tab) {
+    if (openExternally) {
+      if (!next.authorization_url || !isSafeHttpUrl(next.authorization_url)) {
+        toast('Spotify не открыл страницу входа', 'error');
+        return;
+      }
+      openExternalUrl(next.authorization_url);
+    } else if (tab) {
       if (!next.authorization_url) {
         tab.close();
         toast('Spotify не открыл страницу входа', 'error');

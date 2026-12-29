@@ -247,7 +247,7 @@ async def test_omv_discovery_caches_and_force_refreshes(video_env):
     assert d1["youtube_url"] == "https://www.youtube.com/watch?v=LYU-8IFcDPw"
     assert d1["thumbnail_url"] == "/api/video/thumb/LYU-8IFcDPw"
     assert d1["direct_thumbnail_url"] == "https://img.youtube.com/vi/LYU-8IFcDPw/hqdefault.jpg"
-    assert d1["embed_url"] == "https://www.youtube-nocookie.com/embed/LYU-8IFcDPw?autoplay=1&playsinline=1&rel=0"
+    assert d1["embed_url"] == "https://www.youtube.com/embed/LYU-8IFcDPw?autoplay=1&playsinline=1&rel=0"
     assert d1["app_url"] == "youtube://www.youtube.com/watch?v=LYU-8IFcDPw"
     assert "stream_url" not in d1
     assert "ready" not in d1
@@ -582,7 +582,7 @@ async def test_require_cached_non_admin_and_facts_key_without_track_id(video_env
     facts_data = r_facts.json()
     assert facts_data["youtube_id"] == vid
     assert facts_data["direct_thumbnail_url"] == f"https://img.youtube.com/vi/{vid}/hqdefault.jpg"
-    assert facts_data["embed_url"] == f"https://www.youtube-nocookie.com/embed/{vid}?autoplay=1&playsinline=1&rel=0"
+    assert facts_data["embed_url"] == f"https://www.youtube.com/embed/{vid}?autoplay=1&playsinline=1&rel=0"
     assert facts_data["app_url"] == f"youtube://www.youtube.com/watch?v={vid}"
     assert facts_data["source"] == "itunes+facts"
 

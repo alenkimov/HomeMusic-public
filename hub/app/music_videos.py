@@ -47,7 +47,7 @@ THUMB_URLS = (
     "https://img.youtube.com/vi/{vid}/mqdefault.jpg",
 )
 DIRECT_THUMB_URL = "https://img.youtube.com/vi/{vid}/hqdefault.jpg"
-EMBED_URL = "https://www.youtube-nocookie.com/embed/{vid}?autoplay=1&playsinline=1&rel=0"
+EMBED_URL = "https://www.youtube.com/embed/{vid}?autoplay=1&playsinline=1&rel=0"
 APP_URL = "youtube://www.youtube.com/watch?v={vid}"
 
 _PARENS_RE = re.compile(r"\s*[\(\[][^\)\]]*[\)\]]\s*")

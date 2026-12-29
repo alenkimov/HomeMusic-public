@@ -3,6 +3,7 @@ import type { MusicVideoOut } from '../api/types';
 import { isDesktop } from './desktop';
 import { pause } from './listenControls';
 import { isNativeIos, postIosCommand } from './nativeIos';
+import { isNativeWindows, postWindowsCommand } from './nativeWindows';
 
 export interface MusicVideoTarget {
   track_id?: number | null;
@@ -60,12 +61,38 @@ export function isSafeYoutubeEmbedUrl(url: string | null | undefined): boolean {
     const host = parsed.hostname.toLowerCase();
     return (
       parsed.protocol === 'https:' &&
+      !parsed.port &&
+      !parsed.username &&
+      !parsed.password &&
       (host === 'www.youtube-nocookie.com' || host === 'www.youtube.com') &&
       parsed.pathname.startsWith('/embed/')
     );
   } catch {
     return false;
   }
+}
+
+export function resolveYoutubeEmbedUrl(youtubeId: string, rawEmbedUrl?: string | null): string {
+  const safeRaw = isSafeYoutubeEmbedUrl(rawEmbedUrl) && rawEmbedUrl ? new URL(rawEmbedUrl) : null;
+  let validId: string | null = isValidYoutubeId(youtubeId) ? youtubeId : null;
+  if (!validId && safeRaw) {
+    const segment = safeRaw.pathname.slice('/embed/'.length).split('/')[0] ?? '';
+    if (isValidYoutubeId(segment)) validId = segment;
+  }
+  if (!validId) return 'about:blank';
+
+  const out = new URL(`https://www.youtube.com/embed/${validId}`);
+  out.searchParams.set('autoplay', '1');
+  out.searchParams.set('playsinline', '1');
+  out.searchParams.set('rel', '0');
+  const startVal = safeRaw?.searchParams.get('start');
+  if (startVal && /^\d+$/.test(startVal)) {
+    out.searchParams.set('start', startVal);
+  }
+  if (typeof window !== 'undefined' && typeof window.location?.origin === 'string' && /^https?:\/\//i.test(window.location.origin)) {
+    out.searchParams.set('origin', window.location.origin);
+  }
+  return out.toString();
 }
 
 export function openExternalUrl(url: string, fallbackUrl?: string): void {
@@ -75,6 +102,10 @@ export function openExternalUrl(url: string, fallbackUrl?: string): void {
     return;
   }
   if (!isSafeHttpUrl(url)) return;
+  if (isNativeWindows()) {
+    postWindowsCommand('openExternal', { url });
+    return;
+  }
   if (!postIosCommand('openExternal', { url }) && typeof window !== 'undefined') {
     window.open(url, '_blank', 'noopener,noreferrer');
   }

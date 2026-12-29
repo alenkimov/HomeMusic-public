@@ -2,11 +2,14 @@ mod app_icon;
 mod config;
 mod discord_rpc;
 mod taskbar;
+mod tray;
 mod updater;
 
 use config::{baked_server_url, extract_host, normalize_server_url, version_code, version_name, DesktopConfig};
 use discord_rpc::{DiscordRpc, NowPlayingTrack};
 use taskbar::ThumbState;
+use tray::TrayHandles;
+pub(crate) use tray::TRAY_ID;
 use updater::{detect_install_mode, UpdaterState};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -14,45 +17,33 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::http::{header, Method, Response, StatusCode};
-use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
-use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_opener::OpenerExt;
 
-const TRAY_ID: &str = "homemusic-player-tray";
 const BROWSER_ARGS: &str = "--unlimited-storage --disable-background-timer-throttling --disable-renderer-backgrounding --autoplay-policy=no-user-gesture-required";
 
 #[derive(Debug, Clone, Default)]
-struct PlaybackSnapshot {
-    title: String,
-    artist: String,
-    album: String,
-    playing: bool,
-    liked: bool,
-    has_track: bool,
-    position_ms: u64,
-    duration_ms: u64,
+pub(crate) struct PlaybackSnapshot {
+    pub(crate) title: String,
+    pub(crate) artist: String,
+    pub(crate) album: String,
+    pub(crate) playing: bool,
+    pub(crate) liked: bool,
+    pub(crate) has_track: bool,
+    pub(crate) position_ms: u64,
+    pub(crate) duration_ms: u64,
 }
 
-struct TrayHandles {
-    now_playing: MenuItem<tauri::Wry>,
-    play_pause: MenuItem<tauri::Wry>,
-    next_track: MenuItem<tauri::Wry>,
-    prev_track: MenuItem<tauri::Wry>,
-    like_toggle: MenuItem<tauri::Wry>,
-    close_to_tray: CheckMenuItem<tauri::Wry>,
-    discord_rpc: CheckMenuItem<tauri::Wry>,
-}
-
-struct PlayerState {
-    config: Mutex<DesktopConfig>,
-    playback: Mutex<PlaybackSnapshot>,
-    discord: Mutex<DiscordRpc>,
-    tray_items: Mutex<Option<TrayHandles>>,
-    updater: Arc<UpdaterState>,
-    quitting: AtomicBool,
-    pending_route: Mutex<Option<String>>,
-    bridge_token: String,
+pub(crate) struct PlayerState {
+    pub(crate) config: Mutex<DesktopConfig>,
+    pub(crate) playback: Mutex<PlaybackSnapshot>,
+    pub(crate) discord: Mutex<DiscordRpc>,
+    pub(crate) tray_items: Mutex<Option<TrayHandles>>,
+    pub(crate) updater: Arc<UpdaterState>,
+    pub(crate) quitting: AtomicBool,
+    pub(crate) pending_route: Mutex<Option<String>>,
+    pub(crate) bridge_token: String,
 }
 
 fn generate_bridge_token() -> String {
@@ -185,7 +176,7 @@ fn extract_route_from_arg(raw: &str, server_host: Option<&str>) -> Option<String
     None
 }
 
-fn dispatch_js_action(win: &WebviewWindow, action: &str, arg: Option<&str>) {
+pub(crate) fn dispatch_js_action(win: &WebviewWindow, action: &str, arg: Option<&str>) {
     let act_json = serde_json::to_string(action).unwrap_or_else(|_| "\"\"".to_string());
     let arg_json = match arg {
         Some(a) => serde_json::to_string(a).unwrap_or_else(|_| "undefined".to_string()),
@@ -195,7 +186,7 @@ fn dispatch_js_action(win: &WebviewWindow, action: &str, arg: Option<&str>) {
     let _ = win.eval(&script);
 }
 
-fn show_and_focus_main(app: &AppHandle, state: &PlayerState) {
+pub(crate) fn show_and_focus_main(app: &AppHandle, state: &PlayerState) {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.unminimize();
         let _ = win.show();
@@ -238,37 +229,7 @@ fn refresh_tray_and_title(app: &AppHandle, state: &PlayerState) {
         let _ = win.set_title(&window_title);
     }
 
-    if let Some(tray) = app.tray_by_id(TRAY_ID) {
-        let _ = tray.set_tooltip(Some(&window_title));
-    }
-
-    if let Ok(guard) = state.tray_items.lock() {
-        if let Some(items) = guard.as_ref() {
-            let np_label = if snap.has_track && !snap.title.is_empty() {
-                let raw = if snap.artist.is_empty() {
-                    snap.title.clone()
-                } else {
-                    format!("{} — {}", snap.artist, snap.title)
-                };
-                truncate_chars(&raw, 48)
-            } else {
-                "HomeMusic — ничего не играет".to_string()
-            };
-            let _ = items.now_playing.set_text(np_label);
-            let _ = items
-                .play_pause
-                .set_text(if snap.playing { "Пауза" } else { "Продолжить" });
-            let _ = items.play_pause.set_enabled(snap.has_track);
-            let _ = items.next_track.set_enabled(snap.has_track);
-            let _ = items.prev_track.set_enabled(snap.has_track);
-            let _ = items.like_toggle.set_enabled(snap.has_track);
-            let _ = items.like_toggle.set_text(if snap.liked {
-                "Убрать из «Любимого»"
-            } else {
-                "Добавить в «Любимое»"
-            });
-        }
-    }
+    tray::sync_tray_items(app, state, &snap, &window_title);
 
     sync_discord_state(state, &snap);
     taskbar::update(
@@ -281,7 +242,7 @@ fn refresh_tray_and_title(app: &AppHandle, state: &PlayerState) {
     );
 }
 
-fn sync_discord_state(state: &PlayerState, snap: &PlaybackSnapshot) {
+pub(crate) fn sync_discord_state(state: &PlayerState, snap: &PlaybackSnapshot) {
     let (enabled, client_id) = state
         .config
         .lock()
@@ -304,17 +265,7 @@ fn sync_discord_state(state: &PlayerState, snap: &PlaybackSnapshot) {
     }
 }
 
-fn truncate_chars(s: &str, max_chars: usize) -> String {
-    if s.chars().count() <= max_chars {
-        s.to_string()
-    } else {
-        let mut out: String = s.chars().take(max_chars.saturating_sub(1)).collect();
-        out.push('…');
-        out
-    }
-}
-
-fn persist_window_geometry(win: &WebviewWindow, state: &PlayerState) {
+pub(crate) fn persist_window_geometry(win: &WebviewWindow, state: &PlayerState) {
     let maximized = win.is_maximized().unwrap_or(false);
     let minimized = win.is_minimized().unwrap_or(false);
     if minimized {
@@ -670,12 +621,19 @@ fn handle_rpc(app: &AppHandle, state: &Arc<PlayerState>, req: RpcRequest) -> Val
             json!({ "ok": true, "server_url": effective })
         }
         "openExternal" => {
-            if let Some(url) = req.url {
-                if url.starts_with("https://") || url.starts_with("http://") {
-                    let _ = app.opener().open_url(url, None::<&str>);
-                }
+            let Some(raw) = req.url else {
+                return json!({ "ok": false, "error": "unsupported url" });
+            };
+            let Ok(parsed) = tauri::Url::parse(&raw) else {
+                return json!({ "ok": false, "error": "unsupported url" });
+            };
+            if !matches!(parsed.scheme(), "http" | "https") {
+                return json!({ "ok": false, "error": "unsupported url" });
             }
-            json!({ "ok": true })
+            match app.opener().open_url(parsed.as_str(), None::<&str>) {
+                Ok(()) => json!({ "ok": true }),
+                Err(e) => json!({ "ok": false, "error": e.to_string() }),
+            }
         }
         _ => json!({ "ok": false, "error": "Неизвестная команда" }),
     }
@@ -692,274 +650,6 @@ fn is_download_installer_path(path: &str) -> bool {
             | "/api/ios/ipa"
             | "/api/ios/HomeMusic.ipa"
     )
-}
-
-fn build_appearance_submenus(app: &AppHandle) -> tauri::Result<(Submenu<tauri::Wry>, Submenu<tauri::Wry>)> {
-    let icon_plectrum = MenuItem::with_id(app, "icon:plectrum", "Медиатор", true, None::<&str>)?;
-    let icon_crystal = MenuItem::with_id(app, "icon:crystal", "Кристалл", true, None::<&str>)?;
-    let icon_spirit = MenuItem::with_id(app, "icon:spirit", "Аудио-кот", true, None::<&str>)?;
-    let icon_sep = PredefinedMenuItem::separator(app)?;
-    let icon_custom = MenuItem::with_id(app, "icon_custom", "Своя иконка…", true, None::<&str>)?;
-    let icon_submenu = Submenu::with_items(
-        app,
-        "Иконка приложения",
-        true,
-        &[
-            &icon_plectrum,
-            &icon_crystal,
-            &icon_spirit,
-            &icon_sep,
-            &icon_custom,
-        ],
-    )?;
-
-    let accent_green = MenuItem::with_id(app, "accent:green", "Зелёный", true, None::<&str>)?;
-    let accent_blue = MenuItem::with_id(app, "accent:blue", "Голубой", true, None::<&str>)?;
-    let accent_orange = MenuItem::with_id(app, "accent:orange", "Мандарин", true, None::<&str>)?;
-    let accent_lavender = MenuItem::with_id(app, "accent:lavender", "Лаванда", true, None::<&str>)?;
-    let accent_pink = MenuItem::with_id(app, "accent:pink", "Розовый", true, None::<&str>)?;
-    let accent_mono = MenuItem::with_id(app, "accent:mono", "Монохром", true, None::<&str>)?;
-    let accent_sep = PredefinedMenuItem::separator(app)?;
-    let accent_custom = MenuItem::with_id(app, "accent_custom", "Свой цвет…", true, None::<&str>)?;
-    let accent_submenu = Submenu::with_items(
-        app,
-        "Цвет оформления",
-        true,
-        &[
-            &accent_green,
-            &accent_blue,
-            &accent_orange,
-            &accent_lavender,
-            &accent_pink,
-            &accent_mono,
-            &accent_sep,
-            &accent_custom,
-        ],
-    )?;
-
-    Ok((icon_submenu, accent_submenu))
-}
-
-fn handle_tray_appearance_event(app: &AppHandle, state: &PlayerState, id: &str) -> bool {
-    if let Some(icon_id) = id.strip_prefix("icon:") {
-        if let Some(win) = app.get_webview_window("main") {
-            dispatch_js_action(&win, "setIcon", Some(icon_id));
-        }
-        return true;
-    }
-    if let Some(accent_id) = id.strip_prefix("accent:") {
-        if let Some(win) = app.get_webview_window("main") {
-            dispatch_js_action(&win, "setAccent", Some(accent_id));
-        }
-        return true;
-    }
-    if id == "icon_custom" {
-        show_and_focus_main(app, state);
-        if let Some(win) = app.get_webview_window("main") {
-            dispatch_js_action(&win, "openCustomIconDialog", None);
-        }
-        return true;
-    }
-    if id == "accent_custom" {
-        show_and_focus_main(app, state);
-        if let Some(win) = app.get_webview_window("main") {
-            dispatch_js_action(&win, "openCustomAccentDialog", None);
-        }
-        return true;
-    }
-    false
-}
-
-fn handle_tray_menu_event(app: &AppHandle, state: &PlayerState, id: &str) {
-    match id {
-        "open" => show_and_focus_main(app, state),
-        "play_pause" => {
-            if let Some(win) = app.get_webview_window("main") {
-                let playing = state.playback.lock().map(|p| p.playing).unwrap_or(false);
-                dispatch_js_action(&win, if playing { "pause" } else { "play" }, None);
-            }
-        }
-        "next" => {
-            if let Some(win) = app.get_webview_window("main") {
-                dispatch_js_action(&win, "next", None);
-            }
-        }
-        "prev" => {
-            if let Some(win) = app.get_webview_window("main") {
-                dispatch_js_action(&win, "prev", None);
-            }
-        }
-        "like" => {
-            if let Some(win) = app.get_webview_window("main") {
-                dispatch_js_action(&win, "toggleLike", None);
-            }
-        }
-        "close_to_tray" => {
-            let checked = state
-                .tray_items
-                .lock()
-                .ok()
-                .and_then(|g| g.as_ref().and_then(|h| h.close_to_tray.is_checked().ok()))
-                .unwrap_or(true);
-            if let Ok(mut cfg) = state.config.lock() {
-                cfg.close_to_tray = checked;
-                cfg.save();
-            }
-        }
-        "discord_rpc" => {
-            let checked = state
-                .tray_items
-                .lock()
-                .ok()
-                .and_then(|g| g.as_ref().and_then(|h| h.discord_rpc.is_checked().ok()))
-                .unwrap_or(true);
-            if let Ok(mut cfg) = state.config.lock() {
-                cfg.discord_rpc_enabled = checked;
-                cfg.save();
-            }
-            if let Ok(snap) = state.playback.lock() {
-                sync_discord_state(state, &snap);
-            }
-        }
-        "server" => {
-            show_and_focus_main(app, state);
-            if let Some(win) = app.get_webview_window("main") {
-                if let Ok(url) = tauri::Url::parse("https://tauri.localhost/index.html") {
-                    let _ = win.navigate(url);
-                }
-            }
-        }
-        "check_update" => {
-            show_and_focus_main(app, state);
-            if let Some(win) = app.get_webview_window("main") {
-                dispatch_js_action(&win, "checkUpdate", None);
-            }
-        }
-        "reload" => {
-            show_and_focus_main(app, state);
-            if let Some(win) = app.get_webview_window("main") {
-                let _ = win.eval("window.location.reload();");
-            }
-        }
-        "quit" => {
-            state.quitting.store(true, Ordering::SeqCst);
-            if let Ok(mut rpc) = state.discord.lock() {
-                rpc.clear();
-            }
-            if let Some(win) = app.get_webview_window("main") {
-                persist_window_geometry(&win, state);
-            }
-            app.exit(0);
-        }
-        _ => {}
-    }
-}
-
-fn build_tray(app: &AppHandle, state: &Arc<PlayerState>) -> tauri::Result<()> {
-    let (close_checked, discord_checked) = state
-        .config
-        .lock()
-        .map(|c| (c.close_to_tray, c.discord_rpc_enabled))
-        .unwrap_or((true, true));
-
-    let open_item = MenuItem::with_id(app, "open", "Открыть HomeMusic", true, None::<&str>)?;
-    let now_playing = MenuItem::with_id(app, "np", "HomeMusic — ничего не играет", false, None::<&str>)?;
-    let sep1 = PredefinedMenuItem::separator(app)?;
-    let play_pause = MenuItem::with_id(app, "play_pause", "Продолжить", false, None::<&str>)?;
-    let next_track = MenuItem::with_id(app, "next", "Следующий трек", false, None::<&str>)?;
-    let prev_track = MenuItem::with_id(app, "prev", "Предыдущий трек", false, None::<&str>)?;
-    let like_toggle = MenuItem::with_id(app, "like", "Добавить в «Любимое»", false, None::<&str>)?;
-    let sep2 = PredefinedMenuItem::separator(app)?;
-    let (icon_submenu, accent_submenu) = build_appearance_submenus(app)?;
-    let close_to_tray = CheckMenuItem::with_id(
-        app,
-        "close_to_tray",
-        "Сворачивать в трей при закрытии",
-        true,
-        close_checked,
-        None::<&str>,
-    )?;
-    let discord_rpc = CheckMenuItem::with_id(
-        app,
-        "discord_rpc",
-        "Статус в Discord (Rich Presence)",
-        true,
-        discord_checked,
-        None::<&str>,
-    )?;
-    let change_srv = MenuItem::with_id(app, "server", "Адрес сервера…", true, None::<&str>)?;
-    let check_upd = MenuItem::with_id(app, "check_update", "Проверить обновления…", true, None::<&str>)?;
-    let reload_item = MenuItem::with_id(app, "reload", "Перезагрузить страницу", true, None::<&str>)?;
-    let sep3 = PredefinedMenuItem::separator(app)?;
-    let quit_item = MenuItem::with_id(app, "quit", "Выход", true, None::<&str>)?;
-
-    let menu = Menu::with_items(
-        app,
-        &[
-            &open_item,
-            &now_playing,
-            &sep1,
-            &play_pause,
-            &next_track,
-            &prev_track,
-            &like_toggle,
-            &sep2,
-            &icon_submenu,
-            &accent_submenu,
-            &close_to_tray,
-            &discord_rpc,
-            &change_srv,
-            &check_upd,
-            &reload_item,
-            &sep3,
-            &quit_item,
-        ],
-    )?;
-
-    if let Ok(mut guard) = state.tray_items.lock() {
-        *guard = Some(TrayHandles {
-            now_playing,
-            play_pause,
-            next_track,
-            prev_track,
-            like_toggle,
-            close_to_tray,
-            discord_rpc,
-        });
-    }
-
-    let state_for_menu = Arc::clone(state);
-    let state_for_click = Arc::clone(state);
-    let mut builder = TrayIconBuilder::with_id(TRAY_ID)
-        .tooltip("HomeMusic")
-        .menu(&menu)
-        .show_menu_on_left_click(false)
-        .on_menu_event(move |app, event| {
-            if handle_tray_appearance_event(app, &state_for_menu, event.id.as_ref()) {
-                return;
-            }
-            handle_tray_menu_event(app, &state_for_menu, event.id.as_ref());
-        })
-        .on_tray_icon_event(move |tray, event| {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                ..
-            } = event
-            {
-                show_and_focus_main(tray.app_handle(), &state_for_click);
-            }
-        });
-
-    if let Some(icon) = app_icon::load_saved_tray_icon().or_else(|| {
-        let def = app.default_window_icon().cloned()?;
-        app_icon::cache_fallback_tray_icon(&def);
-        Some(def)
-    }) {
-        builder = builder.icon(icon);
-    }
-    builder.build(app)?;
-    Ok(())
 }
 
 fn restore_window_bounds(win: &WebviewWindow, cfg: &DesktopConfig) {
@@ -992,6 +682,70 @@ fn restore_window_bounds(win: &WebviewWindow, cfg: &DesktopConfig) {
             (cfg.window_width.max(780.0) * scale).round() as u32,
             (cfg.window_height.max(540.0) * scale).round() as u32,
         ));
+    }
+}
+
+fn is_same_server_origin(url: &tauri::Url, server_url_str: &str) -> bool {
+    let Ok(srv) = tauri::Url::parse(server_url_str) else {
+        return false;
+    };
+    let (Some(u_host), Some(s_host)) = (url.host_str(), srv.host_str()) else {
+        return false;
+    };
+    url.scheme().eq_ignore_ascii_case(srv.scheme())
+        && u_host.eq_ignore_ascii_case(s_host)
+        && url.port_or_known_default() == srv.port_or_known_default()
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum NewWindowDecision {
+    Allow,
+    OpenRoute(String),
+    OpenExternal,
+    Deny,
+}
+
+fn decide_new_window(url: &tauri::Url, server_url: &str) -> NewWindowDecision {
+    if url.as_str() == "about:blank" {
+        return NewWindowDecision::Allow;
+    }
+    let scheme = url.scheme();
+    if scheme == "https" || scheme == "http" {
+        if is_same_server_origin(url, server_url) && !is_download_installer_path(url.path()) {
+            if let Some(frag) = url.fragment().filter(|f| f.starts_with('/')) {
+                return NewWindowDecision::OpenRoute(frag.to_string());
+            }
+        }
+        return NewWindowDecision::OpenExternal;
+    }
+    NewWindowDecision::Deny
+}
+
+fn handle_new_window_request(
+    app: &AppHandle,
+    state: &PlayerState,
+    url: tauri::Url,
+) -> NewWindowResponse<tauri::Wry> {
+    let server_url = state
+        .config
+        .lock()
+        .map(|c| c.effective_server_url())
+        .unwrap_or_default();
+    match decide_new_window(&url, &server_url) {
+        NewWindowDecision::Allow => NewWindowResponse::Allow,
+        NewWindowDecision::OpenRoute(route) => {
+            if let Some(win) = app.get_webview_window("main") {
+                dispatch_js_action(&win, "openRoute", Some(&route));
+            }
+            NewWindowResponse::Deny
+        }
+        NewWindowDecision::OpenExternal => {
+            if let Err(e) = app.opener().open_url(url.as_str(), None::<&str>) {
+                eprintln!("failed to open external URL: {e}");
+            }
+            NewWindowResponse::Deny
+        }
+        NewWindowDecision::Deny => NewWindowResponse::Deny,
     }
 }
 
@@ -1028,6 +782,8 @@ fn build_main_window(app: &tauri::App, state: &Arc<PlayerState>) -> tauri::Resul
 
     let state_nav = Arc::clone(state);
     let app_nav = app.handle().clone();
+    let state_new_win = Arc::clone(state);
+    let app_new_win = app.handle().clone();
 
     let mut win_builder = WebviewWindowBuilder::new(app, "main", initial_url)
         .title("HomeMusic")
@@ -1052,24 +808,23 @@ fn build_main_window(app: &tauri::App, state: &Arc<PlayerState>) -> tauri::Resul
                 return true;
             }
             if scheme == "http" || scheme == "https" {
-                let allowed_host = state_nav
+                let server_url = state_nav
                     .config
                     .lock()
-                    .ok()
-                    .and_then(|c| extract_host(&c.effective_server_url()));
-                if let Some(srv_host) = allowed_host {
-                    if host == srv_host {
-                        if is_download_installer_path(url.path()) {
-                            let _ = app_nav.opener().open_url(url.as_str(), None::<&str>);
-                            return false;
-                        }
-                        return true;
-                    }
+                    .map(|c| c.effective_server_url())
+                    .unwrap_or_default();
+                if is_same_server_origin(&url, &server_url) && !is_download_installer_path(url.path()) {
+                    return true;
                 }
-                let _ = app_nav.opener().open_url(url.as_str(), None::<&str>);
+                if let Err(e) = app_nav.opener().open_url(url.as_str(), None::<&str>) {
+                    eprintln!("failed to open external URL: {e}");
+                }
                 return false;
             }
             false
+        })
+        .on_new_window(move |url, _features| {
+            handle_new_window_request(&app_new_win, &state_new_win, url)
         });
 
     if let (Some(x), Some(y)) = (cfg.window_x, cfg.window_y) {
@@ -1191,7 +946,7 @@ pub fn run() {
             cors_json_response(StatusCode::OK, out)
         })
         .setup(move |app| {
-            build_tray(app.handle(), &state_for_setup)?;
+            tray::build_tray(app.handle(), &state_for_setup)?;
             build_main_window(app, &state_for_setup)?;
             Ok(())
         })
@@ -1234,4 +989,75 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("failed to run HomeMusic desktop player");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{decide_new_window, is_same_server_origin, NewWindowDecision};
+
+    fn parse(raw: &str) -> tauri::Url {
+        tauri::Url::parse(raw).expect("valid test url")
+    }
+
+    #[test]
+    fn server_origin_matches_case_and_default_port() {
+        assert!(is_same_server_origin(
+            &parse("HTTPS://Music.Example.com:443/#/album/1"),
+            "https://music.example.com"
+        ));
+        assert!(is_same_server_origin(
+            &parse("http://localhost:8080/api/health"),
+            "http://localhost:8080"
+        ));
+    }
+
+    #[test]
+    fn server_origin_rejects_mismatched_port_scheme_or_host() {
+        assert!(!is_same_server_origin(
+            &parse("https://music.example.com:8443/#/album/1"),
+            "https://music.example.com"
+        ));
+        assert!(!is_same_server_origin(
+            &parse("http://music.example.com/#/album/1"),
+            "https://music.example.com"
+        ));
+        assert!(!is_same_server_origin(
+            &parse("https://evil.example.com/#/album/1"),
+            "https://music.example.com"
+        ));
+        assert!(!is_same_server_origin(
+            &parse("https://music.example.com/#/album/1"),
+            ""
+        ));
+    }
+
+    #[test]
+    fn new_window_allows_only_about_blank() {
+        let srv = "https://music.example.com";
+        assert_eq!(decide_new_window(&parse("about:blank"), srv), NewWindowDecision::Allow);
+        assert_eq!(decide_new_window(&parse("about:srcdoc"), srv), NewWindowDecision::Deny);
+        assert_eq!(decide_new_window(&parse("about:config"), srv), NewWindowDecision::Deny);
+        assert_eq!(decide_new_window(&parse("javascript:alert(1)"), srv), NewWindowDecision::Deny);
+    }
+
+    #[test]
+    fn new_window_routes_only_spa_hash_paths_internally() {
+        let srv = "https://music.example.com";
+        assert_eq!(
+            decide_new_window(&parse("https://music.example.com/#/album/123"), srv),
+            NewWindowDecision::OpenRoute("/album/123".to_string())
+        );
+        assert_eq!(
+            decide_new_window(&parse("https://music.example.com/#section"), srv),
+            NewWindowDecision::OpenExternal
+        );
+        assert_eq!(
+            decide_new_window(&parse("https://music.example.com/api/windows/exe"), srv),
+            NewWindowDecision::OpenExternal
+        );
+        assert_eq!(
+            decide_new_window(&parse("https://www.youtube.com/watch?v=dQw4w9WgXcQ"), srv),
+            NewWindowDecision::OpenExternal
+        );
+    }
 }

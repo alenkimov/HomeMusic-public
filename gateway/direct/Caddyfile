@@ -7,7 +7,7 @@
 		Strict-Transport-Security "max-age=31536000"
 		X-Content-Type-Options nosniff
 		X-Frame-Options DENY
-		Referrer-Policy same-origin
+		Referrer-Policy strict-origin-when-cross-origin
 		-Server
 	}
 	# Other players (Subsonic: /rest) come to the Hub too — it checks their sign-in and counts the wrong passwords
