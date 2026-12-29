@@ -25,7 +25,7 @@ export function LyricsPassportPanel({
   if (loading && !passport) return <Loading text="Собираю паспорт текста…" />;
   if (error && !passport) {
     return (
-      <div className="rounded-xl border border-warn/30 bg-warn/10 px-3.5 py-3 text-sm text-warn">
+      <div className="select-text rounded-xl border border-warn/30 bg-warn/10 px-3.5 py-3 text-sm text-warn">
         {error}
       </div>
     );
@@ -156,7 +156,7 @@ function PassportStepCard({ index, step }: { index: number; step: PassportStep }
         )}
 
         {step.removed_lines && step.removed_lines.length > 0 && (
-          <div className="space-y-0.5 rounded-lg border border-line/60 bg-bg/60 px-2.5 py-2 font-mono text-xs text-muted">
+          <div className="select-text space-y-0.5 rounded-lg border border-line/60 bg-bg/60 px-2.5 py-2 font-mono text-xs text-muted">
             {step.removed_lines.map((ln, i) => (
               <div key={i} className="truncate line-through decoration-danger/70 opacity-80">
                 {ln}
@@ -166,7 +166,7 @@ function PassportStepCard({ index, step }: { index: number; step: PassportStep }
         )}
 
         {step.diffs && step.diffs.length > 0 && (
-          <div className="space-y-1.5 pt-0.5">
+          <div className="select-text space-y-1.5 pt-0.5">
             {step.diffs.map((d, i) => (
               <div
                 key={i}

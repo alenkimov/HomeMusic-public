@@ -41,8 +41,8 @@ log = logging.getLogger(__name__)
 TITLES = {"spotify": "Spotify", "yandex": "Яндекс Музыка", "ytm": "YouTube Music", "deezer": "Deezer",
           "youtube": "YouTube", "soundcloud": "SoundCloud", "hitmoz": "hitmoz", "hitmos_fm": "hitmos.fm"}
 URLS = {"spotify": "https://open.spotify.com/track/{}", "yandex": "https://music.yandex.ru/track/{}",
-        "ytm": "https://music.youtube.com/watch?v={}", "deezer": "https://www.deezer.com/track/{}"}
-ORDER = ["spotify", "yandex", "ytm", "deezer", "youtube", "soundcloud", "hitmoz", "hitmos_fm"]
+        "ytm": "https://music.youtube.com/watch?v={}"}
+ORDER = ["spotify", "yandex", "ytm", "youtube", "soundcloud", "hitmoz", "hitmos_fm"]
 YOUTUBE_ID = re.compile(r"(?:youtube\.com/watch\?(?:.*&)?v=|youtu\.be/)([\w-]{11})")
 
 # Copy provider IDs from matched import rows. Local tracks have synthetic IDs and no catalog link.

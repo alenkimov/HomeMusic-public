@@ -201,7 +201,7 @@ function WindowsUpdateSheetInner({ nativeWin }: { nativeWin: HomeMusicWindowsBri
         )}
 
         {phase === 'error' && error && (
-          <div role="alert" className="mx-5 mt-3.5 rounded-xl border border-danger/35 bg-danger/10 px-3.5 py-2.5 text-xs text-danger">
+          <div role="alert" className="select-text mx-5 mt-3.5 rounded-xl border border-danger/35 bg-danger/10 px-3.5 py-2.5 text-xs text-danger">
             {error}
           </div>
         )}

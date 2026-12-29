@@ -65,6 +65,8 @@ html[data-index-rail='1'] [data-row-more] {
     color: var(--color-fg);
     font-family: var(--font-sans);
     -webkit-tap-highlight-color: transparent;
+    -webkit-user-select: none;
+    user-select: none;
     overscroll-behavior-y: contain;
     overscroll-behavior-x: none;
   }
@@ -102,6 +104,17 @@ html[data-index-rail='1'] [data-row-more] {
   textarea,
   select {
     font-size: 16px; /* no zoom-on-focus on mobile */
+  }
+  input,
+  textarea,
+  [contenteditable='true'],
+  [contenteditable=''] {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+  ::selection {
+    background: color-mix(in srgb, var(--color-accent) 32%, transparent);
+    color: var(--color-fg);
   }
   input[type='search']::-webkit-search-cancel-button {
     appearance: none; /* our own clear button is drawn instead */

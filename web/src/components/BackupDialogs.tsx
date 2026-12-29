@@ -343,7 +343,7 @@ export function GoogleDriveSetupDrawer({
             <Badge tone={backup.configured ? 'accent' : 'warn'}>{srcLabel}</Badge>
           </div>
           {backup.masked_client_id && (
-            <p className="font-mono text-xs text-muted break-all">Client ID: {backup.masked_client_id}</p>
+            <p className="select-text font-mono text-xs text-muted break-all">Client ID: {backup.masked_client_id}</p>
           )}
           <p className="text-xs leading-relaxed text-muted">
             В Google Cloud Console включите Google Drive API и создайте OAuth Client ID типа «Телевизоры и устройства с

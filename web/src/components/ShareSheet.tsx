@@ -24,10 +24,45 @@ const BASE_SLOTS: ReadonlyArray<{ service: string; label: string; full: string }
   { service: 'spotify', label: 'Spotify', full: 'Spotify' },
   { service: 'yandex', label: 'Яндекс', full: 'Яндекс Музыка' },
   { service: 'ytm', label: 'YT Music', full: 'YouTube Music' },
-  { service: 'deezer', label: 'Deezer', full: 'Deezer' },
 ];
 
 const BASE_SET = new Set(BASE_SLOTS.map((s) => s.service));
+
+export interface ShareLinkSlot {
+  service: string;
+  label: string;
+  full: string;
+  url: string | null;
+}
+
+/** Build ordered share link slots while filtering out Deezer from user-facing tiles. */
+export function buildShareLinkSlots(
+  data?: { homemusic?: string | null; links?: ReadonlyArray<{ service: string; title: string; url: string }> | null } | null,
+): ShareLinkSlot[] {
+  const urls = new Map<string, { url: string; title: string }>();
+  if (data?.homemusic) {
+    urls.set('homemusic', { url: data.homemusic, title: 'HomeMusic' });
+  }
+  for (const item of data?.links ?? []) {
+    if (item.service === 'deezer') continue;
+    urls.set(item.service, { url: item.url, title: item.title });
+  }
+  const base = BASE_SLOTS.map((slot) => ({
+    service: slot.service,
+    label: slot.label,
+    full: urls.get(slot.service)?.title ?? slot.full,
+    url: urls.get(slot.service)?.url ?? null,
+  }));
+  const extras = (data?.links ?? [])
+    .filter((item) => item.service !== 'deezer' && !BASE_SET.has(item.service))
+    .map((item) => ({
+      service: item.service,
+      label: item.title,
+      full: item.title,
+      url: item.url,
+    }));
+  return [...base, ...extras];
+}
 
 /** «Поделиться»: the private chat («Мне») and the user's available groups and channels. Below,
  * for a single track, a fixed-height row of service icons — tap any colored icon to copy its link. */
@@ -90,30 +125,7 @@ function Body({ tracks }: { tracks: readonly ShareTrack[] }) {
   const [anonymous, setAnonymous] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
-  const linkSlots = useMemo(() => {
-    const urls = new Map<string, { url: string; title: string }>();
-    if (linksQuery.data?.homemusic) {
-      urls.set('homemusic', { url: linksQuery.data.homemusic, title: 'HomeMusic' });
-    }
-    for (const item of linksQuery.data?.links ?? []) {
-      urls.set(item.service, { url: item.url, title: item.title });
-    }
-    const base = BASE_SLOTS.map((slot) => ({
-      service: slot.service,
-      label: slot.label,
-      full: urls.get(slot.service)?.title ?? slot.full,
-      url: urls.get(slot.service)?.url ?? null,
-    }));
-    const extras = (linksQuery.data?.links ?? [])
-      .filter((item) => !BASE_SET.has(item.service))
-      .map((item) => ({
-        service: item.service,
-        label: item.title,
-        full: item.title,
-        url: item.url,
-      }));
-    return [...base, ...extras];
-  }, [linksQuery.data]);
+  const linkSlots = useMemo(() => buildShareLinkSlots(linksQuery.data), [linksQuery.data]);
 
   const send = (chat: TelegramChat) => {
     closeShare();
@@ -369,24 +381,32 @@ export function chatInitials(title: string): string {
 /** A chat of the bot: its picture (or its letters on a colour of its own), its name, what it is. */
 export function ChatTile({ chat, disabled, onClick }: { chat: TelegramChat; disabled?: boolean; onClick: () => void }) {
   const mine = chat.kind === 'private';
+  const [loadedPhotoUrl, setLoadedPhotoUrl] = useState<string | null>(null);
   const [failedPhotoUrl, setFailedPhotoUrl] = useState<string | null>(null);
   const photoUrl = chat.photo ? `/api/telegram/chats/${chat.id}/photo?v=${encodeURIComponent(chat.photo)}` : null;
   const showPhoto = Boolean(photoUrl && failedPhotoUrl !== photoUrl);
+  const photoLoaded = Boolean(showPhoto && loadedPhotoUrl === photoUrl);
   const letters = chatInitials(chat.title);
   return (
     <button type="button" disabled={disabled} onClick={onClick} title={`Отправить: ${chat.title}`} className="flex w-[4.75rem] shrink-0 flex-col items-center rounded-xl px-1 py-2 text-center transition hover:bg-fg/5 active:bg-fg/10 disabled:pointer-events-none disabled:opacity-40">
-      {showPhoto && photoUrl ? (
-        <img
-          src={photoUrl}
-          alt=""
-          onError={() => setFailedPhotoUrl(photoUrl)}
-          className="h-[52px] w-[52px] rounded-full bg-raised object-cover"
-        />
-      ) : (
-        <span className="flex h-[52px] w-[52px] items-center justify-center rounded-full text-base font-semibold text-white" style={{ background: `hsl(${(chat.id * 67) % 360} 45% 42%)` }}>
-          {letters}
-        </span>
-      )}
+      <span
+        className="relative flex h-[52px] w-[52px] items-center justify-center overflow-hidden rounded-full text-base font-semibold text-white"
+        style={{ background: `hsl(${(chat.id * 67) % 360} 45% 42%)` }}
+      >
+        <span aria-hidden={photoLoaded || undefined}>{letters}</span>
+        {showPhoto && photoUrl && (
+          <img
+            src={photoUrl}
+            alt=""
+            onLoad={() => setLoadedPhotoUrl(photoUrl)}
+            onError={() => setFailedPhotoUrl(photoUrl)}
+            className={cx(
+              'absolute inset-0 h-full w-full object-cover transition-opacity duration-150',
+              photoLoaded ? 'opacity-100' : 'opacity-0',
+            )}
+          />
+        )}
+      </span>
       <span className="mt-1.5 block w-full truncate text-xs">{mine ? 'Мне' : chat.title}</span>
       <span className="block text-[11px] text-dim">{KIND[chat.kind] ?? 'чат'}</span>
     </button>

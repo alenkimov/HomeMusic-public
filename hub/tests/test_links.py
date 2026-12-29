@@ -66,7 +66,6 @@ async def test_ids_come_from_imports_and_the_source_map_and_stay(client):
     assert [(x["service"], x["url"]) for x in r["links"]] == [
         ("spotify", "https://open.spotify.com/track/4OJV0JNPCQ6M1n6JCtiZ9T"),
         ("yandex", "https://music.yandex.ru/track/138601318"),
-        ("deezer", "https://www.deezer.com/track/111"),
         ("youtube", "https://www.youtube.com/watch?v=D3gOdoFWCdY")]
     assert r["links"][1]["title"] == "Яндекс Музыка"
     assert set(r) == {"links", "homemusic"}
@@ -80,9 +79,9 @@ async def test_ids_come_from_imports_and_the_source_map_and_stay(client):
     r = (await client.get("/api/links", params={"nd_song_id": "d"})).json()
     assert r["links"] == [{"service": "yandex", "title": "Яндекс Музыка", "url": "https://music.yandex.ru/album/7/track/8"}]
 
-    # a catalog track that is not in the library
+    # a catalog track that is not in the library: Deezer is omitted from shareable links
     r = (await client.get("/api/links", params={"ref": "dz:999"})).json()
-    assert r["links"] == [{"service": "deezer", "title": "Deezer", "url": "https://www.deezer.com/track/999"}]
+    assert r["links"] == []
 
     # the import goes, the ids stay
     async with session_scope() as s:

@@ -227,19 +227,29 @@ async def refresh_chats(user: User = Depends(current_user), s: AsyncSession = De
     return rows
 
 
+def _photo_response(photo: bytes | None) -> Response:
+    if not photo:
+        raise HTTPException(404, "У чата нет картинки")
+    return Response(photo, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+
 @router.get("/chats/{chat}/photo", response_class=Response)
 async def chat_photo(chat: int, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
-    bot = await _required_bot()
     if chat == 0:
-        acc = await telegram_chats.account(s, user.id, bot)
-        if acc is None or not acc.photo:
-            raise HTTPException(404, "У чата нет картинки")
-        return Response(acc.photo, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+        return _photo_response(await telegram_chats.account_photo(s, user.id))
+    acct = await telegram_chats.linked_account(s, user.id)
+    if (
+        acct is not None
+        and acct.telegram_id is not None
+        and telegram_chats.has_cached_access(acct.bot_id, chat, acct.telegram_id)
+    ):
+        cached_row = await s.get(TelegramGroup, chat)
+        if cached_row is not None and cached_row.bot_id == acct.bot_id:
+            return _photo_response(cached_row.photo)
+    bot = await _required_bot()
     telegram_id = await _linked_id(s, user, bot)
     row = await _allowed_group(s, bot, chat, telegram_id)
-    if not row.photo:
-        raise HTTPException(404, "У чата нет картинки")
-    return Response(row.photo, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+    return _photo_response(row.photo)
 
 
 @router.delete("", response_model=TelegramOut)

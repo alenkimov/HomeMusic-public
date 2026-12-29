@@ -41,8 +41,8 @@ export function PlayingTitle({ track, info, link = true, mark = false, className
   const name = <TrackTitle title={track.title} track={identity} mark={mark ? identity.library_track_id : null} />;
   const to = link ? albumOf(track) : null;
   return to
-    ? <Link to={to} onContextMenu={onContextMenu} className={cx('hover:underline', className)}>{name}</Link>
-    : <span onContextMenu={onContextMenu} className={className}>{name}</span>;
+    ? <Link to={to} data-menu-title onContextMenu={onContextMenu} className={cx('hover:underline', className)}>{name}</Link>
+    : <span data-menu-title onContextMenu={onContextMenu} className={className}>{name}</span>;
 }
 
 /** The marks before the artists: the wave plays it, it is a recommendation. `size`: the icons' pixels. */

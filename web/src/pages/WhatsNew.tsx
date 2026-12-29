@@ -23,7 +23,7 @@ export function WhatsNewPage() {
   return (
     <div className="pb-10">
       <PageHeader title="Что нового" back="/more" sub={data ? `Версия ${data.version}` : undefined} />
-      <div className="max-w-3xl">
+      <div className="max-w-3xl select-text">
         {!data ? (
           <SkeletonRows n={6} />
         ) : !data.releases.length ? (
@@ -77,7 +77,7 @@ export function AboutPage() {
         ) : (
           <>
           <Updates />
-          <ul className="mx-4 overflow-hidden rounded-2xl bg-surface lg:mx-6">
+          <ul className="mx-4 select-text overflow-hidden rounded-2xl bg-surface lg:mx-6">
             {rows.map(([name, value]) => (
               <li key={name} className="flex min-h-11 items-center justify-between gap-3 border-b border-line/60 px-4 last:border-0">
                 <span className="text-muted">{name}</span>
@@ -121,7 +121,7 @@ function Updates() {
   return (
     <div className="mx-4 mb-5 lg:mx-6">
       {u.outdated.length > 0 && (
-        <div className="overflow-hidden rounded-2xl bg-warn/10 ring-1 ring-inset ring-warn/35">
+        <div className="select-text overflow-hidden rounded-2xl bg-warn/10 ring-1 ring-inset ring-warn/35">
           <div className="flex items-center gap-2 px-4 pb-1 pt-3 font-semibold text-warn">
             <Icon name="download" size={18} />
             Есть новые версии

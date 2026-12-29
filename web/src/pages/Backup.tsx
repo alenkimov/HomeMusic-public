@@ -148,7 +148,7 @@ export function BackupPage() {
         defaultHidden: true,
         sortValue: (c) => c.sha256 ?? '',
         render: (c) =>
-          c.sha256 ? <code className="font-mono text-xs text-muted whitespace-nowrap">{c.sha256.slice(0, 12)}…</code> : '—',
+          c.sha256 ? <code className="select-text font-mono text-xs text-muted whitespace-nowrap">{c.sha256.slice(0, 12)}…</code> : '—',
       },
       {
         id: 'actions',
@@ -323,7 +323,7 @@ export function BackupPage() {
               }
             />
 
-            <p className="flex items-center gap-2 px-1 text-xs text-dim">
+            <p className="select-text flex items-center gap-2 px-1 text-xs text-dim">
               <Icon name="lock" size={14} className="shrink-0 text-muted" />
               <span>
                 Файл <code>.env</code> с мастер-ключом <code>HUB_SECRET_KEY</code>, сессии и OAuth-токены никогда не включаются в

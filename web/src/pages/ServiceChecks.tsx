@@ -150,12 +150,12 @@ function CheckRow({ c }: { c: ServiceCheckOut }) {
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
         <span className={cx('w-4 shrink-0 text-center font-bold', color)} aria-label={STATE_WORD[c.state]}>{sign}</span>
         <span className="min-w-0 sm:w-64">{c.title}</span>
-        <span className={cx('min-w-0 flex-1 text-[13px]', bad ? 'font-mono text-[12.5px] text-danger' : 'text-muted')}>
+        <span className={cx('min-w-0 flex-1 select-text text-[13px]', bad ? 'font-mono text-[12.5px] text-danger' : 'text-muted')}>
           {c.state === 'off' ? c.off : c.state === 'none' ? 'ещё без данных' : [c.detail, how].filter(Boolean).join(' · ')}
         </span>
       </div>
       {c.missing.length > 0 && (
-        <div className="ml-7 mt-1.5 rounded-lg bg-bg/60 px-3 py-2">
+        <div className="ml-7 mt-1.5 select-text rounded-lg bg-bg/60 px-3 py-2">
           <div className="pb-1 text-[13px] text-warn">Ответ больше не приходит с полями:</div>
           {c.missing.map((p) => <div key={p} className="font-mono text-[12.5px] text-fg/80">− {p}</div>)}
         </div>

@@ -97,7 +97,7 @@ export function TidyReportsTab({ onChange }: { onChange: () => void }) {
                       {song ? `${song.title} — ${song.artist}` : `Трек #${r.track_id}`}
                     </div>
                     {r.comment && (
-                      <p className="mt-1 rounded-lg bg-raised px-2.5 py-1.5 text-xs text-fg/90">{r.comment}</p>
+                      <p className="mt-1 select-text rounded-lg bg-raised px-2.5 py-1.5 text-xs text-fg/90">{r.comment}</p>
                     )}
                     <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-muted">
                       <span>

@@ -120,6 +120,7 @@ async def env(hub_env, monkeypatch):
     get_settings.cache_clear()
     monkeypatch.setattr(telegram, "_shared", None)
     monkeypatch.setattr(telegram_chats, "_offsets", {})
+    monkeypatch.setattr(telegram_chats, "_group_access", {})
     monkeypatch.setattr(telegram, "make_bot", lambda token, wait_s=30: FakeBot(token, state))
     app = create_app()
     async with app.router.lifespan_context(app):
@@ -801,3 +802,50 @@ async def test_private_chat_avatar_fetched_cached_refreshed_and_served(env):
         acc = await s.get(TelegramAccount, 1)
         assert acc is not None
         assert acc.photo is None and acc.photo_key is None and acc.photo_checked_at is None
+
+
+async def test_chat_photos_serve_from_cache_without_telegram_network(env, monkeypatch):
+    from app import telegram, telegram_chats
+
+    c, state = env["client"], env["state"]
+    await pair(c, state, 42, first_name="Алён", username="alen")
+    state["profile_photos"] = {
+        42: [[SimpleNamespace(file_id="mid_id", file_unique_id="uniq_mid")]],
+    }
+    state["chats"] = {
+        -100: SimpleNamespace(
+            id=-100,
+            title="Друзья",
+            first_name=None,
+            last_name=None,
+            username=None,
+            photo=SimpleNamespace(small_file_id="f1", small_file_unique_id="u1"),
+        ),
+    }
+    state["updates"].append(member(-100, "supergroup", "administrator"))
+    state["members"] = {(-100, BOT_ID): membership("administrator"), (-100, 42): membership("member")}
+
+    got = (await c.post("/api/telegram/chats/refresh")).json()
+    group_id = next(row["id"] for row in got if row["kind"] == "supergroup")
+
+    # Simulate cold _shared cache and unreachable Telegram Bot API: cached photos still serve immediately.
+    with monkeypatch.context() as m:
+        m.setattr(telegram, "_shared", None)
+
+        def fail_bot(*_args, **_kwargs):
+            raise AssertionError("Telegram network should not be called for cached chat_photo")
+
+        m.setattr(telegram, "make_bot", fail_bot)
+
+        r_priv = await c.get("/api/telegram/chats/0/photo")
+        assert r_priv.status_code == 200
+        assert r_priv.content == b"jpeg of mid_id"
+
+        r_grp = await c.get(f"/api/telegram/chats/{group_id}/photo")
+        assert r_grp.status_code == 200
+        assert r_grp.content == b"jpeg of f1"
+
+    # Unlink clears access cache and removes account.
+    assert (await c.delete("/api/telegram")).status_code == 200
+    assert not telegram_chats.has_cached_access(str(BOT_ID), group_id, "42")
+    assert (await c.get("/api/telegram/chats/0/photo")).status_code == 404

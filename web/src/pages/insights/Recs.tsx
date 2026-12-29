@@ -113,7 +113,7 @@ function MixBody({ m }: { m: MixOut }) {
   const trashed = cleaned.filter((i) => i.cleanup === 'trashed').length;
   return (
     <>
-      {m.description && <p className="px-4 pb-2 text-sm text-muted">{m.description}</p>}
+      {m.description && <p className="select-text px-4 pb-2 text-sm text-muted">{m.description}</p>}
       <Block title="Воронка">
         <Funnel
           steps={[

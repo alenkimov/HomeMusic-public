@@ -130,7 +130,7 @@ export function FileRow({ info: told, file, trackId, phase, error, waiting, loca
             {isError ? (
               <>
                 <span className="block text-[15px] font-medium text-danger">Не удалось воспроизвести</span>
-                <span className="block wrap-anywhere text-[13px] text-danger/90"><ServiceText text={message} /></span>
+                <span className="block select-text wrap-anywhere text-[13px] text-danger/90"><ServiceText text={message} /></span>
               </>
             ) : (
               <span className="block text-[15px] font-medium text-muted">Ищу файл…</span>
@@ -146,7 +146,7 @@ export function FileRow({ info: told, file, trackId, phase, error, waiting, loca
   const journal = info.kind === 'library' && info.track_id ? `/file/${info.track_id}` : null;
   const sourceName = providerLabel(info.source);
   const subtitle = isError ? (
-    <span className="block wrap-anywhere text-[13px] text-danger" role="alert">
+    <span className="block select-text wrap-anywhere text-[13px] text-danger" role="alert">
       {words && <>{sourceName} · </>}
       <ServiceText text={error || 'не играет'} />
     </span>

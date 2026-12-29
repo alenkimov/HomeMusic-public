@@ -205,7 +205,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
       <div className="flex min-h-dvh flex-col items-center justify-center gap-4 p-6 text-center">
         <AppLogoTile size={56} className="opacity-75" />
         <div className="text-base font-semibold">Что-то сломалось</div>
-        <pre className="max-w-full overflow-auto whitespace-pre-wrap break-words text-xs opacity-60">{error.message || String(error)}</pre>
+        <pre className="select-text max-w-full overflow-auto whitespace-pre-wrap break-words text-xs opacity-60">{error.message || String(error)}</pre>
         <div className="flex flex-wrap justify-center gap-3">
           <button
             type="button"

@@ -523,6 +523,7 @@ export function PlayerPage() {
       {!desktop && fullLyrics && (
         <MobileFullscreenLyrics
           track={track}
+          trackCtx={trackCtx}
           cover={cover}
           songId={info?.nd_song_id ?? track.nd_song_id}
           playing={playing}
@@ -847,6 +848,7 @@ function MobileCoverLyric({
 /** Dedicated fullscreen lyrics screen on mobile with lyrics controls (source, offset, translation, look) and compact playback bar. */
 function MobileFullscreenLyrics({
   track,
+  trackCtx,
   cover,
   songId,
   playing,
@@ -857,6 +859,7 @@ function MobileFullscreenLyrics({
   onClose,
 }: {
   track: ListenTrack;
+  trackCtx: ReturnType<typeof trackMenuProps> | Record<string, never>;
   cover?: string | null;
   songId?: string | null;
   playing: boolean;
@@ -889,10 +892,12 @@ function MobileFullscreenLyrics({
       <div className="pt-safe pb-safe relative isolate flex h-full flex-col">
         <PlayerLight cover={cover} />
         <header className="flex h-14 shrink-0 items-center gap-3 px-4">
-          <Cover src={track.cover_small_url || track.cover_url} size={38} alt="" />
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-sm font-bold text-fg">{track.title}</div>
-            <div className="truncate text-xs text-muted">{track.artist}</div>
+          <div {...trackCtx} className="flex min-w-0 flex-1 items-center gap-3">
+            <Cover src={track.cover_small_url || track.cover_url} size={38} alt="" />
+            <div className="min-w-0 flex-1">
+              <div data-menu-title className="truncate text-sm font-bold text-fg">{track.title}</div>
+              <div className="truncate text-xs text-muted">{track.artist}</div>
+            </div>
           </div>
           <IconButton icon="shrink" label="Свернуть текст" onClick={onClose} className="text-muted hover:text-fg" />
         </header>

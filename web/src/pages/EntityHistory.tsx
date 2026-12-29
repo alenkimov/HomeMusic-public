@@ -519,7 +519,7 @@ function FileCard({ trackId, file, busy, onMain, onTrash }: { trackId: number; f
           <span className="block truncate text-[15px] font-medium">
             {fileWords(file) || providerLabel(file.source)}
           </span>
-          <span className="block truncate text-[13px] text-muted" title={file.name}>
+          <span className="block select-text truncate text-[13px] text-muted" title={file.name}>
             {[fileWords(file) && providerLabel(file.source), fmtWhen(file.acquired_at), file.name].filter(Boolean).join(' · ')}
           </span>
           {file.sounds_like_kbps ? <span className="block text-[13px] text-warn">По звуку около {file.sounds_like_kbps} кбит/с: похоже, файл сделан из худшего</span> : null}

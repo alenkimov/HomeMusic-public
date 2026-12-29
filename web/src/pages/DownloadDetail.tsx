@@ -159,7 +159,7 @@ export function DownloadDetailPage({ id }: { id: number }) {
             </div>
           )}
           {item.status === 'downloading' && <ProgressBar value={item.progress} />}
-          {showError && item.error && <p className="text-sm text-muted"><ServiceText text={item.error} /></p>}
+          {showError && item.error && <p className="select-text text-sm text-muted"><ServiceText text={item.error} /></p>}
           {(item.warnings ?? []).map((w, i) => (
             <Notice key={i}><ServiceText text={warningText(w)} /></Notice>
           ))}
@@ -298,7 +298,7 @@ export function Journal({ steps, compact }: { steps: DownloadStep[]; compact?: b
             {i < steps.length - 1 && <span aria-hidden="true" className="absolute bottom-0 left-[5px] top-4 w-px bg-line" />}
             <span aria-hidden="true" className={`mt-1 h-[11px] w-[11px] shrink-0 rounded-full ${STEP_DOT[s.kind] ?? STEP_DOT.info}`} />
             <div className="min-w-0 flex-1">
-              <p className="break-words">
+              <p className="select-text break-words">
                 <JournalMessage step={s} />
               </p>
               {s.cand && (

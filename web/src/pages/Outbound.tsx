@@ -114,8 +114,8 @@ function Proxies({ res }: { res: HubQueryState<ProxiesOut> }) {
               <li key={p.id} className="flex flex-wrap items-center gap-3 border-b border-line/60 px-4 py-3 last:border-0">
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-semibold">{proxyLabel(p)}</span>
-                  <span className="block truncate font-mono text-xs text-muted">{proxyAddress(p)}</span>
-                  <span className={cx('block wrap-anywhere text-xs', p.check_ok === false ? 'text-danger' : 'text-dim')}>
+                  <span className="block select-text truncate font-mono text-xs text-muted">{proxyAddress(p)}</span>
+                  <span className={cx('block select-text wrap-anywhere text-xs', p.check_ok === false ? 'text-danger' : 'text-dim')}>
                     {p.checked_at == null ? 'Не проверен' : p.check_ok ? `Работает · ${p.ip}${p.country_code ? ` · ${p.country_code}` : ''} · ${fmtWhen(p.checked_at)}` : `Не отвечает · ${p.check_error ?? ''}`}
                     {' · '}{usedBy(p.id) ? `используется: ${usedBy(p.id)}` : 'не используется'}
                   </span>
@@ -307,7 +307,7 @@ function Journal({ filter, pick, serviceName, proxyName, accountName }: {
                 <tr key={r.id} className="border-b border-line/40 align-top last:border-0">
                   <td className="whitespace-nowrap px-3 py-1.5 text-muted" title={r.started_at}>{new Date(r.started_at.endsWith('Z') ? r.started_at : `${r.started_at}Z`).toLocaleTimeString('ru-RU')}</td>
                   <td className="whitespace-nowrap px-3 py-1.5"><button type="button" className="hover:underline" onClick={() => pick({ service: r.service })}>{serviceName.get(r.service) ?? r.service}</button></td>
-                  <td className="max-w-md px-3 py-1.5"><span className="break-all font-mono"><span className="text-dim">{r.method} {r.host}</span>{r.path}</span>{r.error && <span className="block text-danger">{r.error}</span>}</td>
+                  <td className="max-w-md select-text px-3 py-1.5"><span className="break-all font-mono"><span className="text-dim">{r.method} {r.host}</span>{r.path}</span>{r.error && <span className="block text-danger">{r.error}</span>}</td>
                   <td className="max-w-48 truncate px-3 py-1.5 text-muted">{r.purpose && <button type="button" className="hover:underline" onClick={() => pick({ purpose: r.purpose ?? undefined })}>{r.purpose}</button>}</td>
                   <td className="whitespace-nowrap px-3 py-1.5 text-muted">
                     <button type="button" className="hover:underline" onClick={() => pick({ proxy_id: r.proxy_id ?? 0 })}>{r.proxy_id ? proxyName.get(String(r.proxy_id)) ?? `#${r.proxy_id}` : 'напрямую'}</button>

@@ -85,7 +85,7 @@ export function ReleaseNotesList({
     return <p className="text-sm text-muted">{fallback}</p>;
   }
   return (
-    <div className="space-y-4">
+    <div className="select-text space-y-4">
       {releases.map((rel) => (
         <div key={rel.version} className="space-y-2.5">
           {releases.length > 1 && (

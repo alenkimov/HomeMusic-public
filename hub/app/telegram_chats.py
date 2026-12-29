@@ -14,7 +14,7 @@ from datetime import timedelta
 from typing import Any
 
 from aiogram import Bot
-from aiogram.exceptions import TelegramAPIError
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest, TelegramForbiddenError
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Update
 from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert
@@ -44,10 +44,62 @@ _PLAYLIST_BUTTON = re.compile(r"(pl_like|pl_queue):([1-9][0-9]{0,18}):[a-f0-9]{3
 _TG_ERRORS = (TelegramAPIError, TimeoutError, OSError)
 _offsets: dict[str, int] = {}
 _poll_lock = asyncio.Lock()
+_ACCESS_TTL_S = 600.0
+_ACCESS_CACHE_CAP = 4096
+_group_access: dict[tuple[str, int, str], float] = {}
+
+
+def remember_access(bot_id: str, group_id: int, telegram_id: str) -> None:
+    """Cache confirmed group send/read access for `(bot_id, group_id, telegram_id)`."""
+    now = time.monotonic()
+    key = (bot_id, group_id, telegram_id)
+    if key not in _group_access and len(_group_access) >= _ACCESS_CACHE_CAP:
+        for expired_key in [k for k, exp in _group_access.items() if exp <= now]:
+            _group_access.pop(expired_key, None)
+        if len(_group_access) >= _ACCESS_CACHE_CAP:
+            _group_access.clear()
+    _group_access[key] = now + _ACCESS_TTL_S
+
+
+def has_cached_access(bot_id: str, group_id: int, telegram_id: str) -> bool:
+    key = (bot_id, group_id, telegram_id)
+    exp = _group_access.get(key)
+    if exp is None:
+        return False
+    if exp <= time.monotonic():
+        _group_access.pop(key, None)
+        return False
+    return True
+
+
+def clear_access_cache(telegram_id: str | None = None) -> None:
+    if telegram_id is None:
+        _group_access.clear()
+        return
+    for key in [k for k in _group_access if k[2] == telegram_id]:
+        _group_access.pop(key, None)
 
 
 def _digest(code: str) -> str:
     return hashlib.sha256(code.encode()).hexdigest()
+
+
+async def linked_account(s: AsyncSession, user_id: int) -> TelegramAccount | None:
+    return await s.scalar(
+        select(TelegramAccount).where(
+            TelegramAccount.user_id == user_id,
+            TelegramAccount.telegram_id.is_not(None),
+        ).execution_options(populate_existing=True)
+    )
+
+
+async def account_photo(s: AsyncSession, user_id: int) -> bytes | None:
+    return await s.scalar(
+        select(TelegramAccount.photo).where(
+            TelegramAccount.user_id == user_id,
+            TelegramAccount.telegram_id.is_not(None),
+        ).execution_options(populate_existing=True)
+    )
 
 
 async def account(s: AsyncSession, user_id: int, bot: telegram.SharedBot) -> TelegramAccount | None:
@@ -78,7 +130,11 @@ async def link_url(s: AsyncSession, user_id: int, bot: telegram.SharedBot) -> st
 
 
 async def unlink(s: AsyncSession, user_id: int) -> None:
-    await s.execute(delete(TelegramAccount).where(TelegramAccount.user_id == user_id))
+    tg_id = await s.scalar(
+        delete(TelegramAccount).where(TelegramAccount.user_id == user_id).returning(TelegramAccount.telegram_id)
+    )
+    if tg_id:
+        clear_access_cache(tg_id)
 
 
 def _plain(value: Any) -> str:
@@ -131,14 +187,24 @@ async def can_send(bot: Bot, shared: telegram.SharedBot, group: TelegramGroup, t
     try:
         bot_member = await bot.get_chat_member(chat_id=int(group.chat_id), user_id=int(shared.id))
         if not _can_post(bot_member, group.kind):
+            _group_access.pop((shared.id, group.id, telegram_id), None)
             return False
         member = await bot.get_chat_member(chat_id=int(group.chat_id), user_id=int(telegram_id))
+    except (TelegramBadRequest, TelegramForbiddenError):
+        _group_access.pop((shared.id, group.id, telegram_id), None)
+        return False
     except _TG_ERRORS:
         return False  # Telegram did not confirm membership
     if group.kind == "channel":
-        return _can_post(member, "channel")
-    return _status(member) in ("creator", "administrator", "member") or (
-        _status(member) == "restricted" and bool(member.is_member) and bool(member.can_send_audios))
+        allowed = _can_post(member, "channel")
+    else:
+        allowed = _status(member) in ("creator", "administrator", "member") or (
+            _status(member) == "restricted" and bool(member.is_member) and bool(member.can_send_audios))
+    if allowed:
+        remember_access(shared.id, group.id, telegram_id)
+    else:
+        _group_access.pop((shared.id, group.id, telegram_id), None)
+    return allowed
 
 
 async def _download_tg_photo(bot: Bot, file_id: str) -> bytes:
@@ -228,6 +294,8 @@ async def sync_linked_account_photos(shared: telegram.SharedBot, *, bot: Bot | N
 
 
 async def groups(s: AsyncSession, shared: telegram.SharedBot, telegram_id: str, *, refresh: bool = False) -> list[TelegramGroup]:
+    if refresh:
+        clear_access_cache(telegram_id)
     rows = list((await s.scalars(select(TelegramGroup).where(TelegramGroup.bot_id == shared.id))).all())
     if not rows:
         return []

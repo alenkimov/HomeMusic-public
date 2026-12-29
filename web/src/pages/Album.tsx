@@ -14,8 +14,8 @@ import { ContextMenu, menuPressProps, useContextMenu } from '../components/Conte
 import { addToQueue } from '../lib/manualQueue';
 import { TrackTable } from '../components/TrackTable';
 import { ListBar } from '../components/ListBar';
+import { externalAlbumMenuEntries } from '../components/EntityMenus';
 import { useMenuDestination } from '../components/MenuDestination';
-import { BrandIcon } from '../components/BrandIcon';
 import { Cover, ErrorState, HeroSkeleton, IconButton, PageHeader } from '../components/ui';
 import { startDownload } from '../lib/actions';
 import { openAlbumArtwork } from '../lib/coverPicker';
@@ -257,11 +257,7 @@ export function AlbumPage({ refId }: { refId: string }) {
             { icon: 'link', label: 'Скопировать ссылку', shortcut: 'C', onSelect: () => void share() },
             menuGroup('external', 'Открыть в сервисе',
               // every service that has the release: the catalog its record is of, and the other one where it is too
-              (album.links ?? []).filter((x, i, links) => links.findIndex((link) => link.service === x.service) === i).map((x) => ({
-                glyph: <BrandIcon service={x.service} size={18} />,
-                label: x.service === 'yandex' ? 'Открыть в Яндекс Музыке' : x.service === 'spotify' ? 'Открыть в Spotify' : 'Открыть в Deezer',
-                onSelect: () => void window.open(x.url, '_blank', 'noopener,noreferrer'),
-              })),
+              externalAlbumMenuEntries(album.links),
             ),
             canEditMeta && album.artist_ref?.startsWith('dz:') && 'sep',
             canEditMeta && album.artist_ref?.startsWith('dz:') && { icon: 'ban', label: `Это другой ${album.artist}`, danger: true, onSelect: () => void namesake() },

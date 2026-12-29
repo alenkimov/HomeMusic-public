@@ -35,7 +35,31 @@ const copyCover = async (src: string | null | undefined) => {
   if (r) toast(r === 'image' ? 'Обложка скопирована' : 'Ссылка на обложку скопирована', 'success');
 };
 
-const serviceName = (s: string) => (s === 'yandex' ? 'Открыть в Яндекс Музыке' : s === 'spotify' ? 'Открыть в Spotify' : s === 'applemusic' ? 'Открыть в Apple Music' : 'Открыть в Deezer');
+const EXTERNAL_SERVICE_LABELS: Record<string, string> = {
+  yandex: 'Открыть в Яндекс Музыке',
+  spotify: 'Открыть в Spotify',
+  applemusic: 'Открыть в Apple Music',
+};
+
+/** External service menu items for albums, excluding Deezer from user-facing menus. */
+export function externalAlbumMenuEntries(
+  links: ReadonlyArray<{ service: string; url: string }> | null | undefined,
+): MenuItemSpec[] {
+  const seen = new Set<string>();
+  const out: MenuItemSpec[] = [];
+  for (const link of links ?? []) {
+    if (link.service === 'deezer' || link.service.startsWith('dz:') || seen.has(link.service)) continue;
+    const label = EXTERNAL_SERVICE_LABELS[link.service];
+    if (!label) continue;
+    seen.add(link.service);
+    out.push({
+      glyph: <BrandIcon service={link.service} size={18} />,
+      label,
+      onSelect: () => void window.open(link.url, '_blank', 'noopener,noreferrer'),
+    });
+  }
+  return out;
+}
 
 type MenuAlbum = Pick<AlbumOut, 'ref' | 'title' | 'artist'> & Partial<Pick<AlbumOut, 'release_id' | 'artist_ref' | 'hub_artist_id' | 'cover_small_url' | 'cover_url' | 'owned_status' | 'links'>>;
 type MenuArtist = Pick<CatalogArtist, 'ref' | 'name'> & Partial<Pick<CatalogArtist, 'hub_artist_id' | 'picture_small_url' | 'picture_url'>>;
@@ -88,7 +112,7 @@ export function AlbumMenu({ album, at, onClose }: { album: MenuAlbum; at: MenuAt
         (album.cover_url || album.cover_small_url) && { icon: 'image', priority: 'cover', label: 'Скопировать обложку', onSelect: () => void copyCover(album.cover_url || album.cover_small_url) },
         { icon: 'share', label: 'Поделиться…', onSelect: () => openAlbumShare({ id: String(album.release_id ?? album.ref), name: album.title, artist: album.artist, albumRef: String(album.release_id ?? album.ref), cover_url: album.cover_url || album.cover_small_url }) },
         { icon: 'link', label: 'Скопировать ссылку', shortcut: 'C', onSelect: () => void copyLink(to, 'релиз') },
-        menuGroup('external', 'Открыть в сервисе', (album.links ?? []).map((x) => ({ glyph: <BrandIcon service={x.service} size={18} />, label: serviceName(x.service), onSelect: () => void window.open(x.url, '_blank', 'noopener,noreferrer') }))),
+        menuGroup('external', 'Открыть в сервисе', externalAlbumMenuEntries(album.links)),
       ]}
     />
   );

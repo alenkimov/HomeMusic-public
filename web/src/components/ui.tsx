@@ -140,7 +140,7 @@ export function ErrorState({ text, onRetry }: { text: string; onRetry?: () => vo
         <Icon name="alert" size={36} className="text-danger" />
       )}
       {offline && <p className="font-semibold text-fg">Нет связи с сервером</p>}
-      <p className="max-w-sm text-sm text-muted [overflow-wrap:anywhere]">
+      <p className="select-text max-w-sm text-sm text-muted [overflow-wrap:anywhere]">
         {offline && /Failed to fetch|NetworkError|Load failed/i.test(text)
           ? 'Эта страница ещё не сохранена на устройстве — она откроется, когда появится интернет.'
           : <ServiceText text={text} />}
@@ -556,7 +556,7 @@ export function Notice({ kind = 'warn', children }: { kind?: 'warn' | 'error' | 
   return (
     <div className={cx('flex items-start gap-2 rounded-lg px-3 py-2 text-sm', color)}>
       <Icon name="alert" size={18} className="mt-0.5 shrink-0" />
-      <div className="min-w-0">{children}</div>
+      <div className="select-text min-w-0">{children}</div>
     </div>
   );
 }

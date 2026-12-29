@@ -58,11 +58,11 @@ function AnnotationCard({ annotation }: { annotation: SongFactAnnotationOut }) {
         </span>
       )}
       {annotation.fragment && (
-        <blockquote className="line-clamp-3 border-l-2 border-accent/50 pl-2.5 text-xs italic leading-snug text-muted">
+        <blockquote className="select-text line-clamp-3 border-l-2 border-accent/50 pl-2.5 text-xs italic leading-snug text-muted">
           «{annotation.fragment}»
         </blockquote>
       )}
-      <p className="mt-1.5 text-[13px] leading-relaxed text-fg/90 [text-wrap:pretty]">{annotation.body}</p>
+      <p className="mt-1.5 select-text text-[13px] leading-relaxed text-fg/90 [text-wrap:pretty]">{annotation.body}</p>
     </div>
   );
 }
@@ -134,7 +134,7 @@ function GeniusSongFactsBody({
 
       {data.about && (
         <div className="mt-2.5">
-          <p className={cx('text-[13.5px] leading-relaxed text-fg/90 [text-wrap:pretty]', aboutLong && !expanded && 'line-clamp-4')}>
+          <p className={cx('select-text text-[13.5px] leading-relaxed text-fg/90 [text-wrap:pretty]', aboutLong && !expanded && 'line-clamp-4')}>
             {data.about}
           </p>
           {aboutLong && (
@@ -179,7 +179,7 @@ function GeniusSongFactsBody({
         </div>
       )}
 
-      {studioMeta && <p className="mt-2.5 text-xs text-muted">{studioMeta}</p>}
+      {studioMeta && <p className="mt-2.5 select-text text-xs text-muted">{studioMeta}</p>}
     </>
   );
 }
