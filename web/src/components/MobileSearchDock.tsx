@@ -19,6 +19,7 @@ import {
 } from '../lib/nativeIos';
 import { useRoute } from '../lib/router';
 import { Icon } from './Icon';
+import { VoiceSearchButton } from './VoiceSearchButton';
 import { cx } from './ui';
 
 const TABBAR_HEIGHT_PX = 60;
@@ -85,7 +86,7 @@ export interface MobileSearchDockProps {
   open: boolean;
   value: string;
   onChange: (next: string) => void;
-  onSubmit?: () => void;
+  onSubmit?: (submittedText?: string) => void;
   placeholder: string;
   count?: number | null;
   /** When provided, acts as a closable list-search mode (hides TabBar/MiniPlayer while open and shows `✕` to exit).
@@ -93,6 +94,7 @@ export interface MobileSearchDockProps {
   onClose?: () => void;
   focusSeq?: number;
   autoFocus?: boolean;
+  enableVoice?: boolean;
 }
 
 /** Unified mobile bottom search bar:
@@ -109,6 +111,7 @@ export function MobileSearchDock({
   onClose,
   focusSeq = 0,
   autoFocus = false,
+  enableVoice = false,
 }: MobileSearchDockProps) {
   const closable = onClose !== undefined;
   useClaimMobileSearch(open && closable);
@@ -300,6 +303,15 @@ export function MobileSearchDock({
                 <Icon name="x" size={11} stroke={2.8} />
               </span>
             </button>
+          )}
+          {enableVoice && (
+            <VoiceSearchButton
+              size="md"
+              onResult={(text) => {
+                onChange(text);
+                onSubmit?.(text);
+              }}
+            />
           )}
         </search>
 
