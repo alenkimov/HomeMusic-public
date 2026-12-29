@@ -966,7 +966,7 @@ describe('MusicVideoModal YouTube domain & Windows external links', () => {
     closeMusicVideo();
   });
 
-  it('keeps outer slow-loading overlay pointer-events-none with pointer-events-auto helper card and supports both footer buttons', () => {
+  it('renders clean dark-scheme YouTube iframe without poster/slow-load overlays and dispatches both footer buttons via Windows bridge', () => {
     const windowsSend = vi.fn(async () => ({ ok: true }));
     vi.stubGlobal('window', {
       open: state.windowOpen,
@@ -988,34 +988,20 @@ describe('MusicVideoModal YouTube domain & Windows external links', () => {
     vi.useFakeTimers();
     try {
       let modalTree = renderWithHarness(() => <MusicVideoModal />);
-      let iframes = findElements(modalTree, (el) => el.type === 'iframe');
+      const iframes = findElements(modalTree, (el) => el.type === 'iframe');
       expect(iframes).toHaveLength(1);
-      expect((iframes[0].props as { src: string }).src).toBe(
+      const iframeProps = iframes[0].props as { src: string; style?: { colorScheme?: string } };
+      expect(iframeProps.src).toBe(
         'https://www.youtube.com/embed/MV_3Dpw-BRY?autoplay=1&playsinline=1&rel=0&origin=https%3A%2F%2Fmusic.example.test',
       );
-      expect(findElements(modalTree, (el) => el.type === 'img')).toHaveLength(1);
+      expect(iframeProps.style?.colorScheme).toBe('dark');
+      expect(findElements(modalTree, (el) => el.type === 'img')).toHaveLength(0);
+      expect(JSON.stringify(modalTree)).not.toContain('Клип долго загружается с YouTube');
 
-      vi.advanceTimersByTime(7000);
+      vi.advanceTimersByTime(10_000);
       modalTree = renderWithHarness(() => <MusicVideoModal />);
-      const outerOverlay = findElements(
-        modalTree,
-        (el) =>
-          el.type === 'div' &&
-          typeof (el.props as { className?: string }).className === 'string' &&
-          (el.props as { className: string }).className.includes('pointer-events-none') &&
-          (el.props as { className: string }).className.includes('inset-0'),
-      );
-      expect(outerOverlay).toHaveLength(1);
-      const helperCard = findElements(
-        modalTree,
-        (el) =>
-          el.type === 'div' &&
-          typeof (el.props as { className?: string }).className === 'string' &&
-          (el.props as { className: string }).className.includes('pointer-events-auto') &&
-          (el.props as { className: string }).className.includes('bg-black/85'),
-      );
-      expect(helperCard).toHaveLength(1);
-      expect(JSON.stringify(modalTree)).toContain('Клип долго загружается с YouTube');
+      expect(findElements(modalTree, (el) => el.type === 'img')).toHaveLength(0);
+      expect(JSON.stringify(modalTree)).not.toContain('Клип долго загружается с YouTube');
 
       const footerLeftBtn = findElements(
         modalTree,
@@ -1023,7 +1009,8 @@ describe('MusicVideoModal YouTube domain & Windows external links', () => {
       )[0];
       const footerRightBtn = findElements(
         modalTree,
-        (el) => el.type === 'button' && JSON.stringify(el.props).includes('ServiceBadge') === false &&
+        (el) =>
+          el.type === 'button' &&
           JSON.stringify(el.props).includes('Открыть на YouTube') &&
           typeof (el.props as { className?: string }).className === 'string' &&
           (el.props as { className: string }).className.includes('bg-raised'),
@@ -1041,12 +1028,6 @@ describe('MusicVideoModal YouTube domain & Windows external links', () => {
         url: 'https://www.youtube.com/watch?v=MV_3Dpw-BRY',
       });
       expect(state.windowOpen).not.toHaveBeenCalled();
-
-      iframes = findElements(modalTree, (el) => el.type === 'iframe');
-      (iframes[0].props as { onLoad: () => void }).onLoad();
-      modalTree = renderWithHarness(() => <MusicVideoModal />);
-      expect(findElements(modalTree, (el) => el.type === 'img')).toHaveLength(0);
-      expect(JSON.stringify(modalTree)).not.toContain('Клип долго загружается с YouTube');
     } finally {
       vi.useRealTimers();
     }

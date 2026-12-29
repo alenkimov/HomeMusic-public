@@ -71,14 +71,6 @@ function MusicVideoStage({
   const failedThumbs = failedThumbState?.scope === thumbScope ? failedThumbState.urls : [];
   const activeThumb = thumbCandidates.find((u) => !failedThumbs.includes(u)) ?? null;
   const fallbackSearchUrl = youtubeSearchUrl(target.artist, target.title);
-  const [iframeLoaded, setIframeLoaded] = useState(false);
-  const [isSlow, setIsSlow] = useState(false);
-
-  useEffect(() => {
-    if (!desktop || !youtubeId || iframeLoaded) return;
-    const timer = setTimeout(() => setIsSlow(true), 7000);
-    return () => clearTimeout(timer);
-  }, [desktop, youtubeId, iframeLoaded]);
 
   if (infoLoading) {
     return (
@@ -110,44 +102,12 @@ function MusicVideoStage({
           key={youtubeId}
           src={embedUrl}
           title={videoInfo.title || target.title}
+          style={{ colorScheme: 'dark' }}
           allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
           referrerPolicy="strict-origin-when-cross-origin"
           allowFullScreen
-          onLoad={() => setIframeLoaded(true)}
-          className="h-full w-full border-0 bg-black"
+          className="block h-full w-full border-0 bg-black"
         />
-        {!iframeLoaded && (
-          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/60 px-6 text-center">
-            {activeThumb && (
-              <img
-                key={activeThumb}
-                src={activeThumb}
-                alt=""
-                referrerPolicy="no-referrer"
-                onError={() => setFailedThumbState({ scope: thumbScope, urls: [...failedThumbs, activeThumb] })}
-                className="absolute inset-0 h-full w-full object-cover opacity-45"
-              />
-            )}
-            {isSlow ? (
-              <div className="pointer-events-auto relative z-10 flex flex-col items-center gap-3 rounded-2xl bg-black/85 px-4 py-3 shadow-lg">
-                <Spinner size={24} className="text-fg" />
-                <p className="text-sm font-medium text-fg">Клип долго загружается с YouTube</p>
-                <Button
-                  variant="primary"
-                  small
-                  icon="external"
-                  onClick={() => launchYoutubeVideoApp(videoInfo, target)}
-                >
-                  Открыть на YouTube
-                </Button>
-              </div>
-            ) : (
-              <div className="relative z-10 flex flex-col items-center gap-3">
-                <Spinner size={24} className="text-fg" />
-              </div>
-            )}
-          </div>
-        )}
       </div>
     );
   }
