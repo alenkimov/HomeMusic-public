@@ -1,7 +1,6 @@
 """Translating lyrics, line for line, into the language a listener asks for.
 
-Powered by the Hub's configured LLM (cloud LLM when preferred for interactive requests with automatic fallback to
-local Ollama, or dedicated `LYRICS_LLM_*` in background batches). Keeps exact song order and stanza breaks across
+Powered by the Hub's configured cloud LLM (`LLM_*` in `.env`). Keeps exact song order and stanza breaks across
 all non-empty lines so verses, choruses, and duet perspectives stay coherent.
 """
 
@@ -28,18 +27,15 @@ LANGS: dict[str, tuple[str, str]] = {
     "pt": ("Português", "Portuguese"), "pl": ("Polski", "Polish"), "tr": ("Türkçe", "Turkish"),
     "ja": ("日本語", "Japanese"), "ko": ("한국어", "Korean"), "zh": ("中文", "Chinese (Simplified)"),
 }
-PROVIDERS = ("llm",)
 TITLES = {
     "amalgama": "Amalgama-Lab",
     "genius": "Genius (перевод)",
     "llm_human": "Литературный перевод",
     "llm": "ИИ Хаба",
 }
-LEGACY_TITLES = {"google": "Google Translate", "mymemory": "MyMemory"}
 
 PROMPT_VERSION = 3
 LLM_BATCH = 90
-LOCAL_TEMPERATURE = 0.45
 CLOUD_DEAD_COOLDOWN_S = 1800.0
 _DEAD_CLOUD_UNTIL: dict[tuple[str, str], float] = {}
 
@@ -151,35 +147,46 @@ def languages(text: str) -> list[str]:
     return [code for _, code in sorted(found, reverse=True)]
 
 
-def _llm_candidates(*, prefer_cloud: bool = False) -> list[tuple[str, str, str, float]]:
+def _pretty_model(model: str | None) -> str:
+    raw = (model or "").strip()
+    if not raw:
+        return "ИИ Хаба"
+    low = raw.lower()
+    if "helium" in low:
+        return "Helium"
+    if "claude-haiku-5.5" in low:
+        return "Claude Haiku 5.5"
+    return raw.rsplit("/", 1)[-1].strip() or "ИИ Хаба"
+
+
+def pretty_provider_title(provider: str | None, model: str | None) -> str:
+    if provider == "amalgama":
+        return "Amalgama-Lab (перевод человека)"
+    if provider == "genius":
+        return "Genius (перевод человека)"
+    if provider == "llm_human":
+        raw = (model or "").strip()
+        if raw.startswith("amalgama+"):
+            return f"Amalgama-Lab · караоке ({_pretty_model(raw.removeprefix('amalgama+'))})"
+        if raw.startswith("genius+"):
+            return f"Genius · караоке ({_pretty_model(raw.removeprefix('genius+'))})"
+        return "Литературный перевод"
+    if provider == "llm":
+        return _pretty_model(model)
+    return TITLES.get(provider or "", "ИИ Хаба")
+
+
+def _cloud_config() -> tuple[str, str, str, float]:
     s = get_settings()
-    candidates: list[tuple[str, str, str, float]] = []
-    local_cfg = ai_llm.lyrics_config(s) if ai_llm.lyrics_configured(s) else None
-    if prefer_cloud and ai_llm.configured(s) and s.llm_model.strip() and not ai_llm.is_local(s.llm_base_url):
-        cloud_base = s.llm_base_url.rstrip("/")
-        cloud_model = s.llm_model.strip()
-        cloud_cfg = (cloud_base, s.llm_api_key.strip(), cloud_model, s.llm_timeout_s)
-        has_fallback = local_cfg is not None and (local_cfg[0], local_cfg[2]) != (cloud_base, cloud_model)
-        if not (has_fallback and _DEAD_CLOUD_UNTIL.get((cloud_base, cloud_model), 0.0) > time.monotonic()):
-            candidates.append(cloud_cfg)
-    if local_cfg is not None and local_cfg not in candidates:
-        candidates.append(local_cfg)
-    return candidates
-
-
-def pick_llm_config(*, prefer_cloud: bool = False) -> tuple[str, str, str, float]:
-    """Effective `(base_url, api_key, model, timeout_s)` preferring cloud LLM when `prefer_cloud=True`."""
-    candidates = _llm_candidates(prefer_cloud=prefer_cloud)
-    if not candidates:
-        raise TranslateError("ИИ для перевода не настроен (LYRICS_LLM_* или LLM_* в .env)")
-    return candidates[0]
+    if not ai_llm.cloud_configured(s):
+        raise TranslateError("Облачный ИИ для перевода не настроен (задайте LLM_API_KEY, LLM_BASE_URL и LLM_MODEL в .env)")
+    return s.llm_base_url.rstrip("/"), s.llm_api_key.strip(), s.llm_model.strip(), float(s.llm_timeout_s)
 
 
 def active_model() -> str:
-    """Configured model id for background lyrics translation (empty if LLM is not configured)."""
-    if not ai_llm.lyrics_configured():
-        return ""
-    return ai_llm.lyrics_config()[2]
+    """Configured cloud model id for lyrics translation (empty if cloud LLM is not configured)."""
+    s = get_settings()
+    return s.llm_model.strip() if ai_llm.cloud_configured(s) else ""
 
 
 def _same_shape(got: list[str] | None, want: int) -> bool:
@@ -298,13 +305,9 @@ async def _run_on_config(
     reference_text = reference_text[:8000]
     out: list[str] = []
     async with ai_llm.LLMClient(base_url=base_url, api_key=api_key, model=model, timeout_s=timeout_s) as client:
-        local = ai_llm.is_local(client.base_url)
-        extra: dict[str, object] | None = {"reasoning_effort": "none", "temperature": LOCAL_TEMPERATURE} if local else None
-
         async def _call(sys_text: str, user_prompt: str, want: int, max_tokens: int) -> list[str] | None:
             resp = await client._client.chat.completions.create(
                 model=client.model,
-                extra_body=extra,
                 **ai_llm.completion_limit(client.base_url, max_tokens),
                 response_format={"type": "json_object"},
                 messages=[
@@ -356,7 +359,6 @@ async def _run_on_config(
             if count == 1:
                 resp = await client._client.chat.completions.create(
                     model=client.model,
-                    extra_body=extra,
                     **ai_llm.completion_limit(client.base_url, 600),
                     response_format={"type": "json_object"},
                     messages=[
@@ -384,59 +386,47 @@ async def llm_with_model(
     *,
     artist: str = "",
     title: str = "",
-    prefer_cloud: bool = False,
+    prefer_cloud: bool = True,
     system_prompt: str | None = None,
     reference_text: str = "",
     stanza_breaks: frozenset[int] = frozenset(),
 ) -> tuple[list[str], str]:
-    """Translate or align `lines` returning `(translated_lines, used_model)`.
-
-    When `prefer_cloud=True` and a non-local cloud LLM is configured, tries cloud first and automatically falls
-    back to `ai_llm.lyrics_config()` on any OpenAI API/connection/timeout error.
-    """
-    candidates = _llm_candidates(prefer_cloud=prefer_cloud)
-    if not candidates:
-        raise TranslateError("ИИ для перевода не настроен (LYRICS_LLM_* или LLM_* в .env)")
+    """Translate or align `lines` via the configured cloud LLM, returning `(translated_lines, used_model)`."""
+    del prefer_cloud  # Kept for `human_translate._align_with_llm` call compatibility; cloud LLM is always used.
+    cfg = _cloud_config()
+    if _DEAD_CLOUD_UNTIL.get((cfg[0], cfg[2]), 0.0) > time.monotonic():
+        raise TranslateError("Облачный ИИ для перевода временно недоступен (ошибка доступа)")
     sys_text = system_prompt if system_prompt is not None else SYSTEM.format(language=LANGS[target][1])
-    last_err: Exception | None = None
-    for idx, cfg in enumerate(candidates):
-        has_fallback = idx + 1 < len(candidates)
-        try:
-            return await _run_on_config(
-                cfg,
-                lines,
-                target,
-                artist=artist,
-                title=title,
-                system_prompt=sys_text,
-                reference_text=reference_text,
-                stanza_breaks=stanza_breaks,
-            )
-        except openai.APITimeoutError as e:
-            last_err = TranslateError("ИИ не ответил вовремя")
-            last_err.__cause__ = e
-        except openai.APIConnectionError as e:
-            last_err = TranslateError("Нет связи с ИИ для перевода — запущен ли он?")
-            last_err.__cause__ = e
-        except openai.APIError as e:
-            if has_fallback and not ai_llm.is_local(cfg[0]) and isinstance(
-                e, (openai.PermissionDeniedError, openai.AuthenticationError, openai.NotFoundError)
-            ):
-                _DEAD_CLOUD_UNTIL[(cfg[0], cfg[2])] = time.monotonic() + CLOUD_DEAD_COOLDOWN_S
-            last_err = TranslateError(f"ИИ ответил ошибкой ({type(e).__name__})")
-            last_err.__cause__ = e
-        except TranslateError as e:
-            last_err = e
-        if has_fallback:
-            log.warning("lyrics: LLM %s failed (%s), falling back to %s", cfg[2], last_err, candidates[idx + 1][2])
-            continue
-        raise last_err
-    raise last_err if last_err is not None else TranslateError("ИИ для перевода не настроен (LYRICS_LLM_* или LLM_* в .env)")
+    try:
+        return await _run_on_config(
+            cfg,
+            lines,
+            target,
+            artist=artist,
+            title=title,
+            system_prompt=sys_text,
+            reference_text=reference_text,
+            stanza_breaks=stanza_breaks,
+        )
+    except openai.APITimeoutError as e:
+        err = TranslateError("ИИ не ответил вовремя")
+        err.__cause__ = e
+        raise err from e
+    except openai.APIConnectionError as e:
+        err = TranslateError("Нет связи с облачным ИИ для перевода")
+        err.__cause__ = e
+        raise err from e
+    except openai.APIError as e:
+        if isinstance(e, (openai.PermissionDeniedError, openai.AuthenticationError, openai.NotFoundError)):
+            _DEAD_CLOUD_UNTIL[(cfg[0], cfg[2])] = time.monotonic() + CLOUD_DEAD_COOLDOWN_S
+        err = TranslateError(f"ИИ ответил ошибкой ({type(e).__name__})")
+        err.__cause__ = e
+        raise err from e
 
 
-async def llm(lines: list[str], target: str, *, artist: str = "", title: str = "", prefer_cloud: bool = False) -> list[str]:
-    """Translate `lines` with the Hub's LLM, preserving exact order."""
-    got, _ = await llm_with_model(lines, target, artist=artist, title=title, prefer_cloud=prefer_cloud)
+async def llm(lines: list[str], target: str, *, artist: str = "", title: str = "") -> list[str]:
+    """Translate `lines` with the Hub's cloud LLM, preserving exact order."""
+    got, _ = await llm_with_model(lines, target, artist=artist, title=title)
     return got
 
 
@@ -449,7 +439,6 @@ async def _run_llm(
     *,
     artist: str,
     title: str,
-    prefer_cloud: bool,
     stanza_breaks: frozenset[int],
 ) -> tuple[list[str], str]:
     if llm is not _ORIG_LLM:
@@ -459,7 +448,6 @@ async def _run_llm(
         target,
         artist=artist,
         title=title,
-        prefer_cloud=prefer_cloud,
         stanza_breaks=stanza_breaks,
     )
 
@@ -487,26 +475,19 @@ def split_non_empty(lines: list[str]) -> tuple[list[int], list[str], frozenset[i
 async def translate_with_model(
     lines: list[str],
     target: str,
-    providers: list[str] | None = None,
     *,
     artist: str = "",
     title: str = "",
-    source: str | None = None,
-    prefer_cloud: bool = False,
 ) -> tuple[list[str], str, str]:
     """Translate `lines` preserving full song order and stanza breaks: `(translations, 'llm', used_model)`."""
-    del source
     indices, texts, breaks = split_non_empty(lines)
     if not texts:
         return ["" for _ in lines], "llm", ""
-    if providers is not None and "llm" not in providers:
-        raise TranslateError("Перевод через ИИ выключен")
     got, used_model = await _run_llm(
         texts,
         target,
         artist=artist,
         title=title,
-        prefer_cloud=prefer_cloud,
         stanza_breaks=breaks,
     )
     if _same_shape(got, len(texts)):
@@ -520,21 +501,10 @@ async def translate_with_model(
 async def translate(
     lines: list[str],
     target: str,
-    providers: list[str] | None = None,
     *,
     artist: str = "",
     title: str = "",
-    source: str | None = None,
-    prefer_cloud: bool = False,
 ) -> tuple[list[str], str]:
-    """The lines in `target`, translated by the Hub's LLM: `(translations, 'llm')`."""
-    got, provider, _ = await translate_with_model(
-        lines,
-        target,
-        providers,
-        artist=artist,
-        title=title,
-        source=source,
-        prefer_cloud=prefer_cloud,
-    )
+    """The lines in `target`, translated by the Hub's cloud LLM: `(translations, 'llm')`."""
+    got, provider, _ = await translate_with_model(lines, target, artist=artist, title=title)
     return got, provider

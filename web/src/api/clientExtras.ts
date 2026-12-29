@@ -187,10 +187,27 @@ export const clientExtras = {
   lyricsPassport: (track_id: number, lang = 'ru', signal?: AbortSignal) =>
     request<LyricsPassport>('GET', withQuery('/api/lyrics/passport', { track_id, lang }), { signal }),
   // the lyrics in another language (lib/lyrics.ts): made on the first ask, then from the Hub's database
-  lyricsTranslation: (track_id: number, lang: string, skip: readonly string[] = [], force = false, variant_id?: number | null) =>
-    request<LyricsTranslation>('GET', withQuery('/api/lyrics/translation', { track_id, lang, skip: skip.join(',') || undefined, force: force || undefined, variant_id: variant_id ?? undefined })),
-  lyricsRetranslate: (track_id: number, lang: string, provider: string | null, variant_id?: number | null) =>
-    request<LyricsTranslation>('POST', '/api/lyrics/translation/redo', { json: { track_id, lang, provider, variant_id } }),
+  lyricsTranslation: (
+    track_id: number,
+    lang: string,
+    skip: readonly string[] = [],
+    force = false,
+    variant_id?: number | null,
+    cached_only = false,
+  ) =>
+    request<LyricsTranslation>(
+      'GET',
+      withQuery('/api/lyrics/translation', {
+        track_id,
+        lang,
+        skip: skip.join(',') || undefined,
+        force: force || undefined,
+        variant_id: variant_id ?? undefined,
+        cached_only: cached_only || undefined,
+      }),
+    ),
+  lyricsRetranslate: (track_id: number, lang: string, variant_id?: number | null) =>
+    request<LyricsTranslation>('POST', '/api/lyrics/translation/redo', { json: { track_id, lang, variant_id } }),
   lyricsTranslationLine: (track_id: number, lang: string, index: number, text: string, variant_id?: number | null) =>
     request<LyricsTranslation>('PUT', '/api/lyrics/translation/line', { json: { track_id, lang, index, text, variant_id } }),
   lyricsTranslators: (signal?: AbortSignal) => request<LyricsTranslators>('GET', '/api/lyrics/translators', { signal }),

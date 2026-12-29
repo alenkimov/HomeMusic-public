@@ -17,6 +17,7 @@ import unicodedata
 from rapidfuzz import fuzz
 from selectolax.lexbor import LexborHTMLParser, LexborNode
 
+from app.ai import llm as ai_llm
 from app.errors import EXTERNAL_ERRORS
 from app.lyrics import translate
 from app.lyrics.base import Query
@@ -594,6 +595,9 @@ async def find_human_translation(
                 return aligned, "amalgama", f"amalgama:{slug_path}"[:120]
             if len(pairs) >= 5:
                 amalgama_pairs = pairs
+
+    if not ai_llm.cloud_configured():
+        return None
 
     if amalgama_pairs is not None:
         reference = "\n".join(f"{orig} => {ru}" for orig, ru in amalgama_pairs)

@@ -69,14 +69,7 @@ def _is_valid_ru_fact_text(text: str) -> bool:
 
 
 def _should_skip_existing(existing: LyricsTranslation | None) -> bool:
-    if existing is None:
-        return False
-    if existing.provider in ("amalgama", "genius"):
-        return True
-    return (
-        int(existing.prompt_ver or 0) >= translate.PROMPT_VERSION
-        and "helium" in (existing.model or "").lower()
-    )
+    return existing is not None and translations.is_clean_translation(existing)
 
 
 def _extract_facts_fields(payload: dict[str, object]) -> tuple[str, list[dict[str, str]]]:
@@ -123,11 +116,13 @@ async def _upsert_lyrics_translation(
         with_for_update=True,
     )
     old_lines = list(kept.lines_json or [])
-    edited = [i for i in (kept.edited_json or []) if isinstance(i, int)]
+    keep_edits = translations.is_clean_translation(kept)
+    edited = [i for i in (kept.edited_json or []) if isinstance(i, int)] if keep_edits else []
     merged = list(lines)
-    for ed_i in edited:
-        if 0 <= ed_i < min(len(merged), len(old_lines)):
-            merged[ed_i] = old_lines[ed_i]
+    if keep_edits:
+        for ed_i in edited:
+            if 0 <= ed_i < min(len(merged), len(old_lines)):
+                merged[ed_i] = old_lines[ed_i]
     kept.provider = provider
     kept.model = model
     kept.prompt_ver = translate.PROMPT_VERSION
@@ -503,8 +498,9 @@ async def _apply_lyrics_item(
     existing = await s.get(LyricsTranslation, (tid, TARGET_LANG, sig), with_for_update=True)
     if existing is not None and existing.provider in ("amalgama", "genius"):
         return False
-    edited = [i for i in (existing.edited_json or []) if isinstance(i, int)] if existing is not None else []
-    existing_lines = list(existing.lines_json or []) if existing is not None else []
+    keep_edits = existing is not None and translations.is_clean_translation(existing)
+    edited = [i for i in (existing.edited_json or []) if isinstance(i, int)] if keep_edits else []
+    existing_lines = list(existing.lines_json or []) if (keep_edits and existing is not None) else []
     for ed_i in edited:
         if 0 <= ed_i < min(len(existing_lines), len(full_lines)):
             full_lines[ed_i] = existing_lines[ed_i]

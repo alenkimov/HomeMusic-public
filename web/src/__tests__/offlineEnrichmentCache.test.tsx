@@ -2,8 +2,9 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EnrichmentBatchItemIn, EnrichmentBatchOut } from '../api/clientExtras';
-import type { ListenOut, MusicVideoOut, SongFactsOut } from '../api/types';
+import type { ListenOut, MusicVideoOut, SongFactsOut, TrackOut } from '../api/types';
 import type { HeardLyricsRecord, HeardTrack } from '../lib/heardStore';
+import type { KeptTrack } from '../lib/offlineDb';
 import type { LyricsOut, LyricsTranslation } from '../lib/lyrics';
 import type { ListenTrack } from '../lib/listenTrack';
 
@@ -15,6 +16,7 @@ const mem = vi.hoisted(() => ({
   keptImages: new Map<string, string>(),
   heardTracks: new Map<string, HeardTrack>(),
   heardLyrics: new Map<string, HeardLyricsRecord>(),
+  offlineTracks: new Map<string, KeptTrack>(),
   enrichmentRecords: new Map<string, unknown>(),
   deferEnrichmentGetAll: false,
   releaseEnrichmentGetAll: null as null | (() => void),
@@ -24,7 +26,7 @@ const mem = vi.hoisted(() => ({
   videoInfoCalls: 0,
   spotifyCalls: 0,
   batchCalls: [] as Array<{ items: EnrichmentBatchItemIn[]; warm?: boolean }>,
-  translationCalls: 0,
+  translationCalls: [] as Array<{ trackId: number; lang: string; variantId?: number | null; cachedOnly?: boolean }>,
   pendingEffects: [] as Array<() => void | (() => void)>,
   translateOn: true,
 }));
@@ -178,13 +180,19 @@ vi.mock('../lib/idb', () => ({
             }
             return snapshot;
           }
+          if (name === 'homemusic-offline') return Array.from(mem.offlineTracks.values());
           return Array.from(mem.heardTracks.values());
         },
-        get: async (_store, key) =>
-          name === 'homemusic-enrichment' ? mem.enrichmentRecords.get(key) : mem.heardLyrics.get(key),
+        get: async (_store, key) => {
+          if (name === 'homemusic-enrichment') return mem.enrichmentRecords.get(key);
+          if (name === 'homemusic-offline') return mem.offlineTracks.get(key);
+          return mem.heardLyrics.get(key);
+        },
         put: async (store, val) => {
           if (name === 'homemusic-enrichment' && val.id) {
             mem.enrichmentRecords.set(val.id, val);
+          } else if (name === 'homemusic-offline' && val.ref) {
+            mem.offlineTracks.set(val.ref, val as KeptTrack);
           } else if (store === 'tracks' && val.ref) {
             mem.heardTracks.set(val.ref, val as HeardTrack);
           } else if (val.ref) {
@@ -193,11 +201,13 @@ vi.mock('../lib/idb', () => ({
         },
         delete: async (store, key) => {
           if (name === 'homemusic-enrichment') mem.enrichmentRecords.delete(key);
+          else if (name === 'homemusic-offline') mem.offlineTracks.delete(key);
           else if (store === 'tracks') mem.heardTracks.delete(key);
           else mem.heardLyrics.delete(key);
         },
         clear: async (store) => {
           if (name === 'homemusic-enrichment') mem.enrichmentRecords.clear();
+          else if (name === 'homemusic-offline') mem.offlineTracks.clear();
           else if (store === 'tracks') mem.heardTracks.clear();
           else mem.heardLyrics.clear();
         },
@@ -340,13 +350,17 @@ const SAMPLE_LYRICS: LyricsOut = {
   reading: null,
 };
 
-const makeTr = (lines: string[], provider = 'test'): LyricsTranslation => ({
+const makeTr = (
+  lines: string[],
+  provider: string | null = 'llm',
+  model: string | null = 'helium',
+): LyricsTranslation => ({
   status: 'ready',
   lang: 'ru',
   detected: 'en',
   provider,
   provider_title: provider,
-  model: null,
+  model,
   lines,
   edited: [],
 });
@@ -373,8 +387,15 @@ vi.mock('../api/client', () => ({
       return batchResponder(body);
     },
     lyrics: async () => SAMPLE_LYRICS,
-    lyricsTranslation: async () => {
-      mem.translationCalls += 1;
+    lyricsTranslation: async (
+      trackId: number,
+      lang: string,
+      _skip: readonly string[] = [],
+      _force = false,
+      variantId?: number | null,
+      cachedOnly = false,
+    ) => {
+      mem.translationCalls.push({ trackId, lang, variantId, cachedOnly });
       return translationResponder();
     },
   },
@@ -399,6 +420,74 @@ import { heardToListenTrack, saveHeardLyrics, syncFreshHeardTranslation, toHeard
 import { loadLyricsTranslationWithFallback, putTranslation } from '../lib/trackLyrics';
 import { translationKey } from '../lib/offlineDb';
 
+const makeListenInfo = (id: number): ListenOut => ({
+  ref: `lib:${id}`,
+  kind: 'library',
+  artist: 'Test Artist',
+  title: 'Test Song',
+  duration_s: 213,
+  provider: 'nd',
+  bitrate_kbps: 320,
+  source: 'nd',
+  codec: 'flac',
+  sounds_like_kbps: null,
+  file_uid: `uid-${id}`,
+  audio_ref: null,
+  page_url: null,
+  nd_song_id: `nd-${id}`,
+  track_id: id,
+  loudness_lufs: null,
+  sample_peak: null,
+  music_start_ms: null,
+  music_end_ms: null,
+  bpm: null,
+  musical_key: null,
+  stream_url: `/api/listen/stream?ref=lib%3A${id}`,
+});
+
+const makeTrackOut = (id: number): TrackOut => ({
+  ref: `lib:${id}`,
+  source: 'nd',
+  id: `nd-${id}`,
+  title: 'Test Song',
+  alternate_titles: [],
+  artist: 'Test Artist',
+  artists: ['Test Artist'],
+  artist_refs: [null],
+  credits_complete: true,
+  artist_ref: null,
+  album_ref: null,
+  album_title: null,
+  album_artist: null,
+  duration_s: 213,
+  track_no: null,
+  disc_no: null,
+  isrc: null,
+  explicit: null,
+  release_date: null,
+  cover_url: null,
+  cover_small_url: null,
+  preview_url: null,
+  rank: null,
+  spotify_id: null,
+  spotify_plays: null,
+  corrections: [],
+  verified_audio_ref: null,
+  album_bonus: false,
+  owned: true,
+  versions: 1,
+  file: null,
+  library_track_id: id,
+  release_id: null,
+  hub_artist_id: null,
+  hub_artist_ids: [],
+  nd_song_id: `nd-${id}`,
+  downloading: false,
+  unknown: false,
+  unavailable: false,
+  added_at: null,
+});
+
 const SAMPLE_TRACK: ListenTrack = {
   ref: 'ym:555',
   library_track_id: 55,
@@ -420,6 +509,7 @@ describe('offline enrichment cache & heard gaps', () => {
     mem.keptImages.clear();
     mem.heardTracks.clear();
     mem.heardLyrics.clear();
+    mem.offlineTracks.clear();
     mem.enrichmentRecords.clear();
     mem.storage.clear();
     mem.queryCalls.length = 0;
@@ -427,7 +517,7 @@ describe('offline enrichment cache & heard gaps', () => {
     mem.videoInfoCalls = 0;
     mem.spotifyCalls = 0;
     mem.batchCalls.length = 0;
-    mem.translationCalls = 0;
+    mem.translationCalls.length = 0;
     mem.pendingEffects.length = 0;
     mem.translateOn = true;
     await clearUnpinnedOrAllEnrichment('all');
@@ -595,34 +685,10 @@ describe('offline enrichment cache & heard gaps', () => {
   it('preserves spotify_plays on HeardTrackMeta and falls back to heardDb translation offline', async () => {
     const meta = toHeardMeta({ ...SAMPLE_TRACK, spotify_plays: 555_000 });
     expect(meta.spotify_plays).toBe(555_000);
-    const listenInfo: ListenOut = {
-      ref: 'lib:55',
-      kind: 'library',
-      artist: 'Test Artist',
-      title: 'Test Song',
-      duration_s: 213,
-      provider: 'nd',
-      bitrate_kbps: 320,
-      source: 'nd',
-      codec: 'flac',
-      sounds_like_kbps: null,
-      file_uid: 'uid-55',
-      audio_ref: null,
-      page_url: null,
-      nd_song_id: 'nd-55',
-      track_id: 55,
-      loudness_lufs: null,
-      sample_peak: null,
-      music_start_ms: null,
-      music_end_ms: null,
-      bpm: null,
-      musical_key: null,
-      stream_url: '/api/listen/stream?ref=lib%3A55',
-    };
     const heardTrack: HeardTrack = {
       ref: 'lib:55',
       alias: 'ym:555',
-      info: listenInfo,
+      info: makeListenInfo(55),
       like: { targetType: 'track', trackId: 55, songId: 'nd-55', ref: 'ym:555' },
       songId: 'nd-55',
       size: 1024,
@@ -650,12 +716,12 @@ describe('offline enrichment cache & heard gaps', () => {
 
     // Wire heard device lyrics and verify syncFreshHeardTranslation + offline fallback
     wireHeardDeviceLyrics(async () => {}, (r) => r);
-    const edited = makeTr(['Исправленный перевод'], 'manual');
+    const edited = makeTr(['Исправленный перевод'], 'amalgama', null);
     await syncFreshHeardTranslation(77, tKey, edited);
     expect(mem.heardLyrics.get('lib:77')?.translation?.value.lines).toEqual(['Исправленный перевод']);
 
-    // Clear in-memory translation and go offline -> loadLyricsTranslationWithFallback reads from heardDb!
-    putTranslation(tKey, makeTr([], 'stale'));
+    // Putting a legacy/gemma translation into trackLyrics is rejected and leaves no stale translation
+    putTranslation(tKey, makeTr(['Старый мусор'], 'google', null));
     mem.reachable = false;
     // Use a fresh variant key that is only in heardDb (not in memory cache)
     const tKey2 = translationKey(77, 'ru', [], 9);
@@ -663,6 +729,127 @@ describe('offline enrichment cache & heard gaps', () => {
     const res = await loadLyricsTranslationWithFallback(77, 'ru', [], 9, false);
     expect(res.error).toBeUndefined();
     expect(res.translation?.lines).toEqual(['Исправленный перевод']);
+  });
+
+  it('purges legacy google and gemma translations from offlineMedia, heardDb, and trackLyrics caches', async () => {
+    const offlineMedia = await import('../lib/offlineMedia');
+    const trackLyricsMod = await import('../lib/trackLyrics');
+    const heardMod = await import('../lib/heardStore');
+
+    const tKey = translationKey(88, 'ru', [], 5);
+    const dirtyGemma = makeTr(['Кривой перевод'], 'llm', 'gemma4:12b');
+    const dirtyGoogle = makeTr(['Машинный перевод'], 'google', null);
+    const dirtyEmptyModel = makeTr(['Без модели'], 'llm', null);
+
+    // 1. trackLyrics ignores & rejects dirty translations
+    heardMod.wireHeardDeviceLyrics(async () => {}, (r) => r);
+    trackLyricsMod.putTranslation(tKey, dirtyGemma);
+    expect(trackLyricsMod.knownTranslation(88, tKey)).toBeUndefined();
+    mem.heardLyrics.set('lib:88', {
+      ref: 'lib:88',
+      songId: 'nd-88',
+      trackId: 88,
+      text: { ...SAMPLE_LYRICS, track_id: 88, variant_id: 5 },
+      translation: { key: tKey, value: dirtyGoogle },
+    });
+    mem.reachable = false;
+    const offlineRes = await trackLyricsMod.loadLyricsTranslationWithFallback(88, 'ru', [], 5, false);
+    expect(offlineRes.translation).toBeNull();
+    expect(mem.heardLyrics.get('lib:88')?.translation).toBeNull();
+
+    // 2. offlineMedia purges dirty translation on indexOfflineText without deleting lyrics text
+    const kept: KeptTrack = {
+      ref: 'lib:89',
+      info: makeListenInfo(89),
+      track: makeTrackOut(89),
+      size: 1024,
+      at: Date.now(),
+      covered: true,
+      texted: true,
+      text: { ...SAMPLE_LYRICS, track_id: 89, variant_id: 5 },
+      translation: { key: translationKey(89, 'ru', [], 5), value: dirtyEmptyModel },
+    };
+    mem.offlineTracks.set('lib:89', kept);
+    offlineMedia.indexOfflineText(kept);
+    expect(kept.text?.track_id).toBe(89);
+    expect(kept.translation).toBeNull();
+
+    offlineMedia.bindOfflineDeviceLyrics(() => kept);
+    mem.reachable = true;
+    translationResponder = async () => makeTr(['Чистый перевод Helium'], 'llm', 'helium');
+    await offlineMedia.keepMissingOfflineTexts([kept], () => true);
+    expect(kept.translation?.value.lines).toEqual(['Чистый перевод Helium']);
+
+    // Check that clean translation stays readable offline via trackLyrics fallback
+    mem.reachable = false;
+    const cleanKey = translationKey(89, 'ru', [], 5);
+    const loaded = await trackLyricsMod.loadLyricsTranslationWithFallback(89, 'ru', [], 5, false);
+    expect(loaded.translation?.lines).toEqual(['Чистый перевод Helium']);
+    expect(trackLyricsMod.knownTranslation(89, cleanKey)?.lines).toEqual(['Чистый перевод Helium']);
+
+    // 3. Background syncs pass cached_only=true and back off for 15 minutes when Hub returns status='none'
+    mem.reachable = true;
+    mem.translationCalls.length = 0;
+    offlineMedia.clearOfflineTextIndex();
+    const keptNone: KeptTrack = {
+      ...kept,
+      ref: 'lib:90',
+      info: makeListenInfo(90),
+      track: makeTrackOut(90),
+      text: { ...SAMPLE_LYRICS, track_id: 90, variant_id: 5 },
+      translation: null,
+    };
+    translationResponder = async () => ({
+      status: 'none',
+      lang: 'ru',
+      detected: null,
+      provider: null,
+      provider_title: null,
+      model: null,
+      lines: [],
+      edited: [],
+    });
+    await offlineMedia.keepMissingOfflineTexts([keptNone], () => true);
+    expect(mem.translationCalls).toHaveLength(1);
+    expect(mem.translationCalls[0]?.cachedOnly).toBe(true);
+    expect(keptNone.translation).toBeNull();
+
+    // Immediate second sync within 15 minutes skips Hub request completely
+    await offlineMedia.keepMissingOfflineTexts([keptNone], () => true);
+    expect(mem.translationCalls).toHaveLength(1);
+
+    // Same for heardDb saveHeardLyrics: passes cached_only=true, ignores 'none', and backs off
+    const heardNone: HeardTrack = {
+      ref: 'lib:91',
+      alias: 'ym:91',
+      info: makeListenInfo(91),
+      like: { targetType: 'track', trackId: 91, songId: 'nd-91', ref: 'ym:91' },
+      songId: 'nd-91',
+      size: 1024,
+      at: Date.now(),
+      committed: true,
+      track: toHeardMeta({ ...SAMPLE_TRACK, library_track_id: 91 }),
+    };
+    mem.heardTracks.set('lib:91', heardNone);
+    mem.heardLyrics.set('lib:91', {
+      ref: 'lib:91',
+      songId: 'nd-91',
+      trackId: 91,
+      text: { ...SAMPLE_LYRICS, track_id: 91, variant_id: 5 },
+      translation: null,
+    });
+    await saveHeardLyrics(heardNone, (r) => mem.heardTracks.has(r));
+    expect(mem.translationCalls).toHaveLength(2);
+    expect(mem.translationCalls[1]?.cachedOnly).toBe(true);
+    expect(mem.heardLyrics.get('lib:91')?.translation).toBeNull();
+
+    await saveHeardLyrics(heardNone, (r) => mem.heardTracks.has(r));
+    expect(mem.translationCalls).toHaveLength(2);
+
+    // Also advance past 15 minutes and verify cooldown expires cleanly
+    vi.advanceTimersByTime(15 * 60_000 + 1);
+    await offlineMedia.keepMissingOfflineTexts([keptNone], () => true);
+    expect(mem.translationCalls).toHaveLength(3);
   });
 
   it('merges cold-start IDB records without overwriting partial memory writes and gates queries until hydrated', async () => {

@@ -22,8 +22,7 @@ async def isolated_db(hub_env, db_url):
     del hub_env
     bg_translate._skip_sigs.clear()
     bg_translate._amalgama_missed_sigs.clear()
-    bg_translate._failed_until.clear()
-    bg_translate._mismatch_cursor_id = 0
+    bg_translate._probed_track_ids.clear()
     translations._locks.clear()
     eng = db.init_engine(db_url)
     try:
@@ -34,8 +33,7 @@ async def isolated_db(hub_env, db_url):
         db._sessionmaker = None
         bg_translate._skip_sigs.clear()
         bg_translate._amalgama_missed_sigs.clear()
-        bg_translate._failed_until.clear()
-        bg_translate._mismatch_cursor_id = 0
+        bg_translate._probed_track_ids.clear()
         translations._locks.clear()
 
 
@@ -251,6 +249,7 @@ async def test_find_human_translation_uses_exact_amalgama_with_zero_llm():
 async def test_find_human_translation_aligns_genius_via_llm():
     lines = ["I walked through the fire", "", "And came out alive"]
     with (
+        patch.object(ai_llm, "cloud_configured", return_value=True),
         patch.object(human_translate, "fetch_amalgama_pairs", AsyncMock(return_value=None)),
         patch.object(
             human_translate,
@@ -275,26 +274,41 @@ async def test_find_human_translation_aligns_genius_via_llm():
     assert llm_mock.await_args.kwargs["prefer_cloud"] is True
     assert llm_mock.await_args.kwargs["stanza_breaks"] == frozenset({1})
 
+    # Without cloud LLM configured, Genius is not scraped after an Amalgama exact miss.
+    with (
+        patch.object(ai_llm, "cloud_configured", return_value=False),
+        patch.object(human_translate, "fetch_amalgama_pairs", AsyncMock(return_value=None)),
+        patch.object(human_translate, "fetch_genius_translation", AsyncMock()) as genius_mock,
+    ):
+        assert await human_translate.find_human_translation(lines, "ru", artist="A", title="B", prefer_cloud_llm=True) is None
+        assert genius_mock.await_count == 0
+
 
 @pytest.mark.asyncio
-async def test_is_fresh_and_interactive_upgrade_preserves_edits_and_cleans_orphans(isolated_db):
+async def test_is_clean_translation_and_dirty_row_purged_instead_of_served(isolated_db):
     from app.db import session_scope
 
     amalgama_row = LyricsTranslation(provider="amalgama", model="amalgama:q/b", prompt_ver=1)
     genius_row = LyricsTranslation(provider="genius", model="genius:1", prompt_ver=1)
-    human_llm_row = LyricsTranslation(provider="llm_human", model="genius+haiku", prompt_ver=3)
+    human_helium = LyricsTranslation(provider="llm_human", model="amalgama+helium", prompt_ver=3)
+    human_gemma = LyricsTranslation(provider="llm_human", model="amalgama+gemma4:12b", prompt_ver=3)
     cloud_v3 = LyricsTranslation(provider="llm", model="anthropic/claude-haiku-5.5", prompt_ver=3)
     local_v2 = LyricsTranslation(provider="llm", model="gemma4:12b", prompt_ver=2)
+    local_v3 = LyricsTranslation(provider="llm", model="gemma4:12b", prompt_ver=3)
     legacy_google = LyricsTranslation(provider="google", model=None, prompt_ver=1)
+    legacy_mymemory = LyricsTranslation(provider="mymemory", model=None, prompt_ver=1)
     no_model_v3 = LyricsTranslation(provider="llm", model=None, prompt_ver=3)
 
-    assert translations.is_fresh(amalgama_row, "gemma4:12b") is True
-    assert translations.is_fresh(genius_row, "gemma4:12b") is True
-    assert translations.is_fresh(human_llm_row, "gemma4:12b") is True
-    assert translations.is_fresh(cloud_v3, "gemma4:12b") is True
-    assert translations.is_fresh(local_v2, "gemma4:12b") is False
-    assert translations.is_fresh(legacy_google, "gemma4:12b") is False
-    assert translations.is_fresh(no_model_v3, "gemma4:12b") is False
+    assert translations.is_clean_translation(amalgama_row) is True
+    assert translations.is_clean_translation(genius_row) is True
+    assert translations.is_clean_translation(human_helium) is True
+    assert translations.is_clean_translation(cloud_v3) is True
+    assert translations.is_clean_translation(human_gemma) is False
+    assert translations.is_clean_translation(local_v2) is False
+    assert translations.is_clean_translation(local_v3) is False
+    assert translations.is_clean_translation(legacy_google) is False
+    assert translations.is_clean_translation(legacy_mymemory) is False
+    assert translations.is_clean_translation(no_model_v3) is False
 
     async with session_scope() as s:
         track = Track(
@@ -318,7 +332,7 @@ async def test_is_fresh_and_interactive_upgrade_preserves_edits_and_cleans_orpha
             plain="\n".join(active_lines),
             search_text="\n".join(active_lines).lower(),
         ))
-        # Stale prompt_ver=2 row on active sig with one manual edit at index 1
+        # Dirty Gemma row on active sig (old edits must NOT carry over and row must NOT be served on failure)
         s.add(LyricsTranslation(
             track_id=tid,
             lang="ru",
@@ -326,10 +340,9 @@ async def test_is_fresh_and_interactive_upgrade_preserves_edits_and_cleans_orpha
             provider="llm",
             model="gemma4:12b",
             prompt_ver=2,
-            lines_json=["Старая 1", "Ручная правка", "Старая 3"],
+            lines_json=["Старая 1", "Грязная правка", "Старая 3"],
             edited_json=[1],
         ))
-        # Unedited orphan row on old 4-line sig (should be deleted on save)
         s.add(LyricsTranslation(
             track_id=tid,
             lang="ru",
@@ -342,7 +355,7 @@ async def test_is_fresh_and_interactive_upgrade_preserves_edits_and_cleans_orpha
         ))
         await s.commit()
 
-    # Interactive open failing offline returns cached stale row cleanly
+    # On failure, dirty row is deleted and TranslateError propagates honestly (no dirty fallback!).
     async with session_scope() as s:
         track = await s.get_one(Track, tid)
         with (
@@ -352,29 +365,39 @@ async def test_is_fresh_and_interactive_upgrade_preserves_edits_and_cleans_orpha
                 "translate_with_model",
                 AsyncMock(side_effect=translate.TranslateError("ИИ недоступен")),
             ),
-            patch.object(ai_llm, "lyrics_configured", return_value=True),
-            patch.object(ai_llm, "lyrics_config", return_value=("http://ollama:11434/v1", "", "gemma4:12b", 300.0)),
+            pytest.raises(translate.TranslateError, match="ИИ недоступен"),
         ):
-            res_offline = await translations.get(s, track, "ru")
-    assert res_offline.status == "ready"
-    assert res_offline.lines == ["Старая 1", "Ручная правка", "Старая 3"]
+            await translations.get(s, track, "ru")
 
-    # Successful interactive upgrade replaces stale row, preserves index 1 edit, and deletes unedited orphan
+    async with session_scope() as s:
+        assert await s.get(LyricsTranslation, (tid, "ru", active_sig)) is None
+
+    # Successful human fetch saves clean row and deletes unedited orphan.
     async with session_scope() as s:
         track = await s.get_one(Track, tid)
-        with (
-            patch.object(
-                human_translate,
-                "find_human_translation",
-                AsyncMock(return_value=(["Новая 1", "Новая 2", "Новая 3"], "amalgama", "amalgama:doja_cat/wont_bite")),
-            ),
-            patch.object(ai_llm, "lyrics_configured", return_value=True),
-            patch.object(ai_llm, "lyrics_config", return_value=("http://ollama:11434/v1", "", "gemma4:12b", 300.0)),
+        with patch.object(
+            human_translate,
+            "find_human_translation",
+            AsyncMock(return_value=(["Новая 1", "Новая 2", "Новая 3"], "amalgama", "amalgama:doja_cat/wont_bite")),
         ):
             res_up = await translations.get(s, track, "ru")
     assert res_up.provider == "amalgama"
-    assert res_up.lines == ["Новая 1", "Ручная правка", "Новая 3"]
-    assert res_up.edited == [1]
+    assert res_up.lines == ["Новая 1", "Новая 2", "Новая 3"]
+    assert res_up.edited == []
+
+    # Hand edit on a CLEAN row survives force=True re-translation.
+    async with session_scope() as s:
+        await translations.edit(s, tid, "ru", 1, "Чистая правка")
+    async with session_scope() as s:
+        track = await s.get_one(Track, tid)
+        with patch.object(
+            human_translate,
+            "find_human_translation",
+            AsyncMock(return_value=(["Ещё 1", "Ещё 2", "Ещё 3"], "amalgama", "amalgama:doja_cat/wont_bite")),
+        ):
+            res_force = await translations.get(s, track, "ru", force=True)
+    assert res_force.lines == ["Ещё 1", "Чистая правка", "Ещё 3"]
+    assert res_force.edited == [1]
 
     async with session_scope() as s:
         rows = (await s.scalars(select(LyricsTranslation).where(LyricsTranslation.track_id == tid))).all()
@@ -418,28 +441,19 @@ async def test_bg_translate_picks_orphaned_source_sig_even_if_orphan_is_fresh(is
         ))
         await s.commit()
 
-    with patch.object(
-        ai_llm,
-        "lyrics_configured",
-        return_value=True,
-    ), patch.object(
-        ai_llm,
-        "lyrics_config",
-        return_value=("http://ollama:11434/v1", "", "gemma4:12b", 300.0),
-    ):
-        async with session_scope() as s:
-            picked = await bg_translate._pick_next(s, "ru", "gemma4:12b")
-            snap = await bg_translate.snapshot(s)
-    assert picked == (tid, False)
+    async with session_scope() as s:
+        picked = await bg_translate._pick_next(s, "ru")
+        snap = await bg_translate.snapshot(s)
+    assert picked == (tid, "Doja Cat", "Won't Bite")
     assert snap.fresh == 0
-    assert snap.outdated == 1
+    assert snap.untranslated == 1
+    assert snap.total == 1
 
 
 @pytest.mark.asyncio
-async def test_bg_translate_keeps_fresh_cloud_v3_and_catches_same_count_orphan(isolated_db):
+async def test_bg_translate_skips_clean_cloud_v3_and_try_amalgama_only_saves_clean(isolated_db):
     from app.db import session_scope
 
-    bg_translate._mismatch_cursor_id = 0
     async with session_scope() as s:
         cloud_track = Track(
             title="Cloud Song",
@@ -447,13 +461,13 @@ async def test_bg_translate_keeps_fresh_cloud_v3_and_catches_same_count_orphan(i
             fingerprint="artist a|cloud song",
             duration_s=200,
         )
-        same_count_track = Track(
-            title="Edited Song",
-            artist="Artist B",
-            fingerprint="artist b|edited song",
-            duration_s=210,
+        amalgama_track = Track(
+            title="Bohemian Rhapsody",
+            artist="Queen",
+            fingerprint="queen|bohemian rhapsody",
+            duration_s=240,
         )
-        s.add_all([cloud_track, same_count_track])
+        s.add_all([cloud_track, amalgama_track])
         await s.flush()
 
         cloud_lines = ["Line one in English", "Line two in English"]
@@ -475,78 +489,32 @@ async def test_bg_translate_keeps_fresh_cloud_v3_and_catches_same_count_orphan(i
             edited_json=[],
         ))
 
-        active_same = ["Clean word one", "Clean word two"]
-        old_same = ["Dirty word one", "Clean word two"]
+        ama_lines = ["Is this the real life?", "Is this just fantasy?"]
         s.add(Lyrics(
-            track_id=same_count_track.id,
+            track_id=amalgama_track.id,
             kind="plain",
             source="lrclib",
-            plain="\n".join(active_same),
-            search_text="\n".join(active_same).lower(),
-        ))
-        s.add(LyricsTranslation(
-            track_id=same_count_track.id,
-            lang="ru",
-            source_sig=translations.sig_of(old_same),
-            provider="llm",
-            model="anthropic/claude-haiku-5.5",
-            prompt_ver=3,
-            lines_json=["Старое слово", "Чистое слово"],
-            edited_json=[],
+            plain="\n".join(ama_lines),
+            search_text="\n".join(ama_lines).lower(),
         ))
         await s.commit()
-        same_tid = same_count_track.id
-
-    # Cloud v3 row matching active sig is skipped; same-line-count orphan is still caught via bounded sweep.
-    async with session_scope() as s:
-        picked = await bg_translate._pick_next(s, "ru", "gemma4:12b")
-    assert picked == (same_tid, False)
-
-
-@pytest.mark.asyncio
-async def test_bg_translate_one_runs_tier1_human_and_forces_local_mode(isolated_db):
-    from app.db import session_scope
+        ama_tid = amalgama_track.id
 
     async with session_scope() as s:
-        track = Track(
-            title="Upgrade Song",
-            artist="Queen",
-            fingerprint="queen|upgrade song",
-            duration_s=240,
-        )
-        s.add(track)
-        await s.flush()
-        tid = track.id
-        lines = ["Is this the real life?", "Is this just fantasy?"]
-        s.add(Lyrics(
-            track_id=tid,
-            kind="plain",
-            source="lrclib",
-            plain="\n".join(lines),
-            search_text="\n".join(lines).lower(),
-        ))
-        s.add(LyricsTranslation(
-            track_id=tid,
-            lang="ru",
-            source_sig=translations.sig_of(lines),
-            provider="llm",
-            model="gemma4:12b",
-            prompt_ver=2,
-            lines_json=["Старый 1", "Старый 2"],
-            edited_json=[],
-        ))
-        await s.commit()
+        picked = await bg_translate._pick_next(s, "ru")
+    assert picked == (ama_tid, "Queen", "Bohemian Rhapsody")
 
-    with (
-        patch.object(bg_translate, "set_live", AsyncMock()),
-        patch.object(translations, "get", AsyncMock(return_value=translations.Result("ready", "ru", "en", "amalgama"))) as get_mock,
+    with patch.object(
+        human_translate,
+        "find_amalgama_exact",
+        AsyncMock(return_value=(["Реальная жизнь?", "Просто фантазия?"], "amalgama", "amalgama:queen/bohemian_rhapsody")),
     ):
-        ok = await bg_translate.translate_one(tid, "ru", is_upgrade=True)
-    assert ok is True
-    assert get_mock.await_args is not None
-    assert get_mock.await_args.kwargs["provider"] is None
-    assert get_mock.await_args.kwargs["background"] is True
-    assert get_mock.await_args.kwargs["force"] is True
+        assert await bg_translate.try_amalgama_only(ama_tid, "ru") is True
+
+    async with session_scope() as s:
+        saved = await s.get(LyricsTranslation, (ama_tid, "ru", translations.sig_of(ama_lines)))
+        assert saved is not None and saved.provider == "amalgama"
+        assert await bg_translate._pick_next(s, "ru") is None
 
 
 @pytest.mark.asyncio
@@ -574,19 +542,20 @@ async def test_save_and_clean_orphans_preserves_surviving_variant_translations(i
         s.add(LyricsVariant(track_id=tid, source="genius", kind="plain", digest="d-alt", plain="\n".join(alt_lines)))
         s.add_all([
             LyricsTranslation(
-                track_id=tid, lang="ru", source_sig=alt_sig, provider="llm", model="gemma4:12b",
+                track_id=tid, lang="ru", source_sig=alt_sig, provider="llm", model="anthropic/claude-haiku-5.5",
                 prompt_ver=3, lines_json=["Вариант 1", "Вариант 2"], edited_json=[],
             ),
             LyricsTranslation(
-                track_id=tid, lang="ru", source_sig=stale_sig, provider="llm", model="gemma4:12b",
+                track_id=tid, lang="ru", source_sig=stale_sig, provider="llm", model="anthropic/claude-haiku-5.5",
                 prompt_ver=3, lines_json=["Шум", "Строка 1"], edited_json=[],
             ),
         ])
         await s.commit()
 
         await translations._save_and_clean_orphans(
-            s, track_id=tid, lang="ru", sig=active_sig, by="llm", used_model="gemma4:12b",
-            prompt_ver=3, got=["Активная 1", "Активная 2"], edited=[], replace_existing=True, clean_orphans=True,
+            s, track_id=tid, lang="ru", sig=active_sig, by="llm", used_model="anthropic/claude-haiku-5.5",
+            prompt_ver=3, got=["Активная 1", "Активная 2"], edited=[], replace_existing=True, preserve_edits=True,
+            clean_orphans=True,
         )
         sigs = set((await s.scalars(select(LyricsTranslation.source_sig).where(LyricsTranslation.track_id == tid))).all())
         assert sigs == {active_sig, alt_sig}
@@ -611,7 +580,7 @@ async def test_translate_guards_empty_choices_and_genius_malformed_json():
             return False
 
     with (
-        patch.object(translate, "_llm_candidates", return_value=[("https://openrouter.ai/api/v1", "sk", "m", 10.0)]),
+        patch.object(translate, "_cloud_config", return_value=("https://openrouter.ai/api/v1", "sk", "m", 10.0)),
         patch.object(ai_llm, "LLMClient", return_value=_FakeClient()),
         pytest.raises(translate.TranslateError, match="не столько строк"),
     ):

@@ -284,13 +284,16 @@ async def test_export_priority_filtering_human_save_and_facts(batch_db, monkeypa
         assert genius_pkt["human_source"] == "genius"
         assert "Никто не молится за меня" in str(genius_pkt["human_reference"])
 
-        # Direct Amalgama exact save preserved existing edited_json=[1] verbatim!
+        # Direct Amalgama exact save does NOT carry over edited_json from a legacy google row.
         saved_exact = await s.get(LyricsTranslation, (t_amalgama_exact.id, "ru", sig_exact), populate_existing=True)
         assert saved_exact is not None
         assert saved_exact.provider == "amalgama"
         assert saved_exact.model == "amalgama:queen/show_must_go_on"
-        assert saved_exact.edited_json == [1]
-        assert saved_exact.lines_json == ["Пустые пространства — ради чего мы живём?", "Моя ручная правка"]
+        assert saved_exact.edited_json == []
+        assert saved_exact.lines_json == [
+            "Пустые пространства — ради чего мы живём?",
+            "Заброшенные места — мы знаем счёт",
+        ]
 
         # Facts: cached stale item + freshly probed Billie Eilish track (cached in SongFactsCache)
         facts_items = packet["facts"]
@@ -472,8 +475,8 @@ async def test_apply_batch_formats_quality_edits_and_security(batch_db, monkeypa
         assert tr1.provider == "llm"
         assert tr1.model == "helium"
         assert tr1.prompt_ver == translate.PROMPT_VERSION
-        assert tr1.edited_json == [2]
-        assert tr1.lines_json == ["Первая строка песни", "", "Ручная строка 2", "Третья строка песни"]
+        assert tr1.edited_json == []
+        assert tr1.lines_json == ["Первая строка песни", "", "Должно остаться ручным", "Третья строка песни"]
 
         tr2 = await s.get(LyricsTranslation, (t2.id, "ru", sig2), populate_existing=True)
         assert tr2 is not None
@@ -757,3 +760,15 @@ async def test_apply_batch_dedup_race_guards_and_ru_fact_validation(batch_db, mo
             row = await s.get(SongFactsCache, rejected_key, populate_existing=True)
             assert row is not None
             assert row.ru_json is None
+
+
+def test_should_skip_existing_uses_clean_translation_predicate() -> None:
+    assert helium_batch._should_skip_existing(None) is False
+    assert helium_batch._should_skip_existing(LyricsTranslation(provider="amalgama", model="amalgama:q/b", prompt_ver=1)) is True
+    assert helium_batch._should_skip_existing(LyricsTranslation(provider="genius", model="genius:1", prompt_ver=1)) is True
+    assert helium_batch._should_skip_existing(LyricsTranslation(provider="llm_human", model="amalgama+helium", prompt_ver=3)) is True
+    assert helium_batch._should_skip_existing(LyricsTranslation(provider="llm", model="helium", prompt_ver=3)) is True
+    assert helium_batch._should_skip_existing(LyricsTranslation(provider="llm", model="anthropic/claude-haiku-5.5", prompt_ver=3)) is True
+    assert helium_batch._should_skip_existing(LyricsTranslation(provider="llm_human", model="amalgama+gemma4:12b", prompt_ver=3)) is False
+    assert helium_batch._should_skip_existing(LyricsTranslation(provider="llm", model="gemma4:12b", prompt_ver=3)) is False
+    assert helium_batch._should_skip_existing(LyricsTranslation(provider="google", model=None, prompt_ver=1)) is False

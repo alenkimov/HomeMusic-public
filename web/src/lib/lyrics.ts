@@ -160,10 +160,20 @@ export const useLyricsLook = (): LyricsLook =>
 // --- translation ----------------------------------------------------------------------------------------
 
 export type LyricsTranslation = Schemas['TranslationOut'];
-
 export type LyricsTranslators = Schemas['TranslatorsOut'];
-
 export type LyricsBgTranslateStatus = Schemas['BgTranslateStatusOut'];
+
+/** Reject legacy machine (`google`, `mymemory`) and local (`gemma*`, `ollama*`, empty `model`) cached translations. */
+export function isCleanCachedTranslation(tr: LyricsTranslation | null | undefined): boolean {
+  if (!tr) return false;
+  if (tr.status !== 'ready') return true;
+  if (tr.provider === 'amalgama' || tr.provider === 'genius') return true;
+  if (tr.provider === 'llm' || tr.provider === 'llm_human') {
+    const model = (tr.model ?? '').trim().toLowerCase();
+    return model.length > 0 && !model.includes('gemma') && !model.includes('ollama');
+  }
+  return false;
+}
 
 /** How this listener wants translations (synced per account): on or off, into what language, under each line or
  * in its place, and the languages they read — songs in those are left alone. */

@@ -107,97 +107,15 @@ def configured(settings: Settings | None = None) -> bool:
     return bool(s.llm_api_key.strip()) or (bool(s.llm_base_url) and is_local(s.llm_base_url))
 
 
-def lyrics_config(settings: Settings | None = None) -> tuple[str, str, str, float]:
-    """Effective `(base_url, api_key, model, timeout_s)` for lyrics translation (LYRICS_LLM_* -> LLM_* fallback)."""
+def cloud_configured(settings: Settings | None = None) -> bool:
+    """True when a non-local cloud LLM (`LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL`) is configured."""
     s = settings or get_settings()
-    base_url = (s.lyrics_llm_base_url.strip() or s.llm_base_url).rstrip("/")
-    api_key = s.lyrics_llm_api_key.strip() if s.lyrics_llm_base_url.strip() else s.llm_api_key.strip()
-    model = s.lyrics_llm_model.strip() or s.llm_model
-    timeout_s = s.lyrics_llm_timeout_s if s.lyrics_llm_base_url.strip() or s.lyrics_llm_model.strip() else s.llm_timeout_s
-    return base_url, api_key, model, timeout_s
-
-
-def lyrics_configured(settings: Settings | None = None) -> bool:
-    base_url, api_key, model, _ = lyrics_config(settings)
-    if not model:
-        return False
-    return bool(api_key) or (bool(base_url) and is_local(base_url))
-
-
-def ollama_origin(base_url: str) -> str:
-    """Strip `/v1` suffix from an Ollama OpenAI-compatible URL to reach native `/api/*` endpoints."""
-    p = urlparse(base_url)
-    return f"{p.scheme}://{p.netloc}" if p.scheme and p.netloc else base_url.rstrip("/")
-
-
-async def ollama_ps(base_url: str) -> list[dict[str, object]] | None:
-    """Running Ollama models from `GET /api/ps`, or None if unreachable / not Ollama."""
-    if not is_local(base_url):
-        return None
-    try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(5.0, connect=3.0)) as client:
-            r = await client.get(f"{ollama_origin(base_url)}/api/ps")
-            if r.status_code != 200:
-                return None
-            data = r.json()
-            models = data.get("models") if isinstance(data, dict) else None
-            return [m for m in models if isinstance(m, dict)] if isinstance(models, list) else []
-    except (httpx.HTTPError, ValueError):
-        return None
-
-
-async def ollama_vram_mb(base_url: str) -> int:
-    """Total VRAM currently held by Ollama models (MiB), or 0 if idle / unreachable."""
-    models = await ollama_ps(base_url)
-    if not models:
-        return 0
-    total_bytes = 0
-    for m in models:
-        raw = m.get("size_vram")
-        if isinstance(raw, (int, float)):
-            total_bytes += int(raw)
-    return total_bytes >> 20
-
-
-async def ollama_has_model(base_url: str, model: str) -> bool | None:
-    """True if `model` is pulled in Ollama (`GET /api/tags`), False if missing, None if Ollama unreachable."""
-    if not is_local(base_url):
-        return True
-    try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(5.0, connect=3.0)) as client:
-            r = await client.get(f"{ollama_origin(base_url)}/api/tags")
-            if r.status_code != 200:
-                return None
-            data = r.json()
-            models = data.get("models") if isinstance(data, dict) else None
-            if not isinstance(models, list):
-                return False
-            want = model.strip().lower()
-            want_latest = want if ":" in want else f"{want}:latest"
-            for m in models:
-                if not isinstance(m, dict):
-                    continue
-                name = str(m.get("name") or m.get("model") or "").strip().lower()
-                if name in (want, want_latest):
-                    return True
-            return False
-    except (httpx.HTTPError, ValueError):
-        return None
-
-
-async def unload_ollama(base_url: str, model: str) -> bool:
-    """Ask Ollama to immediately evict `model` from VRAM (`keep_alive: 0`)."""
-    if not is_local(base_url) or not model:
-        return False
-    try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=3.0)) as client:
-            r = await client.post(
-                f"{ollama_origin(base_url)}/api/generate",
-                json={"model": model, "prompt": "", "keep_alive": 0},
-            )
-            return r.status_code == 200
-    except httpx.HTTPError:
-        return False
+    return bool(
+        s.llm_api_key.strip()
+        and s.llm_base_url.strip()
+        and s.llm_model.strip()
+        and not is_local(s.llm_base_url)
+    )
 
 
 def extract_json_object(text: str) -> dict | None:

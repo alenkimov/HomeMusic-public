@@ -206,10 +206,13 @@ async def test_saved_lyrics_survive_source_updates_and_can_be_selected_offline(e
 
 
 async def test_corrected_text_reuses_unchanged_translation_and_manual_lines(env, monkeypatch):
+    from app import config
     from app.db import session_scope
     from app.lyrics import archive, translate
     from app.lyrics.providers import Found
 
+    monkeypatch.setenv("LLM_API_KEY", "sk-test")
+    config.get_settings.cache_clear()
     c, answers = env["client"], env["answers"]
     track = await add_track()
     before = [f"An ordinary song line {i}" for i in range(10)]
@@ -311,9 +314,12 @@ def test_the_language_of_a_text_is_told_by_its_letters():
 
 
 async def test_a_translation_is_made_once_kept_per_language_and_corrected_by_hand(env, monkeypatch):
+    from app import config
     from app.lyrics import translate
     from app.lyrics.providers import Found
 
+    monkeypatch.setenv("LLM_API_KEY", "sk-test")
+    config.get_settings.cache_clear()
     c, answers = env["client"], env["answers"]
     track_id = await add_track()
     asked: list[tuple[str, str, list[str]]] = []
@@ -330,7 +336,7 @@ async def test_a_translation_is_made_once_kept_per_language_and_corrected_by_han
     answers["lrclib"] = Found("lrclib", lines=[{"t": 0, "text": "君はつぶやいた"}, {"t": 5, "text": ""},
                                                  {"t": 9, "text": "猫の後を"}, {"t": 12, "text": "君はつぶやいた"}])
     r = (await c.get("/api/lyrics/translation", params={"track_id": track_id, "lang": "ru"})).json()
-    assert (r["status"], r["detected"], r["provider"], r["provider_title"]) == ("ready", "ja", "llm", "ИИ Хаба")
+    assert (r["status"], r["detected"], r["provider"], r["provider_title"]) == ("ready", "ja", "llm", "Claude Haiku 5.5")
     assert r["lines"] == ["ru:君はつぶやいた", "", "ru:猫の後を", "ru:君はつぶやいた"]  # line for line; empty stays empty
     assert asked == [("llm", "ru", ["君はつぶやいた", "猫の後を", "君はつぶやいた"])]  # full song order is preserved for context
 
@@ -350,9 +356,8 @@ async def test_a_translation_is_made_once_kept_per_language_and_corrected_by_han
     r = (await c.put("/api/lyrics/translation/line", json={"track_id": track_id, "lang": "ru", "index": 2, "text": " вслед за котом "})).json()
     assert r["lines"][2] == "вслед за котом" and r["edited"] == [2]
     version["n"] = 2
-    r = (await c.post("/api/lyrics/translation/redo", json={"track_id": track_id, "lang": "ru", "provider": "llm"})).json()
+    r = (await c.post("/api/lyrics/translation/redo", json={"track_id": track_id, "lang": "ru"})).json()
     assert (r["provider"], r["lines"][0], r["lines"][2], r["edited"]) == ("llm", "v2-ru:君はつぶやいた", "вслед за котом", [2])
-    assert (await c.post("/api/lyrics/translation/redo", json={"track_id": track_id, "lang": "ru", "provider": "google"})).status_code == 400
     assert (await c.put("/api/lyrics/translation/line", json={"track_id": track_id, "lang": "ru", "index": 9, "text": "x"})).status_code == 404
 
     # another text for the track: its translation is made again
@@ -374,9 +379,77 @@ async def test_a_translation_is_made_once_kept_per_language_and_corrected_by_han
     r = (await c.get("/api/lyrics/translation", params={"track_id": track_id, "lang": "ru"})).json()
     assert r["lines"][2] == "вслед за котом"
 
-    # translator metadata: LLM only
+    # translator metadata: cloud LLM status + languages
     r = (await c.get("/api/lyrics/translators")).json()
-    assert [x["id"] for x in r["providers"]] == ["llm"] and {"code": "en", "title": "English"} in r["langs"]
+    assert "providers" not in r and r["llm"] is True and r["model"] == "anthropic/claude-haiku-5.5"
+    assert {"code": "en", "title": "English"} in r["langs"]
+
+
+async def test_translation_cached_only_and_passport_pretty_provider_title(env, monkeypatch):
+    from app.db import session_scope
+    from app.lyrics import human_translate, translate, translations
+    from app.lyrics.providers import Found
+    from app.models.lyrics import LyricsTranslation
+
+    c, answers = env["client"], env["answers"]
+    track_id = await add_track("ndCached")
+    lines = ["First English line of the song", "Second English line of the song"]
+    answers["lrclib"] = Found("lrclib", plain="\n".join(lines))
+    await c.get("/api/lyrics", params={"nd_song_id": "ndCached"})
+
+    called = {"llm": 0, "human": 0}
+
+    async def fail_llm(*_a, **_kw):
+        called["llm"] += 1
+        raise AssertionError("cached_only must not call LLM")
+
+    async def fail_human(*_a, **_kw):
+        called["human"] += 1
+        raise AssertionError("cached_only must not call human_translate")
+
+    monkeypatch.setattr(translate, "llm", fail_llm)
+    monkeypatch.setattr(human_translate, "find_human_translation", fail_human)
+
+    # Miss with cached_only returns status="none" (HTTP 200) and zero external calls.
+    r_miss = await c.get("/api/lyrics/translation", params={"track_id": track_id, "lang": "ru", "cached_only": "true"})
+    assert r_miss.status_code == 200
+    assert r_miss.json()["status"] == "none"
+    assert r_miss.json()["detected"] == "en"
+    assert called == {"llm": 0, "human": 0}
+
+    # Dirty legacy row is purged by cached_only and hidden from passport.
+    sig = translations.sig_of(lines)
+    async with session_scope() as s:
+        s.add(LyricsTranslation(
+            track_id=track_id, lang="ru", source_sig=sig,
+            provider="google", model=None, prompt_ver=1,
+            lines_json=["Грязный 1", "Грязный 2"], edited_json=[],
+        ))
+    passport_dirty = (await c.get("/api/lyrics/passport", params={"track_id": track_id, "lang": "ru"})).json()
+    tr_step_dirty = next(st for st in passport_dirty["steps"] if st["key"] == "translation")
+    assert "готов" not in tr_step_dirty["title"]
+
+    r_purged = await c.get("/api/lyrics/translation", params={"track_id": track_id, "lang": "ru", "cached_only": "true"})
+    assert r_purged.status_code == 200
+    assert r_purged.json()["status"] == "none"
+    async with session_scope() as s:
+        assert await s.get(LyricsTranslation, (track_id, "ru", sig)) is None
+
+    # Clean human translation is returned by cached_only and shown with human-friendly label in passport.
+    async with session_scope() as s:
+        s.add(LyricsTranslation(
+            track_id=track_id, lang="ru", source_sig=sig,
+            provider="amalgama", model="amalgama:kino/test", prompt_ver=1,
+            lines_json=["Первая строка", "Вторая строка"], edited_json=[],
+        ))
+    r_hit = (await c.get("/api/lyrics/translation", params={"track_id": track_id, "lang": "ru", "cached_only": "true"})).json()
+    assert r_hit["status"] == "ready"
+    assert r_hit["provider_title"] == "Amalgama-Lab (перевод человека)"
+    assert called == {"llm": 0, "human": 0}
+
+    passport_clean = (await c.get("/api/lyrics/passport", params={"track_id": track_id, "lang": "ru"})).json()
+    tr_step_clean = next(st for st in passport_clean["steps"] if st["key"] == "translation")
+    assert tr_step_clean["detail"] == "Источник: Amalgama-Lab (перевод человека)."
 
 
 def test_a_song_may_be_in_several_languages():
@@ -729,8 +802,7 @@ async def test_a_model_that_miscounts_is_asked_for_the_lines_in_halves(monkeypat
             return None
 
     monkeypatch.setattr(llm_mod, "LLMClient", Client)
-    monkeypatch.setattr(llm_mod, "lyrics_configured", lambda _s=None: True)
-    monkeypatch.setattr(llm_mod, "lyrics_config", lambda _s=None: ("https://openrouter.ai/api/v1", "sk-test", "m", 90.0))
+    monkeypatch.setattr(translate, "_cloud_config", lambda: ("https://openrouter.ai/api/v1", "sk-test", "m", 90.0))
     got = await translate.llm(["a", "b", "bad", "d", "e", "f", "g", "h"], "ru")
     assert got == ["<a>", "<b>", "<bad>", "<d>", "<e>", "<f>", "<g>", "<h>"]
     assert asked[:2] == [8, 8] and 2 in asked  # asked twice whole, then in halves down to where it counts right

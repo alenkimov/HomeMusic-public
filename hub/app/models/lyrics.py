@@ -186,8 +186,8 @@ class LyricsTranslation(Base):
     track_id: Mapped[int] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), primary_key=True)
     lang: Mapped[str] = mapped_column(String(8), primary_key=True)  # ru/en/...
     source_sig: Mapped[str] = mapped_column(String(40), primary_key=True)
-    provider: Mapped[str | None] = mapped_column(String(16))  # llm (legacy: google/mymemory)
-    model: Mapped[str | None] = mapped_column(String(120))  # LLM model id that produced this translation (NULL = legacy)
+    provider: Mapped[str | None] = mapped_column(String(16))  # amalgama / genius / llm_human / llm
+    model: Mapped[str | None] = mapped_column(String(120))  # model or human source tag that produced this translation
     prompt_ver: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     lines_json: Mapped[list[Any] | None] = mapped_column(JSONB)  # line for line with the text it was made of
     edited_json: Mapped[list[Any] | None] = mapped_column(JSONB)  # the lines a listener corrected by hand

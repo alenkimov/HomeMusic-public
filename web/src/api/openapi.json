@@ -14888,7 +14888,7 @@
      "lyrics"
     ],
     "summary": "Translation",
-    "description": "The track's lyrics in `lang`: from the database, or translated now (seconds with Google, up to minutes with a\nlocal model) and kept. `skip`: the languages the listener reads, comma-separated — a song in one of them is\nleft alone unless `force`.",
+    "description": "The track's lyrics in `lang`: from the database, or translated via Amalgama-Lab/Genius then cloud LLM.\n`skip`: the languages the listener reads, comma-separated — a song in one of them is left alone unless `force`.\n`cached_only`: return `status=\"none\"` instead of calling external sites or cloud LLM on a cache miss.",
     "operationId": "translation_api_lyrics_translation_get",
     "parameters": [
      {
@@ -14944,6 +14944,16 @@
        ],
        "title": "Variant Id"
       }
+     },
+     {
+      "name": "cached_only",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "default": false,
+       "title": "Cached Only"
+      }
      }
     ],
     "responses": {
@@ -14976,7 +14986,7 @@
      "lyrics"
     ],
     "summary": "Retranslate",
-    "description": "Translate again with the Hub's LLM: the lines corrected by hand stay.",
+    "description": "Translate again (checking Amalgama-Lab/Genius first, then cloud LLM): hand edits on clean rows stay.",
     "operationId": "retranslate_api_lyrics_translation_redo_post",
     "requestBody": {
      "content": {
@@ -25772,9 +25782,9 @@
       "type": "boolean",
       "title": "Enabled"
      },
-     "is_local": {
+     "cloud_configured": {
       "type": "boolean",
-      "title": "Is Local"
+      "title": "Cloud Configured"
      },
      "model": {
       "type": "string",
@@ -25790,9 +25800,6 @@
       "type": "string",
       "enum": [
        "working",
-       "waiting_embedder",
-       "paused_gpu",
-       "waiting_model",
        "paused_user",
        "done",
        "idle",
@@ -25839,9 +25846,24 @@
       "title": "Fresh",
       "default": 0
      },
-     "outdated": {
+     "human_amalgama": {
       "type": "integer",
-      "title": "Outdated",
+      "title": "Human Amalgama",
+      "default": 0
+     },
+     "human_genius": {
+      "type": "integer",
+      "title": "Human Genius",
+      "default": 0
+     },
+     "helium": {
+      "type": "integer",
+      "title": "Helium",
+      "default": 0
+     },
+     "cloud": {
+      "type": "integer",
+      "title": "Cloud",
       "default": 0
      },
      "untranslated": {
@@ -25893,7 +25915,7 @@
     "required": [
      "configured",
      "enabled",
-     "is_local",
+     "cloud_configured",
      "model",
      "target",
      "state",
@@ -25901,7 +25923,10 @@
      "current_artist",
      "current_title",
      "fresh",
-     "outdated",
+     "human_amalgama",
+     "human_genius",
+     "helium",
+     "cloud",
      "untranslated",
      "total",
      "rate_per_hour",
@@ -48897,17 +48922,6 @@
       "type": "string",
       "title": "Lang"
      },
-     "provider": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Provider"
-     },
      "variant_id": {
       "anyOf": [
        {
@@ -56199,13 +56213,6 @@
    },
    "TranslatorsOut": {
     "properties": {
-     "providers": {
-      "items": {
-       "$ref": "#/components/schemas/SourceSwitchOut"
-      },
-      "type": "array",
-      "title": "Providers"
-     },
      "langs": {
       "items": {
        "$ref": "#/components/schemas/LangOut"
@@ -56221,20 +56228,13 @@
       "type": "string",
       "title": "Model",
       "default": ""
-     },
-     "is_local": {
-      "type": "boolean",
-      "title": "Is Local",
-      "default": false
      }
     },
     "type": "object",
     "required": [
-     "providers",
      "langs",
      "llm",
-     "model",
-     "is_local"
+     "model"
     ],
     "title": "TranslatorsOut"
    },

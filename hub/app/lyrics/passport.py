@@ -377,9 +377,9 @@ async def build_passport(s: AsyncSession, track: Track, *, lang: str = "ru") -> 
         sig = translations.sig_of(final_lines) if final_lines else ""
         tr_row = await s.get(LyricsTranslation, (track.id, lang, sig)) if sig else None
         lang_title = translate.LANGS.get(lang, (lang.upper(),))[0]
-        if tr_row is not None and tr_row.lines_json:
+        if tr_row is not None and tr_row.lines_json and translations.is_clean_translation(tr_row):
             edited_list = [x for x in (tr_row.edited_json or []) if isinstance(x, int)]
-            model_name = tr_row.model or translate.TITLES.get(tr_row.provider or "", "ИИ Хаба")
+            source_label = translate.pretty_provider_title(tr_row.provider, tr_row.model)
             edit_note = (
                 f" · вручную уточнено {len(edited_list)} {_plural_ru(len(edited_list), 'строка', 'строки', 'строк')}"
                 if edited_list
@@ -388,7 +388,7 @@ async def build_passport(s: AsyncSession, track: Track, *, lang: str = "ru") -> 
             steps.append(PassportStep(
                 key="translation",
                 title=f"Перевод на {lang_title.lower()} готов",
-                detail=f"Модель {model_name}{edit_note}.",
+                detail=f"Источник: {source_label}{edit_note}.",
                 tone="changed" if edited_list else "clean",
             ))
         elif detected == lang:

@@ -5226,9 +5226,9 @@ export interface paths {
         };
         /**
          * Translation
-         * @description The track's lyrics in `lang`: from the database, or translated now (seconds with Google, up to minutes with a
-         *     local model) and kept. `skip`: the languages the listener reads, comma-separated — a song in one of them is
-         *     left alone unless `force`.
+         * @description The track's lyrics in `lang`: from the database, or translated via Amalgama-Lab/Genius then cloud LLM.
+         *     `skip`: the languages the listener reads, comma-separated — a song in one of them is left alone unless `force`.
+         *     `cached_only`: return `status="none"` instead of calling external sites or cloud LLM on a cache miss.
          */
         get: operations["translation_api_lyrics_translation_get"];
         put?: never;
@@ -5250,7 +5250,7 @@ export interface paths {
         put?: never;
         /**
          * Retranslate
-         * @description Translate again with the Hub's LLM: the lines corrected by hand stay.
+         * @description Translate again (checking Amalgama-Lab/Genius first, then cloud LLM): hand edits on clean rows stay.
          */
         post: operations["retranslate_api_lyrics_translation_redo_post"];
         delete?: never;
@@ -9298,8 +9298,8 @@ export interface components {
             configured: boolean;
             /** Enabled */
             enabled: boolean;
-            /** Is Local */
-            is_local: boolean;
+            /** Cloud Configured */
+            cloud_configured: boolean;
             /**
              * Model
              * @default
@@ -9315,7 +9315,7 @@ export interface components {
              * @default off
              * @enum {string}
              */
-            state: "working" | "waiting_embedder" | "paused_gpu" | "waiting_model" | "paused_user" | "done" | "idle" | "off";
+            state: "working" | "paused_user" | "done" | "idle" | "off";
             /** Note */
             note: string | null;
             /** Current Artist */
@@ -9328,10 +9328,25 @@ export interface components {
              */
             fresh: number;
             /**
-             * Outdated
+             * Human Amalgama
              * @default 0
              */
-            outdated: number;
+            human_amalgama: number;
+            /**
+             * Human Genius
+             * @default 0
+             */
+            human_genius: number;
+            /**
+             * Helium
+             * @default 0
+             */
+            helium: number;
+            /**
+             * Cloud
+             * @default 0
+             */
+            cloud: number;
             /**
              * Untranslated
              * @default 0
@@ -17070,8 +17085,6 @@ export interface components {
             track_id: number;
             /** Lang */
             lang: string;
-            /** Provider */
-            provider?: string | null;
             /** Variant Id */
             variant_id?: number | null;
         };
@@ -19445,8 +19458,6 @@ export interface components {
         };
         /** TranslatorsOut */
         TranslatorsOut: {
-            /** Providers */
-            providers: components["schemas"]["SourceSwitchOut"][];
             /** Langs */
             langs: components["schemas"]["LangOut"][];
             /** Llm */
@@ -19456,11 +19467,6 @@ export interface components {
              * @default
              */
             model: string;
-            /**
-             * Is Local
-             * @default false
-             */
-            is_local: boolean;
         };
         /** TrashRestoredOut */
         TrashRestoredOut: {
@@ -30432,6 +30438,7 @@ export interface operations {
                 skip?: string;
                 force?: boolean;
                 variant_id?: number | null;
+                cached_only?: boolean;
             };
             header?: never;
             path?: never;

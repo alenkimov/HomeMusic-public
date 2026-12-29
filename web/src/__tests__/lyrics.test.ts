@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { activeLine, breakAt, type LyricsLine, type LyricsWord } from '../lib/lyrics';
+import { activeLine, breakAt, isCleanCachedTranslation, type LyricsLine, type LyricsTranslation, type LyricsWord } from '../lib/lyrics';
 import { groupWords } from '../components/LyricsKaraoke';
 
 const sample: LyricsLine[] = [
@@ -61,5 +61,40 @@ describe('lyrics timing helpers', () => {
     expect(gSyl).toHaveLength(2);
     expect(gSyl[0].items.map((x) => x.text)).toEqual(['good', 'bye']);
     expect(renderGroups(syllables, 'goodbye now')).toBe('goodbye now');
+  });
+});
+
+describe('isCleanCachedTranslation', () => {
+  const base: LyricsTranslation = {
+    status: 'ready',
+    lang: 'ru',
+    detected: 'en',
+    provider: 'llm',
+    provider_title: 'Helium',
+    model: 'helium',
+    lines: ['Привет'],
+    edited: [],
+  };
+
+  it('accepts human, helium, cloud, and non-ready translations while rejecting legacy machine/local models', () => {
+    expect(isCleanCachedTranslation(null)).toBe(false);
+    expect(isCleanCachedTranslation(undefined)).toBe(false);
+    expect(isCleanCachedTranslation({ ...base, status: 'same', provider: null, model: null, lines: [] })).toBe(true);
+    expect(isCleanCachedTranslation({ ...base, status: 'skipped', provider: null, model: null, lines: [] })).toBe(true);
+    expect(isCleanCachedTranslation({ ...base, status: 'none', provider: null, model: null, lines: [] })).toBe(true);
+    expect(isCleanCachedTranslation({ ...base, provider: 'amalgama', model: null })).toBe(true);
+    expect(isCleanCachedTranslation({ ...base, provider: 'genius', model: null })).toBe(true);
+    expect(isCleanCachedTranslation({ ...base, provider: 'llm', model: 'helium' })).toBe(true);
+    expect(isCleanCachedTranslation({ ...base, provider: 'llm_human', model: 'helium' })).toBe(true);
+    expect(isCleanCachedTranslation({ ...base, provider: 'llm', model: 'anthropic/claude-haiku-5.5' })).toBe(true);
+
+    expect(isCleanCachedTranslation({ ...base, provider: 'google', model: null })).toBe(false);
+    expect(isCleanCachedTranslation({ ...base, provider: 'mymemory', model: null })).toBe(false);
+    expect(isCleanCachedTranslation({ ...base, provider: 'test', model: null })).toBe(false);
+    expect(isCleanCachedTranslation({ ...base, provider: 'llm', model: null })).toBe(false);
+    expect(isCleanCachedTranslation({ ...base, provider: 'llm', model: '' })).toBe(false);
+    expect(isCleanCachedTranslation({ ...base, provider: 'llm', model: 'gemma4:12b' })).toBe(false);
+    expect(isCleanCachedTranslation({ ...base, provider: 'llm_human', model: 'amalgama+gemma4:12b' })).toBe(false);
+    expect(isCleanCachedTranslation({ ...base, provider: 'llm', model: 'ollama/qwen2.5' })).toBe(false);
   });
 });

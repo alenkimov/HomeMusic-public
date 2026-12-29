@@ -458,7 +458,6 @@ class TranslationOut(Schema):
 class RetranslateIn(Schema):
     track_id: int
     lang: str
-    provider: str | None = None  # None: the admin's order
     variant_id: int | None = None
 
 
@@ -471,11 +470,9 @@ class TranslationLineIn(Schema):
 
 
 class TranslatorsOut(Schema):
-    providers: list[SourceSwitchOut]
     langs: list[LangOut]
-    llm: bool  # the Hub's LLM is set up
-    model: str = ""  # active LLM model used for lyrics translation
-    is_local: bool = False  # True when using local Ollama / GPU
+    llm: bool  # configured cloud LLM is ready for on-demand translations
+    model: str = ""  # active cloud LLM model used for lyrics translation
 
 
 class BgTranslateIn(Schema):
@@ -485,7 +482,7 @@ class BgTranslateIn(Schema):
 class BgTranslateStatusOut(Schema):
     configured: bool
     enabled: bool
-    is_local: bool
+    cloud_configured: bool
     model: str = ""
     target: str = "ru"
     state: bg_translate.LiveState = "off"
@@ -493,7 +490,10 @@ class BgTranslateStatusOut(Schema):
     current_artist: str | None = None
     current_title: str | None = None
     fresh: int = 0
-    outdated: int = 0
+    human_amalgama: int = 0
+    human_genius: int = 0
+    helium: int = 0
+    cloud: int = 0
     untranslated: int = 0
     total: int = 0
     rate_per_hour: float | None = None
@@ -502,7 +502,7 @@ class BgTranslateStatusOut(Schema):
 
 
 def _translation_out(r: translations.Result) -> TranslationOut:
-    title = translate.TITLES.get(r.provider or "") or translate.LEGACY_TITLES.get(r.provider or "")
+    title = translate.pretty_provider_title(r.provider, r.model) if r.provider else None
     return TranslationOut(
         status=r.status, lang=r.lang, detected=r.detected, provider=r.provider,
         provider_title=title, model=r.model, lines=r.lines, edited=r.edited,
@@ -517,14 +517,15 @@ def _lang(code: str) -> str:
 
 @router.get("/translation", response_model=TranslationOut)
 async def translation(track_id: int, lang: str, skip: str = "", force: bool = False, variant_id: int | None = None,
-                      user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
-    """The track's lyrics in `lang`: from the database, or translated now (seconds with Google, up to minutes with a
-    local model) and kept. `skip`: the languages the listener reads, comma-separated — a song in one of them is
-    left alone unless `force`."""
+                      cached_only: bool = False, user: User = Depends(current_user),
+                      s: AsyncSession = Depends(get_session, scope="function")):
+    """The track's lyrics in `lang`: from the database, or translated via Amalgama-Lab/Genius then cloud LLM.
+    `skip`: the languages the listener reads, comma-separated — a song in one of them is left alone unless `force`.
+    `cached_only`: return `status="none"` instead of calling external sites or cloud LLM on a cache miss."""
     track = await _own(s, track_id)
     try:
         r = await translations.get(s, track, _lang(lang), skip=frozenset(x for x in skip.split(",") if x), force=force,
-                                   variant_id=variant_id)
+                                   variant_id=variant_id, cached_only=cached_only)
     except LookupError as e:
         raise HTTPException(404, str(e)) from e
     except translate.TranslateError as e:
@@ -535,13 +536,10 @@ async def translation(track_id: int, lang: str, skip: str = "", force: bool = Fa
 @router.post("/translation/redo", response_model=TranslationOut)
 async def retranslate(body: RetranslateIn, user: User = Depends(require_perm("edit_lyrics")),
                       s: AsyncSession = Depends(get_session, scope="function")):
-    """Translate again with the Hub's LLM: the lines corrected by hand stay."""
-    if body.provider is not None and body.provider not in translate.PROVIDERS:
-        raise HTTPException(400, "Неизвестный переводчик")
+    """Translate again (checking Amalgama-Lab/Genius first, then cloud LLM): hand edits on clean rows stay."""
     track = await _own(s, body.track_id)
     try:
-        r = await translations.get(s, track, _lang(body.lang), force=True,
-                                   provider="llm", variant_id=body.variant_id)
+        r = await translations.get(s, track, _lang(body.lang), force=True, variant_id=body.variant_id)
     except LookupError as e:
         raise HTTPException(404, str(e)) from e
     except translate.TranslateError as e:
@@ -562,14 +560,11 @@ async def edit_translation(body: TranslationLineIn, user: User = Depends(require
 
 async def _translators_out() -> TranslatorsOut:
     cfg = get_settings()
-    ok = llm.lyrics_configured(cfg)
-    base_url, _, model, _ = llm.lyrics_config(cfg)
+    ok = llm.cloud_configured(cfg)
     return TranslatorsOut(
-        providers=[SourceSwitchOut(id="llm", title=translate.TITLES["llm"], on=True)],
         langs=[LangOut(code=code, title=names[0]) for code, names in translate.LANGS.items()],
         llm=ok,
-        model=model if ok else "",
-        is_local=ok and llm.is_local(base_url),
+        model=cfg.llm_model.strip() if ok else "",
     )
 
 
@@ -582,7 +577,7 @@ def _bg_out(st: bg_translate.BgStatus) -> BgTranslateStatusOut:
     return BgTranslateStatusOut(
         configured=st.configured,
         enabled=st.enabled,
-        is_local=st.is_local,
+        cloud_configured=st.cloud_configured,
         model=st.model,
         target=st.target,
         state=st.state,
@@ -590,7 +585,10 @@ def _bg_out(st: bg_translate.BgStatus) -> BgTranslateStatusOut:
         current_artist=st.current_artist,
         current_title=st.current_title,
         fresh=st.fresh,
-        outdated=st.outdated,
+        human_amalgama=st.human_amalgama,
+        human_genius=st.human_genius,
+        helium=st.helium,
+        cloud=st.cloud,
         untranslated=st.untranslated,
         total=st.total,
         rate_per_hour=st.rate_per_hour,
@@ -610,6 +608,8 @@ async def translation_bg_toggle(body: BgTranslateIn, user: User = Depends(admin_
                                 s: AsyncSession = Depends(get_session, scope="function")):
     await bg_translate.set_enabled(s, body.enabled)
     await s.commit()
+    if body.enabled:
+        bg_translate.request_wake()
     return _bg_out(await bg_translate.snapshot(s))
 
 

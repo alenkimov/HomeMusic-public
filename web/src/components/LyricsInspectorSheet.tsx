@@ -199,7 +199,7 @@ export function LyricsInspectorSheet({
 
   const redoTranslation = async () => {
     setRedoingTr(true);
-    const r = await attempt(() => api.lyricsRetranslate(trackId, prefs.lang, 'llm', data.variant_id));
+    const r = await attempt(() => api.lyricsRetranslate(trackId, prefs.lang, data.variant_id));
     setRedoingTr(false);
     if (r) {
       onTranslationChanged(r);
@@ -309,13 +309,13 @@ export function LyricsInspectorSheet({
                     <div className="text-sm font-semibold">Переводить иностранные тексты</div>
                     <div className="text-xs text-muted">
                       {!prefs.on
-                        ? 'Построчный перевод нейросетью Хаба'
+                        ? 'Живой и построчный перевод песен'
                         : trBusy
-                          ? 'Перевожу — локальной модели нужно до пары минут…'
+                          ? 'Ищу живой перевод и перевожу строки…'
                           : trError
                             ? trError
                             : tr?.status === 'ready'
-                              ? `${tr.provider && tr.provider !== 'llm' ? (tr.provider_title || 'Литературный перевод') : (tr.model || tr.provider_title || 'ИИ Хаба')}${tr.detected ? ` · с языка: ${langName(tr.detected)}` : ''}${tr.edited.length ? ` · правок: ${tr.edited.length}` : ''}`
+                              ? `${tr.provider_title || tr.model || 'Литературный перевод'}${tr.detected ? ` · с языка: ${langName(tr.detected)}` : ''}${tr.edited.length ? ` · правок: ${tr.edited.length}` : ''}`
                               : tr?.status === 'same'
                                 ? `Песня уже на выбранном языке (${langName(tr.detected)})`
                                 : tr?.status === 'skipped'
@@ -357,7 +357,7 @@ export function LyricsInspectorSheet({
                             </option>
                           ))}
                         </select>
-                        {canEditLyrics && translators?.llm && tr?.status === 'ready' && (
+                        {canEditLyrics && tr?.status === 'ready' && (
                           <Button small icon="refresh" busy={redoingTr} disabled={redoingTr} onClick={() => void redoTranslation()}>
                             Заново
                           </Button>

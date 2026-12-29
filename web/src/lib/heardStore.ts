@@ -7,7 +7,7 @@ import { iosFileDownload, iosFileStat } from './nativeIosFs';
 import { createCachedDb } from './idb';
 import { imageUrl } from './img';
 import type { ListenTrack } from './listenTrack';
-import { translatePrefs, type LyricsOut, type LyricsTranslation } from './lyrics';
+import { isCleanCachedTranslation, translatePrefs, type LyricsOut, type LyricsTranslation } from './lyrics';
 import { offlineSupported, translationKey } from './offline';
 import { hubFetch, hubReachable } from './reach';
 import type { LikeTarget } from './stars';
@@ -131,10 +131,34 @@ export function heardToListenTrack(h: HeardTrack): ListenTrack {
   };
 }
 
+const MISSING_TRANSLATION_RETRY_MS = 15 * 60_000;
+const missingHeardTranslationRetryAfter = new Map<string, number>();
 let heardClearEpoch = 0;
 
 export function bumpHeardClearEpoch(): void {
   heardClearEpoch += 1;
+  missingHeardTranslationRetryAfter.clear();
+}
+
+async function fetchCachedTranslationForHeard(
+  trackId: number,
+  key: string,
+  lang: string,
+  skip: readonly string[],
+  variantId?: number | null,
+): Promise<LyricsTranslation | null> {
+  const retryAt = missingHeardTranslationRetryAfter.get(key);
+  if (retryAt != null && Date.now() < retryAt) return null;
+  const value = await api.lyricsTranslation(trackId, lang, [...skip], false, variantId, true).catch((e) => {
+    console.debug('heard: lyrics translation fetch skipped', e);
+    return null;
+  });
+  if (!value || value.status === 'none' || !isCleanCachedTranslation(value)) {
+    missingHeardTranslationRetryAfter.set(key, Date.now() + MISSING_TRANSLATION_RETRY_MS);
+    return null;
+  }
+  missingHeardTranslationRetryAfter.delete(key);
+  return value;
 }
 
 export async function syncFreshHeardTranslation(
@@ -142,7 +166,8 @@ export async function syncFreshHeardTranslation(
   key: string,
   value: LyricsTranslation,
 ): Promise<void> {
-  if (!offlineSupported()) return;
+  if (!offlineSupported() || !isCleanCachedTranslation(value)) return;
+  missingHeardTranslationRetryAfter.delete(key);
   const epoch = heardClearEpoch;
   try {
     const rows = await heardDb.run((db) => db.getAllFromIndex('lyrics', 'by-track', trackId));
@@ -189,8 +214,16 @@ export function wireHeardDeviceLyrics(
     try {
       await ensureInit();
       const rows = await heardDb.run((db) => db.getAllFromIndex('lyrics', 'by-track', trackId));
-      const hit = rows.find((r) => r.translation?.key === key);
-      return hit?.translation?.value;
+      for (const r of rows) {
+        if (r.translation && !isCleanCachedTranslation(r.translation.value)) {
+          await heardDb.run((db) => db.put('lyrics', { ...r, translation: null })).catch((e) =>
+            console.debug('heard: stale translation purge skipped', trackId, e),
+          );
+          continue;
+        }
+        if (r.translation?.key === key) return r.translation.value;
+      }
+      return undefined;
     } catch (e) {
       console.debug('heard: translation read skipped', trackId, e);
       return undefined;
@@ -209,12 +242,16 @@ export function wireHeardDeviceLyrics(
         return undefined;
       });
       if (epoch !== heardClearEpoch) return;
+      const cleanExisting =
+        existing?.translation && isCleanCachedTranslation(existing.translation.value)
+          ? existing.translation
+          : null;
       const record: HeardLyricsRecord = {
         ref: canonical,
         songId: songId ?? existing?.songId ?? null,
         trackId: text.track_id ?? existing?.trackId ?? null,
         text: text.kind === 'none' ? null : text,
-        translation: existing?.translation ?? null,
+        translation: cleanExisting,
       };
       await heardDb.run((db) => db.put('lyrics', record)).catch((e) => console.debug('heard: lyrics sync skipped', e));
     });
@@ -262,17 +299,24 @@ export async function saveHeardLyrics(h: HeardTrack, hasTrack: (ref: string) => 
     if (epoch !== heardClearEpoch) return;
     const tr = translatePrefs();
     if (existing) {
+      const validExisting =
+        existing.translation && isCleanCachedTranslation(existing.translation.value)
+          ? existing.translation
+          : null;
+      if (existing.translation && !validExisting) {
+        await heardDb.run((db) => db.put('lyrics', { ...existing, translation: null })).catch((e) =>
+          console.debug('heard: stale translation clear skipped', h.ref, e),
+        );
+        if (epoch !== heardClearEpoch) return;
+      }
       const tid = existing.trackId ?? existing.text?.track_id ?? h.info.track_id ?? h.track?.library_track_id ?? null;
       const variantId = existing.text?.variant_id;
       const expectedKey =
         tr.on && tid != null && existing.text && existing.text.kind !== 'none'
           ? translationKey(tid, tr.lang, tr.skip, variantId)
           : null;
-      if (!expectedKey || existing.translation?.key === expectedKey) return;
-      const value = await api.lyricsTranslation(tid!, tr.lang, tr.skip, false, variantId).catch((e) => {
-        console.debug('heard: lyrics translation fetch skipped', e);
-        return null;
-      });
+      if (!expectedKey || validExisting?.key === expectedKey) return;
+      const value = await fetchCachedTranslationForHeard(tid!, expectedKey, tr.lang, tr.skip, variantId);
       if (epoch !== heardClearEpoch || !value || !hasTrack(h.ref)) return;
       const latest = (await heardDb.run((db) => db.get('lyrics', h.ref))) ?? existing;
       if (epoch !== heardClearEpoch) return;
@@ -284,11 +328,11 @@ export async function saveHeardLyrics(h: HeardTrack, hasTrack: (ref: string) => 
     if (epoch !== heardClearEpoch) return;
     let translation: HeardLyricsRecord['translation'] = null;
     if (tr.on && text.track_id != null && text.kind !== 'none') {
-      const value = await api.lyricsTranslation(text.track_id, tr.lang, tr.skip, false, text.variant_id).catch((e) => {
-        console.debug('heard: lyrics translation fetch skipped', e);
-        return null;
-      });
-      if (value) translation = { key: translationKey(text.track_id, tr.lang, tr.skip, text.variant_id), value };
+      const key = translationKey(text.track_id, tr.lang, tr.skip, text.variant_id);
+      const value = await fetchCachedTranslationForHeard(text.track_id, key, tr.lang, tr.skip, text.variant_id);
+      if (value) {
+        translation = { key, value };
+      }
     }
     if (epoch !== heardClearEpoch || !hasTrack(h.ref)) return;
     const record: HeardLyricsRecord = {

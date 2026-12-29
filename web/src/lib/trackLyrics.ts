@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { api } from '../api/client';
-import { useTranslatePrefs, type LyricsOut, type LyricsTranslation, type TranslatePrefs } from './lyrics';
+import { isCleanCachedTranslation, useTranslatePrefs, type LyricsOut, type LyricsTranslation, type TranslatePrefs } from './lyrics';
 import { translationKey } from './offlineDb';
 import { hubReachable } from './reach';
 
@@ -136,6 +136,13 @@ export function useRememberedLyrics(ref: string, songId?: string | null): Lyrics
 
 /** Keep a track's translation in memory so switching between full lyrics and focus mode shows it at once. */
 export function putTranslation(key: string, tr: LyricsTranslation) {
+  if (!isCleanCachedTranslation(tr)) {
+    if (translations.delete(key)) {
+      version++;
+      subs.forEach((f) => f());
+    }
+    return;
+  }
   translations.delete(key);
   translations.set(key, tr);
   for (const old of translations.keys()) {
@@ -148,12 +155,20 @@ export function putTranslation(key: string, tr: LyricsTranslation) {
 
 export function recordFreshHubTranslation(trackId: number, key: string, tr: LyricsTranslation) {
   putTranslation(key, tr);
+  if (!isCleanCachedTranslation(tr)) return;
   onFreshHubTranslation?.(trackId, key, tr);
   onFreshKeptTranslation?.(trackId, key, tr);
 }
 
-export const knownTranslation = (trackId: number, key: string): LyricsTranslation | undefined =>
-  translations.get(key) ?? keptTranslation(trackId, key);
+export const knownTranslation = (trackId: number, key: string): LyricsTranslation | undefined => {
+  const mem = translations.get(key);
+  if (mem) {
+    if (isCleanCachedTranslation(mem)) return mem;
+    translations.delete(key);
+  }
+  const kept = keptTranslation(trackId, key);
+  return kept && isCleanCachedTranslation(kept) ? kept : undefined;
+};
 
 export function loadTranslation(
   trackId: number,
@@ -162,9 +177,8 @@ export function loadTranslation(
   variantId?: number | null,
 ): Promise<LyricsTranslation | null> {
   const key = translationKey(trackId, lang, skip, variantId);
-  const have = translations.get(key);
-  if (have) return Promise.resolve(have);
-  const kept = keptTranslation(trackId, key);
+  const have = knownTranslation(trackId, key);
+  if (have && translations.has(key)) return Promise.resolve(have);
   let p = askedTranslations.get(key);
   if (!p) {
     let fromHub = false;
@@ -175,13 +189,14 @@ export function loadTranslation(
             (r) => {
               fromHub = true;
               recordFreshHubTranslation(trackId, key, r);
-              return r as LyricsTranslation | null;
+              return isCleanCachedTranslation(r) ? r : null;
             },
             () => null,
           )
       : Promise.resolve(null);
     const local = asyncDeviceTranslation(trackId, key).then(
       (saved) => {
+        if (saved && !isCleanCachedTranslation(saved)) return undefined;
         if (saved && !fromHub && !translations.has(key)) putTranslation(key, saved);
         return saved;
       },
@@ -192,7 +207,7 @@ export function loadTranslation(
       .finally(() => askedTranslations.delete(key));
     askedTranslations.set(key, p);
   }
-  if (kept !== undefined) return Promise.resolve(kept);
+  if (have !== undefined) return Promise.resolve(have);
   return p;
 }
 
@@ -209,7 +224,7 @@ export function loadLyricsTranslationWithFallback(
     if (mem) return Promise.resolve({ translation: mem });
     return asyncDeviceTranslation(trackId, cacheKey)
       .then((saved) => {
-        if (saved) {
+        if (saved && isCleanCachedTranslation(saved)) {
           putTranslation(cacheKey, saved);
           return { translation: saved };
         }
@@ -235,14 +250,16 @@ export function loadLyricsTranslationWithFallback(
     try {
       const fresh = await api.lyricsTranslation(trackId, lang, [...skip], force, variantId);
       recordFreshHubTranslation(trackId, cacheKey, fresh);
-      return { translation: fresh };
+      return isCleanCachedTranslation(fresh)
+        ? { translation: fresh }
+        : { translation: null, error: new Error('Перевод обновляется') };
     } catch (e) {
       if (mem) return { translation: mem };
       const saved = await asyncDeviceTranslation(trackId, cacheKey).catch((err) => {
         console.debug('device translation fallback failed', trackId, err);
         return undefined;
       });
-      if (saved) {
+      if (saved && isCleanCachedTranslation(saved)) {
         putTranslation(cacheKey, saved);
         return { translation: saved };
       }

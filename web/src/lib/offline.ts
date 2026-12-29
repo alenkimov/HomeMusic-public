@@ -3,6 +3,7 @@ import { api, listenStreamUrl } from '../api/client';
 import type { ListenOut, TrackOut } from '../api/types';
 import { cantPlayType } from './formats';
 import { createOfflineSync } from './offlineSync';
+import { isCleanCachedTranslation } from './lyrics';
 import type { ListenTrack } from './listenTrack';
 import { hubReachable, onHubBack } from './reach';
 import { startupFacts } from './startup';
@@ -210,6 +211,7 @@ async function refetchUnplayable() {
 
 bindOfflineDeviceLyrics(keptOf);
 setKeptTranslationSync((trackId, key, value) => {
+  if (!isCleanCachedTranslation(value)) return;
   for (const kept of tracks.values()) {
     if (kept.text?.track_id !== trackId) continue;
     if (kept.translation?.key === key && kept.translation.value === value) continue;
