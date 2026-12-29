@@ -587,6 +587,7 @@ export interface HubEventMap {
    * `id` the Hub's artist, `refs` their records in the catalogs */
   artist: { id: number; refs: string[] };
   taste: { exclusions_changed?: boolean };
+  enrichment: { track_id?: number };
   /** Pseudo event: the stream (re)connected after a drop; refetch state. */
   reconnect: Record<string, never>;
 }
@@ -780,3 +781,11 @@ export type SongFactAnnotationOut = Schemas['SongFactAnnotationOut'];
 export type SongFactRelationOut = Schemas['SongFactRelationOut'];
 
 export type MusicVideoOut = Schemas['MusicVideoOut'];
+
+export type EnrichmentBatchIn = Schemas['EnrichmentBatchIn'];
+
+export type EnrichmentBatchItemIn = Schemas['EnrichmentBatchItemIn'];
+
+export type EnrichmentBatchItemOut = Schemas['EnrichmentBatchItemOut'];
+
+export type EnrichmentBatchOut = Schemas['EnrichmentBatchOut'];

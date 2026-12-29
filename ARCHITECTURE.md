@@ -120,9 +120,9 @@ Cache Storage (`caches`), which failed with thousands of tracks: **Android** sto
 (`NativeOfflineStore.swift` + `hmfile://`, bypassing WebKit's 15% cap), and **Windows** runs Tauri WebView2 with
 `--unlimited-storage` on an isolated persistent profile:
 - **Downloaded lists (`audio/`, `web/src/lib/offline.ts`):** «Любимое» and pinned playlists kept up to date as
-  subscriptions, with covers and lazy IndexedDB lyrics (`lyrics` store).
+  subscriptions, with covers, lazy IndexedDB lyrics (`lyrics` store), and persistent track enrichment (`homemusic-enrichment` IndexedDB + OPFS/APFS clip thumbnails via `web/src/lib/enrichmentStore.ts`, bulk-hydrated through `POST /api/enrichment/batch` and gently warmed in the background by `app/track_enrichment.py`).
 - **Heard cache (`heard/`, `web/src/lib/heard.ts`, `heardStore.ts`):** hot 1–2 track lookahead (`committed: false`) plus
-  permanent promotion (`committed: true`, with cover and lazy IndexedDB lyrics) once listened `>= 70%` of real time
+  permanent promotion (`committed: true`, with cover, lazy IndexedDB lyrics + translation, and cached Genius/Spotify/YouTube enrichment) once listened `>= 70%` of real time
   (capped at `180 s`), finished, or ♥ liked. Uncommitted tracks skipped before `70%` enter a 5-minute undoable deletion
   window (`⏮` cancels); already-committed tracks are never deleted by casual skips.
 - **Revolving Wave discoveries (`wave/`, `web/src/lib/offlineWave.ts`, `wave.ts`):** `1–500` user-configurable slots of

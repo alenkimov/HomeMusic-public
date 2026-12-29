@@ -1,5 +1,13 @@
 import { useSeekAim } from '../lib/seek';
-import { knownLyrics, knownTranslation, loadLyrics, putLyrics, putTranslation, useRememberedLyrics } from '../lib/trackLyrics';
+import {
+  knownLyrics,
+  knownTranslation,
+  loadLyrics,
+  loadLyricsTranslationWithFallback,
+  putLyrics,
+  recordFreshHubTranslation,
+  useRememberedLyrics,
+} from '../lib/trackLyrics';
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, errorMessage } from '../api/client';
 import { hubEvents } from '../lib/events';
@@ -54,6 +62,67 @@ function ActiveWords({ line, ms, playing, visible, clock, offset }: {
   return <KaraokeWords line={line} ms={playing && visible && Math.abs(frame - ms) < 600 ? frame : ms} />;
 }
 
+function useLyricsTranslationState(data: LyricsOut | null) {
+  const prefs = useTranslatePrefs();
+  const [tr, setTr] = useState<LyricsTranslation | null>(null);
+  const [trBusy, setTrBusy] = useState(false);
+  const [trError, setTrError] = useState<string | null>(null);
+  const [forced, setForced] = useState<number | null>(null);
+
+  const trackId = data?.track_id ?? null;
+  const variantId = data?.variant_id;
+  const textKey = data ? `${data.kind}:${variantId ?? data.source ?? ''}` : '';
+  const skipKey = prefs.skip.join(',');
+  const trReqKey = `${prefs.on ? '1' : '0'}|${prefs.lang}|${skipKey}|${trackId ?? ''}|${textKey}|${variantId ?? ''}|${forced ?? ''}`;
+  const [prevTrReqKey, setPrevTrReqKey] = useState(trReqKey);
+  if (prevTrReqKey !== trReqKey) {
+    setPrevTrReqKey(trReqKey);
+    setTr(null);
+    setTrError(null);
+    setTrBusy(false);
+  }
+
+  useEffect(() => {
+    if (!prefs.on || trackId === null || !textKey || textKey.startsWith('none')) return;
+    let alive = true;
+    const skipList = skipKey ? skipKey.split(',') : [];
+    const cacheKey = translationKey(trackId, prefs.lang, skipList, variantId);
+    // kept in memory or on the device with the track: shown at once, asked of the Hub all the same
+    const kept = forced === trackId ? undefined : knownTranslation(trackId, cacheKey);
+    queueMicrotask(() => {
+      if (!alive) return;
+      if (kept) setTr(kept);
+      else setTrBusy(true);
+    });
+    void loadLyricsTranslationWithFallback(trackId, prefs.lang, skipList, variantId, forced === trackId)
+      .then(({ translation, error }) => {
+        if (!alive) return;
+        if (translation) {
+          setTr(translation);
+          setTrError(null);
+        } else if (error !== undefined && !kept) {
+          setTrError(errorMessage(error));
+        }
+      })
+      .finally(() => {
+        if (alive) setTrBusy(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [prefs.on, prefs.lang, skipKey, trackId, textKey, variantId, forced]);
+
+  const updateTranslation = (next: LyricsTranslation) => {
+    setTrError(null);
+    setTr(next);
+    if (trackId !== null) {
+      recordFreshHubTranslation(trackId, translationKey(trackId, prefs.lang, prefs.skip, variantId), next);
+    }
+  };
+
+  return { prefs, tr, trBusy, trError, setForced, updateTranslation, variantId };
+}
+
 export function Lyrics({ refId, songId, showControls = true }: { refId: string; songId?: string | null; showControls?: boolean }) {
   const { me } = useSession();
   const online = useHubReachable();
@@ -84,12 +153,7 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
   const [sheetTab, setSheetTab] = useState<LyricsSheetTab | null>(null);
   const [lineMenu, setLineMenu] = useState<LyricFocusState | null>(null);
   const { pressing, pressProps } = useLyricLinePress(setLineMenu);
-  // the translation: asked for when it is on, for this text, in the listener's language (lib/lyrics.ts)
-  const prefs = useTranslatePrefs();
-  const [tr, setTr] = useState<LyricsTranslation | null>(null);
-  const [trBusy, setTrBusy] = useState(false);
-  const [trError, setTrError] = useState<string | null>(null);
-  const [forced, setForced] = useState<number | null>(null); // «translate anyway» of this track
+  const { prefs, tr, trBusy, trError, setForced, updateTranslation, variantId } = useLyricsTranslationState(data);
   const look = useLyricsLook();
   const [holding, setHolding] = useState(false); // the listener is scrolling the text themselves
   const position = useListen((s) => s.position);
@@ -242,40 +306,6 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
   const trackId = data?.track_id ?? null;
   const { noWords } = useTrackTags(trackId);
   const isInstrumental = data?.source === 'instrumental' || noWords;
-  const variantId = data?.variant_id;
-  const textKey = data ? `${data.kind}:${variantId ?? data.source ?? ''}` : '';
-  const skipKey = prefs.skip.join(',');
-  const trReqKey = `${prefs.on ? '1' : '0'}|${prefs.lang}|${skipKey}|${trackId ?? ''}|${textKey}|${variantId ?? ''}|${forced ?? ''}`;
-  const [prevTrReqKey, setPrevTrReqKey] = useState(trReqKey);
-  if (prevTrReqKey !== trReqKey) {
-    setPrevTrReqKey(trReqKey);
-    setTr(null);
-    setTrError(null);
-    setTrBusy(false);
-  }
-  useEffect(() => {
-    if (!prefs.on || trackId === null || !textKey || textKey.startsWith('none')) return;
-    let alive = true;
-    const skipList = skipKey ? skipKey.split(',') : [];
-    const cacheKey = translationKey(trackId, prefs.lang, skipList, variantId);
-    // kept in memory or on the device with the track: shown at once, asked of the Hub all the same
-    const kept = forced === trackId ? undefined : knownTranslation(trackId, cacheKey);
-    queueMicrotask(() => {
-      if (!alive) return;
-      if (kept) setTr(kept);
-      else setTrBusy(true);
-    });
-    api.lyricsTranslation(trackId, prefs.lang, skipList, forced === trackId, variantId)
-      .then((r) => {
-        putTranslation(cacheKey, r);
-        if (alive) setTr(r);
-      })
-      .catch((e) => alive && !kept && setTrError(errorMessage(e))) // offline: the kept one stays
-      .finally(() => alive && setTrBusy(false));
-    return () => {
-      alive = false;
-    };
-  }, [prefs.on, prefs.lang, skipKey, trackId, textKey, variantId, forced]);
   const tl = tr?.status === 'ready' ? tr.lines : null;
   const replace = prefs.mode === 'replace';
   const plainLines = useMemo(() => (data?.plain ?? '').split('\n'), [data?.plain]);
@@ -303,9 +333,7 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
       api.lyricsTranslationLine(data.track_id!, prefs.lang, index, nextText, variantId),
     );
     if (!updated) return false;
-    setTrError(null);
-    setTr(updated);
-    putTranslation(translationKey(data.track_id, prefs.lang, prefs.skip, variantId), updated);
+    updateTranslation(updated);
     toast('Перевод строки сохранён', 'success');
     return true;
   };
@@ -594,13 +622,7 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
           trBusy={trBusy}
           trError={trError}
           onForceTranslate={() => setForced(data.track_id)}
-          onTranslationChanged={(r) => {
-            setTrError(null);
-            setTr(r);
-            if (data.track_id !== null) {
-              putTranslation(translationKey(data.track_id, prefs.lang, prefs.skip, variantId), r);
-            }
-          }}
+          onTranslationChanged={updateTranslation}
           initialManualText={sourceLines.join('\n').trim()}
         />
       )}

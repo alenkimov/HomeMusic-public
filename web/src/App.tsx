@@ -64,6 +64,7 @@ import { usePagePull } from './lib/topPull';
 import { LibraryContextMenu } from './components/LibraryContextMenu';
 import { LibraryVisits } from './components/LibraryList';
 import { refreshDislikes, resetDislikes } from './lib/dislikes';
+import { clearUnpinnedOrAllEnrichment, hydrateEnrichmentStore } from './lib/enrichmentStore';
 import { forgetAccount, initOffline, syncKept } from './lib/offline';
 import { getOfflineOwner, setOfflineOwner } from './lib/offlineAudit';
 import { clearHeard, initHeard } from './lib/heard';
@@ -350,10 +351,12 @@ export function App() {
           forgetAccount('account_logout');
           clearLastAppearanceCache();
           void clearHeard();
+          void clearUnpinnedOrAllEnrichment('all');
           setOfflineOwner(null);
         } else if (switchedUser) {
           forgetAccount('account_switch');
           void clearHeard();
+          void clearUnpinnedOrAllEnrichment('all');
         }
         resetStars();
         resetDislikes();
@@ -371,7 +374,10 @@ export function App() {
       if (account != null) setOfflineOwner(account);
       accountRef.current = account;
       setApiAccount(account);
-      if (account != null) hydrateCoreSnapshots();
+      if (account != null) {
+        hydrateCoreSnapshots();
+        void hydrateEnrichmentStore();
+      }
       setStarsAccount(account);
       setInPlaylistsAccount(account);
       setTagsAccount(account);
@@ -421,6 +427,7 @@ export function App() {
       setApiAccount(initialKnown.id);
       setQueryAccount(initialKnown.id);
       hydrateCoreSnapshots();
+      void hydrateEnrichmentStore();
       setStarsAccount(initialKnown.id);
       setInPlaylistsAccount(initialKnown.id);
       setTagsAccount(initialKnown.id);

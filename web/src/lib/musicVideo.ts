@@ -28,20 +28,14 @@ export function youtubeSearchUrl(artist: string, title: string): string {
 
 export function videoThumbnailCandidates(
   videoInfo: Pick<MusicVideoOut, 'found' | 'thumbnail_url' | 'direct_thumbnail_url'> | undefined,
-  online: boolean,
+  _online: boolean,
 ): string[] {
   if (!videoInfo?.found) return [];
-  const primary =
-    !online && videoInfo.direct_thumbnail_url
-      ? videoInfo.direct_thumbnail_url
-      : (videoInfo.thumbnail_url ?? videoInfo.direct_thumbnail_url ?? null);
-  const fallback =
-    videoInfo.direct_thumbnail_url && videoInfo.direct_thumbnail_url !== primary
-      ? videoInfo.direct_thumbnail_url
-      : null;
   const out: string[] = [];
-  if (primary) out.push(primary);
-  if (fallback) out.push(fallback);
+  if (videoInfo.thumbnail_url) out.push(videoInfo.thumbnail_url);
+  if (videoInfo.direct_thumbnail_url && videoInfo.direct_thumbnail_url !== videoInfo.thumbnail_url) {
+    out.push(videoInfo.direct_thumbnail_url);
+  }
   return out;
 }
 

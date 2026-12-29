@@ -13,6 +13,8 @@ import asyncio
 import logging
 import re
 import time
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlencode
 
@@ -23,10 +25,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.catalog.identity import matched_track
 from app.catalog.models import CatalogNotFound
 from app.config import get_settings
-from app.errors import EXTERNAL_ERRORS
+from app.db import session_scope
+from app.errors import EXTERNAL_ERRORS, ServiceError, explain
 from app.library import files
 from app.library.tracks import dz_id
 from app.library.versions import label_of
+from app.lyrics.service import track_of
 from app.matching.normalize import fingerprint
 from app.models.base import utcnow
 from app.models.library import Track, TrackIsrc, TrackLink
@@ -197,6 +201,180 @@ async def spotify_id(s: AsyncSession, *, track: Track | None = None, ref: str | 
         await s.execute(insert(TrackLink).values(track_id=track.id, service="spotify", external_id=match.id,
                                                 created_at=utcnow()).on_conflict_do_nothing())
     return match.id
+
+
+_SPOTIFY_CHECKED_REFRESH_TTL = timedelta(days=1)
+SPOTIFY_POSITIVE_TTL = timedelta(hours=24)
+SPOTIFY_NEGATIVE_API_TTL = timedelta(hours=24)
+SPOTIFY_NEGATIVE_WORKER_TTL = timedelta(days=7)
+
+
+@dataclass(frozen=True, slots=True)
+class _TrackSnapshot:
+    title: str
+    artist: str
+    ref: str | None
+    isrc: str | None
+    version: str | None
+    explicit: bool | None
+    duration_s: int | None
+    album: str | None
+
+
+def _int_or_none(value: object) -> int | None:
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    return None
+
+
+def _parse_checked_at(raw: object) -> datetime | None:
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        dt = datetime.fromisoformat(raw.strip())
+    except ValueError:
+        return None
+    return dt.astimezone(UTC).replace(tzinfo=None) if dt.tzinfo is not None else dt
+
+
+async def save_track_spotify_stats(
+    s: AsyncSession,
+    *,
+    nd_song_id: str | None = None,
+    ref: str | None = None,
+    track_id: int | None = None,
+    spotify_id: str | None,
+    spotify_plays: int | None,
+) -> None:
+    """Persist Spotify ID, play count, and check timestamp on `Track.catalog` only when changed."""
+    track = await s.get(Track, track_id) if track_id is not None else await track_of(s, nd_song_id=nd_song_id, ref=ref)
+    if track is None:
+        return
+    cat: dict[str, object] = dict(track.catalog or {})
+    changed = False
+    if spotify_id and cat.get("spotify_id") != spotify_id:
+        cat["spotify_id"] = spotify_id
+        changed = True
+    if spotify_plays is not None and spotify_plays >= 0:
+        plays_int = int(spotify_plays)
+        if cat.get("spotify_plays") != plays_int:
+            cat["spotify_plays"] = plays_int
+            changed = True
+    now = utcnow()
+    prev_checked = _parse_checked_at(cat.get("spotify_checked_at"))
+    if not changed and prev_checked is not None and (now - prev_checked) < _SPOTIFY_CHECKED_REFRESH_TTL:
+        return
+    cat["spotify_checked_at"] = now.isoformat()
+    track.catalog = cat
+    await s.commit()
+
+
+async def fetch_and_cache_spotify_track_stats(
+    *,
+    track_id: int | None = None,
+    nd_song_id: str | None = None,
+    ref: str | None = None,
+    negative_ttl: timedelta = SPOTIFY_NEGATIVE_API_TTL,
+    errors: list[ServiceError] | None = None,
+) -> tuple[str | None, int | None, bool]:
+    """Fetch Spotify ID and play count without holding a DB session across network calls.
+
+    Returns `(spotify_id, spotify_plays, newly_persisted)`. Transient failures skip updating
+    `spotify_checked_at` so retries are not silenced.
+    """
+    tid: int | None = None
+    eff_ref: str | None = ref
+    sp_id: str | None = None
+    prev_sp_id: str | None = None
+    prev_plays: int | None = None
+    subject: _TrackSnapshot | None = None
+
+    async with session_scope() as s:
+        track = await s.get(Track, track_id) if track_id is not None else await track_of(s, nd_song_id=nd_song_id, ref=ref)
+        if track is not None:
+            tid = track.id
+            eff_ref = track.ref or ref
+            cat = dict(track.catalog or {})
+            raw_sp_id = cat.get("spotify_id")
+            prev_sp_id = raw_sp_id.strip() if isinstance(raw_sp_id, str) and raw_sp_id.strip() else None
+            prev_plays = _int_or_none(cat.get("spotify_plays"))
+            checked_at = _parse_checked_at(cat.get("spotify_checked_at"))
+            subject = _TrackSnapshot(
+                title=track.title,
+                artist=track.artist,
+                ref=track.ref,
+                isrc=track.isrc,
+                version=track.version,
+                explicit=track.explicit,
+                duration_s=track.duration_s,
+                album=track.album,
+            )
+            if eff_ref and eff_ref.startswith("sp:"):
+                sp_id = eff_ref[3:]
+            else:
+                known = await s.get(TrackLink, (track.id, "spotify"))
+                sp_id = known.external_id if known is not None else prev_sp_id
+            now = utcnow()
+            if checked_at is not None:
+                if prev_plays is not None and (now - checked_at) < SPOTIFY_POSITIVE_TTL:
+                    return sp_id or prev_sp_id, prev_plays, False
+                if prev_plays is None and (now - checked_at) < negative_ttl:
+                    return sp_id, None, False
+        elif eff_ref and eff_ref.startswith("sp:"):
+            sp_id = eff_ref[3:]
+
+    if svc.spotify is None:
+        return sp_id, prev_plays, False
+
+    transient = False
+    found_new_link = False
+    if not sp_id and (subject is not None or eff_ref):
+        try:
+            async with asyncio.timeout(2.5):
+                target = subject if subject is not None else await svc.track(eff_ref or "")
+                result = await svc.spotify.search(f"{target.artist} {target.title}", kinds=("track",), limit=12)
+                match = matched_track(target, result.tracks)
+            if match is not None:
+                sp_id = match.id
+                found_new_link = True
+        except CatalogNotFound:
+            sp_id = None
+        except (*EXTERNAL_ERRORS, TypeError, ValueError, KeyError) as exc:
+            transient = True
+            err = explain(exc, "spotify")
+            if err.retryable and errors is not None:
+                errors.append(err)
+            log.info("Spotify track link %s unavailable: %r", eff_ref, exc)
+
+    plays: int | None = None
+    if sp_id and not transient:
+        try:
+            plays = (await svc.spotify.track(sp_id)).spotify_plays
+        except CatalogNotFound:
+            plays = None
+        except (*EXTERNAL_ERRORS, TypeError, ValueError, KeyError) as exc:
+            transient = True
+            err = explain(exc, "spotify")
+            if err.retryable and errors is not None:
+                errors.append(err)
+            log.info("Spotify track %s plays unavailable: %r", sp_id, exc)
+
+    if transient or tid is None:
+        return sp_id, (prev_plays if transient else plays), False
+
+    async with session_scope() as s:
+        if found_new_link and sp_id:
+            await s.execute(
+                insert(TrackLink)
+                .values(track_id=tid, service="spotify", external_id=sp_id, created_at=utcnow())
+                .on_conflict_do_nothing()
+            )
+        await save_track_spotify_stats(s, track_id=tid, spotify_id=sp_id, spotify_plays=plays)
+
+    newly_persisted = (plays is not None and plays >= 0 and prev_plays != int(plays)) or (
+        bool(sp_id) and prev_sp_id != sp_id
+    )
+    return sp_id, plays, newly_persisted
 
 
 async def find(s: AsyncSession, *, deezer: str | None = None, isrc: str | None = None, spotify: str | None = None,

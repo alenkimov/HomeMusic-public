@@ -2,6 +2,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { api } from '../api/client';
 import { useTranslatePrefs, type LyricsOut, type LyricsTranslation, type TranslatePrefs } from './lyrics';
 import { translationKey } from './offlineDb';
+import { hubReachable } from './reach';
 
 /** The texts of the tracks that play, kept in memory: the text's own screen (`components/Lyrics.tsx`) and the line
  * shown while the track is sought through (`components/SeekLine.tsx`) read the same one, asked for once — when the
@@ -55,18 +56,25 @@ let deviceTranslation: DeviceTranslation = () => undefined;
 let asyncDeviceText: AsyncDeviceText = () => Promise.resolve(undefined);
 let asyncDeviceTranslation: AsyncDeviceTranslation = () => Promise.resolve(undefined);
 let onFreshHubLyrics: ((ref: string, songId: string | null | undefined, text: LyricsOut) => void) | null = null;
+let onFreshHubTranslation: ((trackId: number, key: string, value: LyricsTranslation) => void) | null = null;
+let onFreshKeptTranslation: ((trackId: number, key: string, value: LyricsTranslation) => void) | null = null;
 export function setDeviceLyrics(text: DeviceText, translation: DeviceTranslation) {
   deviceText = text;
   deviceTranslation = translation;
+}
+export function setKeptTranslationSync(fn: ((trackId: number, key: string, value: LyricsTranslation) => void) | null) {
+  onFreshKeptTranslation = fn;
 }
 export function setFallbackDeviceLyrics(
   text: AsyncDeviceText,
   translation: AsyncDeviceTranslation,
   onFresh?: (ref: string, songId: string | null | undefined, text: LyricsOut) => void,
+  onFreshTranslation?: (trackId: number, key: string, value: LyricsTranslation) => void,
 ) {
   asyncDeviceText = text;
   asyncDeviceTranslation = translation;
   onFreshHubLyrics = onFresh ?? null;
+  onFreshHubTranslation = onFreshTranslation ?? null;
 }
 export const keptTranslation = (trackId: number, key: string) => deviceTranslation(trackId, key);
 
@@ -138,6 +146,12 @@ export function putTranslation(key: string, tr: LyricsTranslation) {
   subs.forEach((f) => f());
 }
 
+export function recordFreshHubTranslation(trackId: number, key: string, tr: LyricsTranslation) {
+  putTranslation(key, tr);
+  onFreshHubTranslation?.(trackId, key, tr);
+  onFreshKeptTranslation?.(trackId, key, tr);
+}
+
 export const knownTranslation = (trackId: number, key: string): LyricsTranslation | undefined =>
   translations.get(key) ?? keptTranslation(trackId, key);
 
@@ -154,16 +168,18 @@ export function loadTranslation(
   let p = askedTranslations.get(key);
   if (!p) {
     let fromHub = false;
-    const net = api
-      .lyricsTranslation(trackId, lang, [...skip], false, variantId)
-      .then(
-        (r) => {
-          fromHub = true;
-          putTranslation(key, r);
-          return r as LyricsTranslation | null;
-        },
-        () => null,
-      );
+    const net = hubReachable()
+      ? api
+          .lyricsTranslation(trackId, lang, [...skip], false, variantId)
+          .then(
+            (r) => {
+              fromHub = true;
+              recordFreshHubTranslation(trackId, key, r);
+              return r as LyricsTranslation | null;
+            },
+            () => null,
+          )
+      : Promise.resolve(null);
     const local = asyncDeviceTranslation(trackId, key).then(
       (saved) => {
         if (saved && !fromHub && !translations.has(key)) putTranslation(key, saved);
@@ -178,6 +194,70 @@ export function loadTranslation(
   }
   if (kept !== undefined) return Promise.resolve(kept);
   return p;
+}
+
+export function loadLyricsTranslationWithFallback(
+  trackId: number,
+  lang: string,
+  skip: readonly string[],
+  variantId: number | null | undefined,
+  force: boolean,
+): Promise<{ translation: LyricsTranslation | null; error?: unknown }> {
+  const cacheKey = translationKey(trackId, lang, skip, variantId);
+  const mem = force ? undefined : knownTranslation(trackId, cacheKey);
+  if (!hubReachable()) {
+    if (mem) return Promise.resolve({ translation: mem });
+    return asyncDeviceTranslation(trackId, cacheKey)
+      .then((saved) => {
+        if (saved) {
+          putTranslation(cacheKey, saved);
+          return { translation: saved };
+        }
+        return { translation: null, error: new Error('Нет сети — перевод не сохранён на устройстве') };
+      })
+      .catch((e) => {
+        console.debug('device translation read failed', trackId, e);
+        return { translation: null, error: e };
+      });
+  }
+  if (!force) {
+    if (mem) return Promise.resolve({ translation: mem });
+    const inflight = askedTranslations.get(cacheKey);
+    if (inflight) {
+      return inflight.then((translation) =>
+        translation
+          ? { translation }
+          : { translation: null, error: new Error('Перевод недоступен') },
+      );
+    }
+  }
+  const task = (async (): Promise<{ translation: LyricsTranslation | null; error?: unknown }> => {
+    try {
+      const fresh = await api.lyricsTranslation(trackId, lang, [...skip], force, variantId);
+      recordFreshHubTranslation(trackId, cacheKey, fresh);
+      return { translation: fresh };
+    } catch (e) {
+      if (mem) return { translation: mem };
+      const saved = await asyncDeviceTranslation(trackId, cacheKey).catch((err) => {
+        console.debug('device translation fallback failed', trackId, err);
+        return undefined;
+      });
+      if (saved) {
+        putTranslation(cacheKey, saved);
+        return { translation: saved };
+      }
+      return { translation: null, error: e };
+    }
+  })();
+  if (!force) {
+    const shared = task
+      .then((r) => r.translation)
+      .finally(() => {
+        if (askedTranslations.get(cacheKey) === shared) askedTranslations.delete(cacheKey);
+      });
+    askedTranslations.set(cacheKey, shared);
+  }
+  return task;
 }
 
 /** The translation of a track's lyrics, once known, following the listener's translation settings. */

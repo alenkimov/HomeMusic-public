@@ -21,6 +21,7 @@ export interface OfflineSyncDeps {
   sizeOf: (items: readonly TrackOut[]) => number;
   keepTexts: () => Promise<void>;
   keepCovers: () => Promise<void>;
+  keepEnrichment?: () => Promise<void>;
 }
 
 /** A kept list as the Hub has it now (what has a file to play), or null when it is not there any more. */
@@ -70,6 +71,7 @@ export function createOfflineSync(deps: OfflineSyncDeps) {
       }
       await deps.keepTexts();
       await deps.keepCovers();
+      await deps.keepEnrichment?.();
     })().finally(() => { syncing = null; });
     return syncing;
   }

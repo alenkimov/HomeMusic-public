@@ -1,6 +1,13 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api/client';
-import type { SongFactAnnotationOut, SongFactRelationOut } from '../api/types';
+import type { SongFactAnnotationOut, SongFactRelationOut, SongFactsOut } from '../api/types';
+import {
+  FACTS_FRESH_MS,
+  isEnrichmentTimestampFresh,
+  rememberSongFacts,
+  useCachedEnrichment,
+  useEnrichmentHydrated,
+} from '../lib/enrichmentStore';
 import { fmtNum } from '../lib/format';
 import { isUpload, type ListenTrack } from '../lib/listenTrack';
 import { isSafeHttpUrl, openExternalUrl } from '../lib/musicVideo';
@@ -86,6 +93,97 @@ function RelationRow({ relation }: { relation: SongFactRelationOut }) {
   return <div className="inline-flex max-w-full items-center rounded-lg bg-fg/[0.05] px-2.5 py-1 text-xs">{content}</div>;
 }
 
+function GeniusSongFactsBody({
+  data,
+  expanded,
+  onToggleExpanded,
+}: {
+  data: SongFactsOut;
+  expanded: boolean;
+  onToggleExpanded: () => void;
+}) {
+  const firstAnnotation = data.annotations[0];
+  const extraAnnotations = data.annotations.slice(1);
+  const aboutLong = (data.about?.length ?? 0) > 260;
+  const geniusUrl = isSafeHttpUrl(data.genius_url) ? data.genius_url : null;
+  const studioMeta = [
+    data.producers.length > 0
+      ? `${data.producers.length > 1 ? 'Продюсеры' : 'Продюсер'}: ${data.producers.join(', ')}`
+      : '',
+    data.recording_location ? `Записано: ${data.recording_location}` : '',
+    data.release_date ? `Релиз: ${data.release_date}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  return (
+    <>
+      <div className="flex items-center justify-between gap-2">
+        <ServiceBadge service="genius" label="О треке · Genius" size={16} className="font-semibold text-fg" />
+        {geniusUrl && (
+          <button
+            type="button"
+            onClick={() => openExternalUrl(geniusUrl)}
+            className="inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium text-muted transition-colors hover:bg-fg/10 hover:text-fg"
+          >
+            <span>На Genius</span>
+            <Icon name="external" size={13} />
+          </button>
+        )}
+      </div>
+
+      {data.about && (
+        <div className="mt-2.5">
+          <p className={cx('text-[13.5px] leading-relaxed text-fg/90 [text-wrap:pretty]', aboutLong && !expanded && 'line-clamp-4')}>
+            {data.about}
+          </p>
+          {aboutLong && (
+            <button
+              type="button"
+              aria-expanded={expanded}
+              onClick={onToggleExpanded}
+              className="mt-1 text-xs font-medium text-accent hover:underline"
+            >
+              {expanded ? 'Свернуть' : 'Читать полностью'}
+            </button>
+          )}
+        </div>
+      )}
+
+      {firstAnnotation && (
+        <div className="mt-3 space-y-2">
+          <AnnotationCard annotation={firstAnnotation} />
+          {extraAnnotations.length > 0 && (
+            <details className="group mt-2.5">
+              <summary className="cursor-pointer list-none text-xs font-medium text-accent hover:underline [&::-webkit-details-marker]:hidden">
+                {formatMoreAnnotations(extraAnnotations.length)}
+              </summary>
+              <div className="mt-2 space-y-2">
+                {extraAnnotations.map((annotation, idx) => (
+                  <AnnotationCard key={`${annotation.fragment}:${idx}`} annotation={annotation} />
+                ))}
+              </div>
+            </details>
+          )}
+        </div>
+      )}
+
+      {(data.relations.length > 0 || data.sampled_in_count > 0) && (
+        <div className="mt-3 flex flex-wrap items-center gap-1.5">
+          {data.relations.map((relation, idx) => (
+            <RelationRow key={`${relation.kind}:${relation.title}:${idx}`} relation={relation} />
+          ))}
+          {data.sampled_in_count > 0 && (
+            <span className="text-xs tabular-nums text-muted">{formatSampledInCount(data.sampled_in_count)}</span>
+          )}
+        </div>
+      )}
+
+      {studioMeta && <p className="mt-2.5 text-xs text-muted">{studioMeta}</p>}
+    </>
+  );
+}
+
 export function GeniusSongFactsCard({
   track,
   libraryId,
@@ -100,9 +198,19 @@ export function GeniusSongFactsCard({
   unified: boolean;
 }) {
   const online = useHubReachable();
+  const enrichmentHydrated = useEnrichmentHydrated();
   const [expanded, setExpanded] = useState(false);
+  const cached = useCachedEnrichment({
+    trackId: libraryId ?? null,
+    songId: songId ?? null,
+    ref: track.ref,
+    artist: track.artist,
+    title: track.title,
+  });
+  const cachedFacts = cached?.facts ?? undefined;
+  const freshLocal = cachedFacts !== undefined && isEnrichmentTimestampFresh(cached?.factsAt, FACTS_FRESH_MS);
   const key = `${libraryId ?? ''}:${songId ?? ''}:${track.ref}:${track.artist}:${track.title}`;
-  const { data } = useHubQuery({
+  const { data: queryData } = useHubQuery({
     queryKey: qk.system.songFacts(key),
     queryFn: (signal) =>
       api.songFacts(
@@ -115,10 +223,25 @@ export function GeniusSongFactsCard({
         },
         signal,
       ),
-    enabled: online && !isUpload(track),
+    enabled: enrichmentHydrated && online && !isUpload(track) && !freshLocal,
     staleTime: 10 * 60_000,
   });
 
+  useEffect(() => {
+    if (!queryData) return;
+    rememberSongFacts(
+      {
+        trackId: libraryId ?? null,
+        songId: songId ?? null,
+        ref: track.ref,
+        artist: track.artist,
+        title: track.title,
+      },
+      queryData,
+    );
+  }, [queryData, libraryId, songId, track.ref, track.artist, track.title]);
+
+  const data = queryData ?? cachedFacts;
   const found = !!data?.found;
   const [wasWaiting] = useState(() => !found);
   const [revealed, setRevealed] = useState(() => found);
@@ -135,20 +258,6 @@ export function GeniusSongFactsCard({
   }, [found, revealed]);
 
   if (isUpload(track) || !data?.found) return null;
-
-  const firstAnnotation = data.annotations[0];
-  const extraAnnotations = data.annotations.slice(1);
-  const aboutLong = (data.about?.length ?? 0) > 260;
-  const geniusUrl = isSafeHttpUrl(data.genius_url) ? data.genius_url : null;
-  const studioMeta = [
-    data.producers.length > 0
-      ? `${data.producers.length > 1 ? 'Продюсеры' : 'Продюсер'}: ${data.producers.join(', ')}`
-      : '',
-    data.recording_location ? `Записано: ${data.recording_location}` : '',
-    data.release_date ? `Релиз: ${data.release_date}` : '',
-  ]
-    .filter(Boolean)
-    .join(' · ');
 
   return (
     <div
@@ -171,68 +280,7 @@ export function GeniusSongFactsCard({
             revealed ? 'translate-y-0' : '-translate-y-1.5',
           )}
         >
-          <div className="flex items-center justify-between gap-2">
-            <ServiceBadge service="genius" label="О треке · Genius" size={16} className="font-semibold text-fg" />
-            {geniusUrl && (
-              <button
-                type="button"
-                onClick={() => openExternalUrl(geniusUrl)}
-                className="inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium text-muted transition-colors hover:bg-fg/10 hover:text-fg"
-              >
-                <span>На Genius</span>
-                <Icon name="external" size={13} />
-              </button>
-            )}
-          </div>
-
-          {data.about && (
-            <div className="mt-2.5">
-              <p className={cx('text-[13.5px] leading-relaxed text-fg/90 [text-wrap:pretty]', aboutLong && !expanded && 'line-clamp-4')}>
-                {data.about}
-              </p>
-              {aboutLong && (
-                <button
-                  type="button"
-                  aria-expanded={expanded}
-                  onClick={() => setExpanded((v) => !v)}
-                  className="mt-1 text-xs font-medium text-accent hover:underline"
-                >
-                  {expanded ? 'Свернуть' : 'Читать полностью'}
-                </button>
-              )}
-            </div>
-          )}
-
-          {firstAnnotation && (
-            <div className="mt-3 space-y-2">
-              <AnnotationCard annotation={firstAnnotation} />
-              {extraAnnotations.length > 0 && (
-                <details className="group mt-2.5">
-                  <summary className="cursor-pointer list-none text-xs font-medium text-accent hover:underline [&::-webkit-details-marker]:hidden">
-                    {formatMoreAnnotations(extraAnnotations.length)}
-                  </summary>
-                  <div className="mt-2 space-y-2">
-                    {extraAnnotations.map((annotation, idx) => (
-                      <AnnotationCard key={`${annotation.fragment}:${idx}`} annotation={annotation} />
-                    ))}
-                  </div>
-                </details>
-              )}
-            </div>
-          )}
-
-          {(data.relations.length > 0 || data.sampled_in_count > 0) && (
-            <div className="mt-3 flex flex-wrap items-center gap-1.5">
-              {data.relations.map((relation, idx) => (
-                <RelationRow key={`${relation.kind}:${relation.title}:${idx}`} relation={relation} />
-              ))}
-              {data.sampled_in_count > 0 && (
-                <span className="text-xs tabular-nums text-muted">{formatSampledInCount(data.sampled_in_count)}</span>
-              )}
-            </div>
-          )}
-
-          {studioMeta && <p className="mt-2.5 text-xs text-muted">{studioMeta}</p>}
+          <GeniusSongFactsBody data={data} expanded={expanded} onToggleExpanded={() => setExpanded((v) => !v)} />
         </section>
       </div>
     </div>

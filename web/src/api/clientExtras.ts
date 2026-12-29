@@ -18,6 +18,10 @@ import type {
   BackupRestoreOut,
   BackupVerifyOut,
   CommunityMapOut,
+  EnrichmentBatchIn,
+  EnrichmentBatchItemIn,
+  EnrichmentBatchItemOut,
+  EnrichmentBatchOut,
   ImportActivityOut,
   ImportIn,
   ImportOut,
@@ -106,6 +110,8 @@ export interface CastMediaOut {
   album: string | null;
   duration_s: number | null;
 }
+
+export type { EnrichmentBatchIn, EnrichmentBatchItemIn, EnrichmentBatchItemOut, EnrichmentBatchOut };
 
 export const clientExtras = {
   // a track on music services («Поделиться ссылкой»)
@@ -365,4 +371,6 @@ export const clientExtras = {
     },
     signal?: AbortSignal,
   ) => request<MusicVideoOut>('GET', withQuery('/api/video/info', q), { signal }),
+  enrichmentBatch: (body: EnrichmentBatchIn, signal?: AbortSignal) =>
+    request<EnrichmentBatchOut>('POST', '/api/enrichment/batch', { json: body, signal }),
 };

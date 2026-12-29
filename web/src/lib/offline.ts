@@ -8,6 +8,7 @@ import { hubReachable, onHubBack } from './reach';
 import { startupFacts } from './startup';
 import { cachedAudioBlob, clearAudioBlobs, openAudioBlob, releaseAudioBlob } from './audioBlobs';
 import { clearKeptImages, filesSupported, readFile, registerCoverAlias, removeFile, removeFolder, roomRanOut, writeFile } from './deviceFiles';
+import { clearUnpinnedOrAllEnrichment, queuePinnedEnrichmentSync, syncTracksEnrichment } from './enrichmentStore';
 import { offlineLimitBytes, onOfflineLimitChanged, recordOfflineEvent, type OfflineAuditReason } from './offlineAudit';
 import { dropOldCache, moveFromCache } from './offlineCache';
 import {
@@ -40,6 +41,7 @@ import {
   keepOfflineText,
   releaseOfflineText,
 } from './offlineMedia';
+import { setKeptTranslationSync } from './trackLyrics';
 import {
   CATALOG_STREAM_TIMEOUT_MS,
   humanizeDownloadError,
@@ -207,6 +209,15 @@ async function refetchUnplayable() {
 }
 
 bindOfflineDeviceLyrics(keptOf);
+setKeptTranslationSync((trackId, key, value) => {
+  for (const kept of tracks.values()) {
+    if (kept.text?.track_id !== trackId) continue;
+    if (kept.translation?.key === key && kept.translation.value === value) continue;
+    const next: KeptTrack = { ...kept, translation: { key, value } };
+    hold(next);
+    void putTrack(next).catch((e) => console.debug('offline: translation sync skipped', e));
+  }
+});
 
 // --- what is on the device, and the room for it --------------------------------------------------------------
 
@@ -290,6 +301,18 @@ export async function openKept(key: string): Promise<string | null> {
 const isCurrentKept = (k: KeptTrack): boolean => tracks.get(k.ref) === k;
 const keepCovers = (): Promise<void> => keepMissingOfflineCovers(tracks.values(), isCurrentKept);
 const keepTexts = (): Promise<void> => keepMissingOfflineTexts(Array.from(tracks.values()), isCurrentKept);
+const syncAllKeptEnrichment = (): Promise<void> =>
+  syncTracksEnrichment(
+    Array.from(tracks.values()).map((k) => ({
+      trackId: k.info.track_id ?? k.track.library_track_id ?? null,
+      songId: k.info.nd_song_id ?? k.track.nd_song_id ?? null,
+      ref: k.track.ref,
+      artist: k.track.artist,
+      title: k.track.title,
+      spotifyPlays: k.track.spotify_plays,
+    })),
+    { pinSource: 'offline', onlyPendingOrMissing: true },
+  );
 
 /** A kept track whose file was not found, or did not play: the device has it no more — kept no more, fetched again.
  * What `reconcile` finds as the app opens, found as it is played. */
@@ -410,6 +433,17 @@ async function fetchOne(ref: string): Promise<void> {
     stale.delete(ref);
     void keepOfflineCover(kept, isCurrentKept).catch((e: unknown) => console.info("offline: a kept track's cover was not kept", ref, e));
     void keepOfflineText(kept, isCurrentKept);
+    queuePinnedEnrichmentSync(
+      {
+        trackId: kept.info.track_id ?? kept.track.library_track_id ?? null,
+        songId: kept.info.nd_song_id ?? kept.track.nd_song_id ?? null,
+        ref: kept.track.ref,
+        artist: kept.track.artist,
+        title: kept.track.title,
+        spotifyPlays: kept.track.spotify_plays,
+      },
+      'offline',
+    );
   } catch (e) {
     if (roomRanOut(e)) {
       full = true;
@@ -573,6 +607,7 @@ export async function clearOffline(reason: OfflineAuditReason = 'user_drop') {
   lists.clear();
   clearAudioBlobs('audio');
   clearKeptImages();
+  void clearUnpinnedOrAllEnrichment(reason === 'account_logout' || reason === 'account_switch' ? 'all' : 'offline');
   tracks.clear();
   byRef.clear();
   clearOfflineTextIndex();
@@ -767,6 +802,7 @@ export const { keepLiked, syncKept } = createOfflineSync({
   sizeOf,
   keepTexts,
   keepCovers,
+  keepEnrichment: syncAllKeptEnrichment,
 });
 
 export function useLikedKept(): boolean {

@@ -30,6 +30,7 @@ export interface HeardTrackMeta {
   isrc?: string | null;
   year?: number | null;
   duration_s?: number | null;
+  spotify_plays?: number | null;
 }
 
 export interface HeardTrack {
@@ -93,6 +94,7 @@ export function toHeardMeta(t: ListenTrack): HeardTrackMeta {
     isrc: t.isrc ?? null,
     year: t.year ?? null,
     duration_s: t.duration_s ?? null,
+    spotify_plays: t.spotify_plays ?? null,
   };
 }
 
@@ -127,6 +129,33 @@ export function heardToListenTrack(h: HeardTrack): ListenTrack {
     duration_s: h.info.duration_s ?? null,
     verified_audio_ref: h.info.audio_ref ?? null,
   };
+}
+
+let heardClearEpoch = 0;
+
+export function bumpHeardClearEpoch(): void {
+  heardClearEpoch += 1;
+}
+
+export async function syncFreshHeardTranslation(
+  trackId: number,
+  key: string,
+  value: LyricsTranslation,
+): Promise<void> {
+  if (!offlineSupported()) return;
+  const epoch = heardClearEpoch;
+  try {
+    const rows = await heardDb.run((db) => db.getAllFromIndex('lyrics', 'by-track', trackId));
+    if (epoch !== heardClearEpoch) return;
+    for (const row of rows) {
+      if (row.translation?.key === key && row.translation.value === value) continue;
+      const latest = (await heardDb.run((db) => db.get('lyrics', row.ref))) ?? row;
+      if (epoch !== heardClearEpoch) return;
+      await heardDb.run((db) => db.put('lyrics', { ...latest, translation: { key, value } }));
+    }
+  } catch (e) {
+    console.debug('heard: translation sync skipped', trackId, e);
+  }
 }
 
 export function wireHeardDeviceLyrics(
@@ -170,10 +199,16 @@ export function wireHeardDeviceLyrics(
 
   function syncFreshHeardLyrics(ref: string, songId: string | null | undefined, text: LyricsOut) {
     if (!offlineSupported()) return;
+    const epoch = heardClearEpoch;
     void ensureInit().then(async () => {
+      if (epoch !== heardClearEpoch) return;
       const canonical = canonicalOf(ref);
       if (!canonical) return;
-      const existing = await heardDb.run((db) => db.get('lyrics', canonical)).catch(() => undefined);
+      const existing = await heardDb.run((db) => db.get('lyrics', canonical)).catch((e) => {
+        console.debug('heard: lyrics lookup skipped', e);
+        return undefined;
+      });
+      if (epoch !== heardClearEpoch) return;
       const record: HeardLyricsRecord = {
         ref: canonical,
         songId: songId ?? existing?.songId ?? null,
@@ -185,7 +220,12 @@ export function wireHeardDeviceLyrics(
     });
   }
 
-  setFallbackDeviceLyrics(readHeardLyrics, readHeardTranslation, syncFreshHeardLyrics);
+  function onFreshTranslation(trackId: number, key: string, value: LyricsTranslation) {
+    if (!offlineSupported()) return;
+    void ensureInit().then(() => syncFreshHeardTranslation(trackId, key, value));
+  }
+
+  setFallbackDeviceLyrics(readHeardLyrics, readHeardTranslation, syncFreshHeardLyrics, onFreshTranslation);
 }
 
 export async function saveHeardCover(
@@ -216,12 +256,32 @@ export async function saveHeardCover(
 
 export async function saveHeardLyrics(h: HeardTrack, hasTrack: (ref: string) => boolean): Promise<void> {
   if (!hubReachable()) return;
+  const epoch = heardClearEpoch;
   try {
     const existing = await heardDb.run((db) => db.get('lyrics', h.ref));
-    if (existing) return;
+    if (epoch !== heardClearEpoch) return;
+    const tr = translatePrefs();
+    if (existing) {
+      const tid = existing.trackId ?? existing.text?.track_id ?? h.info.track_id ?? h.track?.library_track_id ?? null;
+      const variantId = existing.text?.variant_id;
+      const expectedKey =
+        tr.on && tid != null && existing.text && existing.text.kind !== 'none'
+          ? translationKey(tid, tr.lang, tr.skip, variantId)
+          : null;
+      if (!expectedKey || existing.translation?.key === expectedKey) return;
+      const value = await api.lyricsTranslation(tid!, tr.lang, tr.skip, false, variantId).catch((e) => {
+        console.debug('heard: lyrics translation fetch skipped', e);
+        return null;
+      });
+      if (epoch !== heardClearEpoch || !value || !hasTrack(h.ref)) return;
+      const latest = (await heardDb.run((db) => db.get('lyrics', h.ref))) ?? existing;
+      if (epoch !== heardClearEpoch) return;
+      await heardDb.run((db) => db.put('lyrics', { ...latest, translation: { key: expectedKey, value } }));
+      return;
+    }
     const ndSongId = h.info.nd_song_id ?? h.track?.nd_song_id ?? null;
     const text = await api.lyrics({ nd_song_id: ndSongId, ref: h.alias || h.ref });
-    const tr = translatePrefs();
+    if (epoch !== heardClearEpoch) return;
     let translation: HeardLyricsRecord['translation'] = null;
     if (tr.on && text.track_id != null && text.kind !== 'none') {
       const value = await api.lyricsTranslation(text.track_id, tr.lang, tr.skip, false, text.variant_id).catch((e) => {
@@ -230,7 +290,7 @@ export async function saveHeardLyrics(h: HeardTrack, hasTrack: (ref: string) => 
       });
       if (value) translation = { key: translationKey(text.track_id, tr.lang, tr.skip, text.variant_id), value };
     }
-    if (!hasTrack(h.ref)) return;
+    if (epoch !== heardClearEpoch || !hasTrack(h.ref)) return;
     const record: HeardLyricsRecord = {
       ref: h.ref,
       songId: ndSongId,

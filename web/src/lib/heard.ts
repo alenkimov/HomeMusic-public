@@ -3,10 +3,12 @@ import { api, listenStreamUrl } from '../api/client';
 import type { ListenOut } from '../api/types';
 import { cachedAudioBlob, clearAudioBlobs, openAudioBlob, releaseAudioBlob } from './audioBlobs';
 import { readFile, registerCoverAlias, removeFile, removeFolder, roomRanOut, writeFile } from './deviceFiles';
+import { clearUnpinnedOrAllEnrichment, queuePinnedEnrichmentSync } from './enrichmentStore';
 import { isNativeIos } from './nativeIos';
 import { iosFileDownload, iosFileStat } from './nativeIosFs';
 import { cantPlayType } from './formats';
 import {
+  bumpHeardClearEpoch,
   heardDb,
   heardToListenTrack,
   saveHeardCover,
@@ -96,6 +98,23 @@ wireHeardDeviceLyrics(
 
 const cacheCover = (h: HeardTrack) => saveHeardCover(h, (r) => index.get(r), put);
 const cacheLyrics = (h: HeardTrack) => saveHeardLyrics(h, (r) => index.has(r));
+
+function queueHeardEnrichment(
+  t: { library_track_id?: number | null; nd_song_id?: string | null; ref: string; artist: string; title: string; spotify_plays?: number | null },
+  info?: ListenOut | null,
+) {
+  queuePinnedEnrichmentSync(
+    {
+      trackId: info?.track_id ?? t.library_track_id ?? null,
+      songId: info?.nd_song_id ?? t.nd_song_id ?? null,
+      ref: t.ref,
+      artist: t.artist,
+      title: t.title,
+      spotifyPlays: t.spotify_plays,
+    },
+    'heard',
+  );
+}
 
 // --- 5-minute grace timer for early-skipped uncommitted tracks -----------------------------------------------
 
@@ -355,6 +374,7 @@ export async function commitHeardTrack(
     emit();
     void cacheCover(h);
     void cacheLyrics(h);
+    queueHeardEnrichment(track, info);
     await evict(ref);
     return index.has(ref);
   }
@@ -377,6 +397,7 @@ export async function commitHeardTrack(
     emit();
     void cacheCover(next);
     void cacheLyrics(next);
+    queueHeardEnrichment(track, next.info);
     return true;
   }
 
@@ -547,7 +568,19 @@ async function fetchOne(q: QueueItem, signal: AbortSignal) {
   void navigator.storage?.persist?.().catch((e) => console.debug('storage persist failed', e));
   emit();
   void cacheCover(h);
-  if (h.committed) void cacheLyrics(h);
+  if (h.committed) {
+    void cacheLyrics(h);
+    queueHeardEnrichment(
+      h.track ?? {
+        ref: h.alias || h.ref,
+        artist: h.info.artist,
+        title: h.info.title,
+        nd_song_id: h.info.nd_song_id,
+        library_track_id: h.info.track_id,
+      },
+      h.info,
+    );
+  }
   await evict(promotedWhileInFlight ? q.ref : undefined);
 }
 
@@ -649,6 +682,8 @@ export async function clearHeard() {
   queue.length = 0;
   protectedLookahead.clear();
   clearAudioBlobs('heard');
+  bumpHeardClearEpoch();
+  void clearUnpinnedOrAllEnrichment('heard');
   try {
     await heardDb.run(async (db) => {
       await db.clear('tracks');

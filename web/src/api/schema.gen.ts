@@ -7767,6 +7767,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/enrichment/batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Batch Enrichment
+         * @description Return cached enrichment rows from PostgreSQL without performing external requests.
+         */
+        post: operations["batch_enrichment_api_enrichment_batch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -10457,6 +10477,65 @@ export interface components {
             username: string;
             /** Password */
             password: string;
+        };
+        /** EnrichmentBatchIn */
+        EnrichmentBatchIn: {
+            /** Items */
+            items?: components["schemas"]["EnrichmentBatchItemIn"][];
+            /**
+             * Warm
+             * @default true
+             */
+            warm?: boolean;
+        };
+        /** EnrichmentBatchItemIn */
+        EnrichmentBatchItemIn: {
+            /** Key */
+            key: string;
+            /** Track Id */
+            track_id?: number | null;
+            /** Nd Song Id */
+            nd_song_id?: string | null;
+            /** Ref */
+            ref?: string | null;
+            /**
+             * Artist
+             * @default
+             */
+            artist?: string;
+            /**
+             * Title
+             * @default
+             */
+            title?: string;
+        };
+        /** EnrichmentBatchItemOut */
+        EnrichmentBatchItemOut: {
+            /** Track Id */
+            track_id: number | null;
+            facts: components["schemas"]["SongFactsOut"] | null;
+            video: components["schemas"]["MusicVideoOut"] | null;
+            /** Spotify Plays */
+            spotify_plays: number | null;
+            /** Spotify Id */
+            spotify_id: string | null;
+            /**
+             * Spotify Checked
+             * @default false
+             */
+            spotify_checked: boolean;
+            /**
+             * Pending
+             * @default false
+             */
+            pending: boolean;
+        };
+        /** EnrichmentBatchOut */
+        EnrichmentBatchOut: {
+            /** Items */
+            items: {
+                [key: string]: components["schemas"]["EnrichmentBatchItemOut"];
+            };
         };
         /** EntityHistoryOut */
         EntityHistoryOut: {
@@ -34780,6 +34859,39 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    batch_enrichment_api_enrichment_batch_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EnrichmentBatchIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnrichmentBatchOut"];
+                };
             };
             /** @description Validation Error */
             422: {

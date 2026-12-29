@@ -1,4 +1,5 @@
 import { listChanged } from './cards';
+import { retryPendingEnrichment } from './enrichmentStore';
 import { hubEvents } from './events';
 import { coalesceInvalidate, queryClient } from './queryClient';
 import { qk } from './queryKeys';
@@ -59,9 +60,30 @@ export function startQuerySync(): () => void {
     coalesceInvalidate('insights', qk.insights.all);
     coalesceInvalidate('social', qk.social.all);
   });
+  const pendingTrackIds = new Set<number>();
+  let retryAll = false;
+  let enrichmentTimer: ReturnType<typeof setTimeout> | undefined;
+  const flushEnrichmentRetry = () => {
+    enrichmentTimer = undefined;
+    const full = retryAll;
+    const snapshot = new Set(pendingTrackIds);
+    pendingTrackIds.clear();
+    retryAll = false;
+    void retryPendingEnrichment(full ? undefined : snapshot);
+  };
+  const scheduleEnrichmentRetry = (trackId?: number) => {
+    if (typeof trackId === 'number') pendingTrackIds.add(trackId);
+    else retryAll = true;
+    if (enrichmentTimer !== undefined) return;
+    enrichmentTimer = setTimeout(flushEnrichmentRetry, 500);
+  };
   const offReconnect = hubEvents.on('reconnect', () => {
     void queryClient.invalidateQueries({ queryKey: ['library'], type: 'inactive', refetchType: 'none' });
     void queryClient.invalidateQueries({ type: 'active' });
+    scheduleEnrichmentRetry();
+  });
+  const offEnrichment = hubEvents.on('enrichment', (ev) => {
+    scheduleEnrichmentRetry(ev.track_id);
   });
   return () => {
     offMarks();
@@ -72,5 +94,9 @@ export function startQuerySync(): () => void {
     offAppearance();
     offTaste();
     offReconnect();
+    offEnrichment();
+    pendingTrackIds.clear();
+    retryAll = false;
+    if (enrichmentTimer !== undefined) clearTimeout(enrichmentTimer);
   };
 }

@@ -58,6 +58,7 @@ from app.playlists_mirror import loop as playlists_loop
 from app.plays import scrobbles_loop
 from app.releases import loop as releases_loop
 from app.tidy import ai_flush, lyric_sources, reconcile_editions, recordings, scan_wrong_audio, spotify_isrc
+from app.track_enrichment import enrichment_warmer_loop
 from app.uncensor_audio import loop as uncensor_loop
 from app.updates import loop as updates_loop
 from app.vocal import loop as vocal_loop
@@ -131,6 +132,7 @@ async def start_worker_tasks(pool: WorkerPool) -> list[asyncio.Task]:
     tasks.append(_loop_task(scan_wrong_audio.loop(), "wrong-audio"))
     tasks.append(_loop_task(lyrics_translate_loop(), "lyrics-translate"))
     tasks.append(_loop_task(artist_pages_loop(), "artist-pages"))
+    tasks.append(_loop_task(enrichment_warmer_loop(), "enrichment-warmer"))
 
     async def fold_stubs() -> None:
         if folded := await fold_known():

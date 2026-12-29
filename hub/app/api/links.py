@@ -145,17 +145,10 @@ class SpotifyPlaysOut(Schema):
 
 
 @router.get("/spotify-track")
-async def spotify_track(nd_song_id: str | None = None, ref: str | None = None, user: User = Depends(current_user),
-                        s: AsyncSession = Depends(get_session, scope="function")) -> SpotifyPlaysOut:
-    track = await track_of(s, nd_song_id=nd_song_id, ref=ref)
-    id_ = await links.spotify_id(s, track=track, ref=ref)
-    await s.commit()
-    if id_ and svc.spotify is not None:
-        try:
-            return SpotifyPlaysOut(spotify_plays=(await svc.spotify.track(id_)).spotify_plays, spotify_id=id_)
-        except (CatalogNotFound, *EXTERNAL_ERRORS, TypeError, ValueError, KeyError) as error:
-            log.info("Spotify track %s plays unavailable: %r", id_, error)
-    return SpotifyPlaysOut(spotify_plays=None, spotify_id=id_)
+async def spotify_track(nd_song_id: str | None = None, ref: str | None = None,
+                        user: User = Depends(current_user)) -> SpotifyPlaysOut:
+    sp_id, plays, _ = await links.fetch_and_cache_spotify_track_stats(nd_song_id=nd_song_id, ref=ref)
+    return SpotifyPlaysOut(spotify_plays=plays, spotify_id=sp_id)
 
 
 async def _spotify_audience(track: AudienceTrackIn) -> int | None:

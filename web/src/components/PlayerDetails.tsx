@@ -12,6 +12,16 @@ import {
   useAppearanceField,
   type PlayerCardStyle,
 } from '../lib/appearance';
+import { useKeptImage } from '../lib/deviceFiles';
+import {
+  SPOTIFY_FRESH_MS,
+  VIDEO_FRESH_MS,
+  isEnrichmentTimestampFresh,
+  rememberMusicVideo,
+  rememberSpotifyPlays,
+  useCachedEnrichment,
+  useEnrichmentHydrated,
+} from '../lib/enrichmentStore';
 import { filePickerTarget, openFindFile } from '../lib/findFile';
 import { fmtDuration, fmtNum } from '../lib/format';
 import { imageUrl } from '../lib/img';
@@ -121,7 +131,14 @@ export function PlayerDetails({
       <Credits track={track} info={info} phase={phase} error={error} waiting={waiting} local={local} cardStyle={cardStyle} unified={unified} />
       <PlayerTags tags={trackTags} tagsKey={tagKey({ library_track_id: libraryId })} title={track.title} cardStyle={cardStyle} unified={unified} />
       {!isUpload(track) && (
-        <SpotifyTrackPlays key={track.ref} track={track} songId={info?.nd_song_id || track.nd_song_id} cardStyle={cardStyle} unified={unified} />
+        <SpotifyTrackPlays
+          key={track.ref}
+          track={track}
+          libraryId={libraryId}
+          songId={info?.nd_song_id || track.nd_song_id}
+          cardStyle={cardStyle}
+          unified={unified}
+        />
       )}
       {!isUpload(track) && (
         <MusicVideoCard
@@ -214,21 +231,67 @@ export function shouldAnimateSpotifyReveal(wasWaiting: boolean, count: number | 
 
 function SpotifyTrackPlays({
   track,
+  libraryId,
   songId,
   cardStyle,
   unified,
 }: {
   track: ListenTrack;
+  libraryId?: number | null;
   songId?: string | null;
   cardStyle: PlayerCardStyle;
   unified: boolean;
 }) {
+  const online = useHubReachable();
+  const enrichmentHydrated = useEnrichmentHydrated();
+  const cached = useCachedEnrichment({
+    trackId: libraryId ?? null,
+    songId: songId ?? null,
+    ref: track.ref,
+    artist: track.artist,
+    title: track.title,
+  });
+  const freshSpotify =
+    track.spotify_plays != null ||
+    isEnrichmentTimestampFresh(cached?.spotifyAt, SPOTIFY_FRESH_MS);
   const fetched = useHubQuery({
     queryKey: qk.system.player('spotify-track', `${track.ref}:${songId ?? ''}`),
     queryFn: (signal) => api.spotifyTrack({ nd_song_id: songId, ref: track.ref }, signal),
-    enabled: track.spotify_plays == null,
+    enabled: enrichmentHydrated && online && !isUpload(track) && !freshSpotify,
   });
-  const count = track.spotify_plays ?? fetched.data?.spotify_plays;
+
+  useEffect(() => {
+    if (track.spotify_plays != null) {
+      rememberSpotifyPlays(
+        {
+          trackId: libraryId ?? null,
+          songId: songId ?? null,
+          ref: track.ref,
+          artist: track.artist,
+          title: track.title,
+        },
+        track.spotify_plays,
+        fetched.data?.spotify_id,
+      );
+      return;
+    }
+    if (fetched.data !== undefined) {
+      rememberSpotifyPlays(
+        {
+          trackId: libraryId ?? null,
+          songId: songId ?? null,
+          ref: track.ref,
+          artist: track.artist,
+          title: track.title,
+        },
+        fetched.data.spotify_plays ?? null,
+        fetched.data.spotify_id ?? null,
+        { markChecked: true },
+      );
+    }
+  }, [track.spotify_plays, fetched.data, libraryId, songId, track.ref, track.artist, track.title]);
+
+  const count = track.spotify_plays ?? fetched.data?.spotify_plays ?? cached?.spotifyPlays;
   const [wasWaiting] = useState(() => count == null);
   const [revealed, setRevealed] = useState(() => count != null);
   const animate = shouldAnimateSpotifyReveal(wasWaiting, count);
@@ -285,8 +348,18 @@ export function MusicVideoCard({
   unified: boolean;
 }) {
   const online = useHubReachable();
+  const enrichmentHydrated = useEnrichmentHydrated();
+  const cached = useCachedEnrichment({
+    trackId: libraryId ?? null,
+    songId: songId ?? null,
+    ref: track.ref,
+    artist: track.artist,
+    title: track.title,
+  });
+  const cachedVideo = cached?.video ?? undefined;
+  const freshVideo = cachedVideo !== undefined && isEnrichmentTimestampFresh(cached?.videoAt, VIDEO_FRESH_MS);
   const key = `${libraryId ?? ''}:${songId ?? ''}:${track.ref}:${track.artist}:${track.title}`;
-  const { data } = useHubQuery({
+  const { data: queryData } = useHubQuery({
     queryKey: qk.system.musicVideo(key),
     queryFn: (signal) =>
       api.musicVideoInfo(
@@ -300,15 +373,36 @@ export function MusicVideoCard({
         },
         signal,
       ),
-    enabled: online && !isUpload(track),
+    enabled: enrichmentHydrated && online && !isUpload(track) && !freshVideo,
     staleTime: 10 * 60_000,
   });
 
+  useEffect(() => {
+    if (!queryData) return;
+    rememberMusicVideo(
+      {
+        trackId: libraryId ?? null,
+        songId: songId ?? null,
+        ref: track.ref,
+        artist: track.artist,
+        title: track.title,
+      },
+      queryData,
+      { cacheThumb: true },
+    );
+  }, [queryData, libraryId, songId, track.ref, track.artist, track.title]);
+
+  const data = queryData ?? cachedVideo;
+  const keptThumb = useKeptImage(data?.thumbnail_url ?? null);
   const found = !!data?.found;
   const [wasWaiting] = useState(() => !found);
   const [revealed, setRevealed] = useState(() => found);
   const animate = wasWaiting && found;
-  const thumbCandidates = videoThumbnailCandidates(data, online);
+  const baseThumbs = videoThumbnailCandidates(data, online);
+  const thumbCandidates =
+    keptThumb && keptThumb !== data?.thumbnail_url
+      ? [keptThumb, ...baseThumbs.filter((u) => u !== keptThumb)]
+      : baseThumbs;
   const thumbScope = `${key}:${online ? 1 : 0}:${thumbCandidates.join('|')}`;
   const [failedThumbState, setFailedThumbState] = useState<{ scope: string; urls: readonly string[] } | null>(null);
   const failedThumbs = failedThumbState?.scope === thumbScope ? failedThumbState.urls : [];

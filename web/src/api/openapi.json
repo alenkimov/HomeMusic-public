@@ -21512,6 +21512,48 @@
      }
     }
    }
+  },
+  "/api/enrichment/batch": {
+   "post": {
+    "tags": [
+     "listen"
+    ],
+    "summary": "Batch Enrichment",
+    "description": "Return cached enrichment rows from PostgreSQL without performing external requests.",
+    "operationId": "batch_enrichment_api_enrichment_batch_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/EnrichmentBatchIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/EnrichmentBatchOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -29075,6 +29117,182 @@
      "password"
     ],
     "title": "EmailRegisterIn"
+   },
+   "EnrichmentBatchIn": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/EnrichmentBatchItemIn"
+      },
+      "type": "array",
+      "maxItems": 200,
+      "title": "Items"
+     },
+     "warm": {
+      "type": "boolean",
+      "title": "Warm",
+      "default": true
+     }
+    },
+    "type": "object",
+    "title": "EnrichmentBatchIn"
+   },
+   "EnrichmentBatchItemIn": {
+    "properties": {
+     "key": {
+      "type": "string",
+      "maxLength": 320,
+      "minLength": 1,
+      "title": "Key"
+     },
+     "track_id": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "exclusiveMinimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Track Id"
+     },
+     "nd_song_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 128
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Nd Song Id"
+     },
+     "ref": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 280
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ref"
+     },
+     "artist": {
+      "type": "string",
+      "maxLength": 300,
+      "title": "Artist",
+      "default": ""
+     },
+     "title": {
+      "type": "string",
+      "maxLength": 300,
+      "title": "Title",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "key"
+    ],
+    "title": "EnrichmentBatchItemIn"
+   },
+   "EnrichmentBatchItemOut": {
+    "properties": {
+     "track_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Track Id"
+     },
+     "facts": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/SongFactsOut"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "video": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/MusicVideoOut"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "spotify_plays": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Spotify Plays"
+     },
+     "spotify_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Spotify Id"
+     },
+     "spotify_checked": {
+      "type": "boolean",
+      "title": "Spotify Checked",
+      "default": false
+     },
+     "pending": {
+      "type": "boolean",
+      "title": "Pending",
+      "default": false
+     }
+    },
+    "type": "object",
+    "required": [
+     "track_id",
+     "facts",
+     "video",
+     "spotify_plays",
+     "spotify_id",
+     "spotify_checked",
+     "pending"
+    ],
+    "title": "EnrichmentBatchItemOut"
+   },
+   "EnrichmentBatchOut": {
+    "properties": {
+     "items": {
+      "additionalProperties": {
+       "$ref": "#/components/schemas/EnrichmentBatchItemOut"
+      },
+      "type": "object",
+      "title": "Items"
+     }
+    },
+    "type": "object",
+    "required": [
+     "items"
+    ],
+    "title": "EnrichmentBatchOut"
    },
    "EntityHistoryOut": {
     "properties": {

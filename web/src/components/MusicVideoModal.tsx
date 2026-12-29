@@ -3,6 +3,14 @@ import { api } from '../api/client';
 import type { MusicVideoOut } from '../api/types';
 import { useBackDismiss } from '../lib/backDismiss';
 import { useDesktop } from '../lib/desktop';
+import { useKeptImage } from '../lib/deviceFiles';
+import {
+  VIDEO_FRESH_MS,
+  isEnrichmentTimestampFresh,
+  rememberMusicVideo,
+  useCachedEnrichment,
+  useEnrichmentHydrated,
+} from '../lib/enrichmentStore';
 import { fmtDuration } from '../lib/format';
 import { pause } from '../lib/listenControls';
 import {
@@ -52,7 +60,12 @@ function MusicVideoStage({
   onClose: () => void;
 }) {
   const youtubeId = videoInfo?.found && isValidYoutubeId(videoInfo.youtube_id) ? videoInfo.youtube_id : null;
-  const thumbCandidates = videoThumbnailCandidates(videoInfo, online);
+  const keptThumb = useKeptImage(videoInfo?.thumbnail_url ?? null);
+  const baseThumbs = videoThumbnailCandidates(videoInfo, online);
+  const thumbCandidates =
+    keptThumb && keptThumb !== videoInfo?.thumbnail_url
+      ? [keptThumb, ...baseThumbs.filter((u) => u !== keptThumb)]
+      : baseThumbs;
   const thumbScope = `${youtubeId ?? ''}:${online ? 1 : 0}:${thumbCandidates.join('|')}`;
   const [failedThumbState, setFailedThumbState] = useState<{ scope: string; urls: readonly string[] } | null>(null);
   const failedThumbs = failedThumbState?.scope === thumbScope ? failedThumbState.urls : [];
@@ -132,12 +145,23 @@ function ActiveMusicVideoModal({ target }: { target: MusicVideoTarget }) {
   const desktop = useDesktop();
   const nativeIos = isNativeIos();
   const online = useHubReachable();
+  const enrichmentHydrated = useEnrichmentHydrated();
 
   useBackDismiss(true, () => dialogRef.current?.close());
 
   useEffect(() => {
     pause();
   }, []);
+
+  const cached = useCachedEnrichment({
+    trackId: target.track_id ?? null,
+    songId: target.nd_song_id ?? null,
+    ref: target.ref ?? null,
+    artist: target.artist,
+    title: target.title,
+  });
+  const cachedVideo = cached?.video ?? undefined;
+  const freshVideo = cachedVideo !== undefined && isEnrichmentTimestampFresh(cached?.videoAt, VIDEO_FRESH_MS);
 
   const infoQuery = useHubQuery({
     queryKey: qk.system.musicVideo(`${target.track_id ?? ''}:${target.nd_song_id ?? ''}:${target.ref ?? ''}:${target.artist}:${target.title}`),
@@ -153,10 +177,25 @@ function ActiveMusicVideoModal({ target }: { target: MusicVideoTarget }) {
         },
         signal,
       ),
-    enabled: !target.preloaded,
+    enabled: enrichmentHydrated && online && !target.preloaded && !freshVideo,
   });
 
-  const videoInfo = target.preloaded ?? infoQuery.data;
+  useEffect(() => {
+    if (!infoQuery.data) return;
+    rememberMusicVideo(
+      {
+        trackId: target.track_id ?? null,
+        songId: target.nd_song_id ?? null,
+        ref: target.ref ?? null,
+        artist: target.artist,
+        title: target.title,
+      },
+      infoQuery.data,
+      { cacheThumb: true },
+    );
+  }, [infoQuery.data, target.track_id, target.nd_song_id, target.ref, target.artist, target.title]);
+
+  const videoInfo = target.preloaded ?? infoQuery.data ?? cachedVideo;
 
   useEffect(() => {
     if (!desktop && nativeIos && videoInfo?.found && isValidYoutubeId(videoInfo.youtube_id)) {
@@ -228,8 +267,8 @@ function ActiveMusicVideoModal({ target }: { target: MusicVideoTarget }) {
         <MusicVideoStage
           target={target}
           videoInfo={videoInfo}
-          infoLoading={!target.preloaded && infoQuery.loading}
-          infoError={!target.preloaded ? infoQuery.error : undefined}
+          infoLoading={!videoInfo && infoQuery.loading}
+          infoError={!videoInfo ? infoQuery.error : undefined}
           desktop={desktop}
           online={online}
           onClose={() => dialogRef.current?.close()}
