@@ -138,8 +138,11 @@ export function SearchPage({ initialQuery, initialTab }: { initialQuery: string;
     setLocalTab(initialTab);
   }
 
-  const commitMobileSearch = useCallback((submittedText?: string) => {
-    if (submitMobileQuery(submittedText ?? localQ)) setLocalImmediateSeq((n) => n + 1);
+  const commitMobileSearch = useCallback(() => {
+    const link = spotifyURL(localQ);
+    if (link) { navigate(`/open?url=${enc(link)}`); return; }
+    setLocalImmediateSeq((n) => n + 1);
+    if (localQ.trim().length >= 2) remember({ kind: 'query', title: localQ.trim() });
   }, [localQ]);
 
   useEffect(() => {
@@ -211,7 +214,7 @@ export function SearchPage({ initialQuery, initialTab }: { initialQuery: string;
       {!desktop && (
         <>
           <div aria-hidden="true" className="h-14" />
-          <MobileSearchDock open value={localQ} onChange={setLocalQ} onSubmit={commitMobileSearch} focusSeq={mobileFocusSeq} placeholder="Что ищем?" enableVoice />
+          <MobileSearchDock open value={localQ} onChange={setLocalQ} onSubmit={commitMobileSearch} focusSeq={mobileFocusSeq} placeholder="Что ищем?" />
         </>
       )}
     </div>
@@ -219,16 +222,6 @@ export function SearchPage({ initialQuery, initialTab }: { initialQuery: string;
 }
 
 type SearchRun = Pick<ReturnType<typeof useLiveSearch>, 'data' | 'loading' | 'error' | 'reload'>;
-
-function submitMobileQuery(text: string): boolean {
-  const link = spotifyURL(text);
-  if (link) {
-    navigate(`/open?url=${enc(link)}`);
-    return false;
-  }
-  if (text.trim().length >= 2) remember({ kind: 'query', title: text.trim() });
-  return true;
-}
 
 /** «Недавнее» gets a line: a result was opened, or a query asked for. It is a convenience — a line that could not
  * be written is not worth a word to the listener. */

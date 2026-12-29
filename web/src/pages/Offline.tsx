@@ -31,11 +31,6 @@ import { Link, navigate } from '../lib/router';
 import { confirmDialog, toast } from '../lib/ui';
 import { hasOfflineWavePool, startOfflineWave } from '../lib/wave';
 import { isDesktop } from '../lib/desktop';
-import {
-  downloadTinyAsrModels,
-  removeTinyAsrModels,
-  useTinyAsrState,
-} from '../lib/tinyAsrOffline';
 
 /** «Офлайн» (from «Меню»): what is on this device and what the Hub keeps. The cache of what was heard (`lib/heard.ts`)
  * and its limit; «Любимое» kept by itself; the lists kept on this device and the room they take — a list is let go
@@ -259,7 +254,6 @@ export function OfflinePage() {
             )}
           </section>
         )}
-        {offlineSupported() && <VoiceSearchCacheCard />}
         {!offlineSupported() ? (
           <Notice kind="info">Скачивание плейлистов и офлайн-режим доступны в мобильном приложении HomeMusic для iPhone и Android.</Notice>
         ) : !kept.lists.length ? (
@@ -371,80 +365,5 @@ export function OfflinePage() {
         </p>
       </div>
     </div>
-  );
-}
-
-function VoiceSearchCacheCard() {
-  const voiceState = useTinyAsrState();
-
-  const removeVoiceModel = async () => {
-    if (await confirmDialog({
-      title: 'Удалить офлайн-модель голосового поиска?',
-      body: 'Около 34 МБ освободятся на устройстве. Без сети голосовой поиск перестанет работать, пока вы не скачаете модель снова.',
-      okLabel: 'Удалить',
-      danger: true,
-    })) {
-      await removeTinyAsrModels();
-    }
-  };
-
-  return (
-    <section aria-label="Голосовой поиск" className="space-y-3 rounded-2xl bg-surface px-4 py-4">
-      <div className="flex items-center gap-2">
-        <Icon name="mic" size={20} className="text-accent" />
-        <h2 className="font-semibold">Голосовой поиск (TinyASR · 34 МБ)</h2>
-      </div>
-      <p className="text-sm text-muted">
-        Локальное распознавание речи (русский, английский, украинский) прямо в браузере без отправки аудио на сервер.
-      </p>
-      {voiceState.status === 'downloading' ? (
-        <div className="space-y-2">
-          <p className="text-sm tabular-nums text-muted" role="status">
-            Загрузка голосовой модели… {fmtSize(voiceState.progress.loadedBytes)} из {fmtSize(voiceState.progress.totalBytes)} ({voiceState.progress.percent} %)
-          </p>
-          <div
-            className="h-1.5 w-full overflow-hidden rounded-full bg-raised"
-            role="progressbar"
-            aria-valuenow={voiceState.progress.percent}
-            aria-valuemin={0}
-            aria-valuemax={100}
-          >
-            <div
-              className="h-full rounded-full bg-accent transition-[width] duration-150"
-              style={{ width: `${voiceState.progress.percent}%` }}
-            />
-          </div>
-        </div>
-      ) : (
-        <p className="text-sm tabular-nums text-muted" role="status">
-          {voiceState.status === 'ready'
-            ? 'Готово к работе без сети'
-            : voiceState.status === 'unsupported'
-              ? 'Не поддерживается в этом браузере'
-              : 'Модель не скачана — загрузится при первом нажатии на микрофон'}
-        </p>
-      )}
-      {voiceState.error && voiceState.status !== 'downloading' && (
-        <p className="text-sm text-danger">{voiceState.error}</p>
-      )}
-      <div className="flex flex-wrap gap-2">
-        {voiceState.status === 'ready' ? (
-          <Button small icon="trash" onClick={() => void removeVoiceModel()}>
-            Удалить кэш
-          </Button>
-        ) : (
-          <Button
-            small
-            variant="primary"
-            icon="download"
-            busy={voiceState.status === 'downloading'}
-            disabled={voiceState.status === 'unsupported'}
-            onClick={() => void attempt(() => downloadTinyAsrModels())}
-          >
-            Скачать
-          </Button>
-        )}
-      </div>
-    </section>
   );
 }
