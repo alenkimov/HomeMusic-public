@@ -1,4 +1,4 @@
-"""Official YouTube music video discovery, Hub-cached HD 720p MP4 preparation, and thumbnail proxy."""
+"""Official YouTube music video discovery and thumbnail proxy."""
 
 from __future__ import annotations
 
@@ -6,24 +6,18 @@ import asyncio
 import logging
 import os
 import re
-import shutil
 import tempfile
-import time
-import warnings
 from dataclasses import dataclass
 from datetime import timedelta
-from http.cookiejar import LoadError, MozillaCookieJar
 from pathlib import Path
 
 import httpx
-import yt_dlp
 from rapidfuzz import fuzz
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
-from yt_dlp.utils import DownloadError, ExtractorError
 
-from app import outbound, song_facts
+from app import song_facts
 from app.config import get_settings
 from app.db import session_scope
 from app.errors import EXTERNAL_ERRORS, ServiceError
@@ -33,17 +27,14 @@ from app.models.base import utcnow
 from app.models.enrichment import MusicVideoCache, SongFactsCache
 from app.models.library import Track
 from app.net import make_client
-from app.providers.ytdlp import BOT_MESSAGE, COOKIES_MESSAGE, RATE_MESSAGE, detect_js_runtimes
 from app.providers.ytdlp_results import WATCH_URL, ytm_client_version, ytm_items
-from app.proxy_manager import redact_proxy_url
 
 log = logging.getLogger(__name__)
 
 YOUTUBE_ID_RE = re.compile(r"\A[A-Za-z0-9_-]{11}\Z")
 FOUND_TTL = timedelta(days=90)
 NONE_TTL = timedelta(days=14)
-MAX_CLIPS_BYTES = 2_500 * 1024 * 1024
-MIN_CLIP_BYTES = 32_768
+MAX_THUMBS_BYTES = 64 * 1024 * 1024
 
 YTM_API_URL = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false"
 YTM_VIDEOS_PARAMS = "EgWKAQIQAWoKEAkQBRAKEAMQBA=="
@@ -52,14 +43,12 @@ ITUNES_SEARCH_URL = "https://itunes.apple.com/search"
 GENIUS_SEARCH_URL = "https://genius.com/api/search/song"
 GENIUS_SONG_URL = "https://genius.com/api/songs/{song_id}"
 THUMB_URLS = (
-    "https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
-    "https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
+    "https://img.youtube.com/vi/{vid}/hqdefault.jpg",
+    "https://img.youtube.com/vi/{vid}/mqdefault.jpg",
 )
-CLIP_FORMAT = (
-    "bestvideo[height<=720][vcodec^=avc1][ext=mp4]+bestaudio[ext=m4a]"
-    "/bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]"
-    "/best[height<=720][ext=mp4]/18"
-)
+DIRECT_THUMB_URL = "https://img.youtube.com/vi/{vid}/hqdefault.jpg"
+EMBED_URL = "https://www.youtube-nocookie.com/embed/{vid}?autoplay=1&playsinline=1&rel=0"
+APP_URL = "youtube://www.youtube.com/watch?v={vid}"
 
 _PARENS_RE = re.compile(r"\s*[\(\[][^\)\]]*[\)\]]\s*")
 _DURATION_RE = re.compile(r"^\d+(?::\d{2}){1,2}$")
@@ -87,14 +76,6 @@ _NON_CLIP_RE = re.compile(
 _LIVE_CLIP_RE = re.compile(r"(?:\blive\b|концерт|\bconcert\b|\btour\b)", re.IGNORECASE)
 _LIVE_TRACK_RE = re.compile(r"(?:\blive\b|концерт)", re.IGNORECASE)
 
-_CLIP_DOWNLOAD_SEM = asyncio.Semaphore(2)
-_INFLIGHT_CLIPS: dict[str, asyncio.Task[Path]] = {}
-
-
-class ValidationError(ValueError):
-    """Invalid music video identifier or request input."""
-
-
 @dataclass(frozen=True, slots=True)
 class MusicVideoInfo:
     found: bool
@@ -104,8 +85,9 @@ class MusicVideoInfo:
     channel: str | None = None
     duration_s: int | None = None
     thumbnail_url: str | None = None
-    stream_url: str | None = None
-    ready: bool = False
+    direct_thumbnail_url: str | None = None
+    embed_url: str | None = None
+    app_url: str | None = None
     source: str | None = None
 
 
@@ -154,6 +136,10 @@ def _as_str(value: object) -> str:
     return value if isinstance(value, str) else ""
 
 
+class ValidationError(ValueError):
+    """Invalid music video identifier or request input."""
+
+
 def validate_youtube_id(youtube_id: str) -> str:
     if not YOUTUBE_ID_RE.fullmatch(youtube_id):
         raise ValidationError("Некорректный идентификатор видео")
@@ -162,21 +148,6 @@ def validate_youtube_id(youtube_id: str) -> str:
 
 def clips_dir() -> Path:
     return get_settings().staging_dir / "clips"
-
-
-def clip_file_path(youtube_id: str) -> Path | None:
-    vid = validate_youtube_id(youtube_id)
-    path = clips_dir() / f"{vid}.mp4"
-    try:
-        if path.is_file() and path.stat().st_size > MIN_CLIP_BYTES:
-            return path
-    except OSError:
-        return None
-    return None
-
-
-def is_clip_ready(youtube_id: str) -> bool:
-    return clip_file_path(youtube_id) is not None
 
 
 def is_non_clip_title(video_title: str, track_title: str) -> bool:
@@ -368,10 +339,17 @@ def _build_info(
     source: str | None,
 ) -> MusicVideoInfo:
     return MusicVideoInfo(
-        found=True, youtube_id=vid, youtube_url=WATCH_URL.format(id=vid),
-        title=title, channel=channel, duration_s=duration_s,
-        thumbnail_url=f"/api/video/thumb/{vid}", stream_url=f"/api/video/stream/{vid}",
-        ready=is_clip_ready(vid), source=source,
+        found=True,
+        youtube_id=vid,
+        youtube_url=WATCH_URL.format(id=vid),
+        title=title,
+        channel=channel,
+        duration_s=duration_s,
+        thumbnail_url=f"/api/video/thumb/{vid}",
+        direct_thumbnail_url=DIRECT_THUMB_URL.format(vid=vid),
+        embed_url=EMBED_URL.format(vid=vid),
+        app_url=APP_URL.format(vid=vid),
+        source=source,
     )
 
 
@@ -684,58 +662,25 @@ async def discover_music_video(
     return _info_from_found(found) if found is not None else MusicVideoInfo(found=False)
 
 
-class _ClipYdlLogger:
-    def debug(self, msg: str) -> None:
-        if not msg.startswith("[debug]"):
-            log.debug("%s", redact_proxy_url(msg))
-
-    def info(self, msg: str) -> None:
-        log.debug("%s", redact_proxy_url(msg))
-
-    def warning(self, msg: str) -> None:
-        log.warning("clip yt-dlp: %s", redact_proxy_url(msg))
-
-    def error(self, msg: str) -> None:
-        log.error("clip yt-dlp: %s", redact_proxy_url(msg))
-
-
-def _translate_ytdlp_error(msg: str) -> ServiceError:
-    text = msg.lower().replace("’", "'")
-    if "cookies" in text and ("no longer valid" in text or "rotated" in text):
-        return ServiceError("youtube", "auth", COOKIES_MESSAGE)
-    if "confirm you're not a bot" in text:
-        return ServiceError("youtube", "refused", BOT_MESSAGE)
-    if "http error 429" in text or "too many requests" in text:
-        return ServiceError("youtube", "limited", RATE_MESSAGE)
-    if any(token in text for token in ("video unavailable", "private video", "removed", "not available")):
-        return ServiceError("youtube", "not_found", "Клип недоступен или удалён на YouTube.")
-    if any(token in text for token in ("sign in to confirm your age", "age-restricted")):
-        return ServiceError("youtube", "auth", "YouTube ограничил доступ к этому клипу.")
-    if any(token in text for token in ("timed out", "timeout", "connection", "http error 5")):
-        return ServiceError("youtube", "unavailable", "Не удалось загрузить клип с YouTube — попробуйте позже.")
-    return ServiceError("youtube", "refused", "Не удалось подготовить клип с YouTube — попробуйте позже.")
-
-
-def _prune_clips(target_dir: Path, *, keep: Path | None = None) -> None:
+def _prune_thumbs(target_dir: Path, *, keep: Path | None = None) -> None:
     entries: list[tuple[float, int, Path]] = []
     total = 0
-    for ext in ("*.mp4", "*.jpg"):
-        for path in target_dir.glob(ext):
-            if path.name.startswith("."):
-                continue
-            try:
-                st = path.stat()
-            except OSError as exc:
-                log.debug("clips: stat skipped %s: %r", path, exc)
-                continue
-            total += st.st_size
-            entries.append((st.st_mtime, st.st_size, path))
-    if total <= MAX_CLIPS_BYTES:
+    for path in target_dir.glob("*.jpg"):
+        if path.name.startswith("."):
+            continue
+        try:
+            st = path.stat()
+        except OSError as exc:
+            log.debug("thumbs: stat skipped %s: %r", path, exc)
+            continue
+        total += st.st_size
+        entries.append((st.st_mtime, st.st_size, path))
+    if total <= MAX_THUMBS_BYTES:
         return
     entries.sort(key=lambda item: item[0])
     keep_resolved = keep.resolve() if keep is not None else None
     for _, size, path in entries:
-        if total <= MAX_CLIPS_BYTES:
+        if total <= MAX_THUMBS_BYTES:
             break
         if keep_resolved is not None and path.resolve() == keep_resolved:
             continue
@@ -743,102 +688,7 @@ def _prune_clips(target_dir: Path, *, keep: Path | None = None) -> None:
             path.unlink()
             total -= size
         except OSError as exc:
-            log.warning("clips: failed to prune %s: %r", path, exc)
-
-
-def _download_clip_sync(youtube_id: str) -> Path:
-    vid = validate_youtube_id(youtube_id)
-    target_dir = clips_dir()
-    target_dir.mkdir(parents=True, exist_ok=True)
-    final_path = target_dir / f"{vid}.mp4"
-    tmp_dir = Path(tempfile.mkdtemp(prefix=f".tmp_{vid}_", dir=target_dir))
-    watch_url = WATCH_URL.format(id=vid)
-    pid, proxy, _ = outbound.proxy_route("youtube")
-    t0 = time.monotonic()
-
-    opts: dict[str, object] = {
-        "quiet": True, "no_warnings": False, "noprogress": True, "noplaylist": True,
-        "socket_timeout": 30, "retries": 2, "fragment_retries": 2, "extractor_retries": 1,
-        "max_filesize": 250 * 1024 * 1024, "format": CLIP_FORMAT, "merge_output_format": "mp4",
-        "postprocessor_args": {"merger": ["-movflags", "+faststart"]},
-        "outtmpl": str(tmp_dir / f"{vid}.%(ext)s"), "logger": _ClipYdlLogger(),
-    }
-    if proxy:
-        opts["proxy"] = proxy
-    if po_url := os.environ.get("YTDLP_POT_BASE_URL"):
-        opts["extractor_args"] = {"youtubepot-bgutilhttp": {"base_url": [po_url]}}
-    if cache_dir := os.environ.get("YTDLP_CACHE_DIR"):
-        opts["cachedir"] = cache_dir
-    if js := detect_js_runtimes():
-        opts["js_runtimes"] = js
-    ffmpeg = os.environ.get("FFMPEG_BIN")
-    if ffmpeg and os.path.sep in ffmpeg:
-        opts["ffmpeg_location"] = ffmpeg
-
-    cookies = MozillaCookieJar()
-    if cookies_path := os.environ.get("YTDLP_COOKIES_FILE"):
-        try:
-            with warnings.catch_warnings():
-                warnings.filterwarnings("ignore", category=UserWarning, module="http.cookiejar")
-                cookies.load(cookies_path, ignore_discard=True, ignore_expires=True)
-        except (OSError, LoadError, ValueError):
-            shutil.rmtree(tmp_dir, ignore_errors=True)
-            raise ServiceError(
-                "youtube", "auth",
-                "Не удалось прочитать cookies YouTube. Владельцу сервера нужно проверить файл cookies.",
-            ) from None
-
-    rec_status: int | None = None
-    rec_size: int | None = None
-    rec_error: str | None = None
-    try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            for cookie in cookies:
-                if cookie.domain.lstrip(".") == "youtube.com" or cookie.domain.endswith(".youtube.com"):
-                    if cookie.expires == 0:
-                        cookie.expires, cookie.discard = None, True
-                    ydl.cookiejar.set_cookie(cookie)
-            info = _as_dict(ydl.extract_info(watch_url, download=False))
-            dur = info.get("duration")
-            if isinstance(dur, (int, float)) and dur > 1200:
-                raise ServiceError("youtube", "refused", "Клип слишком длинный для кеширования (более 20 минут).")
-            if hasattr(ydl, "process_ie_result"):
-                info = _as_dict(ydl.process_ie_result(info, download=True))
-            else:
-                info = _as_dict(ydl.extract_info(watch_url, download=True))
-        produced: Path | None = None
-        for raw_dl in _as_list(info.get("requested_downloads")):
-            fp = _as_str(_as_dict(raw_dl).get("filepath"))
-            if fp and Path(fp).is_file():
-                produced = Path(fp)
-                break
-        if produced is None:
-            candidates = sorted(tmp_dir.glob("*.mp4"), key=lambda p: p.stat().st_size, reverse=True)
-            produced = candidates[0] if candidates else None
-        if produced is None or produced.stat().st_size <= MIN_CLIP_BYTES:
-            raise ServiceError("youtube", "bad_answer", "YouTube вернул пустой или повреждённый видеофайл.")
-        rec_size = produced.stat().st_size
-        os.replace(produced, final_path)
-        _prune_clips(target_dir, keep=final_path)
-        rec_status = 200
-        return final_path
-    except ServiceError as exc:
-        rec_error = exc.kind
-        raise
-    except (DownloadError, ExtractorError) as exc:
-        err = _translate_ytdlp_error(str(exc))
-        rec_error = err.kind
-        raise err from None
-    except OSError as exc:
-        rec_error = type(exc).__name__
-        raise ServiceError("youtube", "unavailable", "Не удалось сохранить клип на диск сервера.") from None
-    finally:
-        outbound.record(
-            service="youtube", method="GET", host="www.youtube.com",
-            path=outbound.clean_path(watch_url), elapsed_s=time.monotonic() - t0,
-            status=rec_status, size=rec_size, error=rec_error, proxy_id=pid,
-        )
-        shutil.rmtree(tmp_dir, ignore_errors=True)
+            log.warning("thumbs: failed to prune %s: %r", path, exc)
 
 
 async def _ensure_registered_clip(vid: str) -> None:
@@ -852,36 +702,6 @@ async def _ensure_registered_clip(vid: str) -> None:
         raise ServiceError("youtube", "not_found", "Клип не зарегистрирован в каталоге треков.")
 
 
-async def prepare_clip(youtube_id: str, *, require_cached: bool = False) -> Path:
-    """Download and cache a 720p H.264/AAC MP4 clip with per-video concurrency deduplication."""
-    vid = validate_youtube_id(youtube_id)
-    if (existing := await asyncio.to_thread(clip_file_path, vid)) is not None:
-        await asyncio.to_thread(os.utime, existing)
-        return existing
-    if require_cached:
-        await _ensure_registered_clip(vid)
-    task = _INFLIGHT_CLIPS.get(vid)
-    if task is None or task.done():
-        async def _run() -> Path:
-            async with _CLIP_DOWNLOAD_SEM:
-                if (ready := await asyncio.to_thread(clip_file_path, vid)) is not None:
-                    await asyncio.to_thread(os.utime, ready)
-                    return ready
-                return await asyncio.to_thread(_download_clip_sync, vid)
-
-        task = asyncio.create_task(_run())
-        _INFLIGHT_CLIPS[vid] = task
-
-        def _cleanup(done: asyncio.Task[Path]) -> None:
-            if _INFLIGHT_CLIPS.get(vid) is done:
-                _INFLIGHT_CLIPS.pop(vid, None)
-            if not done.cancelled():
-                done.exception()
-
-        task.add_done_callback(_cleanup)
-    return await asyncio.shield(task)
-
-
 def _write_thumb_sync(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=f".thumb_{path.stem}_", dir=path.parent)
@@ -892,12 +712,15 @@ def _write_thumb_sync(path: Path, data: bytes) -> None:
     except OSError:
         Path(tmp_name).unlink(missing_ok=True)
         raise
+    _prune_thumbs(path.parent, keep=path)
 
 
 def _read_thumb_sync(path: Path) -> bytes | None:
     try:
         if path.is_file() and path.stat().st_size > 0:
-            return path.read_bytes()
+            data = path.read_bytes()
+            os.utime(path)
+            return data
     except OSError:
         return None
     return None

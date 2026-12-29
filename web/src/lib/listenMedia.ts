@@ -11,6 +11,7 @@ import {
   pushNativePosition,
   setNativeMediaHandlers,
 } from './nativeAndroid';
+import { isNativeIos } from './nativeIos';
 import { subscribeVersionLabels, titleWithVersion } from './versionLabels';
 
 // --- a soft start and stop -------------------------------------------------------------------------------------------
@@ -41,9 +42,13 @@ export function applyVolume() {
 
 setOnAudioGraphDeckAttached(applyVolume);
 
-export function cancelFade() {
+export function cancelFade(resetGain = false) {
   window.clearInterval(fadeTimer);
   fadeTimer = undefined;
+  if (resetGain) {
+    fadeInOnPlaying = false;
+    fadeGain = 1;
+  }
 }
 
 export function consumeFadeInOnPlaying(): boolean {
@@ -96,9 +101,8 @@ export function pauseAudio(a: HTMLAudioElement) {
   setState({ phase: 'paused' });
   setMediaPlaybackState('paused');
   updateMediaPosition(a.duration || getListenState().duration, a.currentTime, a.playbackRate);
-  // If audio has not actually buffered playable frames yet (resolving/loading), pause immediately
-  // without a silent 180ms fade window where `a.paused` stays false.
-  if (a.paused || (typeof a.readyState === 'number' && a.readyState < HTMLMediaElement.HAVE_FUTURE_DATA)) {
+  // On native iOS or unbuffered audio, pause immediately without a 180ms JS timer window.
+  if (isNativeIos() || a.paused || (typeof a.readyState === 'number' && a.readyState < HTMLMediaElement.HAVE_FUTURE_DATA)) {
     return hardPause(a);
   }
   fadeInOnPlaying = false;
@@ -112,7 +116,7 @@ export function playAudio(a: HTMLAudioElement, soft = false) {
   resumeAudioGraph(a);
   // Resuming during fade-out does not fire a new 'playing' event.
   if (soft && !a.paused) setMediaPlaybackState('playing');
-  fadeInOnPlaying = soft && !document.hidden;
+  fadeInOnPlaying = soft && !document.hidden && !isNativeIos();
   if (fadeInOnPlaying && !a.paused) {
     // still sounding, fading out from a pause a moment ago: back up from where it is
     fadeInOnPlaying = false;

@@ -28,7 +28,6 @@ import type {
   WindowsLatestOut,
   MeOut,
   MusicVideoOut,
-  MusicVideoPrepareOut,
   OkOut,
   PasskeyCreationOptionsOut,
   PasskeyListOut,
@@ -366,6 +365,4 @@ export const clientExtras = {
     },
     signal?: AbortSignal,
   ) => request<MusicVideoOut>('GET', withQuery('/api/video/info', q), { signal }),
-  prepareMusicVideo: (youtubeId: string, signal?: AbortSignal) =>
-    request<MusicVideoPrepareOut>('POST', `/api/video/prepare/${enc(youtubeId)}`, { signal }),
 };

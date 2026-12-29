@@ -21477,85 +21477,6 @@
     }
    }
   },
-  "/api/video/prepare/{youtube_id}": {
-   "post": {
-    "tags": [
-     "listen"
-    ],
-    "summary": "Prepare",
-    "description": "Download and cache the HD 720p MP4 clip on the Hub before opening the player.",
-    "operationId": "prepare_api_video_prepare__youtube_id__post",
-    "parameters": [
-     {
-      "name": "youtube_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "string",
-       "title": "Youtube Id"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "description": "Successful Response",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/MusicVideoPrepareOut"
-        }
-       }
-      }
-     },
-     "422": {
-      "description": "Validation Error",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      }
-     }
-    }
-   }
-  },
-  "/api/video/stream/{youtube_id}": {
-   "get": {
-    "tags": [
-     "listen"
-    ],
-    "summary": "Stream",
-    "description": "Stream a Hub-cached MP4 music video, handing byte-range delivery off to Caddy when available.",
-    "operationId": "stream_api_video_stream__youtube_id__get",
-    "parameters": [
-     {
-      "name": "youtube_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "string",
-       "title": "Youtube Id"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "description": "Successful Response"
-     },
-     "422": {
-      "description": "Validation Error",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      }
-     }
-    }
-   }
-  },
   "/api/video/thumb/{youtube_id}": {
    "get": {
     "tags": [
@@ -41900,7 +41821,7 @@
       ],
       "title": "Thumbnail Url"
      },
-     "stream_url": {
+     "direct_thumbnail_url": {
       "anyOf": [
        {
         "type": "string"
@@ -41909,12 +41830,29 @@
         "type": "null"
        }
       ],
-      "title": "Stream Url"
+      "title": "Direct Thumbnail Url"
      },
-     "ready": {
-      "type": "boolean",
-      "title": "Ready",
-      "default": false
+     "embed_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Embed Url"
+     },
+     "app_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "App Url"
      },
      "source": {
       "anyOf": [
@@ -41937,34 +41875,12 @@
      "channel",
      "duration_s",
      "thumbnail_url",
-     "stream_url",
-     "ready",
+     "direct_thumbnail_url",
+     "embed_url",
+     "app_url",
      "source"
     ],
     "title": "MusicVideoOut"
-   },
-   "MusicVideoPrepareOut": {
-    "properties": {
-     "youtube_id": {
-      "type": "string",
-      "title": "Youtube Id"
-     },
-     "ready": {
-      "type": "boolean",
-      "title": "Ready"
-     },
-     "stream_url": {
-      "type": "string",
-      "title": "Stream Url"
-     }
-    },
-    "type": "object",
-    "required": [
-     "youtube_id",
-     "ready",
-     "stream_url"
-    ],
-    "title": "MusicVideoPrepareOut"
    },
    "NameIdIn": {
     "properties": {

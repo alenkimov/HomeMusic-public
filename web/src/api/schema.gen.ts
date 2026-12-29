@@ -7747,46 +7747,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/video/prepare/{youtube_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Prepare
-         * @description Download and cache the HD 720p MP4 clip on the Hub before opening the player.
-         */
-        post: operations["prepare_api_video_prepare__youtube_id__post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/video/stream/{youtube_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Stream
-         * @description Stream a Hub-cached MP4 music video, handing byte-range delivery off to Caddy when available.
-         */
-        get: operations["stream_api_video_stream__youtube_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/video/thumb/{youtube_id}": {
         parameters: {
             query?: never;
@@ -14800,24 +14760,14 @@ export interface components {
             duration_s: number | null;
             /** Thumbnail Url */
             thumbnail_url: string | null;
-            /** Stream Url */
-            stream_url: string | null;
-            /**
-             * Ready
-             * @default false
-             */
-            ready: boolean;
+            /** Direct Thumbnail Url */
+            direct_thumbnail_url: string | null;
+            /** Embed Url */
+            embed_url: string | null;
+            /** App Url */
+            app_url: string | null;
             /** Source */
             source: string | null;
-        };
-        /** MusicVideoPrepareOut */
-        MusicVideoPrepareOut: {
-            /** Youtube Id */
-            youtube_id: string;
-            /** Ready */
-            ready: boolean;
-            /** Stream Url */
-            stream_url: string;
         };
         /** NameIdIn */
         NameIdIn: {
@@ -34793,66 +34743,6 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["MusicVideoOut"];
                 };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    prepare_api_video_prepare__youtube_id__post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                youtube_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MusicVideoPrepareOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    stream_api_video_stream__youtube_id__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                youtube_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
             /** @description Validation Error */
             422: {

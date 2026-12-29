@@ -1,7 +1,21 @@
 /** The image CDNs of the catalogs and the services whose pictures the Hub gets and keeps (`hub/app/covers.py`,
  * `ALLOWED` — the same list). */
-const PROXIED = ['scdn.co', 'spotifycdn.com', 'dzcdn.net', 'avatars.yandex.net', 'avatars.mds.yandex.net', 'userapi.com',
-  'ytimg.com', 'sndcdn.com', 'lastfm.freetls.fastly.net', 'mzstatic.com'];
+const PROXIED = [
+  'scdn.co',
+  'spotifycdn.com',
+  'dzcdn.net',
+  'avatars.yandex.net',
+  'avatars.mds.yandex.net',
+  'music-avatars.music.yandex.net',
+  'userapi.com',
+  'ytimg.com',
+  'img.youtube.com',
+  'sndcdn.com',
+  'lastfm.freetls.fastly.net',
+  'mzstatic.com',
+  'coverartarchive.org',
+  'archive.org',
+];
 
 function proxied(src: string): boolean {
   if (!src.startsWith('https://')) return false;
@@ -11,6 +25,31 @@ function proxied(src: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** Route `ytimg.com` video thumbnails through `img.youtube.com` where ISP blocks do not apply. */
+export function rewriteYoutubeImageUrl(src: string): string {
+  if (!src.startsWith('https://')) return src;
+  try {
+    const url = new URL(src);
+    const host = url.hostname.toLowerCase();
+    if (
+      (host === 'ytimg.com' || host.endsWith('.ytimg.com')) &&
+      (url.pathname.startsWith('/vi/') || url.pathname.startsWith('/vi_webp/'))
+    ) {
+      url.hostname = 'img.youtube.com';
+      return url.toString();
+    }
+    return src;
+  } catch {
+    return src;
+  }
+}
+
+/** Direct device-side fallback CDN URL when the Hub cover proxy fails or the Hub is unreachable. */
+export function directImageFallback(rawSrc: string | null | undefined): string | null {
+  if (!rawSrc || !rawSrc.startsWith('https://')) return null;
+  return rewriteYoutubeImageUrl(rawSrc);
 }
 
 /** The address a picture is asked at: a catalog's picture through the Hub (`/api/covers`), which asks its CDN once

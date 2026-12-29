@@ -19,6 +19,8 @@ final class NativeAudioEngine {
     weak var offlineStore: NativeOfflineStore?
 
     private var decks: [Int: DeckPlayer] = [:]
+    private var activeDeckId: Int?
+    private var wasPlayingBeforeInterruption = false
     private var syncedCookies: [HTTPCookie] = []
     private var currentMeta: NowPlayingMeta?
     private var playbackState: String = "stopped"
@@ -30,6 +32,18 @@ final class NativeAudioEngine {
     private var currentArtwork: MPMediaItemArtwork?
     private var artworkTask: URLSessionDataTask?
     private var blobSeq: Int = 0
+
+    var isActivelyPlaying: Bool {
+        decks.values.contains(where: { $0.isEffectivelyPlaying })
+    }
+
+    private var activeDeck: DeckPlayer? {
+        if let id = activeDeckId, let d = decks[id], d.hasLoadedItem {
+            return d
+        }
+        return decks.values.first(where: { $0.isEffectivelyPlaying })
+            ?? decks.values.first(where: { $0.hasLoadedItem })
+    }
 
     init() {
         artworkCache.countLimit = 24
@@ -55,7 +69,11 @@ final class NativeAudioEngine {
     private func ensureAudioSessionActive() {
         let session = AVAudioSession.sharedInstance()
         do {
-            try session.setCategory(.playback, mode: .default, options: [])
+            try session.setCategory(.playback, mode: .default, policy: .longFormAudio, options: [])
+        } catch {
+            try? session.setCategory(.playback, mode: .default, options: [])
+        }
+        do {
             try session.setActive(true, options: [])
             UIApplication.shared.beginReceivingRemoteControlEvents()
         } catch {
@@ -68,19 +86,75 @@ final class NativeAudioEngine {
             return existing
         }
         let created = DeckPlayer(deckId: id) { [weak self] deckId, event, payload in
+            guard let self = self else { return }
             if event == "loadedmetadata" || event == "playing",
                let durSec = payload["duration"] as? Double,
                durSec.isFinite && durSec > 0,
-               var meta = self?.currentMeta,
+               var meta = self.currentMeta,
                meta.durationMs <= 0 {
                 meta.durationMs = Int64((durSec * 1000.0).rounded())
-                self?.currentMeta = meta
-                self?.publishNowPlaying()
+                self.currentMeta = meta
+                self.publishNowPlaying()
             }
-            self?.onDeckEvent?(deckId, event, payload)
+            let validPosMs: Int64?
+            if let curSec = payload["currentTime"] as? Double, curSec.isFinite && curSec >= 0 {
+                validPosMs = Int64((curSec * 1000.0).rounded())
+            } else {
+                validPosMs = nil
+            }
+            if event == "playing" {
+                let currentPlaying = self.activeDeckId.flatMap { self.decks[$0]?.isEffectivelyPlaying } ?? false
+                let candidateGain = self.decks[deckId]?.effectiveGain ?? 1.0
+                if self.activeDeckId == nil
+                    || self.activeDeckId == deckId
+                    || !currentPlaying
+                    || candidateGain > 0.001 {
+                    self.activeDeckId = deckId
+                }
+                if deckId == self.activeDeckId {
+                    self.playbackState = "playing"
+                    if let ms = validPosMs {
+                        self.positionMs = ms
+                    }
+                    self.positionAnchorDate = Date()
+                    self.publishNowPlaying()
+                }
+            } else if deckId == self.activeDeckId || self.activeDeckId == nil {
+                switch event {
+                case "pause":
+                    if !self.isActivelyPlaying {
+                        self.playbackState = "paused"
+                        if let ms = validPosMs {
+                            self.positionMs = ms
+                        }
+                        self.positionAnchorDate = Date()
+                        self.publishNowPlaying()
+                    }
+                case "seeked":
+                    if let ms = validPosMs {
+                        self.positionMs = ms
+                    }
+                    self.positionAnchorDate = Date()
+                    self.publishNowPlaying()
+                case "timeupdate":
+                    if let ms = validPosMs {
+                        self.positionMs = ms
+                    }
+                    self.positionAnchorDate = Date()
+                default:
+                    break
+                }
+            }
+            self.onDeckEvent?(deckId, event, payload)
         }
         decks[id] = created
         return created
+    }
+
+    private func claimActiveDeckIfIdle(_ deckId: Int) {
+        if activeDeckId == nil || activeDeckId == deckId || !isActivelyPlaying {
+            activeDeckId = deckId
+        }
     }
 
     // MARK: - Deck Commands
@@ -90,6 +164,7 @@ final class NativeAudioEngine {
             onDeckEvent?(deckId, "error", ["code": 4, "message": "Некорректный URL аудиопотока"])
             return
         }
+        claimActiveDeckIfIdle(deckId)
         if url.scheme?.lowercased() == "hmfile" {
             guard let localURL = offlineStore?.existingFileURL(forSchemeURL: url) else {
                 onDeckEvent?(deckId, "error", ["code": 4, "message": "Локальный аудиофайл не найден на устройстве"])
@@ -102,11 +177,22 @@ final class NativeAudioEngine {
     }
 
     func deckPlay(deckId: Int) {
+        wasPlayingBeforeInterruption = false
         ensureAudioSessionActive()
-        deck(for: deckId).play()
+        let target = deck(for: deckId)
+        let currentGain = activeDeck?.effectiveGain ?? 0.0
+        if activeDeckId == nil
+            || activeDeckId == deckId
+            || !isActivelyPlaying
+            || target.effectiveGain > 0.001
+            || currentGain <= 0.001 {
+            activeDeckId = deckId
+        }
+        target.play()
     }
 
     func deckPause(deckId: Int) {
+        wasPlayingBeforeInterruption = false
         deck(for: deckId).pause()
     }
 
@@ -115,7 +201,20 @@ final class NativeAudioEngine {
     }
 
     func deckSetVolume(deckId: Int, volume: Float, muted: Bool) {
-        deck(for: deckId).setVolume(volume: volume, muted: muted)
+        let candidate = deck(for: deckId)
+        candidate.setVolume(volume: volume, muted: muted)
+        if candidate.isEffectivelyPlaying, candidate.effectiveGain > 0.001 {
+            if let curId = activeDeckId {
+                if curId != deckId {
+                    let current = decks[curId]
+                    if current?.isEffectivelyPlaying != true || candidate.effectiveGain >= (current?.effectiveGain ?? 0) {
+                        activeDeckId = deckId
+                    }
+                }
+            } else {
+                activeDeckId = deckId
+            }
+        }
     }
 
     func deckSetRate(deckId: Int, rate: Float) {
@@ -123,12 +222,17 @@ final class NativeAudioEngine {
     }
 
     func deckClear(deckId: Int) {
+        wasPlayingBeforeInterruption = false
         deck(for: deckId).clear()
+        if activeDeckId == deckId {
+            activeDeckId = decks.first(where: { $0.key != deckId && $0.value.hasLoadedItem })?.key
+        }
     }
 
     // MARK: - Offline OPFS Blob Staging
 
     func blobBegin(deckId: Int, mime: String) {
+        claimActiveDeckIfIdle(deckId)
         deck(for: deckId).beginBlob(mime: mime)
     }
 
@@ -138,8 +242,20 @@ final class NativeAudioEngine {
     }
 
     func blobCommit(deckId: Int) {
+        claimActiveDeckIfIdle(deckId)
         blobSeq += 1
         deck(for: deckId).commitBlob(sequence: blobSeq)
+    }
+
+    func syncActiveDeckToWeb() {
+        publishNowPlaying()
+        if let id = activeDeckId ?? decks.first(where: { $0.value.hasLoadedItem })?.key,
+           let d = decks[id],
+           d.hasLoadedItem {
+            let snap = d.currentSnapshot()
+            onDeckEvent?(id, snap.event, snap.payload)
+            onDeckEvent?(id, "timeupdate", snap.payload)
+        }
     }
 
     // MARK: - Lock Screen & Dynamic Island (MPNowPlayingInfoCenter)
@@ -166,14 +282,44 @@ final class NativeAudioEngine {
 
     func setPlaybackState(state: String, positionMs: Int64, speed: Float) {
         let elapsedBefore = currentElapsedMs()
+        playbackSpeed = speed > 0 ? speed : 1.0
+        if state == "stopped" && !isActivelyPlaying {
+            playbackState = "stopped"
+            self.positionMs = 0
+            positionAnchorDate = Date()
+            publishNowPlaying()
+            return
+        }
+        if isActivelyPlaying && state == "paused" {
+            playbackState = "playing"
+            self.positionMs = activeDeck?.currentPositionMs() ?? elapsedBefore
+            positionAnchorDate = Date()
+            publishNowPlaying()
+            return
+        }
+        if let d = activeDeck, d.hasLoadedItem, !d.isEffectivelyPlaying && state == "playing" {
+            playbackState = "paused"
+            self.positionMs = d.currentPositionMs()
+            positionAnchorDate = Date()
+            publishNowPlaying()
+            return
+        }
         playbackState = state
-        if positionMs > 0 || state == "buffering" || state == "stopped" || elapsedBefore == 0 {
+        if let d = activeDeck, d.hasLoadedItem, state != "buffering" {
+            let nativePos = d.currentPositionMs()
+            if nativePos > 0 && abs(nativePos - positionMs) > 1500 {
+                self.positionMs = nativePos
+            } else if positionMs > 0 || state == "stopped" || elapsedBefore == 0 {
+                self.positionMs = max(0, positionMs)
+            } else {
+                self.positionMs = elapsedBefore
+            }
+        } else if positionMs > 0 || state == "buffering" || state == "stopped" || elapsedBefore == 0 {
             self.positionMs = max(0, positionMs)
         } else {
             self.positionMs = elapsedBefore
         }
         positionAnchorDate = Date()
-        playbackSpeed = speed > 0 ? speed : 1.0
         if state == "playing" {
             ensureAudioSessionActive()
         }
@@ -197,6 +343,7 @@ final class NativeAudioEngine {
     }
 
     func clearSession() {
+        wasPlayingBeforeInterruption = false
         artworkTask?.cancel()
         currentMeta = nil
         currentArtworkUrl = nil
@@ -282,6 +429,63 @@ final class NativeAudioEngine {
 
     // MARK: - Remote Commands & System Audio Interruptions
 
+    private func handleRemotePlay(clearInterruptionFlag: Bool) -> MPRemoteCommandHandlerStatus {
+        if clearInterruptionFlag {
+            wasPlayingBeforeInterruption = false
+        }
+        ensureAudioSessionActive()
+        if let d = activeDeck {
+            let wasAtEnd = d.didReachEnd
+            if wasAtEnd && currentMeta?.hasNext == true {
+                onRemoteAction?("play", nil)
+                return .success
+            }
+            d.play()
+            if !d.isEffectivelyPlaying {
+                return .commandFailed
+            }
+            playbackState = "playing"
+            positionMs = wasAtEnd ? 0 : d.currentPositionMs()
+            positionAnchorDate = Date()
+            publishNowPlaying()
+            return .success
+        }
+        if currentMeta != nil {
+            onRemoteAction?("play", nil)
+            return .success
+        }
+        return .noActionableNowPlayingItem
+    }
+
+    private func handleRemotePause(clearInterruptionFlag: Bool) -> MPRemoteCommandHandlerStatus {
+        if clearInterruptionFlag {
+            wasPlayingBeforeInterruption = false
+        }
+        if isActivelyPlaying || activeDeck != nil {
+            let currentMs = activeDeck?.currentPositionMs() ?? currentElapsedMs()
+            for d in decks.values {
+                d.pause()
+            }
+            positionMs = currentMs
+            playbackState = "paused"
+            positionAnchorDate = Date()
+            publishNowPlaying()
+            return .success
+        }
+        if currentMeta != nil {
+            onRemoteAction?("pause", nil)
+            return .success
+        }
+        return .noActionableNowPlayingItem
+    }
+
+    private func runRemoteCommandOnMain(_ work: @escaping () -> MPRemoteCommandHandlerStatus) -> MPRemoteCommandHandlerStatus {
+        if Thread.isMainThread {
+            return work()
+        }
+        return DispatchQueue.main.sync(execute: work)
+    }
+
     private func setupRemoteCommands() {
         let rc = MPRemoteCommandCenter.shared()
         rc.skipForwardCommand.isEnabled = false
@@ -289,34 +493,47 @@ final class NativeAudioEngine {
 
         rc.playCommand.isEnabled = true
         rc.playCommand.addTarget { [weak self] _ in
-            self?.onRemoteAction?("play", nil)
-            return .success
+            guard let self = self else { return .commandFailed }
+            return self.runRemoteCommandOnMain {
+                self.handleRemotePlay(clearInterruptionFlag: true)
+            }
         }
 
         rc.pauseCommand.isEnabled = true
         rc.pauseCommand.addTarget { [weak self] _ in
-            self?.onRemoteAction?("pause", nil)
-            return .success
+            guard let self = self else { return .commandFailed }
+            return self.runRemoteCommandOnMain {
+                self.handleRemotePause(clearInterruptionFlag: true)
+            }
         }
 
         rc.togglePlayPauseCommand.isEnabled = true
         rc.togglePlayPauseCommand.addTarget { [weak self] _ in
             guard let self = self else { return .commandFailed }
-            let nextAction = (self.playbackState == "playing") ? "pause" : "play"
-            self.onRemoteAction?(nextAction, nil)
-            return .success
+            return self.runRemoteCommandOnMain {
+                let playing = self.isActivelyPlaying || (self.activeDeck == nil && self.playbackState == "playing")
+                return playing
+                    ? self.handleRemotePause(clearInterruptionFlag: true)
+                    : self.handleRemotePlay(clearInterruptionFlag: true)
+            }
         }
 
         rc.nextTrackCommand.isEnabled = true
         rc.nextTrackCommand.addTarget { [weak self] _ in
-            self?.onRemoteAction?("next", nil)
-            return .success
+            guard let self = self else { return .commandFailed }
+            return self.runRemoteCommandOnMain {
+                self.onRemoteAction?("next", nil)
+                return .success
+            }
         }
 
         rc.previousTrackCommand.isEnabled = true
         rc.previousTrackCommand.addTarget { [weak self] _ in
-            self?.onRemoteAction?("prev", nil)
-            return .success
+            guard let self = self else { return .commandFailed }
+            return self.runRemoteCommandOnMain {
+                self.onRemoteAction?("prev", nil)
+                return .success
+            }
         }
 
         rc.changePlaybackPositionCommand.isEnabled = true
@@ -325,12 +542,20 @@ final class NativeAudioEngine {
                   let posEvent = event as? MPChangePlaybackPositionCommandEvent else {
                 return .commandFailed
             }
-            let ms = Int64(max(0, (posEvent.positionTime * 1000.0).rounded()))
-            self.positionMs = ms
-            self.positionAnchorDate = Date()
-            self.publishNowPlaying()
-            self.onRemoteAction?("seekto", String(ms))
-            return .success
+            let posTime = posEvent.positionTime
+            return self.runRemoteCommandOnMain {
+                let sec = max(0.0, posTime)
+                let ms = Int64((sec * 1000.0).rounded())
+                self.positionMs = ms
+                self.positionAnchorDate = Date()
+                self.publishNowPlaying()
+                if let d = self.activeDeck {
+                    d.seek(seconds: sec)
+                } else {
+                    self.onRemoteAction?("seekto", String(ms))
+                }
+                return .success
+            }
         }
     }
 
@@ -354,20 +579,31 @@ final class NativeAudioEngine {
         guard let info = note.userInfo,
               let rawType = info[AVAudioSessionInterruptionTypeKey] as? UInt,
               let type = AVAudioSession.InterruptionType(rawValue: rawType) else { return }
-        switch type {
-        case .began:
-            if playbackState == "playing" {
-                onRemoteAction?("pause", nil)
+        let rawOpts = (info[AVAudioSessionInterruptionOptionKey] as? UInt) ?? 0
+        let run = { [weak self] in
+            guard let self = self else { return }
+            switch type {
+            case .began:
+                if self.isActivelyPlaying || self.playbackState == "playing" {
+                    self.wasPlayingBeforeInterruption = true
+                    _ = self.handleRemotePause(clearInterruptionFlag: false)
+                }
+            case .ended:
+                let opts = AVAudioSession.InterruptionOptions(rawValue: rawOpts)
+                let shouldResume = opts.contains(.shouldResume)
+                let wasPlaying = self.wasPlayingBeforeInterruption
+                self.wasPlayingBeforeInterruption = false
+                if wasPlaying && shouldResume {
+                    _ = self.handleRemotePlay(clearInterruptionFlag: true)
+                }
+            @unknown default:
+                break
             }
-        case .ended:
-            let rawOpts = (info[AVAudioSessionInterruptionOptionKey] as? UInt) ?? 0
-            let opts = AVAudioSession.InterruptionOptions(rawValue: rawOpts)
-            if opts.contains(.shouldResume) {
-                ensureAudioSessionActive()
-                onRemoteAction?("play", nil)
-            }
-        @unknown default:
-            break
+        }
+        if Thread.isMainThread {
+            run()
+        } else {
+            DispatchQueue.main.async(execute: run)
         }
     }
 
@@ -375,8 +611,16 @@ final class NativeAudioEngine {
         guard let info = note.userInfo,
               let rawReason = info[AVAudioSessionRouteChangeReasonKey] as? UInt,
               let reason = AVAudioSession.RouteChangeReason(rawValue: rawReason) else { return }
-        if reason == .oldDeviceUnavailable && playbackState == "playing" {
-            onRemoteAction?("pause", nil)
+        let run = { [weak self] in
+            guard let self = self else { return }
+            if reason == .oldDeviceUnavailable && (self.isActivelyPlaying || self.playbackState == "playing") {
+                _ = self.handleRemotePause(clearInterruptionFlag: true)
+            }
+        }
+        if Thread.isMainThread {
+            run()
+        } else {
+            DispatchQueue.main.async(execute: run)
         }
     }
 }
@@ -398,6 +642,7 @@ private final class DeckPlayer {
     private var isMuted: Bool = false
     private var desiredRate: Float = 1.0
     private var wantsPlay: Bool = false
+    private(set) var didReachEnd: Bool = false
     private var metadataEmitted: Bool = false
 
     private var activeTempFile: URL?
@@ -485,6 +730,34 @@ private final class DeckPlayer {
         }
     }
 
+    var effectiveGain: Float {
+        isMuted ? 0.0 : desiredVolume
+    }
+
+    var hasLoadedItem: Bool {
+        player.currentItem != nil
+    }
+
+    var isEffectivelyPlaying: Bool {
+        wantsPlay
+            || player.timeControlStatus == .playing
+            || player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+    }
+
+    func currentPositionMs() -> Int64 {
+        Int64((currentSeconds() * 1000.0).rounded())
+    }
+
+    func currentSnapshot() -> (event: String, payload: [String: Any]) {
+        if player.timeControlStatus == .playing {
+            return ("playing", positionPayload())
+        }
+        if wantsPlay && player.timeControlStatus == .waitingToPlayAtSpecifiedRate {
+            return ("waiting", positionPayload())
+        }
+        return ("pause", positionPayload())
+    }
+
     private func currentSeconds() -> Double {
         let s = player.currentTime().seconds
         return (s.isFinite && s >= 0) ? s : 0
@@ -506,6 +779,7 @@ private final class DeckPlayer {
     func load(url: URL, cookies: [HTTPCookie], ownedTempFile: URL? = nil) {
         clearItemObservers()
         player.pause()
+        didReachEnd = false
         metadataEmitted = false
         if ownedTempFile != activeTempFile {
             removeTempFile()
@@ -552,6 +826,7 @@ private final class DeckPlayer {
             queue: .main
         ) { [weak self] _ in
             guard let self = self else { return }
+            self.didReachEnd = true
             self.wantsPlay = false
             self.emit(self.deckId, "ended", self.positionPayload())
         }
@@ -582,6 +857,17 @@ private final class DeckPlayer {
             emit(deckId, "error", ["code": 4, "message": item.error?.localizedDescription ?? "Ошибка файла"])
             return
         }
+        let dur = durationSeconds()
+        if didReachEnd || (dur > 0 && currentSeconds() >= dur - 0.08) {
+            didReachEnd = false
+            player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+                DispatchQueue.main.async {
+                    guard let self = self, self.wantsPlay else { return }
+                    self.player.playImmediately(atRate: self.desiredRate)
+                }
+            }
+            return
+        }
         player.playImmediately(atRate: desiredRate)
     }
 
@@ -596,6 +882,7 @@ private final class DeckPlayer {
 
     func seek(seconds: Double) {
         guard player.currentItem != nil else { return }
+        didReachEnd = false
         let target = max(0.0, seconds)
         emit(deckId, "seeking", ["currentTime": target, "duration": durationSeconds()])
         let cm = CMTime(seconds: target, preferredTimescale: 600)
@@ -626,6 +913,7 @@ private final class DeckPlayer {
 
     func clear() {
         wantsPlay = false
+        didReachEnd = false
         metadataEmitted = false
         clearItemObservers()
         player.pause()

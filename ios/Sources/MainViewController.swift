@@ -64,6 +64,8 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     private var deckLoadSeq: [Int: Int] = [:]
     private var bgTransitionTask: UIBackgroundTaskIdentifier = .invalid
     private var bgTransitionTimer: Timer?
+    private var lastBgTimeUpdateAt: TimeInterval = 0
+    private var isSyncingForeground = false
     private var recoveryProbeWorkItem: DispatchWorkItem?
     private var lastProcessReloadAt: TimeInterval = 0
 
@@ -114,12 +116,14 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
             self?.dispatchNativeAction(action, arg: arg)
         }
         audioEngine.onDeckEvent = { [weak self] deckId, event, payload in
-            if event == "ended" {
-                self?.holdBackgroundTransitionWindow()
-            } else if event == "playing" {
-                self?.releaseBackgroundTransitionWindow()
+            guard let self = self else { return }
+            if event == "ended" || event == "error" {
+                self.holdBackgroundTransitionWindow()
             }
-            self?.dispatchDeckEvent(deckId: deckId, event: event, payload: payload)
+            self.dispatchDeckEvent(deckId: deckId, event: event, payload: payload)
+            if event == "playing" {
+                self.releaseBackgroundTransitionWindow()
+            }
         }
     }
 
@@ -130,7 +134,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
                 self?.releaseBackgroundTransitionWindow()
             }
         }
-        bgTransitionTimer = Timer.scheduledTimer(withTimeInterval: 12.0, repeats: false) { [weak self] _ in
+        bgTransitionTimer = Timer.scheduledTimer(withTimeInterval: 25.0, repeats: false) { [weak self] _ in
             self?.releaseBackgroundTransitionWindow()
         }
     }
@@ -362,6 +366,11 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
 
     @objc private func handleScreenshotOrForeground(_ note: Notification) {
         recoverWebViewSurface(isScreenshot: note.name == UIApplication.userDidTakeScreenshotNotification)
+        if note.name == UIApplication.didBecomeActiveNotification, pageReady {
+            isSyncingForeground = true
+            defer { isSyncingForeground = false }
+            audioEngine.syncActiveDeckToWeb()
+        }
         if note.name == UIApplication.didBecomeActiveNotification, let pending = pendingAlternateIcon {
             applyAlternateAppIcon(pending)
         }
@@ -773,8 +782,23 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
                 self?.webAuth.cancel()
             }
         case "openExternal":
-            if let raw = body["url"] as? String, let url = URL(string: raw) {
-                UIApplication.shared.open(url, options: [:], completionHandler: nil)
+            if let raw = body["url"] as? String,
+               let url = URL(string: raw),
+               let scheme = url.scheme?.lowercased(),
+               scheme == "https" || scheme == "http" || scheme == "youtube" || scheme == "vnd.youtube" {
+                let rawFallback = body["fallbackUrl"] as? String
+                let explicitFallback = rawFallback.flatMap { URL(string: $0) }.flatMap { fb -> URL? in
+                    guard let s = fb.scheme?.lowercased(), s == "https" || s == "http" else { return nil }
+                    return fb
+                }
+                let fallback = explicitFallback ?? Self.synthesizedHttpsFallback(for: url)
+                DispatchQueue.main.async {
+                    UIApplication.shared.open(url, options: [:]) { ok in
+                        if !ok, let fb = fallback {
+                            UIApplication.shared.open(fb, options: [:], completionHandler: nil)
+                        }
+                    }
+                }
             }
         case "changeServer":
             changeServerTapped()
@@ -962,6 +986,25 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     }
 
     private func dispatchDeckEvent(deckId: Int, event: String, payload: [String: Any]) {
+        if !isSyncingForeground && event != "ended" && event != "error" && UIApplication.shared.applicationState != .active {
+            if event == "timeupdate" {
+                let cur = Self.asDouble(payload["currentTime"]) ?? 0
+                let dur = Self.asDouble(payload["duration"]) ?? 0
+                guard dur > 0 && (dur - cur) <= 12.0 else {
+                    return
+                }
+                if bgTransitionTask == .invalid {
+                    holdBackgroundTransitionWindow()
+                }
+                let now = ProcessInfo.processInfo.systemUptime
+                if now - lastBgTimeUpdateAt < 0.35 {
+                    return
+                }
+                lastBgTimeUpdateAt = now
+            } else if bgTransitionTask == .invalid {
+                return
+            }
+        }
         guard let data = try? JSONSerialization.data(withJSONObject: payload, options: []),
               let jsonStr = String(data: data, encoding: .utf8) else { return }
         let jsEvent = Self.jsString(event)
@@ -1011,6 +1054,25 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         if let i = val as? Int { return Double(i) }
         if let n = val as? NSNumber { return n.doubleValue }
         return nil
+    }
+
+    private static func synthesizedHttpsFallback(for url: URL) -> URL? {
+        guard let scheme = url.scheme?.lowercased(), scheme == "youtube" || scheme == "vnd.youtube" else {
+            return nil
+        }
+        guard var comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return nil
+        }
+        comps.scheme = "https"
+        if let host = comps.host?.lowercased(), !host.isEmpty {
+            if host != "youtube.com" && !host.hasSuffix(".youtube.com") && host != "youtu.be" {
+                comps.host = "www.youtube.com"
+                comps.path = "/\(host)\(comps.path)"
+            }
+        } else {
+            comps.host = "www.youtube.com"
+        }
+        return comps.url
     }
 
     private static func jsString(_ s: String) -> String {

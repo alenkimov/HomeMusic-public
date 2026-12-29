@@ -14,7 +14,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 from uuid import uuid4
 from weakref import WeakKeyDictionary
 
@@ -29,8 +29,8 @@ log = logging.getLogger(__name__)
 # where pictures are taken from: the catalogs' and the import services' image CDNs — and nothing else, the Hub is
 # not a way out for whatever address a page names
 ALLOWED = ("scdn.co", "spotifycdn.com", "dzcdn.net", "avatars.yandex.net", "avatars.mds.yandex.net",
-           "music-avatars.music.yandex.net", "userapi.com", "ytimg.com", "sndcdn.com", "lastfm.freetls.fastly.net",
-           "mzstatic.com", "coverartarchive.org", "archive.org")
+           "music-avatars.music.yandex.net", "userapi.com", "ytimg.com", "img.youtube.com", "sndcdn.com",
+           "lastfm.freetls.fastly.net", "mzstatic.com", "coverartarchive.org", "archive.org")
 
 
 def allowed(url: str | None) -> bool:
@@ -39,6 +39,20 @@ def allowed(url: str | None) -> bool:
     parts = urlsplit(url)
     host = (parts.hostname or "").lower()
     return parts.scheme == "https" and any(host == d or host.endswith("." + d) for d in ALLOWED)
+
+
+def rewrite_youtube_image_url(url: str) -> str:
+    """Route ytimg.com video thumbnails through img.youtube.com where ISP blocks do not apply."""
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower()
+    if (
+        parts.scheme == "https"
+        and parts.port in (None, 443)
+        and (host == "ytimg.com" or host.endswith(".ytimg.com"))
+        and (parts.path.startswith("/vi/") or parts.path.startswith("/vi_webp/"))
+    ):
+        return urlunsplit((parts.scheme, "img.youtube.com", parts.path, parts.query, parts.fragment))
+    return url
 
 
 # Deezer's pictures live under several host names with the same paths, and they refuse this network by spells: the
@@ -150,9 +164,17 @@ async def _download(url: str, kept: Path) -> bytes | None:
                 if (image := await _get(net.client, u, kept)) is not None:
                     return image
     else:
+        target = rewrite_youtube_image_url(url)
+        parts = urlsplit(target)
+        tries = [target]
+        if parts.hostname == "img.youtube.com" and parts.query and (
+            parts.path.startswith("/vi/") or parts.path.startswith("/vi_webp/")
+        ):
+            tries.append(urlunsplit((parts.scheme, parts.netloc, parts.path, "", "")))
         async with net.others:
-            if (image := await _get(net.client, url, kept)) is not None:
-                return image
+            for u in tries:
+                if (image := await _get(net.client, u, kept)) is not None:
+                    return image
     log.info("cover not given just now: %s", url)
     return None
 

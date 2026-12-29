@@ -1,11 +1,8 @@
-"""Tests for official YouTube music video discovery, caching, clip preparation, and streaming API."""
+"""Tests for official YouTube music video discovery, caching, thumbnail proxy, and YouTube cover mirror."""
 
 from __future__ import annotations
 
-import asyncio
 import os
-import threading
-import time
 import uuid
 from datetime import timedelta
 from pathlib import Path
@@ -13,12 +10,10 @@ from pathlib import Path
 import httpx
 import pytest
 from sqlalchemy import select
-from yt_dlp.utils import DownloadError
 
-from app import music_videos, outbound, staging
+from app import covers, music_videos, staging
 from app.api import music_videos as music_videos_api
 from app.db import session_scope
-from app.errors import ExternalError
 from app.matching.normalize import fingerprint
 from app.models.base import utcnow
 from app.models.enrichment import MusicVideoCache, SongFactsCache
@@ -251,8 +246,11 @@ async def test_omv_discovery_caches_and_force_refreshes(video_env):
     assert d1["youtube_id"] == "LYU-8IFcDPw"
     assert d1["youtube_url"] == "https://www.youtube.com/watch?v=LYU-8IFcDPw"
     assert d1["thumbnail_url"] == "/api/video/thumb/LYU-8IFcDPw"
-    assert d1["stream_url"] == "/api/video/stream/LYU-8IFcDPw"
-    assert d1["ready"] is False
+    assert d1["direct_thumbnail_url"] == "https://img.youtube.com/vi/LYU-8IFcDPw/hqdefault.jpg"
+    assert d1["embed_url"] == "https://www.youtube-nocookie.com/embed/LYU-8IFcDPw?autoplay=1&playsinline=1&rel=0"
+    assert d1["app_url"] == "youtube://www.youtube.com/watch?v=LYU-8IFcDPw"
+    assert "stream_url" not in d1
+    assert "ready" not in d1
     assert d1["source"] == "ytm_omv"
     assert ytm_calls == 1
 
@@ -492,71 +490,17 @@ async def test_stage2_facts_cache_and_genius_fallback(video_env):
 async def test_rejects_invalid_youtube_ids(video_env):
     c = video_env["client"]
     for bad in ("short", "bad!char123", "twelvechars1", "..%5Cetc%5Cpw"):
-        for method, path in (
-            ("POST", f"/api/video/prepare/{bad}"),
-            ("GET", f"/api/video/stream/{bad}"),
-            ("GET", f"/api/video/thumb/{bad}"),
-        ):
-            r = await c.request(method, path)
-            assert r.status_code == 400, (method, path, r.status_code, r.text)
+        r = await c.get(f"/api/video/thumb/{bad}")
+        assert r.status_code == 400, (bad, r.status_code, r.text)
 
     # Encoded slash traversal is blocked before reaching the handler as well.
-    for method, path in (
-        ("POST", "/api/video/prepare/..%2Fetc%2Fpasswd"),
-        ("GET", "/api/video/stream/..%2Fetc%2Fpasswd"),
-        ("GET", "/api/video/thumb/..%2Fetc%2Fpasswd"),
-    ):
-        r = await c.request(method, path)
-        assert r.status_code in (400, 404, 405, 422), (method, path, r.status_code, r.text)
+    r = await c.get("/api/video/thumb/..%2Fetc%2Fpasswd")
+    assert r.status_code in (400, 404, 405, 422), (r.status_code, r.text)
 
     with pytest.raises(music_videos.ValidationError, match="Некорректный идентификатор видео"):
         music_videos.validate_youtube_id("../etc/passwd")
     with pytest.raises(music_videos.ValidationError, match="Некорректный идентификатор видео"):
         music_videos.validate_youtube_id("LYU-8IFcDPw\n")
-
-
-async def test_prepare_clip_deduplicates_concurrent_downloads_and_streams_accel(video_env, monkeypatch):
-    c = video_env["client"]
-    vid = "LYU-8IFcDPw"
-    calls = 0
-    lock = threading.Lock()
-
-    def fake_download(youtube_id: str) -> Path:
-        nonlocal calls
-        with lock:
-            calls += 1
-        time.sleep(0.05)
-        target = music_videos.clips_dir() / f"{youtube_id}.mp4"
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"0" * 40_000)
-        return target
-
-    monkeypatch.setattr(music_videos, "_download_clip_sync", fake_download)
-
-    p1, p2 = await asyncio.gather(music_videos.prepare_clip(vid), music_videos.prepare_clip(vid))
-    assert p1 == p2
-    assert calls == 1
-    assert music_videos.is_clip_ready(vid) is True
-
-    prep = await c.post(f"/api/video/prepare/{vid}")
-    assert prep.status_code == 200
-    assert prep.json() == {"youtube_id": vid, "ready": True, "stream_url": f"/api/video/stream/{vid}"}
-    assert calls == 1
-
-    # Behind Caddy (`X-HomeMusic-Accel: 1`), delegate delivery via `X-Accel-Redirect`.
-    accel_resp = await c.get(f"/api/video/stream/{vid}", headers={"X-HomeMusic-Accel": "1"})
-    assert accel_resp.status_code == 200
-    assert accel_resp.headers["x-accel-redirect"] == f"/_files/music/staging/clips/{vid}.mp4"
-    assert accel_resp.headers["content-type"] == "video/mp4"
-    assert accel_resp.headers["cache-control"] == "private, no-store"
-    assert accel_resp.content == b""
-
-    # Direct request (no Caddy header) falls back to FileResponse.
-    direct_resp = await c.get(f"/api/video/stream/{vid}")
-    assert direct_resp.status_code == 200
-    assert "x-accel-redirect" not in direct_resp.headers
-    assert direct_resp.headers["content-type"] == "video/mp4"
-    assert len(direct_resp.content) > 32_768
 
 
 async def test_thumbnail_proxy_caches_and_falls_back_to_mqdefault(video_env):
@@ -570,8 +514,8 @@ async def test_thumbnail_proxy_caches_and_falls_back_to_mqdefault(video_env):
         hq_hits += 1
         return httpx.Response(404)
 
-    mock.get(f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg").mock(side_effect=hq_handler)
-    mock.get(f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg").mock(
+    mock.get(f"https://img.youtube.com/vi/{vid}/hqdefault.jpg").mock(side_effect=hq_handler)
+    mock.get(f"https://img.youtube.com/vi/{vid}/mqdefault.jpg").mock(
         return_value=httpx.Response(200, content=b"\xff\xd8\xff\xe0jpeg", headers={"content-type": "image/jpeg"})
     )
 
@@ -589,79 +533,22 @@ async def test_thumbnail_proxy_caches_and_falls_back_to_mqdefault(video_env):
     assert hq_hits == 1
 
 
-def test_prune_clips_evicts_oldest_mp4(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(music_videos, "MAX_CLIPS_BYTES", 100)
-    old_clip = tmp_path / "aaaaaaaaaaa.mp4"
+def test_prune_thumbs_evicts_oldest_jpg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(music_videos, "MAX_THUMBS_BYTES", 100)
     old_thumb = tmp_path / "aaaaaaaaaaa.jpg"
-    mid_clip = tmp_path / "bbbbbbbbbbb.mp4"
-    new_clip = tmp_path / "ccccccccccc.mp4"
-    old_clip.write_bytes(b"a" * 50)
-    old_thumb.write_bytes(b"t" * 20)
-    mid_clip.write_bytes(b"b" * 50)
-    new_clip.write_bytes(b"c" * 50)
-    os.utime(old_clip, (1000, 1000))
-    os.utime(old_thumb, (1500, 1500))
-    os.utime(mid_clip, (2000, 2000))
-    os.utime(new_clip, (3000, 3000))
+    mid_thumb = tmp_path / "bbbbbbbbbbb.jpg"
+    new_thumb = tmp_path / "ccccccccccc.jpg"
+    old_thumb.write_bytes(b"a" * 50)
+    mid_thumb.write_bytes(b"b" * 50)
+    new_thumb.write_bytes(b"c" * 50)
+    os.utime(old_thumb, (1000, 1000))
+    os.utime(mid_thumb, (2000, 2000))
+    os.utime(new_thumb, (3000, 3000))
 
-    music_videos._prune_clips(tmp_path, keep=new_clip)
-    assert not old_clip.exists()
+    music_videos._prune_thumbs(tmp_path, keep=new_thumb)
     assert not old_thumb.exists()
-    assert mid_clip.exists()
-    assert new_clip.exists()
-
-
-def test_download_clip_translates_ytdlp_errors(video_env, monkeypatch: pytest.MonkeyPatch):
-    class FailingYdl:
-        def __init__(self, opts):
-            self.cookiejar = None
-            self.opts = opts
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return False
-
-        def extract_info(self, url, download=True):
-            raise DownloadError("ERROR: [youtube] LYU-8IFcDPw: Video unavailable")
-
-    monkeypatch.setattr(music_videos.yt_dlp, "YoutubeDL", FailingYdl)
-    recorded_errors: list[str] = []
-    orig_record = outbound.record
-
-    def spy_record(**kwargs):
-        if kwargs.get("error"):
-            recorded_errors.append(str(kwargs["error"]))
-        orig_record(**kwargs)
-
-    monkeypatch.setattr(outbound, "record", spy_record)
-
-    with pytest.raises(ExternalError, match="Клип недоступен или удалён на YouTube"):
-        music_videos._download_clip_sync("LYU-8IFcDPw")
-    assert recorded_errors == ["not_found"]
-
-
-def test_download_clip_rejects_overlong_duration(video_env, monkeypatch: pytest.MonkeyPatch):
-    class LongYdl:
-        def __init__(self, opts):
-            self.cookiejar = None
-            self.opts = opts
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return False
-
-        def extract_info(self, url, download=True):
-            assert self.opts["max_filesize"] == 250 * 1024 * 1024
-            assert download is False
-            return {"duration": 1201}
-
-    monkeypatch.setattr(music_videos.yt_dlp, "YoutubeDL", LongYdl)
-    with pytest.raises(ExternalError, match="более 20 минут"):
-        music_videos._download_clip_sync("LYU-8IFcDPw")
+    assert mid_thumb.exists()
+    assert new_thumb.exists()
 
 
 async def test_require_cached_non_admin_and_facts_key_without_track_id(video_env):
@@ -692,19 +579,21 @@ async def test_require_cached_non_admin_and_facts_key_without_track_id(video_env
         )
     r_facts = await c.get("/api/video/info", params={"artist": "Rick Astley", "title": "Never Gonna Give You Up"})
     assert r_facts.status_code == 200
-    assert r_facts.json()["youtube_id"] == vid
-    assert r_facts.json()["source"] == "itunes+facts"
+    facts_data = r_facts.json()
+    assert facts_data["youtube_id"] == vid
+    assert facts_data["direct_thumbnail_url"] == f"https://img.youtube.com/vi/{vid}/hqdefault.jpg"
+    assert facts_data["embed_url"] == f"https://www.youtube-nocookie.com/embed/{vid}?autoplay=1&playsinline=1&rel=0"
+    assert facts_data["app_url"] == f"youtube://www.youtube.com/watch?v={vid}"
+    assert facts_data["source"] == "itunes+facts"
 
-    # Non-admin cannot prepare/stream/thumb an unregistered video id.
+    # Non-admin cannot fetch thumb for an unregistered video id.
     unregistered = "zzzzzzzzzzz"
     app.dependency_overrides[current_user] = lambda: User(id=77, nd_username="guest", nd_password_enc="", is_admin=False)
     try:
-        assert (await c.post(f"/api/video/prepare/{unregistered}")).status_code == 404
-        assert (await c.get(f"/api/video/stream/{unregistered}")).status_code == 404
         assert (await c.get(f"/api/video/thumb/{unregistered}")).status_code == 404
 
         # Registered video id in MusicVideoCache IS allowed for non-admin thumb.
-        mock.get(f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg").mock(
+        mock.get(f"https://img.youtube.com/vi/{vid}/hqdefault.jpg").mock(
             return_value=httpx.Response(200, content=b"\xff\xd8\xff\xe0jpeg", headers={"content-type": "image/jpeg"})
         )
         r_ok = await c.get(f"/api/video/thumb/{vid}")
@@ -713,34 +602,45 @@ async def test_require_cached_non_admin_and_facts_key_without_track_id(video_env
         app.dependency_overrides.pop(current_user, None)
 
 
-async def test_prepare_clip_cancellation_does_not_abort_shared_download(video_env, monkeypatch: pytest.MonkeyPatch):
-    vid = "xYz12345678"
-    started = threading.Event()
-    release = threading.Event()
-    calls = 0
+def test_covers_rewrite_youtube_image_url_and_allowed():
+    assert covers.allowed("https://img.youtube.com/vi/6ObvFPLk8eI/hqdefault.jpg") is True
+    assert (
+        covers.rewrite_youtube_image_url("https://i.ytimg.com/vi/6ObvFPLk8eI/hqdefault.jpg")
+        == "https://img.youtube.com/vi/6ObvFPLk8eI/hqdefault.jpg"
+    )
+    assert (
+        covers.rewrite_youtube_image_url("https://i.ytimg.com/vi/6ObvFPLk8eI/hqdefault.jpg?sqp=-oaymwEW")
+        == "https://img.youtube.com/vi/6ObvFPLk8eI/hqdefault.jpg?sqp=-oaymwEW"
+    )
+    assert (
+        covers.rewrite_youtube_image_url("https://i.ytimg.com/vi_webp/6ObvFPLk8eI/maxresdefault.webp")
+        == "https://img.youtube.com/vi_webp/6ObvFPLk8eI/maxresdefault.webp"
+    )
+    assert (
+        covers.rewrite_youtube_image_url("https://i.ytimg.com:443/vi/6ObvFPLk8eI/hqdefault.jpg")
+        == "https://img.youtube.com/vi/6ObvFPLk8eI/hqdefault.jpg"
+    )
+    non_std_port = "https://i.ytimg.com:8443/vi/6ObvFPLk8eI/hqdefault.jpg"
+    assert covers.rewrite_youtube_image_url(non_std_port) == non_std_port
+    lh3 = "https://lh3.googleusercontent.com/abc123=w544-h544-l90-rj"
+    assert covers.rewrite_youtube_image_url(lh3) == lh3
+    scdn = "https://i.scdn.co/image/ab67616d0000b273123456"
+    assert covers.rewrite_youtube_image_url(scdn) == scdn
 
-    def slow_download(youtube_id: str) -> Path:
-        nonlocal calls
-        calls += 1
-        started.set()
-        release.wait(timeout=5)
-        target = music_videos.clips_dir() / f"{youtube_id}.mp4"
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"0" * 40_000)
-        return target
 
-    monkeypatch.setattr(music_videos, "_download_clip_sync", slow_download)
-    t1 = asyncio.create_task(music_videos.prepare_clip(vid))
-    assert await asyncio.to_thread(started.wait, 5)
-    t2 = asyncio.create_task(music_videos.prepare_clip(vid))
-    await asyncio.sleep(0.01)
-    t1.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await t1
-    release.set()
-    p2 = await t2
-    assert p2.is_file()
-    assert calls == 1
+async def test_covers_fetch_uses_img_youtube_mirror_and_strips_sqp_on_404(hub_env):
+    orig = "https://i.ytimg.com/vi/6ObvFPLk8eI/hqdefault.jpg?sqp=-oaymwEW"
+    covers._nets.clear()
+    with offline_respx() as mock:
+        mock.get("https://img.youtube.com/vi/6ObvFPLk8eI/hqdefault.jpg?sqp=-oaymwEW").mock(
+            return_value=httpx.Response(404)
+        )
+        mock.get("https://img.youtube.com/vi/6ObvFPLk8eI/hqdefault.jpg").mock(
+            return_value=httpx.Response(200, content=b"\xff\xd8\xff\xe0cover", headers={"content-type": "image/jpeg"})
+        )
+        data = await covers.fetch_cover(orig)
+        assert data == b"\xff\xd8\xff\xe0cover"
+        assert covers.kept_path(orig).is_file()
 
 
 async def test_omv_rejected_when_oembed_reveals_official_audio(video_env):

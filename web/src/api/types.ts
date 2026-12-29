@@ -780,5 +780,3 @@ export type SongFactAnnotationOut = Schemas['SongFactAnnotationOut'];
 export type SongFactRelationOut = Schemas['SongFactRelationOut'];
 
 export type MusicVideoOut = Schemas['MusicVideoOut'];
-
-export type MusicVideoPrepareOut = Schemas['MusicVideoPrepareOut'];

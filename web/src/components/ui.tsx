@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode, type Ref } from 'react';
 import { createPortal } from 'react-dom';
-import { imageUrl } from '../lib/img';
+import { directImageFallback, imageUrl } from '../lib/img';
 import { useKeptImage } from '../lib/deviceFiles';
 import { hubReachable, useHubReachEpoch } from '../lib/reach';
 import { goBack } from '../lib/router';
@@ -375,14 +375,27 @@ export function Cover({
   className?: string;
   icon?: IconName;
 }) {
+  const rawSrc = src;
   const epoch = useHubReachEpoch();
-  const kept = useKeptImage(src); // a cover kept on the device shows from its file, with the network and without
-  src = kept === src ? imageUrl(src) : kept;
-  const [failedAt, setFailedAt] = useState<{ src: string; epoch: number } | null>(null);
-  const failed = !!src && failedAt?.src === src && failedAt.epoch === epoch;
+  const kept = useKeptImage(rawSrc); // a cover kept on the device shows from its file, with the network and without
+  const online = hubReachable();
+  const hubSrc = imageUrl(rawSrc);
+  const directSrc = directImageFallback(rawSrc);
+  const candidates: string[] = [];
+  if (kept && kept !== rawSrc) candidates.push(kept);
+  if (!online && directSrc && directSrc !== hubSrc) {
+    if (!candidates.includes(directSrc)) candidates.push(directSrc);
+  } else {
+    if (hubSrc && !candidates.includes(hubSrc)) candidates.push(hubSrc);
+    if (directSrc && !candidates.includes(directSrc)) candidates.push(directSrc);
+  }
+  const failScope = `${rawSrc ?? ''}\0${epoch}`;
+  const [failedState, setFailedState] = useState<{ scope: string; urls: readonly string[] } | null>(null);
+  const failedUrls = failedState?.scope === failScope ? failedState.urls : [];
+  const activeSrc = candidates.find((u) => !failedUrls.includes(u));
   const style = size ? { width: size, height: size } : undefined;
   const shape = round ? 'rounded-full' : 'rounded-md';
-  if (!src || failed) {
+  if (!activeSrc) {
     return (
       <div className={cx('flex shrink-0 items-center justify-center bg-raised text-dim', shape, className)} style={style} role="img" aria-label={alt || undefined}>
         <Icon name={icon} size={size ? Math.max(16, Math.round(size * 0.4)) : 28} />
@@ -391,13 +404,13 @@ export function Cover({
   }
   return (
     <img
-      key={src}
-      src={src}
+      key={activeSrc}
+      src={activeSrc}
       alt={alt}
       loading="lazy"
       decoding="async"
-      referrerPolicy={src.startsWith('http') ? 'no-referrer' : undefined}
-      onError={() => setFailedAt({ src, epoch })}
+      referrerPolicy={activeSrc.startsWith('http') ? 'no-referrer' : undefined}
+      onError={() => setFailedState({ scope: failScope, urls: [...failedUrls, activeSrc] })}
       className={cx('shrink-0 bg-raised object-cover', shape, className)}
       style={style}
     />

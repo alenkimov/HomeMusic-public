@@ -1,12 +1,19 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { cloneElement, isValidElement, type ReactElement } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { MusicVideoOut, SongFactsOut, TasteExclusionsOut } from '../../api/types';
 import type { ListenTrack } from '../../lib/listenTrack';
 
 const state = vi.hoisted(() => ({
   online: true,
+  reachEpoch: 0,
+  desktop: true,
+  nativeIos: false,
+  keptImage: undefined as string | null | undefined,
   songFacts: undefined as SongFactsOut | undefined,
   musicVideo: undefined as MusicVideoOut | undefined,
+  musicVideoLoading: false,
+  musicVideoError: undefined as string | undefined,
   setTrackExcluded: vi.fn(),
   setPlaylistExcluded: vi.fn(),
   toast: vi.fn(),
@@ -14,13 +21,65 @@ const state = vi.hoisted(() => ({
   setQueryData: vi.fn(),
   invalidateQueries: vi.fn(),
   pause: vi.fn(),
+  postIosCommand: vi.fn(() => state.nativeIos),
+  windowOpen: vi.fn(),
 }));
+
+const reactHarness = vi.hoisted(() => ({
+  active: false,
+  slots: [] as unknown[],
+  cursor: 0,
+  effects: [] as Array<() => void | (() => void)>,
+  idCounter: 0,
+}));
+
+vi.mock('react', async () => {
+  const actual = await vi.importActual<typeof import('react')>('react');
+  return {
+    ...actual,
+    useState: <T,>(initial: T | (() => T)) => {
+      if (!reactHarness.active) return actual.useState(initial);
+      const idx = reactHarness.cursor++;
+      if (!(idx in reactHarness.slots)) {
+        reactHarness.slots[idx] = typeof initial === 'function' ? (initial as () => T)() : initial;
+      }
+      const setter = (next: T | ((prev: T) => T)) => {
+        const prev = reactHarness.slots[idx] as T;
+        reactHarness.slots[idx] = typeof next === 'function' ? (next as (p: T) => T)(prev) : next;
+      };
+      return [reactHarness.slots[idx] as T, setter] as const;
+    },
+    useRef: <T,>(initial: T) => {
+      if (!reactHarness.active) return actual.useRef(initial);
+      const idx = reactHarness.cursor++;
+      if (!(idx in reactHarness.slots)) reactHarness.slots[idx] = { current: initial };
+      return reactHarness.slots[idx] as { current: T };
+    },
+    useId: () => {
+      if (!reactHarness.active) return actual.useId();
+      const idx = reactHarness.cursor++;
+      if (!(idx in reactHarness.slots)) reactHarness.slots[idx] = `:r${++reactHarness.idCounter}:`;
+      return reactHarness.slots[idx] as string;
+    },
+    useEffect: (fn: () => void | (() => void), deps?: readonly unknown[]) => {
+      if (!reactHarness.active) return actual.useEffect(fn, deps);
+      reactHarness.effects.push(fn);
+    },
+    useLayoutEffect: (fn: () => void | (() => void), deps?: readonly unknown[]) => {
+      if (!reactHarness.active) return actual.useLayoutEffect(fn, deps);
+      reactHarness.effects.push(fn);
+    },
+    useSyncExternalStore: <T,>(sub: (cb: () => void) => () => void, snap: () => T, server?: () => T) => {
+      if (!reactHarness.active) return actual.useSyncExternalStore(sub, snap, server);
+      return snap();
+    },
+  };
+});
 
 vi.mock('../../api/client', () => ({
   api: {
     songFacts: vi.fn(),
     musicVideoInfo: vi.fn(),
-    prepareMusicVideo: vi.fn(),
     tasteExclusions: vi.fn(),
     setTrackTasteExcluded: state.setTrackExcluded,
     setPlaylistTasteExcluded: state.setPlaylistExcluded,
@@ -32,11 +91,27 @@ vi.mock('../../api/client', () => ({
 vi.mock('../../lib/reach', () => ({
   useHubReachable: () => state.online,
   hubReachable: () => state.online,
+  useHubReachEpoch: () => state.reachEpoch,
   hubFetch: vi.fn(),
   noteAnswer: vi.fn(),
   noteReached: vi.fn(),
   onHubBack: () => () => {},
   suspect: vi.fn(),
+}));
+
+vi.mock('../../lib/desktop', () => ({
+  isDesktop: () => state.desktop,
+  useDesktop: () => state.desktop,
+  useWideTable: () => state.desktop,
+}));
+
+vi.mock('../../lib/nativeIos', () => ({
+  isNativeIos: () => state.nativeIos,
+  postIosCommand: state.postIosCommand,
+}));
+
+vi.mock('../../lib/deviceFiles', () => ({
+  useKeptImage: (src: string | null | undefined) => (state.keptImage !== undefined ? state.keptImage : src),
 }));
 
 vi.mock('../../lib/query', () => ({
@@ -49,7 +124,13 @@ vi.mock('../../lib/query', () => ({
       return { data: state.songFacts, error: undefined, loading: false, reload: vi.fn(), setData: vi.fn() };
     }
     if (kind === 'music-video') {
-      return { data: state.musicVideo, error: undefined, loading: false, reload: vi.fn(), setData: vi.fn() };
+      return {
+        data: state.musicVideo,
+        error: state.musicVideoError,
+        loading: state.musicVideoLoading,
+        reload: vi.fn(),
+        setData: vi.fn(),
+      };
     }
     return { data: undefined, error: undefined, loading: false, reload: vi.fn(), setData: vi.fn() };
   },
@@ -71,6 +152,10 @@ vi.mock('../../lib/listen', () => ({
   pause: state.pause,
 }));
 
+vi.mock('../../lib/listenControls', () => ({
+  pause: state.pause,
+}));
+
 vi.mock('../../lib/backDismiss', () => ({
   useBackDismiss: vi.fn(),
 }));
@@ -87,6 +172,7 @@ vi.mock('../../lib/findFile', () => ({
   openFindFile: vi.fn(),
 }));
 
+import { clientExtras } from '../../api/clientExtras';
 import {
   GeniusSongFactsCard,
   formatMoreAnnotations,
@@ -100,13 +186,83 @@ import {
 } from '../MusicVideoModal';
 import { MusicVideoCard } from '../PlayerDetails';
 import { ServiceBadge, serviceName } from '../ServiceBadge';
-import { closeMusicVideo, isSafeHttpUrl, openMusicVideo } from '../../lib/musicVideo';
+import { Cover } from '../ui';
+import { directImageFallback, imageUrl, rewriteYoutubeImageUrl } from '../../lib/img';
+import { cancelFade, pauseAudio, playAudio } from '../../lib/listenMedia';
+import { rt, setState } from '../../lib/listenState';
+import {
+  closeMusicVideo,
+  isSafeHttpUrl,
+  isSafeYoutubeAppUrl,
+  isSafeYoutubeEmbedUrl,
+  isValidYoutubeId,
+  openMusicVideo,
+} from '../../lib/musicVideo';
 import {
   isPlaylistExcludedFromTaste,
   isTrackExcludedFromTaste,
   togglePlaylistTasteExclusion,
   toggleTrackTasteExclusion,
 } from '../../lib/tasteExclusions';
+
+type TreeNode = ReactElement | string | number | boolean | null | undefined | TreeNode[];
+
+function expandNode(node: TreeNode): TreeNode {
+  if (node == null || typeof node === 'boolean' || typeof node === 'string' || typeof node === 'number') {
+    return node;
+  }
+  if (Array.isArray(node)) {
+    return node.map(expandNode);
+  }
+  if (typeof node.type === 'function') {
+    const fn = node.type as (props: Record<string, unknown>) => TreeNode;
+    return expandNode(fn(node.props as Record<string, unknown>));
+  }
+  const props = node.props as { children?: TreeNode };
+  if (props.children !== undefined) {
+    return cloneElement(node, undefined, expandNode(props.children));
+  }
+  return node;
+}
+
+function renderWithHarness(renderFn: () => TreeNode): TreeNode {
+  reactHarness.active = true;
+  reactHarness.cursor = 0;
+  reactHarness.effects = [];
+  try {
+    const tree = expandNode(renderFn());
+    const effects = reactHarness.effects.splice(0, reactHarness.effects.length);
+    for (const eff of effects) eff();
+    return tree;
+  } finally {
+    reactHarness.active = false;
+  }
+}
+
+function resetHarness() {
+  reactHarness.slots = [];
+  reactHarness.cursor = 0;
+  reactHarness.effects = [];
+  reactHarness.idCounter = 0;
+}
+
+function findElements(node: TreeNode, match: (el: ReactElement) => boolean): ReactElement[] {
+  const out: ReactElement[] = [];
+  const visit = (cur: TreeNode) => {
+    if (cur == null || typeof cur === 'boolean' || typeof cur === 'string' || typeof cur === 'number') return;
+    if (Array.isArray(cur)) {
+      for (const child of cur) visit(child);
+      return;
+    }
+    if (isValidElement(cur)) {
+      if (match(cur)) out.push(cur);
+      const props = cur.props as { children?: TreeNode };
+      if (props.children !== undefined) visit(props.children);
+    }
+  };
+  visit(node);
+  return out;
+}
 
 const SAMPLE_TRACK: ListenTrack = {
   ref: 'ym:12345',
@@ -146,12 +302,18 @@ function makeMusicVideo(overrides: Partial<MusicVideoOut> = {}): MusicVideoOut {
     channel: null,
     duration_s: null,
     thumbnail_url: null,
-    stream_url: null,
-    ready: false,
+    direct_thumbnail_url: null,
+    embed_url: null,
+    app_url: null,
     source: null,
     ...overrides,
   };
 }
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  resetHarness();
+});
 
 describe('GeniusSongFactsCard', () => {
   beforeEach(() => {
@@ -267,14 +429,28 @@ describe('GeniusSongFactsCard', () => {
   });
 });
 
-describe('MusicVideoCard & MusicVideoModal', () => {
+describe('MusicVideoCard & MusicVideoModal (Variant A)', () => {
   beforeEach(() => {
+    resetHarness();
     state.online = true;
+    state.reachEpoch = 0;
+    state.desktop = true;
+    state.nativeIos = false;
+    state.keptImage = undefined;
     state.musicVideo = undefined;
+    state.musicVideoLoading = false;
+    state.musicVideoError = undefined;
+    state.pause.mockReset();
+    state.postIosCommand.mockReset();
+    state.postIosCommand.mockImplementation(() => state.nativeIos);
+    state.windowOpen.mockReset();
+    vi.stubGlobal('window', { open: state.windowOpen });
     closeMusicVideo();
   });
 
-  it('renders MusicVideoCard only when an official clip is found', () => {
+  it('removes prepareMusicVideo from clientExtras and renders MusicVideoCard only when found', () => {
+    expect('prepareMusicVideo' in clientExtras).toBe(false);
+
     state.musicVideo = makeMusicVideo();
     expect(
       renderToStaticMarkup(
@@ -290,8 +466,9 @@ describe('MusicVideoCard & MusicVideoModal', () => {
       channel: 'KavinskyVEVO',
       duration_s: 254,
       thumbnail_url: '/api/video/thumb/MV_3Dpw-BRY',
-      stream_url: '/api/video/stream/MV_3Dpw-BRY',
-      ready: true,
+      direct_thumbnail_url: 'https://img.youtube.com/vi/MV_3Dpw-BRY/hqdefault.jpg',
+      embed_url: 'https://www.youtube-nocookie.com/embed/MV_3Dpw-BRY?autoplay=1&playsinline=1&rel=0',
+      app_url: 'youtube://www.youtube.com/watch?v=MV_3Dpw-BRY',
     });
 
     const html = renderToStaticMarkup(
@@ -302,54 +479,42 @@ describe('MusicVideoCard & MusicVideoModal', () => {
     expect(html).toContain('KavinskyVEVO');
     expect(html).toContain('4:14');
     expect(html).toContain('/api/video/thumb/MV_3Dpw-BRY');
+    expect(html).toContain('referrerPolicy="no-referrer"');
   });
 
-  it('renders ready, preparing, and not-found states in native dialog modal', () => {
-    expect(renderToStaticMarkup(<MusicVideoModal />)).toBe('');
-
-    openMusicVideo({
-      track_id: 42,
-      title: 'Nightcall',
-      artist: 'Kavinsky',
-      duration_s: 258,
-      preloaded: makeMusicVideo({
-        found: true,
-        youtube_id: 'MV_3Dpw-BRY',
-        youtube_url: 'https://www.youtube.com/watch?v=MV_3Dpw-BRY',
-        title: 'Kavinsky - Nightcall',
-        channel: 'Kavinsky',
-        duration_s: 254,
-        thumbnail_url: '/api/video/thumb/MV_3Dpw-BRY',
-        stream_url: '/api/video/stream/MV_3Dpw-BRY',
-        ready: true,
-      }),
+  it('on Desktop: tapping MusicVideoCard opens MusicVideoModal with immediate YouTube embed iframe', () => {
+    state.desktop = true;
+    state.musicVideo = makeMusicVideo({
+      found: true,
+      youtube_id: 'MV_3Dpw-BRY',
+      youtube_url: 'https://www.youtube.com/watch?v=MV_3Dpw-BRY',
+      title: 'Kavinsky - Nightcall',
+      channel: 'Kavinsky',
+      duration_s: 254,
+      thumbnail_url: '/api/video/thumb/MV_3Dpw-BRY',
+      direct_thumbnail_url: 'https://img.youtube.com/vi/MV_3Dpw-BRY/hqdefault.jpg',
+      embed_url: 'https://www.youtube-nocookie.com/embed/MV_3Dpw-BRY?autoplay=1&playsinline=1&rel=0',
+      app_url: 'youtube://www.youtube.com/watch?v=MV_3Dpw-BRY',
     });
-    const readyHtml = renderToStaticMarkup(<MusicVideoModal />);
-    expect(readyHtml).toContain('<dialog');
-    expect(readyHtml).toContain('closedby="any"');
-    expect(readyHtml).toContain('<video');
-    expect(readyHtml).toContain('/api/video/stream/MV_3Dpw-BRY');
-    expect(readyHtml).toContain('Открыть на YouTube');
-    expect(readyHtml).toContain('Закрыть клип');
-    expect(readyHtml).toContain('Официальный клип · HD 720p');
 
-    openMusicVideo({
-      track_id: 42,
-      title: 'Nightcall',
-      artist: 'Kavinsky',
-      preloaded: makeMusicVideo({
-        found: true,
-        youtube_id: 'MV_3Dpw-BRY',
-        youtube_url: 'https://www.youtube.com/watch?v=MV_3Dpw-BRY',
-        title: 'Kavinsky - Nightcall',
-        channel: 'Kavinsky',
-        thumbnail_url: '/api/video/thumb/MV_3Dpw-BRY',
-        ready: false,
-      }),
-    });
-    const preparingHtml = renderToStaticMarkup(<MusicVideoModal />);
-    expect(preparingHtml).toContain('Подготавливаем HD-клип 720p…');
-    expect(preparingHtml).not.toContain('<video');
+    const cardTree = renderWithHarness(() => (
+      <MusicVideoCard track={SAMPLE_TRACK} libraryId={42} songId="nd-42" cardStyle="solid" unified={true} />
+    ));
+    const [btn] = findElements(cardTree, (el) => el.type === 'button');
+    expect(btn).toBeDefined();
+    (btn.props as { onClick: () => void }).onClick();
+
+    const modalHtml = renderToStaticMarkup(<MusicVideoModal />);
+    expect(modalHtml).toContain('<dialog');
+    expect(modalHtml).toContain('closedby="any"');
+    expect(modalHtml).toContain('<iframe');
+    expect(modalHtml).toContain('src="https://www.youtube-nocookie.com/embed/MV_3Dpw-BRY?autoplay=1&amp;playsinline=1&amp;rel=0"');
+    expect(modalHtml).toContain('Официальный клип · YouTube');
+    expect(modalHtml).toContain('Открыть на YouTube');
+    expect(modalHtml).toContain('Закрыть клип');
+    expect(modalHtml).not.toContain('<video');
+    expect(modalHtml).not.toContain('HD 720p');
+    expect(modalHtml).not.toContain('Подготавливаем');
 
     openMusicVideo({
       track_id: 42,
@@ -362,7 +527,143 @@ describe('MusicVideoCard & MusicVideoModal', () => {
     expect(notFoundHtml).toContain('Найти на YouTube');
   });
 
-  it('detects backdrop clicks outside dialog rect and builds YouTube search URL', () => {
+  it('on Mobile with preloaded clip: pauses and launches native YouTube app on iOS or web URL without opening dialog', () => {
+    state.desktop = false;
+    state.musicVideo = makeMusicVideo({
+      found: true,
+      youtube_id: 'MV_3Dpw-BRY',
+      youtube_url: 'https://www.youtube.com/watch?v=MV_3Dpw-BRY',
+      title: 'Kavinsky - Nightcall',
+      app_url: 'youtube://www.youtube.com/watch?v=MV_3Dpw-BRY',
+    });
+
+    // Native iOS: launches youtube:// with https:// fallbackUrl
+    state.nativeIos = true;
+    const iosCard = renderWithHarness(() => (
+      <MusicVideoCard track={SAMPLE_TRACK} libraryId={42} songId="nd-42" cardStyle="solid" unified={false} />
+    ));
+    const [iosBtn] = findElements(iosCard, (el) => el.type === 'button');
+    (iosBtn.props as { onClick: () => void }).onClick();
+
+    expect(state.pause).toHaveBeenCalledTimes(1);
+    expect(state.postIosCommand).toHaveBeenCalledWith('openExternal', {
+      url: 'youtube://www.youtube.com/watch?v=MV_3Dpw-BRY',
+      fallbackUrl: 'https://www.youtube.com/watch?v=MV_3Dpw-BRY',
+    });
+    expect(renderToStaticMarkup(<MusicVideoModal />)).toBe('');
+
+    // Mobile web browser: calls window.open directly on user tap without opening dialog
+    resetHarness();
+    state.nativeIos = false;
+    state.pause.mockReset();
+    state.postIosCommand.mockReset();
+    const webCard = renderWithHarness(() => (
+      <MusicVideoCard track={SAMPLE_TRACK} libraryId={42} songId="nd-42" cardStyle="solid" unified={false} />
+    ));
+    const [webBtn] = findElements(webCard, (el) => el.type === 'button');
+    (webBtn.props as { onClick: () => void }).onClick();
+
+    expect(state.pause).toHaveBeenCalledTimes(1);
+    expect(state.windowOpen).toHaveBeenCalledWith(
+      'https://www.youtube.com/watch?v=MV_3Dpw-BRY',
+      '_blank',
+      'noopener,noreferrer',
+    );
+    expect(renderToStaticMarkup(<MusicVideoModal />)).toBe('');
+  });
+
+  it('on Mobile without preloaded (TrackMenu flow): mobile web renders 16:9 CTA, native iOS auto-launches and closes', () => {
+    state.desktop = false;
+    state.nativeIos = false;
+    state.musicVideo = makeMusicVideo({
+      found: true,
+      youtube_id: 'MV_3Dpw-BRY',
+      youtube_url: 'https://www.youtube.com/watch?v=MV_3Dpw-BRY',
+      title: 'Kavinsky - Nightcall',
+      thumbnail_url: '/api/video/thumb/MV_3Dpw-BRY',
+      direct_thumbnail_url: 'https://img.youtube.com/vi/MV_3Dpw-BRY/hqdefault.jpg',
+    });
+
+    openMusicVideo({ track_id: 42, title: 'Nightcall', artist: 'Kavinsky' });
+    const webModalHtml = renderToStaticMarkup(<MusicVideoModal />);
+    expect(webModalHtml).toContain('Открыть в YouTube');
+    expect(webModalHtml).toContain('/api/video/thumb/MV_3Dpw-BRY');
+    expect(webModalHtml).not.toContain('<iframe');
+
+    // Mobile web thumbnail cascade + CTA click
+    const renderWebModal = () => renderWithHarness(() => <MusicVideoModal />);
+    let webModalTree = renderWebModal();
+    let webImgs = findElements(webModalTree, (el) => el.type === 'img');
+    expect(webImgs).toHaveLength(1);
+    expect((webImgs[0].props as { src: string }).src).toBe('/api/video/thumb/MV_3Dpw-BRY');
+    (webImgs[0].props as { onError: () => void }).onError();
+    webModalTree = renderWebModal();
+    webImgs = findElements(webModalTree, (el) => el.type === 'img');
+    expect(webImgs).toHaveLength(1);
+    expect((webImgs[0].props as { src: string }).src).toBe('https://img.youtube.com/vi/MV_3Dpw-BRY/hqdefault.jpg');
+    (webImgs[0].props as { onError: () => void }).onError();
+    webModalTree = renderWebModal();
+    expect(findElements(webModalTree, (el) => el.type === 'img')).toHaveLength(0);
+
+    const openBtn = findElements(
+      webModalTree,
+      (el) => el.type === 'button' && JSON.stringify(el.props).includes('Открыть в YouTube'),
+    )[0];
+    expect(openBtn).toBeDefined();
+    (openBtn.props as { onClick: () => void }).onClick();
+    expect(state.windowOpen).toHaveBeenCalledWith(
+      'https://www.youtube.com/watch?v=MV_3Dpw-BRY',
+      '_blank',
+      'noopener,noreferrer',
+    );
+
+    // Native iOS auto-launches via useEffect and closes modal state
+    resetHarness();
+    state.nativeIos = true;
+    state.postIosCommand.mockReset();
+    state.postIosCommand.mockImplementation(() => true);
+    renderWithHarness(() => <MusicVideoModal />);
+    expect(state.postIosCommand).toHaveBeenCalledWith('openExternal', {
+      url: 'youtube://www.youtube.com/watch?v=MV_3Dpw-BRY',
+      fallbackUrl: 'https://www.youtube.com/watch?v=MV_3Dpw-BRY',
+    });
+    expect(renderToStaticMarkup(<MusicVideoModal />)).toBe('');
+  });
+
+  it('cascades MusicVideoCard thumbnail from /api/video/thumb/{id} to direct_thumbnail_url and hides img if both fail', () => {
+    state.musicVideo = makeMusicVideo({
+      found: true,
+      youtube_id: 'MV_3Dpw-BRY',
+      thumbnail_url: '/api/video/thumb/MV_3Dpw-BRY',
+      direct_thumbnail_url: 'https://img.youtube.com/vi/MV_3Dpw-BRY/hqdefault.jpg',
+    });
+
+    const renderCard = () =>
+      renderWithHarness(() => (
+        <MusicVideoCard track={SAMPLE_TRACK} libraryId={42} songId="nd-42" cardStyle="solid" unified={true} />
+      ));
+
+    let tree = renderCard();
+    let imgs = findElements(tree, (el) => el.type === 'img');
+    expect(imgs).toHaveLength(1);
+    expect((imgs[0].props as { src: string; referrerPolicy?: string }).src).toBe('/api/video/thumb/MV_3Dpw-BRY');
+    expect((imgs[0].props as { referrerPolicy?: string }).referrerPolicy).toBe('no-referrer');
+
+    // Primary fails -> switches to direct_thumbnail_url
+    (imgs[0].props as { onError: () => void }).onError();
+    tree = renderCard();
+    imgs = findElements(tree, (el) => el.type === 'img');
+    expect(imgs).toHaveLength(1);
+    expect((imgs[0].props as { src: string }).src).toBe('https://img.youtube.com/vi/MV_3Dpw-BRY/hqdefault.jpg');
+
+    // Fallback also fails -> hides <img> cleanly
+    (imgs[0].props as { onError: () => void }).onError();
+    tree = renderCard();
+    imgs = findElements(tree, (el) => el.type === 'img');
+    expect(imgs).toHaveLength(0);
+  });
+
+  it('detects backdrop clicks outside dialog rect and validates URLs', () => {
     const rect = { left: 100, right: 500, top: 80, bottom: 400 };
     expect(isPointerOutsideRect(250, 200, rect)).toBe(false);
     expect(isPointerOutsideRect(99, 200, rect)).toBe(true);
@@ -373,9 +674,7 @@ describe('MusicVideoCard & MusicVideoModal', () => {
     expect(youtubeSearchUrl('Kavinsky', 'Nightcall')).toBe(
       'https://www.youtube.com/results?search_query=Kavinsky%20Nightcall%20official%20music%20video',
     );
-  });
 
-  it('validates safe HTTP(S) URLs and rejects unsafe schemes or malformed strings', () => {
     expect(isSafeHttpUrl('https://www.youtube.com/watch?v=MV_3Dpw-BRY')).toBe(true);
     expect(isSafeHttpUrl('http://genius.com/song')).toBe(true);
     expect(isSafeHttpUrl('javascript:alert(1)')).toBe(false);
@@ -385,6 +684,188 @@ describe('MusicVideoCard & MusicVideoModal', () => {
     expect(isSafeHttpUrl('')).toBe(false);
     expect(isSafeHttpUrl(null)).toBe(false);
     expect(isSafeHttpUrl(undefined)).toBe(false);
+
+    expect(isSafeYoutubeAppUrl('youtube://www.youtube.com/watch?v=MV_3Dpw-BRY')).toBe(true);
+    expect(isSafeYoutubeAppUrl('youtube://watch?v=MV_3Dpw-BRY')).toBe(true);
+    expect(isSafeYoutubeAppUrl('youtube://evil.example/watch?v=MV_3Dpw-BRY')).toBe(false);
+    expect(isSafeYoutubeAppUrl('https://www.youtube.com/watch?v=MV_3Dpw-BRY')).toBe(false);
+    expect(isSafeYoutubeAppUrl(null)).toBe(false);
+
+    expect(isValidYoutubeId('MV_3Dpw-BRY')).toBe(true);
+    expect(isValidYoutubeId('short')).toBe(false);
+    expect(isValidYoutubeId('MV_3Dpw-BRY/../../x')).toBe(false);
+    expect(isValidYoutubeId(null)).toBe(false);
+
+    expect(isSafeYoutubeEmbedUrl('https://www.youtube-nocookie.com/embed/MV_3Dpw-BRY?autoplay=1')).toBe(true);
+    expect(isSafeYoutubeEmbedUrl('https://www.youtube.com/embed/MV_3Dpw-BRY')).toBe(true);
+    expect(isSafeYoutubeEmbedUrl('http://www.youtube-nocookie.com/embed/MV_3Dpw-BRY')).toBe(false);
+    expect(isSafeYoutubeEmbedUrl('https://www.youtube-nocookie.com.evil.com/embed/MV_3Dpw-BRY')).toBe(false);
+    expect(isSafeYoutubeEmbedUrl('https://www.youtube-nocookie.com/watch?v=MV_3Dpw-BRY')).toBe(false);
+    expect(isSafeYoutubeEmbedUrl('javascript:alert(1)')).toBe(false);
+    expect(isSafeYoutubeEmbedUrl(null)).toBe(false);
+  });
+});
+
+describe('Double Cover Cascade (Сервер ↔ Устройство)', () => {
+  beforeEach(() => {
+    resetHarness();
+    state.online = true;
+    state.reachEpoch = 0;
+    state.keptImage = undefined;
+  });
+
+  it('rewrites ytimg.com thumbnail URLs to img.youtube.com and proxies expanded CDNs', () => {
+    expect(rewriteYoutubeImageUrl('https://i.ytimg.com/vi/6ObvFPLk8eI/hqdefault.jpg')).toBe(
+      'https://img.youtube.com/vi/6ObvFPLk8eI/hqdefault.jpg',
+    );
+    expect(rewriteYoutubeImageUrl('https://i.ytimg.com/vi_webp/6ObvFPLk8eI/maxresdefault.webp')).toBe(
+      'https://img.youtube.com/vi_webp/6ObvFPLk8eI/maxresdefault.webp',
+    );
+    expect(rewriteYoutubeImageUrl('https://i.scdn.co/image/abc')).toBe('https://i.scdn.co/image/abc');
+    expect(directImageFallback('https://i.ytimg.com/vi/6ObvFPLk8eI/hqdefault.jpg')).toBe(
+      'https://img.youtube.com/vi/6ObvFPLk8eI/hqdefault.jpg',
+    );
+    expect(directImageFallback('/api/local/cover.jpg')).toBeNull();
+    expect(imageUrl('https://img.youtube.com/vi/6ObvFPLk8eI/hqdefault.jpg')).toBe(
+      '/api/covers?url=https%3A%2F%2Fimg.youtube.com%2Fvi%2F6ObvFPLk8eI%2Fhqdefault.jpg',
+    );
+    expect(imageUrl('https://coverartarchive.org/release/123/front')).toBe(
+      '/api/covers?url=https%3A%2F%2Fcoverartarchive.org%2Frelease%2F123%2Ffront',
+    );
+  });
+
+  it('cascades <Cover /> from /api/covers to direct CDN URL and then to vector fallback Icon', () => {
+    const src = 'https://i.ytimg.com/vi/6ObvFPLk8eI/hqdefault.jpg';
+    const renderCover = () => renderWithHarness(() => <Cover src={src} size={48} alt="Cover" />);
+
+    let tree = renderCover();
+    let imgs = findElements(tree, (el) => el.type === 'img');
+    expect(imgs).toHaveLength(1);
+    expect((imgs[0].props as { src: string }).src).toBe(
+      '/api/covers?url=https%3A%2F%2Fi.ytimg.com%2Fvi%2F6ObvFPLk8eI%2Fhqdefault.jpg',
+    );
+
+    // Hub cover proxy fails -> device tries rewritten direct CDN URL with no-referrer
+    (imgs[0].props as { onError: () => void }).onError();
+    tree = renderCover();
+    imgs = findElements(tree, (el) => el.type === 'img');
+    expect(imgs).toHaveLength(1);
+    expect((imgs[0].props as { src: string; referrerPolicy?: string }).src).toBe(
+      'https://img.youtube.com/vi/6ObvFPLk8eI/hqdefault.jpg',
+    );
+    expect((imgs[0].props as { referrerPolicy?: string }).referrerPolicy).toBe('no-referrer');
+
+    // Direct CDN also fails -> renders clean vector fallback box without <img>
+    (imgs[0].props as { onError: () => void }).onError();
+    tree = renderCover();
+    imgs = findElements(tree, (el) => el.type === 'img');
+    expect(imgs).toHaveLength(0);
+    const fallbacks = findElements(tree, (el) => el.type === 'div' && (el.props as { role?: string }).role === 'img');
+    expect(fallbacks).toHaveLength(1);
+  });
+
+  it('uses direct CDN URL directly when Hub is unreachable and cover is not kept in OPFS', () => {
+    state.online = false;
+    const tree = renderWithHarness(() => (
+      <Cover src="https://i.ytimg.com/vi/6ObvFPLk8eI/hqdefault.jpg" size={48} />
+    ));
+    const imgs = findElements(tree, (el) => el.type === 'img');
+    expect(imgs).toHaveLength(1);
+    expect((imgs[0].props as { src: string }).src).toBe('https://img.youtube.com/vi/6ObvFPLk8eI/hqdefault.jpg');
+  });
+
+  it('cascades from broken/revoked OPFS kept URL to hubSrc, directSrc, and then vector fallback', () => {
+    state.online = true;
+    state.keptImage = 'blob:https://music.example/revoked-cover';
+    const src = 'https://i.ytimg.com/vi/6ObvFPLk8eI/hqdefault.jpg';
+    const renderCover = () => renderWithHarness(() => <Cover src={src} size={48} alt="Cover" />);
+
+    let tree = renderCover();
+    let imgs = findElements(tree, (el) => el.type === 'img');
+    expect(imgs).toHaveLength(1);
+    expect((imgs[0].props as { src: string }).src).toBe('blob:https://music.example/revoked-cover');
+
+    // Local blob fails -> cascades to hubSrc
+    (imgs[0].props as { onError: () => void }).onError();
+    tree = renderCover();
+    imgs = findElements(tree, (el) => el.type === 'img');
+    expect(imgs).toHaveLength(1);
+    expect((imgs[0].props as { src: string }).src).toBe(
+      '/api/covers?url=https%3A%2F%2Fi.ytimg.com%2Fvi%2F6ObvFPLk8eI%2Fhqdefault.jpg',
+    );
+
+    // Hub proxy fails -> cascades to directSrc
+    (imgs[0].props as { onError: () => void }).onError();
+    tree = renderCover();
+    imgs = findElements(tree, (el) => el.type === 'img');
+    expect(imgs).toHaveLength(1);
+    expect((imgs[0].props as { src: string }).src).toBe('https://img.youtube.com/vi/6ObvFPLk8eI/hqdefault.jpg');
+
+    // Direct CDN fails -> vector fallback
+    (imgs[0].props as { onError: () => void }).onError();
+    tree = renderCover();
+    expect(findElements(tree, (el) => el.type === 'img')).toHaveLength(0);
+    expect(
+      findElements(tree, (el) => el.type === 'div' && (el.props as { role?: string }).role === 'img'),
+    ).toHaveLength(1);
+  });
+});
+
+describe('iOS native pause & resume fast-paths', () => {
+  it('skips fadeInOnPlaying volume=0 ramp on native iOS soft resume', () => {
+    state.nativeIos = true;
+    vi.stubGlobal('window', { setInterval: vi.fn(), clearInterval: vi.fn() });
+    vi.stubGlobal('document', { hidden: false });
+    const fakeAudio = {
+      paused: true,
+      readyState: 4,
+      currentTime: 10,
+      duration: 180,
+      playbackRate: 1,
+      volume: 1,
+      play: vi.fn(async () => {}),
+      pause: vi.fn(),
+    };
+    Reflect.set(rt, 'audio', fakeAudio);
+    setState({ track: SAMPLE_TRACK, phase: 'paused', volume: 1, duration: 180 });
+    try {
+      playAudio(rt.audio!, true);
+      expect(fakeAudio.volume).toBe(1);
+      expect(fakeAudio.play).toHaveBeenCalledTimes(1);
+    } finally {
+      cancelFade(true);
+      rt.audio = null;
+    }
+  });
+  it('calls hardPause immediately on native iOS without 180ms fade interval', () => {
+    state.nativeIos = true;
+    const setIntervalSpy = vi.fn();
+    vi.stubGlobal('window', { setInterval: setIntervalSpy, clearInterval: vi.fn() });
+    vi.stubGlobal('document', { hidden: false });
+    vi.stubGlobal('HTMLMediaElement', { HAVE_FUTURE_DATA: 3 });
+    const pauseMock = vi.fn(function (this: { paused: boolean }) {
+      this.paused = true;
+    });
+    const fakeAudio = {
+      paused: false,
+      readyState: 4,
+      currentTime: 10,
+      duration: 180,
+      playbackRate: 1,
+      volume: 1,
+      pause: pauseMock,
+    };
+    Reflect.set(rt, 'audio', fakeAudio);
+    setState({ track: SAMPLE_TRACK, phase: 'playing', duration: 180 });
+    try {
+      pauseAudio(rt.audio!);
+      expect(pauseMock).toHaveBeenCalledTimes(1);
+      expect(fakeAudio.paused).toBe(true);
+      expect(setIntervalSpy).not.toHaveBeenCalled();
+    } finally {
+      cancelFade();
+      rt.audio = null;
+    }
   });
 });
 

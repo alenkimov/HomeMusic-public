@@ -34,6 +34,7 @@ import { cancelPendingPlayback, startStandby } from './listenStandby';
 import {
   FADE_IN_MS,
   applyVolume,
+  cancelFade,
   consumeFadeInOnPlaying,
   fade,
   fadingToPause,
@@ -240,12 +241,16 @@ function makeAudio(): HTMLAudioElement {
     suspendClock();
     const s = getListenState();
     if (!a.ended && (s.phase === 'playing' || s.phase === 'loading')) {
+      cancelCrossfade();
+      cancelFade(true);
+      applyVolume();
       cancelManualOpening();
       cancelPendingPlayback();
       if (rt.resolving) rt.resolving.autoplay = false;
+      sync();
+      syncMediaPos();
       setState({ phase: 'paused' });
       setMediaPlaybackState('paused');
-      syncMediaPos();
     }
   });
   a.addEventListener('ended', () => {

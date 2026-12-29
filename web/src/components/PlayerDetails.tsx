@@ -16,7 +16,7 @@ import { filePickerTarget, openFindFile } from '../lib/findFile';
 import { fmtDuration, fmtNum } from '../lib/format';
 import { imageUrl } from '../lib/img';
 import { artistTo, creditedOf, isUpload, type ListenTrack } from '../lib/listenTrack';
-import { openMusicVideo } from '../lib/musicVideo';
+import { openMusicVideo, videoThumbnailCandidates } from '../lib/musicVideo';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
 import { useHubReachable } from '../lib/reach';
@@ -308,6 +308,11 @@ export function MusicVideoCard({
   const [wasWaiting] = useState(() => !found);
   const [revealed, setRevealed] = useState(() => found);
   const animate = wasWaiting && found;
+  const thumbCandidates = videoThumbnailCandidates(data, online);
+  const thumbScope = `${key}:${online ? 1 : 0}:${thumbCandidates.join('|')}`;
+  const [failedThumbState, setFailedThumbState] = useState<{ scope: string; urls: readonly string[] } | null>(null);
+  const failedThumbs = failedThumbState?.scope === thumbScope ? failedThumbState.urls : [];
+  const activeThumb = thumbCandidates.find((u) => !failedThumbs.includes(u)) ?? null;
 
   useEffect(() => {
     if (!found || revealed) return;
@@ -357,8 +362,15 @@ export function MusicVideoCard({
           )}
         >
           <div className="relative aspect-video w-24 shrink-0 overflow-hidden rounded-lg bg-raised">
-            {data.thumbnail_url && (
-              <img src={data.thumbnail_url} alt="" className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105" />
+            {activeThumb && (
+              <img
+                key={activeThumb}
+                src={activeThumb}
+                alt=""
+                referrerPolicy="no-referrer"
+                onError={() => setFailedThumbState({ scope: thumbScope, urls: [...failedThumbs, activeThumb] })}
+                className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+              />
             )}
             <span className="absolute inset-0 flex items-center justify-center bg-black/35 text-white">
               <span className="flex h-8 w-8 items-center justify-center rounded-full bg-black/60 backdrop-blur-sm">

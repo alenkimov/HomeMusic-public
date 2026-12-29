@@ -1,20 +1,30 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { api, errorMessage, isAbort } from '../api/client';
+import { api } from '../api/client';
 import type { MusicVideoOut } from '../api/types';
 import { useBackDismiss } from '../lib/backDismiss';
+import { useDesktop } from '../lib/desktop';
 import { fmtDuration } from '../lib/format';
-import { pause } from '../lib/listen';
-import { closeMusicVideo, openExternalUrl, useMusicVideoTarget, type MusicVideoTarget } from '../lib/musicVideo';
+import { pause } from '../lib/listenControls';
+import {
+  closeMusicVideo,
+  isSafeYoutubeEmbedUrl,
+  isValidYoutubeId,
+  launchYoutubeVideoApp,
+  openExternalUrl,
+  useMusicVideoTarget,
+  videoThumbnailCandidates,
+  youtubeSearchUrl,
+  type MusicVideoTarget,
+} from '../lib/musicVideo';
+import { isNativeIos } from '../lib/nativeIos';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
+import { useHubReachable } from '../lib/reach';
 import { Icon } from './Icon';
 import { ServiceBadge } from './ServiceBadge';
 import { Button, Spinner } from './ui';
 
-export function youtubeSearchUrl(artist: string, title: string): string {
-  const query = `${artist} ${title} official music video`.trim();
-  return `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
-}
+export { youtubeSearchUrl };
 
 export function isPointerOutsideRect(
   clientX: number,
@@ -29,41 +39,24 @@ function MusicVideoStage({
   videoInfo,
   infoLoading,
   infoError,
+  desktop,
+  online,
+  onClose,
 }: {
   target: MusicVideoTarget;
   videoInfo: MusicVideoOut | undefined;
   infoLoading: boolean;
   infoError: string | undefined;
+  desktop: boolean;
+  online: boolean;
+  onClose: () => void;
 }) {
-  const youtubeId = videoInfo?.found ? videoInfo.youtube_id : null;
-  const readyUrl = videoInfo?.ready && videoInfo.stream_url ? videoInfo.stream_url : null;
-  const [prepared, setPrepared] = useState<{ youtubeId: string; streamUrl: string } | null>(null);
-  const [prepareError, setPrepareError] = useState<{ youtubeId: string; message: string } | null>(null);
-  const [playbackFailedFor, setPlaybackFailedFor] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!youtubeId || readyUrl) return;
-    const ctrl = new AbortController();
-    api
-      .prepareMusicVideo(youtubeId, ctrl.signal)
-      .then((res) => {
-        if (!ctrl.signal.aborted) {
-          setPrepareError(null);
-          setPrepared({ youtubeId, streamUrl: res.stream_url });
-        }
-      })
-      .catch((err) => {
-        if (!ctrl.signal.aborted && !isAbort(err)) {
-          setPrepareError({ youtubeId, message: errorMessage(err) });
-        }
-      });
-    return () => ctrl.abort();
-  }, [youtubeId, readyUrl]);
-
-  const activeStreamUrl = readyUrl ?? (prepared?.youtubeId === youtubeId ? prepared.streamUrl : null);
-  const activePrepareError = prepareError?.youtubeId === youtubeId ? prepareError.message : null;
-  const stageError =
-    activePrepareError ?? (playbackFailedFor === youtubeId ? 'Не удалось воспроизвести клип во встроенном плеере' : null);
+  const youtubeId = videoInfo?.found && isValidYoutubeId(videoInfo.youtube_id) ? videoInfo.youtube_id : null;
+  const thumbCandidates = videoThumbnailCandidates(videoInfo, online);
+  const thumbScope = `${youtubeId ?? ''}:${online ? 1 : 0}:${thumbCandidates.join('|')}`;
+  const [failedThumbState, setFailedThumbState] = useState<{ scope: string; urls: readonly string[] } | null>(null);
+  const failedThumbs = failedThumbState?.scope === thumbScope ? failedThumbState.urls : [];
+  const activeThumb = thumbCandidates.find((u) => !failedThumbs.includes(u)) ?? null;
   const fallbackSearchUrl = youtubeSearchUrl(target.artist, target.title);
 
   if (infoLoading) {
@@ -88,47 +81,46 @@ function MusicVideoStage({
     );
   }
 
-  if (activeStreamUrl && playbackFailedFor !== youtubeId) {
+  if (desktop) {
+    const embedUrl =
+      (isSafeYoutubeEmbedUrl(videoInfo.embed_url) ? videoInfo.embed_url : null) ??
+      `https://www.youtube-nocookie.com/embed/${youtubeId}?autoplay=1&playsinline=1&rel=0`;
     return (
-      <video
+      <iframe
         key={youtubeId}
-        src={activeStreamUrl}
-        poster={videoInfo.thumbnail_url ?? undefined}
-        controls
-        autoPlay
-        playsInline
-        onError={() => setPlaybackFailedFor(youtubeId)}
-        className="aspect-video w-full bg-black object-contain"
+        src={embedUrl}
+        title={videoInfo.title || target.title}
+        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+        referrerPolicy="strict-origin-when-cross-origin"
+        allowFullScreen
+        className="aspect-video w-full border-0 bg-black"
       />
     );
   }
 
   return (
     <div className="relative aspect-video w-full overflow-hidden bg-black">
-      {videoInfo.thumbnail_url && (
-        <img src={videoInfo.thumbnail_url} alt="" className="h-full w-full object-cover opacity-55" />
+      {activeThumb && (
+        <img
+          key={activeThumb}
+          src={activeThumb}
+          alt=""
+          referrerPolicy="no-referrer"
+          onError={() => setFailedThumbState({ scope: thumbScope, urls: [...failedThumbs, activeThumb] })}
+          className="h-full w-full object-cover opacity-65"
+        />
       )}
       <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center">
-        {stageError ? (
-          <>
-            <p className="max-w-md rounded-xl bg-black/75 px-4 py-2.5 text-sm text-fg backdrop-blur-md">
-              {stageError}
-            </p>
-            <Button
-              variant="primary"
-              small
-              icon="external"
-              onClick={() => openExternalUrl(videoInfo.youtube_url || fallbackSearchUrl)}
-            >
-              Смотреть на YouTube
-            </Button>
-          </>
-        ) : (
-          <div className="inline-flex items-center gap-2.5 rounded-full border border-white/15 bg-black/70 px-4 py-2.5 text-sm font-medium text-white backdrop-blur-md">
-            <Spinner size={18} />
-            <span>Подготавливаем HD-клип 720p…</span>
-          </div>
-        )}
+        <Button
+          variant="primary"
+          icon="external"
+          onClick={() => {
+            launchYoutubeVideoApp(videoInfo, target);
+            onClose();
+          }}
+        >
+          Открыть в YouTube
+        </Button>
       </div>
     </div>
   );
@@ -137,6 +129,9 @@ function MusicVideoStage({
 function ActiveMusicVideoModal({ target }: { target: MusicVideoTarget }) {
   const headingId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const desktop = useDesktop();
+  const nativeIos = isNativeIos();
+  const online = useHubReachable();
 
   useBackDismiss(true, () => dialogRef.current?.close());
 
@@ -144,10 +139,37 @@ function ActiveMusicVideoModal({ target }: { target: MusicVideoTarget }) {
     pause();
   }, []);
 
+  const infoQuery = useHubQuery({
+    queryKey: qk.system.musicVideo(`${target.track_id ?? ''}:${target.nd_song_id ?? ''}:${target.ref ?? ''}:${target.artist}:${target.title}`),
+    queryFn: (signal) =>
+      api.musicVideoInfo(
+        {
+          track_id: target.track_id ?? null,
+          nd_song_id: target.nd_song_id ?? null,
+          ref: target.ref ?? null,
+          artist: target.artist,
+          title: target.title,
+          duration_s: target.duration_s ?? null,
+        },
+        signal,
+      ),
+    enabled: !target.preloaded,
+  });
+
+  const videoInfo = target.preloaded ?? infoQuery.data;
+
+  useEffect(() => {
+    if (!desktop && nativeIos && videoInfo?.found && isValidYoutubeId(videoInfo.youtube_id)) {
+      launchYoutubeVideoApp(videoInfo, target);
+      closeMusicVideo();
+    }
+  }, [desktop, nativeIos, videoInfo, target]);
+
   useLayoutEffect(() => {
+    if (!desktop && nativeIos && videoInfo?.found && isValidYoutubeId(videoInfo.youtube_id)) return;
     const dialog = dialogRef.current;
     if (dialog && !dialog.open) dialog.showModal();
-  }, []);
+  }, [desktop, nativeIos, videoInfo]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -170,27 +192,8 @@ function ActiveMusicVideoModal({ target }: { target: MusicVideoTarget }) {
     };
   }, []);
 
-  const infoQuery = useHubQuery({
-    queryKey: qk.system.musicVideo(`${target.track_id ?? ''}:${target.nd_song_id ?? ''}:${target.ref ?? ''}:${target.artist}:${target.title}`),
-    queryFn: (signal) =>
-      api.musicVideoInfo(
-        {
-          track_id: target.track_id ?? null,
-          nd_song_id: target.nd_song_id ?? null,
-          ref: target.ref ?? null,
-          artist: target.artist,
-          title: target.title,
-          duration_s: target.duration_s ?? null,
-        },
-        signal,
-      ),
-    enabled: !target.preloaded,
-  });
-
-  const videoInfo = target.preloaded ?? infoQuery.data;
   const duration = fmtDuration(videoInfo?.duration_s ?? target.duration_s);
   const channel = videoInfo?.channel || target.artist;
-  const externalUrl = videoInfo?.youtube_url || youtubeSearchUrl(target.artist, target.title);
 
   return (
     <dialog
@@ -227,15 +230,18 @@ function ActiveMusicVideoModal({ target }: { target: MusicVideoTarget }) {
           videoInfo={videoInfo}
           infoLoading={!target.preloaded && infoQuery.loading}
           infoError={!target.preloaded ? infoQuery.error : undefined}
+          desktop={desktop}
+          online={online}
+          onClose={() => dialogRef.current?.close()}
         />
 
         <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-2.5">
           <div className="min-w-0 truncate text-xs text-muted">
-            Официальный клип · HD 720p
+            Официальный клип · YouTube
           </div>
           <button
             type="button"
-            onClick={() => openExternalUrl(externalUrl)}
+            onClick={() => launchYoutubeVideoApp(videoInfo ?? { found: false }, target)}
             className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full bg-raised px-3.5 py-1.5 text-xs font-medium text-fg transition-colors hover:bg-hover"
           >
             <ServiceBadge service="youtube" label="Открыть на YouTube" size={15} />

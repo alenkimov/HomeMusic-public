@@ -1,12 +1,11 @@
-"""HTTP API for official YouTube music video discovery, Hub-cached MP4 streaming, and thumbnails."""
+"""HTTP API for official YouTube music video discovery and thumbnails."""
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import FileResponse, Response
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
 
-from app import activity, music_videos
-from app.api.listen import accel_path
+from app import music_videos
 from app.auth import current_user
 from app.errors import ExternalError, http_error
 from app.models.accounts import User
@@ -23,15 +22,10 @@ class MusicVideoOut(Schema):
     channel: str | None = None
     duration_s: int | None = None
     thumbnail_url: str | None = None
-    stream_url: str | None = None
-    ready: bool = False
+    direct_thumbnail_url: str | None = None
+    embed_url: str | None = None
+    app_url: str | None = None
     source: str | None = None
-
-
-class MusicVideoPrepareOut(Schema):
-    youtube_id: str
-    ready: bool
-    stream_url: str
 
 
 @router.get("/info", response_model=MusicVideoOut)
@@ -63,57 +57,11 @@ async def info(
         channel=res.channel,
         duration_s=res.duration_s,
         thumbnail_url=res.thumbnail_url,
-        stream_url=res.stream_url,
-        ready=res.ready,
+        direct_thumbnail_url=res.direct_thumbnail_url,
+        embed_url=res.embed_url,
+        app_url=res.app_url,
         source=res.source,
     )
-
-
-@router.post("/prepare/{youtube_id}", response_model=MusicVideoPrepareOut)
-async def prepare(
-    youtube_id: str,
-    user: User = Depends(current_user),
-) -> MusicVideoPrepareOut:
-    """Download and cache the HD 720p MP4 clip on the Hub before opening the player."""
-    try:
-        vid = music_videos.validate_youtube_id(youtube_id)
-        await music_videos.prepare_clip(vid, require_cached=not user.is_admin)
-    except music_videos.ValidationError as exc:
-        raise HTTPException(400, str(exc)) from exc
-    except ExternalError as exc:
-        raise http_error(exc, "youtube") from exc
-    return MusicVideoPrepareOut(
-        youtube_id=vid,
-        ready=True,
-        stream_url=f"/api/video/stream/{vid}",
-    )
-
-
-@router.get("/stream/{youtube_id}", response_class=Response)
-async def stream(
-    youtube_id: str,
-    request: Request,
-    user: User = Depends(current_user),
-) -> Response:
-    """Stream a Hub-cached MP4 music video, handing byte-range delivery off to Caddy when available."""
-    activity.note()
-    try:
-        vid = music_videos.validate_youtube_id(youtube_id)
-        path = await music_videos.prepare_clip(vid, require_cached=not user.is_admin)
-    except music_videos.ValidationError as exc:
-        raise HTTPException(400, str(exc)) from exc
-    except ExternalError as exc:
-        raise http_error(exc, "youtube") from exc
-    if (inner := accel_path(request, path)) is not None:
-        return Response(
-            status_code=200,
-            headers={
-                "Cache-Control": "private, no-store",
-                "X-Accel-Redirect": inner,
-                "Content-Type": "video/mp4",
-            },
-        )
-    return FileResponse(path, media_type="video/mp4", headers={"Cache-Control": "private, no-store"})
 
 
 @router.get("/thumb/{youtube_id}", response_class=Response)

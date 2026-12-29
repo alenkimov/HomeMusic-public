@@ -7,10 +7,11 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
+        let session = AVAudioSession.sharedInstance()
         do {
-            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [])
+            try session.setCategory(.playback, mode: .default, policy: .longFormAudio, options: [])
         } catch {
-            // Audio session is also activated on first playback command.
+            try? session.setCategory(.playback, mode: .default, options: [])
         }
         application.beginReceivingRemoteControlEvents()
         return true
