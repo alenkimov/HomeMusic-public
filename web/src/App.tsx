@@ -3,6 +3,7 @@ import './components/collection.css';
 import { accentHex, useAccent } from './components/Accent';
 import { AppLogoTile } from './components/AppLogo';
 import { useFaviconSync } from './lib/appIcon';
+import { clearLastAppearanceCache } from './lib/appearance';
 import { useWindowsBeatSync } from './lib/beatIcon';
 import { PageScrollbar } from './components/PageScrollbar';
 import { startupStep } from './lib/startup';
@@ -346,6 +347,7 @@ export function App() {
         resetQueryCache();
         if (clearDevice) {
           forgetAccount('account_logout');
+          clearLastAppearanceCache();
           void clearHeard();
           setOfflineOwner(null);
         } else if (switchedUser) {

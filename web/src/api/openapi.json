@@ -23751,6 +23751,68 @@
       "type": "array",
       "title": "Translate Skip",
       "default": []
+     },
+     "beat_icon": {
+      "type": "boolean",
+      "title": "Beat Icon",
+      "default": true
+     },
+     "player_card_style": {
+      "type": "string",
+      "enum": [
+       "solid",
+       "liquid",
+       "smoked"
+      ],
+      "title": "Player Card Style",
+      "default": "solid"
+     },
+     "player_card_unified": {
+      "type": "boolean",
+      "title": "Player Card Unified",
+      "default": false
+     },
+     "for_you_style": {
+      "type": "string",
+      "enum": [
+       "cards",
+       "sleeves"
+      ],
+      "title": "For You Style",
+      "default": "cards"
+     },
+     "seek_preview_style": {
+      "type": "string",
+      "enum": [
+       "tape",
+       "drum"
+      ],
+      "title": "Seek Preview Style",
+      "default": "tape"
+     },
+     "dock_lyric": {
+      "type": "boolean",
+      "title": "Dock Lyric",
+      "default": false
+     },
+     "pill_wave": {
+      "type": "boolean",
+      "title": "Pill Wave",
+      "default": false
+     },
+     "filter_bar_style": {
+      "type": "string",
+      "enum": [
+       "ribbon",
+       "icon"
+      ],
+      "title": "Filter Bar Style",
+      "default": "ribbon"
+     },
+     "ui_prefs_synced": {
+      "type": "boolean",
+      "title": "Ui Prefs Synced",
+      "default": false
      }
     },
     "type": "object",
@@ -23762,7 +23824,16 @@
      "translate_lyrics",
      "translate_lang",
      "translate_mode",
-     "translate_skip"
+     "translate_skip",
+     "beat_icon",
+     "player_card_style",
+     "player_card_unified",
+     "for_you_style",
+     "seek_preview_style",
+     "dock_lyric",
+     "pill_wave",
+     "filter_bar_style",
+     "ui_prefs_synced"
     ],
     "title": "AppearanceOut"
    },
@@ -23854,6 +23925,111 @@
        }
       ],
       "title": "Translate Skip"
+     },
+     "beat_icon": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Beat Icon"
+     },
+     "player_card_style": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "solid",
+         "liquid",
+         "smoked"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Player Card Style"
+     },
+     "player_card_unified": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Player Card Unified"
+     },
+     "for_you_style": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "cards",
+         "sleeves"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "For You Style"
+     },
+     "seek_preview_style": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "tape",
+         "drum"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Seek Preview Style"
+     },
+     "dock_lyric": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Dock Lyric"
+     },
+     "pill_wave": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Pill Wave"
+     },
+     "filter_bar_style": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "ribbon",
+         "icon"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Filter Bar Style"
      }
     },
     "type": "object",

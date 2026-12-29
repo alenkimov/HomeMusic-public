@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ApiError, currentApiAccount, request } from '../api/http';
 import { queryClient } from './queryClient';
@@ -11,6 +11,14 @@ export interface CustomAppIcon {
 }
 
 export type TranslateMode = 'below' | 'replace';
+export const PLAYER_CARD_STYLES = ['solid', 'liquid', 'smoked'] as const;
+export type PlayerCardStyle = (typeof PLAYER_CARD_STYLES)[number];
+export const FOR_YOU_STYLES = ['cards', 'sleeves'] as const;
+export type ForYouStyle = (typeof FOR_YOU_STYLES)[number];
+export const SEEK_PREVIEW_STYLES = ['tape', 'drum'] as const;
+export type SeekPreviewStyle = (typeof SEEK_PREVIEW_STYLES)[number];
+export const FILTER_BAR_STYLES = ['ribbon', 'icon'] as const;
+export type FilterBarStyle = (typeof FILTER_BAR_STYLES)[number];
 
 export interface AppearanceData {
   accent: string;
@@ -21,6 +29,15 @@ export interface AppearanceData {
   translate_lang: string;
   translate_mode: TranslateMode;
   translate_skip: string[];
+  beat_icon: boolean;
+  player_card_style: PlayerCardStyle;
+  player_card_unified: boolean;
+  for_you_style: ForYouStyle;
+  seek_preview_style: SeekPreviewStyle;
+  dock_lyric: boolean;
+  pill_wave: boolean;
+  filter_bar_style: FilterBarStyle;
+  ui_prefs_synced: boolean;
 }
 
 export interface AppearancePatch {
@@ -31,6 +48,14 @@ export interface AppearancePatch {
   translate_lang?: string;
   translate_mode?: TranslateMode;
   translate_skip?: string[];
+  beat_icon?: boolean;
+  player_card_style?: PlayerCardStyle;
+  player_card_unified?: boolean;
+  for_you_style?: ForYouStyle;
+  seek_preview_style?: SeekPreviewStyle;
+  dock_lyric?: boolean;
+  pill_wave?: boolean;
+  filter_bar_style?: FilterBarStyle;
 }
 
 export const PRESET_ACCENTS = {
@@ -54,12 +79,31 @@ export const DEFAULT_APPEARANCE: AppearanceData = {
   translate_lang: 'ru',
   translate_mode: 'below',
   translate_skip: [],
+  beat_icon: true,
+  player_card_style: 'solid',
+  player_card_unified: false,
+  for_you_style: 'cards',
+  seek_preview_style: 'tape',
+  dock_lyric: false,
+  pill_wave: false,
+  filter_bar_style: 'ribbon',
+  ui_prefs_synced: false,
 };
 
 const APPEARANCE_PATH = '/api/auth/appearance';
 const USER_CACHE_PREFIX = 'hm-appearance-v3:';
 const LAST_CACHE_KEY = 'hm-appearance-last-v3';
 const PENDING_PREFIX = 'hm-appearance-pending:';
+const UI_PREFS_MIGRATED_PREFIX = 'hm-ui-prefs-migrated-v1:';
+const LEGACY_KEYS = {
+  beatIcon: 'hm-beat-icon',
+  playerCardStyle: 'hm-player-card-style',
+  playerCardUnified: 'hm-player-card-unified',
+  forYouStyle: 'hm-for-you-style',
+  seekPreviewStyle: 'hm-seek-preview-style',
+  dockLyric: 'hm-dock-lyric',
+  pillWave: 'hm-pill-wave',
+} as const;
 const BUILTIN_ICON_IDS = new Set(['plectrum', 'crystal', 'spirit']);
 const LANG_CODE_RE = /^[a-z]{2,8}(?:-[a-z0-9]{2,8})?$/;
 const MAX_TRANSLATE_SKIP = 16;
@@ -125,11 +169,13 @@ function normalizeTranslateLang(raw: unknown): string | null {
   return LANG_CODE_RE.test(clean) ? clean : null;
 }
 
-function normalizeTranslateMode(raw: unknown): TranslateMode | null {
+function normalizeChoice<T extends string>(raw: unknown, allowed: readonly T[]): T | null {
   if (typeof raw !== 'string') return null;
   const clean = raw.trim().toLowerCase();
-  return clean === 'below' || clean === 'replace' ? clean : null;
+  return allowed.find((item) => item === clean) ?? null;
 }
+
+const boolOrDefault = (raw: unknown, fallback: boolean): boolean => (typeof raw === 'boolean' ? raw : fallback);
 
 function dedupeTranslateSkip(list: readonly unknown[]): string[] {
   const out: string[] = [];
@@ -193,21 +239,24 @@ export function sanitizeAppearance(raw: unknown): AppearanceData {
     }
   }
 
-  const translateLyrics =
-    typeof obj.translate_lyrics === 'boolean' ? obj.translate_lyrics : DEFAULT_APPEARANCE.translate_lyrics;
-  const translateLang = normalizeTranslateLang(obj.translate_lang) ?? DEFAULT_APPEARANCE.translate_lang;
-  const translateMode = normalizeTranslateMode(obj.translate_mode) ?? DEFAULT_APPEARANCE.translate_mode;
-  const translateSkip = Array.isArray(obj.translate_skip) ? dedupeTranslateSkip(obj.translate_skip) : [];
-
   return {
     accent,
     custom_accents: customAccents,
     icon,
     custom_icons: customIcons,
-    translate_lyrics: translateLyrics,
-    translate_lang: translateLang,
-    translate_mode: translateMode,
-    translate_skip: translateSkip,
+    translate_lyrics: boolOrDefault(obj.translate_lyrics, DEFAULT_APPEARANCE.translate_lyrics),
+    translate_lang: normalizeTranslateLang(obj.translate_lang) ?? DEFAULT_APPEARANCE.translate_lang,
+    translate_mode: normalizeChoice(obj.translate_mode, ['below', 'replace']) ?? DEFAULT_APPEARANCE.translate_mode,
+    translate_skip: Array.isArray(obj.translate_skip) ? dedupeTranslateSkip(obj.translate_skip) : [],
+    beat_icon: boolOrDefault(obj.beat_icon, DEFAULT_APPEARANCE.beat_icon),
+    player_card_style: normalizeChoice(obj.player_card_style, PLAYER_CARD_STYLES) ?? DEFAULT_APPEARANCE.player_card_style,
+    player_card_unified: boolOrDefault(obj.player_card_unified, DEFAULT_APPEARANCE.player_card_unified),
+    for_you_style: normalizeChoice(obj.for_you_style, FOR_YOU_STYLES) ?? DEFAULT_APPEARANCE.for_you_style,
+    seek_preview_style: normalizeChoice(obj.seek_preview_style, SEEK_PREVIEW_STYLES) ?? DEFAULT_APPEARANCE.seek_preview_style,
+    dock_lyric: boolOrDefault(obj.dock_lyric, DEFAULT_APPEARANCE.dock_lyric),
+    pill_wave: boolOrDefault(obj.pill_wave, DEFAULT_APPEARANCE.pill_wave),
+    filter_bar_style: normalizeChoice(obj.filter_bar_style, FILTER_BAR_STYLES) ?? DEFAULT_APPEARANCE.filter_bar_style,
+    ui_prefs_synced: boolOrDefault(obj.ui_prefs_synced, DEFAULT_APPEARANCE.ui_prefs_synced),
   };
 }
 
@@ -233,6 +282,21 @@ export function readCachedAppearance(uid?: number): AppearanceData {
   }
 }
 
+function notifyLastAppearanceListeners(): void {
+  lastAppearanceEvents.dispatchEvent(new Event('change'));
+}
+
+export function clearLastAppearanceCache(): void {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.removeItem(LAST_CACHE_KEY);
+  } catch (err) {
+    console.debug('appearance last-cache clear skipped', err);
+  }
+  lastSnapshotRaw = null;
+  lastSnapshotValue = DEFAULT_APPEARANCE;
+  notifyLastAppearanceListeners();
+}
+
 export function writeCachedAppearance(uid: number | undefined, data: AppearanceData): void {
   const clean = sanitizeAppearance(data);
   const serialized = JSON.stringify(clean);
@@ -243,7 +307,7 @@ export function writeCachedAppearance(uid: number | undefined, data: AppearanceD
   } catch (err) {
     console.debug('appearance cache write skipped', err);
   }
-  lastAppearanceEvents.dispatchEvent(new Event('change'));
+  notifyLastAppearanceListeners();
 }
 
 export function subscribeLastAppearance(cb: () => void): () => void {
@@ -258,9 +322,14 @@ function readStableLastAppearance(): AppearanceData {
   try {
     if (typeof localStorage === 'undefined') return DEFAULT_APPEARANCE;
     const raw = localStorage.getItem(LAST_CACHE_KEY);
+    if (raw === null) {
+      lastSnapshotRaw = null;
+      lastSnapshotValue = DEFAULT_APPEARANCE;
+      return DEFAULT_APPEARANCE;
+    }
     if (raw === lastSnapshotRaw) return lastSnapshotValue;
     lastSnapshotRaw = raw;
-    lastSnapshotValue = raw ? sanitizeAppearance(JSON.parse(raw)) : DEFAULT_APPEARANCE;
+    lastSnapshotValue = sanitizeAppearance(JSON.parse(raw));
     return lastSnapshotValue;
   } catch (err) {
     console.debug('appearance snapshot read skipped', err);
@@ -268,13 +337,161 @@ function readStableLastAppearance(): AppearanceData {
   }
 }
 
-export function getAppearanceSnapshot(uid?: number): AppearanceData {
-  if (uid != null) {
-    const cached = queryClient.getQueryData<AppearanceData>(appearanceQueryKey(uid));
-    if (cached) return sanitizeAppearance(cached);
-    return readCachedAppearance(uid);
+export function subscribeAppearanceSnapshot(cb: () => void): () => void {
+  const offLast = subscribeLastAppearance(cb);
+  const offQuery = queryClient.getQueryCache().subscribe((event) => {
+    if (event.query.queryKey[0] === 'appearance') cb();
+  });
+  return () => {
+    offLast();
+    offQuery();
+  };
+}
+
+function readStorageItem(key: string): string | null {
+  try {
+    return typeof localStorage === 'undefined' ? null : localStorage.getItem(key);
+  } catch (err) {
+    console.debug('appearance storage read skipped', err);
+    return null;
   }
-  return readStableLastAppearance();
+}
+
+function writeStorageItem(key: string, value: string): void {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(key, value);
+  } catch (err) {
+    console.debug('appearance storage write skipped', err);
+  }
+}
+
+function resolveLegacyCardValues(): { style?: PlayerCardStyle; unified?: boolean } {
+  const rawStyle = readStorageItem(LEGACY_KEYS.playerCardStyle);
+  const rawUnified = readStorageItem(LEGACY_KEYS.playerCardUnified);
+  let style: PlayerCardStyle | undefined;
+  let unified = rawUnified !== null ? rawUnified === '1' || rawUnified === 'true' : undefined;
+  if (rawStyle === 'unified' || rawStyle === 'panel') {
+    writeStorageItem(LEGACY_KEYS.playerCardStyle, 'liquid');
+    style = 'liquid';
+    if (rawUnified === null) {
+      writeStorageItem(LEGACY_KEYS.playerCardUnified, '1');
+      unified = true;
+    }
+  } else if (rawStyle === 'smoke') {
+    writeStorageItem(LEGACY_KEYS.playerCardStyle, 'smoked');
+    style = 'smoked';
+  } else {
+    const valid = normalizeChoice(rawStyle, PLAYER_CARD_STYLES);
+    if (valid) style = valid;
+  }
+  return { style, unified };
+}
+
+export const readLegacyPlayerCardStyle = (): PlayerCardStyle =>
+  resolveLegacyCardValues().style ?? DEFAULT_APPEARANCE.player_card_style;
+
+export const readLegacyPlayerCardUnified = (): boolean =>
+  resolveLegacyCardValues().unified ?? DEFAULT_APPEARANCE.player_card_unified;
+
+const LEGACY_BOOL_FIELDS: ReadonlyArray<['beat_icon' | 'player_card_unified' | 'dock_lyric' | 'pill_wave', string]> = [
+  ['beat_icon', LEGACY_KEYS.beatIcon],
+  ['player_card_unified', LEGACY_KEYS.playerCardUnified],
+  ['dock_lyric', LEGACY_KEYS.dockLyric],
+  ['pill_wave', LEGACY_KEYS.pillWave],
+];
+
+function readLegacyUiPrefsPatch(): AppearancePatch {
+  const patch: AppearancePatch = {};
+  for (const [field, key] of LEGACY_BOOL_FIELDS) {
+    const raw = readStorageItem(key);
+    if (raw === null) continue;
+    patch[field] = field === 'beat_icon' ? raw !== '0' && raw !== 'false' : field === 'dock_lyric' ? raw === '1' : raw === '1' || raw === 'true';
+  }
+  const card = resolveLegacyCardValues();
+  if (card.style) patch.player_card_style = card.style;
+  if (card.unified !== undefined) patch.player_card_unified = card.unified;
+  const forYouRaw = readStorageItem(LEGACY_KEYS.forYouStyle);
+  if (forYouRaw !== null) patch.for_you_style = forYouRaw === 'sleeves' ? 'sleeves' : 'cards';
+  const seekValid = normalizeChoice(readStorageItem(LEGACY_KEYS.seekPreviewStyle), SEEK_PREVIEW_STYLES);
+  if (seekValid) patch.seek_preview_style = seekValid;
+  return patch;
+}
+
+function mirrorLegacyUiPrefStorage(patch: AppearancePatch): void {
+  for (const [field, key] of LEGACY_BOOL_FIELDS) {
+    const val = patch[field];
+    if (val !== undefined) writeStorageItem(key, val ? '1' : '0');
+  }
+  if (patch.player_card_style !== undefined) writeStorageItem(LEGACY_KEYS.playerCardStyle, patch.player_card_style);
+  if (patch.for_you_style !== undefined) writeStorageItem(LEGACY_KEYS.forYouStyle, patch.for_you_style);
+  if (patch.seek_preview_style !== undefined) writeStorageItem(LEGACY_KEYS.seekPreviewStyle, patch.seek_preview_style);
+}
+
+function clearLegacyUiPrefStorage(): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    for (const key of Object.values(LEGACY_KEYS)) {
+      localStorage.removeItem(key);
+    }
+  } catch (err) {
+    console.debug('appearance legacy ui cleanup skipped', err);
+  }
+}
+
+export type AppearanceUiKey =
+  | 'beat_icon'
+  | 'player_card_style'
+  | 'player_card_unified'
+  | 'for_you_style'
+  | 'seek_preview_style'
+  | 'dock_lyric'
+  | 'pill_wave'
+  | 'filter_bar_style';
+
+export const getAppearanceSnapshot = (uid?: number): AppearanceData =>
+  uid != null ? sanitizeAppearance(queryClient.getQueryData<AppearanceData>(appearanceQueryKey(uid)) ?? readCachedAppearance(uid)) : readStableLastAppearance();
+
+export const getAppearanceUiSnapshot = (): AppearanceData => {
+  const uid = currentApiAccount() ?? undefined;
+  return uid != null || hasLastCachedAppearance() ? getAppearanceSnapshot(uid) : { ...DEFAULT_APPEARANCE, ...readLegacyUiPrefsPatch() };
+};
+
+export function useAppearanceField<K extends AppearanceUiKey>(key: K): AppearanceData[K] {
+  return useSyncExternalStore(subscribeAppearanceSnapshot, () => getAppearanceUiSnapshot()[key], () => DEFAULT_APPEARANCE[key]);
+}
+
+export function updateAppearanceUi(patch: AppearancePatch): void {
+  const cleanPatch = extractCleanPatch(patch, false);
+  if (Object.keys(cleanPatch).length === 0) return;
+  const uid = currentApiAccount();
+  if (uid != null) {
+    void putAppearance(cleanPatch, uid).catch((err) => console.debug('appearance ui sync failed', err));
+    return;
+  }
+  mirrorLegacyUiPrefStorage(cleanPatch);
+  saveAppearanceState(undefined, { ...getAppearanceUiSnapshot(), ...cleanPatch });
+}
+
+export const getFilterBarStyle = (): FilterBarStyle => getAppearanceUiSnapshot().filter_bar_style;
+export const setFilterBarStyle = (style: FilterBarStyle): void => updateAppearanceUi({ filter_bar_style: style });
+export const useFilterBarStyle = (): FilterBarStyle => useAppearanceField('filter_bar_style');
+
+function migrateLegacyUiPrefsOnce(uid: number, serverData: AppearanceData): void {
+  if (serverData.ui_prefs_synced) return;
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const key = `${UI_PREFS_MIGRATED_PREFIX}${uid}`;
+    if (localStorage.getItem(key)) return;
+    localStorage.setItem(key, '1');
+    const patch = readLegacyUiPrefsPatch();
+    if (Object.keys(patch).length === 0) return;
+    clearLegacyUiPrefStorage();
+    void putAppearance(patch, uid).catch((err) => {
+      console.debug('appearance legacy ui migration deferred', err);
+    });
+  } catch (err) {
+    console.debug('appearance legacy ui migration skipped', err);
+  }
 }
 
 export function useAppearance(uid?: number): AppearanceData {
@@ -284,7 +501,7 @@ export function useAppearance(uid?: number): AppearanceData {
     readStableLastAppearance,
     () => DEFAULT_APPEARANCE,
   );
-  const { data } = useQuery<AppearanceData>(
+  const { data, dataUpdatedAt } = useQuery<AppearanceData>(
     {
       queryKey: appearanceQueryKey(uid),
       enabled: uid != null,
@@ -302,6 +519,10 @@ export function useAppearance(uid?: number): AppearanceData {
     },
     queryClient,
   );
+  useEffect(() => {
+    if (uid == null || !data || dataUpdatedAt === 0 || data.ui_prefs_synced) return;
+    migrateLegacyUiPrefsOnce(uid, data);
+  }, [uid, data, dataUpdatedAt]);
   return uid != null ? sanitizeAppearance(data) : last;
 }
 
@@ -313,35 +534,51 @@ function pendingAppearanceKey(uid: number | undefined): string {
   return `${PENDING_PREFIX}${uid ?? 'last'}`;
 }
 
-function sanitizePendingPatch(raw: unknown): AppearancePatch | null {
-  if (!raw || typeof raw !== 'object') return null;
+function pickPatchChoice<
+  K extends 'translate_mode' | 'player_card_style' | 'for_you_style' | 'seek_preview_style' | 'filter_bar_style',
+>(
+  obj: Record<string, unknown>,
+  key: K,
+  allowed: readonly NonNullable<AppearancePatch[K]>[],
+  fallbackOnInvalid: boolean,
+  patch: AppearancePatch,
+): void {
+  if (obj[key] === undefined) return;
+  const val = normalizeChoice(obj[key], allowed);
+  if (val) patch[key] = val;
+  else if (fallbackOnInvalid) patch[key] = DEFAULT_APPEARANCE[key];
+}
+
+function extractCleanPatch(raw: unknown, fallbackOnInvalid: boolean): AppearancePatch {
+  if (!raw || typeof raw !== 'object') return {};
   const obj = raw as Record<string, unknown>;
   const patch: AppearancePatch = {};
   if (typeof obj.accent === 'string') {
-    patch.accent = isPresetAccent(obj.accent)
-      ? obj.accent
-      : (normalizeHex(obj.accent) ?? PRESET_ACCENTS.green[1]);
+    patch.accent = isPresetAccent(obj.accent) ? obj.accent : (normalizeHex(obj.accent) ?? PRESET_ACCENTS.green[1]);
   }
   if (Array.isArray(obj.custom_accents)) {
     patch.custom_accents = dedupeCustomAccents(obj.custom_accents.filter((x): x is string => typeof x === 'string'));
   }
-  if (typeof obj.icon === 'string' && obj.icon) {
-    patch.icon = obj.icon;
+  if (typeof obj.icon === 'string' && obj.icon) patch.icon = obj.icon;
+  if (obj.translate_lang !== undefined) {
+    const lang = normalizeTranslateLang(obj.translate_lang);
+    if (lang) patch.translate_lang = lang;
+    else if (fallbackOnInvalid) patch.translate_lang = DEFAULT_APPEARANCE.translate_lang;
   }
-  if (typeof obj.translate_lyrics === 'boolean') {
-    patch.translate_lyrics = obj.translate_lyrics;
+  if (Array.isArray(obj.translate_skip)) patch.translate_skip = dedupeTranslateSkip(obj.translate_skip);
+  for (const key of ['translate_lyrics', 'beat_icon', 'player_card_unified', 'dock_lyric', 'pill_wave'] as const) {
+    if (typeof obj[key] === 'boolean') patch[key] = obj[key];
   }
-  const translateLang = normalizeTranslateLang(obj.translate_lang);
-  if (translateLang) {
-    patch.translate_lang = translateLang;
-  }
-  const translateMode = normalizeTranslateMode(obj.translate_mode);
-  if (translateMode) {
-    patch.translate_mode = translateMode;
-  }
-  if (Array.isArray(obj.translate_skip)) {
-    patch.translate_skip = dedupeTranslateSkip(obj.translate_skip);
-  }
+  pickPatchChoice(obj, 'translate_mode', ['below', 'replace'], fallbackOnInvalid, patch);
+  pickPatchChoice(obj, 'player_card_style', PLAYER_CARD_STYLES, fallbackOnInvalid, patch);
+  pickPatchChoice(obj, 'for_you_style', FOR_YOU_STYLES, fallbackOnInvalid, patch);
+  pickPatchChoice(obj, 'seek_preview_style', SEEK_PREVIEW_STYLES, fallbackOnInvalid, patch);
+  pickPatchChoice(obj, 'filter_bar_style', FILTER_BAR_STYLES, fallbackOnInvalid, patch);
+  return patch;
+}
+
+function sanitizePendingPatch(raw: unknown): AppearancePatch | null {
+  const patch = extractCleanPatch(raw, false);
   return Object.keys(patch).length > 0 ? patch : null;
 }
 
@@ -425,30 +662,7 @@ function saveAppearanceState(uid: number | undefined, next: AppearanceData): App
 export async function putAppearance(patch: AppearancePatch, uid?: number): Promise<AppearanceData> {
   ensureOnlineFlushListener();
   const targetUid = resolveTargetUid(uid);
-  const cleanPatch: AppearancePatch = {};
-  if (patch.accent !== undefined) {
-    cleanPatch.accent = isPresetAccent(patch.accent)
-      ? patch.accent
-      : (normalizeHex(patch.accent) ?? PRESET_ACCENTS.green[1]);
-  }
-  if (patch.custom_accents !== undefined) {
-    cleanPatch.custom_accents = dedupeCustomAccents(patch.custom_accents);
-  }
-  if (patch.icon !== undefined) {
-    cleanPatch.icon = patch.icon;
-  }
-  if (patch.translate_lyrics !== undefined) {
-    cleanPatch.translate_lyrics = Boolean(patch.translate_lyrics);
-  }
-  if (patch.translate_lang !== undefined) {
-    cleanPatch.translate_lang = normalizeTranslateLang(patch.translate_lang) ?? DEFAULT_APPEARANCE.translate_lang;
-  }
-  if (patch.translate_mode !== undefined) {
-    cleanPatch.translate_mode = normalizeTranslateMode(patch.translate_mode) ?? DEFAULT_APPEARANCE.translate_mode;
-  }
-  if (patch.translate_skip !== undefined) {
-    cleanPatch.translate_skip = dedupeTranslateSkip(patch.translate_skip);
-  }
+  const cleanPatch = extractCleanPatch(patch, true);
 
   const cancelPromise = targetUid != null
     ? queryClient.cancelQueries({ queryKey: appearanceQueryKey(targetUid) })
@@ -461,7 +675,12 @@ export async function putAppearance(patch: AppearancePatch, uid?: number): Promi
 
   try {
     const res = await request<AppearanceData | undefined>('PUT', APPEARANCE_PATH, { json: payload });
-    if (existingPending) writePendingAppearance(targetUid, null);
+    if (existingPending) {
+      const latestPending = readPendingAppearance(targetUid);
+      if (latestPending && JSON.stringify(latestPending) === JSON.stringify(existingPending)) {
+        writePendingAppearance(targetUid, null);
+      }
+    }
     return saveAppearanceState(targetUid, res ?? optimistic);
   } catch (err) {
     if (isValidationError(err)) {

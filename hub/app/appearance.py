@@ -29,6 +29,29 @@ DEFAULT_TRANSLATE_LANG = "ru"
 TRANSLATE_MODES = ("below", "replace")
 DEFAULT_TRANSLATE_MODE = "below"
 MAX_TRANSLATE_SKIP = 16
+PLAYER_CARD_STYLES = ("solid", "liquid", "smoked")
+DEFAULT_PLAYER_CARD_STYLE = "solid"
+FOR_YOU_STYLES = ("cards", "sleeves")
+DEFAULT_FOR_YOU_STYLE = "cards"
+SEEK_PREVIEW_STYLES = ("tape", "drum")
+DEFAULT_SEEK_PREVIEW_STYLE = "tape"
+FILTER_BAR_STYLES = ("ribbon", "icon")
+DEFAULT_FILTER_BAR_STYLE = "ribbon"
+DEFAULT_BEAT_ICON = True
+DEFAULT_PLAYER_CARD_UNIFIED = False
+DEFAULT_DOCK_LYRIC = False
+DEFAULT_PILL_WAVE = False
+
+_UI_PREF_KEYS = (
+    "beat_icon",
+    "player_card_style",
+    "player_card_unified",
+    "for_you_style",
+    "seek_preview_style",
+    "dock_lyric",
+    "pill_wave",
+    "filter_bar_style",
+)
 
 _HEX3_RE = re.compile(r"^#([0-9a-f]{3})$")
 _HEX6_RE = re.compile(r"^#[0-9a-f]{6}$")
@@ -51,6 +74,15 @@ class AppearanceState(TypedDict):
     translate_lang: str
     translate_mode: str
     translate_skip: list[str]
+    beat_icon: bool
+    player_card_style: str
+    player_card_unified: bool
+    for_you_style: str
+    seek_preview_style: str
+    dock_lyric: bool
+    pill_wave: bool
+    filter_bar_style: str
+    ui_prefs_synced: bool
 
 
 def normalize_hex_color(raw: str) -> str:
@@ -91,11 +123,35 @@ def normalize_translate_lang(raw: str) -> str:
     raise ValueError("Некорректный код языка перевода")
 
 
+def _normalize_choice(raw: str, allowed: tuple[str, ...], error_msg: str) -> str:
+    value = raw.strip().lower()
+    if value in allowed:
+        return value
+    raise ValueError(error_msg)
+
+
 def normalize_translate_mode(raw: str) -> str:
-    mode = raw.strip().lower()
-    if mode in TRANSLATE_MODES:
-        return mode
-    raise ValueError("Режим перевода должен быть «below» или «replace»")
+    return _normalize_choice(raw, TRANSLATE_MODES, "Режим перевода должен быть «below» или «replace»")
+
+
+def normalize_player_card_style(raw: str) -> str:
+    return _normalize_choice(
+        raw, PLAYER_CARD_STYLES, "Стиль карточки плеера должен быть «solid», «liquid» или «smoked»"
+    )
+
+
+def normalize_for_you_style(raw: str) -> str:
+    return _normalize_choice(raw, FOR_YOU_STYLES, "Стиль блока «Для вас» должен быть «cards» или «sleeves»")
+
+
+def normalize_seek_preview_style(raw: str) -> str:
+    return _normalize_choice(
+        raw, SEEK_PREVIEW_STYLES, "Стиль предпросмотра перемотки должен быть «tape» или «drum»"
+    )
+
+
+def normalize_filter_bar_style(raw: str) -> str:
+    return _normalize_choice(raw, FILTER_BAR_STYLES, "Стиль панели фильтров должен быть «ribbon» или «icon»")
 
 
 def normalize_translate_skip(items: list[str]) -> list[str]:
@@ -125,6 +181,20 @@ def prepare_custom_icon_data_url(raw_bytes: bytes) -> str:
     rendered.save(buf, format="PNG", optimize=True)
     b64 = base64.b64encode(buf.getvalue()).decode("ascii")
     return f"data:image/png;base64,{b64}"
+
+
+def _sanitize_bool(raw: dict[str, object] | None, key: str, default: bool) -> bool:
+    val = raw.get(key) if raw else None
+    return val if isinstance(val, bool) else default
+
+
+def _sanitize_choice(raw: dict[str, object] | None, key: str, allowed: tuple[str, ...], default: str) -> str:
+    val = raw.get(key) if raw else None
+    if isinstance(val, str):
+        cleaned = val.strip().lower()
+        if cleaned in allowed:
+            return cleaned
+    return default
 
 
 def _sanitize_state(raw: dict[str, object] | None) -> AppearanceState:
@@ -228,6 +298,14 @@ def _sanitize_state(raw: dict[str, object] | None) -> AppearanceState:
                 if len(translate_skip) >= MAX_TRANSLATE_SKIP:
                     break
 
+    raw_synced = raw.get("ui_prefs_synced") if raw else None
+    if isinstance(raw_synced, bool):
+        ui_prefs_synced = raw_synced
+    elif raw:
+        ui_prefs_synced = any(key in raw for key in _UI_PREF_KEYS)
+    else:
+        ui_prefs_synced = False
+
     return {
         "accent": accent,
         "custom_accents": custom_accents,
@@ -237,6 +315,15 @@ def _sanitize_state(raw: dict[str, object] | None) -> AppearanceState:
         "translate_lang": translate_lang,
         "translate_mode": translate_mode,
         "translate_skip": translate_skip,
+        "beat_icon": _sanitize_bool(raw, "beat_icon", DEFAULT_BEAT_ICON),
+        "player_card_style": _sanitize_choice(raw, "player_card_style", PLAYER_CARD_STYLES, DEFAULT_PLAYER_CARD_STYLE),
+        "player_card_unified": _sanitize_bool(raw, "player_card_unified", DEFAULT_PLAYER_CARD_UNIFIED),
+        "for_you_style": _sanitize_choice(raw, "for_you_style", FOR_YOU_STYLES, DEFAULT_FOR_YOU_STYLE),
+        "seek_preview_style": _sanitize_choice(raw, "seek_preview_style", SEEK_PREVIEW_STYLES, DEFAULT_SEEK_PREVIEW_STYLE),
+        "dock_lyric": _sanitize_bool(raw, "dock_lyric", DEFAULT_DOCK_LYRIC),
+        "pill_wave": _sanitize_bool(raw, "pill_wave", DEFAULT_PILL_WAVE),
+        "filter_bar_style": _sanitize_choice(raw, "filter_bar_style", FILTER_BAR_STYLES, DEFAULT_FILTER_BAR_STYLE),
+        "ui_prefs_synced": ui_prefs_synced,
     }
 
 
@@ -250,6 +337,15 @@ def _as_dict(state: AppearanceState) -> dict[str, object]:
         "translate_lang": state["translate_lang"],
         "translate_mode": state["translate_mode"],
         "translate_skip": list(state["translate_skip"]),
+        "beat_icon": state["beat_icon"],
+        "player_card_style": state["player_card_style"],
+        "player_card_unified": state["player_card_unified"],
+        "for_you_style": state["for_you_style"],
+        "seek_preview_style": state["seek_preview_style"],
+        "dock_lyric": state["dock_lyric"],
+        "pill_wave": state["pill_wave"],
+        "filter_bar_style": state["filter_bar_style"],
+        "ui_prefs_synced": state["ui_prefs_synced"],
     }
 
 
@@ -279,6 +375,14 @@ async def update_appearance(
     translate_lang: str | None = None,
     translate_mode: str | None = None,
     translate_skip: list[str] | None = None,
+    beat_icon: bool | None = None,
+    player_card_style: str | None = None,
+    player_card_unified: bool | None = None,
+    for_you_style: str | None = None,
+    seek_preview_style: str | None = None,
+    dock_lyric: bool | None = None,
+    pill_wave: bool | None = None,
+    filter_bar_style: str | None = None,
 ) -> dict[str, object]:
     await accounts.lock_user(s, user_id)
     state = _sanitize_state(await accounts.get_appearance(s, user_id))
@@ -302,6 +406,33 @@ async def update_appearance(
         state["translate_mode"] = normalize_translate_mode(translate_mode)
     if translate_skip is not None:
         state["translate_skip"] = normalize_translate_skip(translate_skip)
+    ui_touched = False
+    if beat_icon is not None:
+        state["beat_icon"] = bool(beat_icon)
+        ui_touched = True
+    if player_card_style is not None:
+        state["player_card_style"] = normalize_player_card_style(player_card_style)
+        ui_touched = True
+    if player_card_unified is not None:
+        state["player_card_unified"] = bool(player_card_unified)
+        ui_touched = True
+    if for_you_style is not None:
+        state["for_you_style"] = normalize_for_you_style(for_you_style)
+        ui_touched = True
+    if seek_preview_style is not None:
+        state["seek_preview_style"] = normalize_seek_preview_style(seek_preview_style)
+        ui_touched = True
+    if dock_lyric is not None:
+        state["dock_lyric"] = bool(dock_lyric)
+        ui_touched = True
+    if pill_wave is not None:
+        state["pill_wave"] = bool(pill_wave)
+        ui_touched = True
+    if filter_bar_style is not None:
+        state["filter_bar_style"] = normalize_filter_bar_style(filter_bar_style)
+        ui_touched = True
+    if ui_touched:
+        state["ui_prefs_synced"] = True
     return await _save_state(s, user_id, state)
 
 

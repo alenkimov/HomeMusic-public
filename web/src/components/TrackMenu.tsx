@@ -104,10 +104,11 @@ export function TrackMenuButton({ track, extra, className, inPlayer, picked, onP
   ) : (
     <IconButton
       icon="more"
+      data-row-more={inPlayer ? undefined : ''}
       label={onPick ? `Выбрать «${track.title}» (меню — правой кнопкой)` : `Ещё: «${track.title}»`}
       onClick={(e) => (onPick ? onPick() : open(menuAtButton(e.currentTarget)))}
       onContextMenu={atMouse}
-      className={cx('text-muted hover:text-fg', className)}
+      className={cx('text-muted transition-opacity duration-150 hover:text-fg', className)}
     />
   );
 }

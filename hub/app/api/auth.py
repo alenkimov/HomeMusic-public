@@ -134,6 +134,14 @@ async def set_appearance(
             translate_lang=body.translate_lang,
             translate_mode=body.translate_mode,
             translate_skip=body.translate_skip,
+            beat_icon=body.beat_icon,
+            player_card_style=body.player_card_style,
+            player_card_unified=body.player_card_unified,
+            for_you_style=body.for_you_style,
+            seek_preview_style=body.seek_preview_style,
+            dock_lyric=body.dock_lyric,
+            pill_wave=body.pill_wave,
+            filter_bar_style=body.filter_bar_style,
         )
     except ValueError as e:
         raise HTTPException(400, str(e)) from e

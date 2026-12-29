@@ -1,7 +1,8 @@
 import { mediaMenuProps } from '../lib/mediaMenu';
-import { useState, useSyncExternalStore } from 'react';
+import { useState } from 'react';
 import { api } from '../api/client';
 import type { TrackOut } from '../api/types';
+import { updateAppearanceUi, useAppearanceField, type ForYouStyle } from '../lib/appearance';
 import { useForYouSummary } from '../lib/forYou';
 import { tracksWord } from '../lib/format';
 import { Link } from '../lib/router';
@@ -15,37 +16,14 @@ import { playAll } from './catalog';
 import { Icon, type IconName } from './Icon';
 import { Badge, cx, playButtonClass } from './ui';
 
-export type ForYouStyle = 'cards' | 'sleeves';
-
-const FOR_YOU_STYLE_KEY = 'hm-for-you-style';
-const styleEvents = new EventTarget();
-
-function readForYouStyle(): ForYouStyle {
-  try {
-    return localStorage.getItem(FOR_YOU_STYLE_KEY) === 'sleeves' ? 'sleeves' : 'cards';
-  } catch {
-    return 'cards';
-  }
-}
+export type { ForYouStyle };
 
 export function setForYouStyle(style: ForYouStyle) {
-  try {
-    localStorage.setItem(FOR_YOU_STYLE_KEY, style);
-  } catch {
-    /* Storage is optional. */
-  }
-  styleEvents.dispatchEvent(new Event('change'));
+  updateAppearanceUi({ for_you_style: style });
 }
 
 export function useForYouStyle(): ForYouStyle {
-  return useSyncExternalStore(
-    (cb) => {
-      styleEvents.addEventListener('change', cb);
-      return () => styleEvents.removeEventListener('change', cb);
-    },
-    readForYouStyle,
-    () => 'cards',
-  );
+  return useAppearanceField('for_you_style');
 }
 
 const TINTS = [

@@ -141,7 +141,7 @@ Official music videos (`app/music_videos.py`, `music_video_cache`) are discovere
 
 Song words (`lyric_texts`) and karaoke timestamp layers (`lyric_timings`) are stored separately from raw provider snapshots (`lyrics_variants`, `lyrics_source_reads`) and materialized onto `lyrics` for instant player reads (`app/lyrics/judge.py`). Incoming provider and manual texts are stripped of watermarks, URLs, and non-repeated edge promos at ingest (`app/lyrics/clean.py`). Censor-masked variants (`***`) cluster with uncensored providers (`>= 92.5%` similarity), upgrading the canonical text and grafting clean words onto timed syllable spans. Every timing layer is scored on CPU against stored Whisper word timestamps (`track_audio_analyses.transcript_json`) for uniform offset and internal drift (`IQR`), while tracks lacking healthy word-level karaoke are aligned against the isolated vocal stem on GPU via `MMS_FA` (`app/vocal.py`, `aligner_ver = 2`). Manual text edits freeze words (`text_pinned`) without blocking GPU karaoke alignment, and the admin Shadow Stand (`/lyrics-lab`, `app/lyrics/lab.py`) previews «Before / After» karaoke on real library tracks before global rollout (`auto_v2`).
 
-Foreign lyrics are translated into Russian through a two-tier pipeline (`app/lyrics/human_translate.py`, `app/lyrics/translate.py` `prompt_ver = 3`): the Hub first looks up human translations on `Amalgama-Lab` and `Genius` (`translation_songs`) and aligns them 1:1 to canonical karaoke lines, falling back to a whole-song literary LLM translation that preserves idioms, rhyme feel, and exact line count while auto-upgrading older literal drafts on open. Song creation stories, verified artist quotes, credits, and sample relations are fetched from `Genius` (`app/song_facts.py`, `http2=False` via `app.net.make_client`), translated into natural Russian, and cached in `song_facts_cache`.
+Foreign lyrics are translated into Russian through a two-tier pipeline (`app/lyrics/human_translate.py`, `app/lyrics/translate.py` `prompt_ver = 3`, plus prioritized offline batch export/import in `app/lyrics/helium_batch.py`): the Hub first looks up human translations on `Amalgama-Lab` and `Genius` (`translation_songs`) and aligns them 1:1 to canonical karaoke lines, falling back to a whole-song literary LLM translation that preserves idioms, rhyme feel, and exact line count while auto-upgrading older literal drafts on open. Song creation stories, verified artist quotes, credits, and sample relations are fetched from `Genius` (`app/song_facts.py`, `http2=False` via `app.net.make_client`), translated into natural Russian, and cached in `song_facts_cache`.
 
 ## Where a file comes from
 
@@ -193,7 +193,7 @@ and mutations invalidate affected domains directly instead of broadcasting `wind
 bursts into coalesced domain invalidations (`coalesceInvalidate`), paused while the tab is hidden and flushed on return.
 A JSON GET carries an ETag, so an unchanged list returns a bare 304. Pages that pass `keep` hydrate their last answer
 from IndexedDB (`lastStore.ts`) on cold start and replace it once the Hub responds. The web app reloads itself when
-the Hub serves a newer build (`lib/update.ts`).
+the Hub serves a newer build (`lib/update.ts`). All per-listener visual and Appearance settings (`app/appearance.py`, `app_settings` key `appearance:<user_id>`, `web/src/lib/appearance.ts`) sync across devices through `/api/auth/appearance` and the `'appearance'` SSE event, with local snapshot caching and offline pending-patch replay.
 
 ## Versions
 

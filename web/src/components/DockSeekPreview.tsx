@@ -1,17 +1,20 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type PointerEvent } from 'react';
+import {
+  SEEK_PREVIEW_STYLES,
+  getAppearanceUiSnapshot,
+  updateAppearanceUi,
+  useAppearanceField,
+  type SeekPreviewStyle,
+} from '../lib/appearance';
 import { fmtDuration } from '../lib/format';
 import { activeLine, breakAt, lineEndMs, type LyricsLine } from '../lib/lyrics';
 import { groupWords } from './LyricsKaraoke';
 import { Icon } from './Icon';
 import { cx } from './ui';
 
-export const SEEK_PREVIEW_STYLES = ['tape', 'drum'] as const;
+export { SEEK_PREVIEW_STYLES, type SeekPreviewStyle };
 
-export type SeekPreviewStyle = (typeof SEEK_PREVIEW_STYLES)[number];
-
-const SEEK_PREVIEW_STYLE_KEY = 'hm-seek-preview-style';
 const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
-const seekPreviewEvents = new EventTarget();
 
 export const MAX_FLIGHT_PX = 210;
 export const TAPE_TAU_S = 0.028;
@@ -24,32 +27,15 @@ export interface TapeAnchor {
 }
 
 export function readSeekPreviewStyle(): SeekPreviewStyle {
-  try {
-    const raw = localStorage.getItem(SEEK_PREVIEW_STYLE_KEY);
-    return SEEK_PREVIEW_STYLES.find((s) => s === raw) ?? 'tape';
-  } catch {
-    return 'tape';
-  }
+  return getAppearanceUiSnapshot().seek_preview_style;
 }
 
 export function setSeekPreviewStyle(next: SeekPreviewStyle): void {
-  try {
-    localStorage.setItem(SEEK_PREVIEW_STYLE_KEY, next);
-  } catch {
-    /* Storage is optional. */
-  }
-  seekPreviewEvents.dispatchEvent(new Event('change'));
+  updateAppearanceUi({ seek_preview_style: next });
 }
 
 export function useSeekPreviewStyle(): SeekPreviewStyle {
-  return useSyncExternalStore(
-    (cb) => {
-      seekPreviewEvents.addEventListener('change', cb);
-      return () => seekPreviewEvents.removeEventListener('change', cb);
-    },
-    readSeekPreviewStyle,
-    () => 'tape',
-  );
+  return useAppearanceField('seek_preview_style');
 }
 
 function readReducedMotion(): boolean {

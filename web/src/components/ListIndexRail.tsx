@@ -166,6 +166,61 @@ function useRailScrub(
   return { scrub, commitScroll, onPointerDown, onPointerMove, finishScrub };
 }
 
+function useRailVisibility(enabled: boolean, scrubbing: boolean, desktop: boolean) {
+  const [scrolling, setScrolling] = useState(false);
+  const [hovered, setHovered] = useState(false);
+
+  useEffect(() => {
+    if (!enabled) return;
+    let anchorY = window.scrollY;
+    let active = false;
+    let timer: number | undefined;
+    const delay = desktop ? 1100 : 900;
+
+    const onScroll = () => {
+      const y = window.scrollY;
+      if (!active && Math.abs(y - anchorY) < 10) return;
+      anchorY = y;
+      active = true;
+      setScrolling(true);
+      if (timer !== undefined) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        active = false;
+        anchorY = window.scrollY;
+        setScrolling(false);
+      }, delay);
+    };
+
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      if (timer !== undefined) window.clearTimeout(timer);
+      setScrolling(false);
+      setHovered(false);
+    };
+  }, [enabled, desktop]);
+
+  const visible = enabled && (scrolling || scrubbing || (desktop && hovered));
+  const showMobileRail = visible && !desktop;
+
+  useEffect(() => {
+    if (!showMobileRail) return;
+    document.documentElement.dataset.indexRail = '1';
+    return () => {
+      delete document.documentElement.dataset.indexRail;
+    };
+  }, [showMobileRail]);
+
+  return {
+    visible,
+    onPointerEnter: () => {
+      if (desktop && (scrolling || scrubbing)) setHovered(true);
+    },
+    onPointerLeave: () => setHovered(false),
+  };
+}
+
 export interface ListIndexRailProps {
   model: ListIndexModel;
   topIndex: number;
@@ -182,6 +237,13 @@ export function ListIndexRail({ model, topIndex, handleRef }: ListIndexRailProps
     model.buckets,
     handleRef,
   );
+  const hiddenByHeight = railHeight < MIN_VISIBLE_RAIL_HEIGHT;
+  const { visible, onPointerEnter, onPointerLeave } = useRailVisibility(
+    !hiddenByHeight,
+    scrub !== null,
+    desktop,
+  );
+  const shown = visible && !hiddenByHeight;
 
   useLayoutEffect(() => {
     const el = railRef.current;
@@ -222,13 +284,12 @@ export function ListIndexRail({ model, topIndex, handleRef }: ListIndexRailProps
     commitScroll(nextIdx);
   };
 
-  const hiddenByHeight = railHeight < MIN_VISIBLE_RAIL_HEIGHT;
-
   return (
     <div
       ref={railRef}
       role="slider"
-      tabIndex={0}
+      tabIndex={shown ? 0 : -1}
+      aria-hidden={!shown || undefined}
       aria-label="Быстрый переход по списку"
       aria-orientation="vertical"
       aria-valuemin={0}
@@ -239,12 +300,17 @@ export function ListIndexRail({ model, topIndex, handleRef }: ListIndexRailProps
       onPointerMove={onPointerMove}
       onPointerUp={finishScrub}
       onPointerCancel={finishScrub}
+      onLostPointerCapture={finishScrub}
+      onPointerEnter={onPointerEnter}
+      onPointerLeave={onPointerLeave}
       onKeyDown={onKeyDown}
       className={cx(
-        'group fixed z-30 flex flex-col select-none touch-none transition-opacity duration-150',
-        'top-[calc(var(--page-top,0px)+88px)] bottom-[calc(var(--tabbar-h,0px)+var(--player-h,0px)+64px+env(safe-area-inset-bottom,0px))]',
-        desktop ? 'right-[22px] w-6 cursor-pointer items-center' : 'right-0.5 w-11 items-end pr-0.5',
-        hiddenByHeight && 'pointer-events-none opacity-0',
+        'group fixed flex flex-col select-none touch-none transition-opacity duration-150',
+        scrub ? 'z-30' : 'z-[15]',
+        desktop
+          ? 'top-[calc(var(--page-top,0px)+var(--hm-page-bar-height,56px)+48px)] bottom-[calc(var(--tabbar-h,0px)+var(--player-h,0px)+16px)] right-[22px] w-6 cursor-pointer items-center'
+          : 'top-[calc(var(--page-top,0px)+var(--hm-page-bar-height,56px)+10px)] bottom-[calc(var(--tabbar-h,0px)+var(--player-h,0px)+var(--filter-bar-h,52px)+env(safe-area-inset-bottom,0px)+10px)] right-1 w-11 items-center',
+        shown ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0',
       )}
     >
       {scrub && activeBucket && (
@@ -253,7 +319,7 @@ export function ListIndexRail({ model, topIndex, handleRef }: ListIndexRailProps
           style={{ top: scrub.localY }}
           className={cx(
             'pointer-events-none absolute -translate-y-1/2 whitespace-nowrap rounded-full border border-line bg-surface/95 px-3 py-1.5 text-sm font-semibold text-fg tabular-nums shadow-lg backdrop-blur-md',
-            desktop ? 'right-9' : 'right-8',
+            desktop ? 'right-9' : 'right-12',
           )}
         >
           {activeBucket.previewLabel}
@@ -261,12 +327,13 @@ export function ListIndexRail({ model, topIndex, handleRef }: ListIndexRailProps
       )}
       <div
         className={cx(
-          'flex h-full w-5 flex-col items-center justify-between rounded-full py-1.5 transition-[background-color,border-color] duration-150',
+          'flex h-full flex-col items-center justify-between py-1.5 transition-[background-color,border-color] duration-150',
+          desktop ? 'w-5 rounded-full' : 'w-9 rounded-2xl px-1',
           scrub
             ? 'border border-line/80 bg-surface/90 shadow-md backdrop-blur-md'
             : desktop
               ? 'border border-transparent group-hover:border-line/60 group-hover:bg-surface/75 group-hover:backdrop-blur-sm'
-              : 'border border-transparent bg-surface/35 backdrop-blur-[2px]',
+              : 'border border-white/8 bg-bg/88 shadow-[0_4px_16px_rgba(0,0,0,0.45)] backdrop-blur-md',
         )}
       >
         {!hiddenByHeight && <RailTicks ticks={ticks} activeTickPos={activeTickPos} />}

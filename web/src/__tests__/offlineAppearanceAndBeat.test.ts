@@ -98,14 +98,10 @@ describe('offline appearance, beat icon geometry, and iOS alternate icon resolve
 
     // Reconnect flush sends merged pending patch and clears storage on success.
     const serverMerged = {
+      ...DEFAULT_APPEARANCE,
       accent: 'lavender',
-      custom_accents: [],
       icon: 'spirit',
-      custom_icons: [],
-      translate_lyrics: true,
-      translate_lang: 'ru',
-      translate_mode: 'below' as const,
-      translate_skip: [],
+      ui_prefs_synced: true,
     };
     vi.mocked(hubFetch).mockResolvedValueOnce(
       new Response(JSON.stringify(serverMerged), {

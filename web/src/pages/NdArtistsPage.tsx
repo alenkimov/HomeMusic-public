@@ -91,7 +91,7 @@ export function ArtistsPage() {
             estimate={60}
             handleRef={listRef}
             onTopIndexChange={setTopIndex}
-            className={indexModel ? (desktop ? 'pr-8' : 'pr-5') : undefined}
+            className={indexModel && desktop ? 'pr-8' : undefined}
             render={(a) => <LibArtistRow artist={a} />}
           />
           {indexModel && <ListIndexRail model={indexModel} topIndex={topIndex} handleRef={listRef} />}

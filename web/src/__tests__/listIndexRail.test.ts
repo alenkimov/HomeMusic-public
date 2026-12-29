@@ -1,0 +1,245 @@
+import { createElement, createRef } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { VirtualRowsHandle } from '../components/VirtualRows';
+import { buildAlphaIndex, buildDateIndex } from '../lib/listIndexRail';
+
+function makeAlphaModel() {
+  const items = Array.from({ length: 45 }, (_, idx) => ({
+    name: `${String.fromCharCode(65 + (idx % 5))} item ${idx}`,
+  }));
+  const model = buildAlphaIndex(items, (x) => x.name);
+  if (!model) throw new Error('Expected non-null alpha model');
+  return model;
+}
+
+describe('ListIndexRail & row more cross-fade', () => {
+  beforeEach(() => {
+    const store = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => { store.set(k, v); },
+      removeItem: (k: string) => { store.delete(k); },
+    });
+    vi.stubGlobal('document', {
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      hidden: true,
+      visibilityState: 'hidden',
+      body: { dataset: {} },
+      documentElement: { dataset: {}, style: { setProperty: vi.fn() } },
+    });
+    vi.stubGlobal('window', {
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      scrollY: 0,
+      setTimeout,
+      clearTimeout,
+      setInterval: vi.fn(() => 1),
+      clearInterval: vi.fn(),
+      matchMedia: vi.fn(() => ({
+        matches: false,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      })),
+      location: { hash: '#/library', origin: 'https://music.example.test' },
+    });
+    vi.resetModules();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  it('renders mobile ListIndexRail hidden at rest, below ListBar, and aligned over the more column', async () => {
+    vi.doMock('../lib/desktop', () => ({
+      isDesktop: () => false,
+      useDesktop: () => false,
+      useWideTable: () => false,
+    }));
+
+    const { ListIndexRail } = await import('../components/ListIndexRail');
+    const html = renderToStaticMarkup(
+      createElement(ListIndexRail, {
+        model: makeAlphaModel(),
+        topIndex: 0,
+        handleRef: createRef<VirtualRowsHandle | null>(),
+      }),
+    );
+
+    expect(html).toContain('role="slider"');
+    expect(html).toContain('opacity-0');
+    expect(html).toContain('pointer-events-none');
+    expect(html).toContain('tabindex="-1"');
+    expect(html).toContain('aria-hidden="true"');
+    expect(html).toContain('z-[15]');
+    expect(html).not.toContain('z-30');
+    expect(html).toContain('--hm-page-bar-height,56px');
+    expect(html).not.toContain('+88px');
+    expect(html).toContain('--filter-bar-h,52px');
+    expect(html).toContain('right-1 w-11 items-center');
+    expect(html).toContain('w-9 rounded-2xl px-1');
+  });
+
+  it('renders desktop ListIndexRail hidden at rest with +48px header clearance', async () => {
+    vi.doMock('../lib/desktop', () => ({
+      isDesktop: () => true,
+      useDesktop: () => true,
+      useWideTable: () => true,
+    }));
+
+    const { ListIndexRail } = await import('../components/ListIndexRail');
+    const html = renderToStaticMarkup(
+      createElement(ListIndexRail, {
+        model: makeAlphaModel(),
+        topIndex: 0,
+        handleRef: createRef<VirtualRowsHandle | null>(),
+      }),
+    );
+
+    expect(html).toContain('opacity-0');
+    expect(html).toContain('pointer-events-none');
+    expect(html).toContain('z-[15]');
+    expect(html).toContain('top-[calc(var(--page-top,0px)+var(--hm-page-bar-height,56px)+48px)]');
+    expect(html).toContain('right-[22px] w-6');
+    expect(html).toContain('w-5 rounded-full');
+  });
+
+  it('marks TrackMenuButton and ArtistRow more buttons with data-row-more and opacity transition', async () => {
+    const { TrackMenuButton } = await import('../components/TrackMenu');
+    const { ArtistRow } = await import('../components/Artist');
+
+    const rowMoreHtml = renderToStaticMarkup(
+      createElement(TrackMenuButton, {
+        track: { title: 'Track', artist: 'Artist', ref: 'ym:1' },
+      }),
+    );
+    expect(rowMoreHtml).toContain('data-row-more=""');
+    expect(rowMoreHtml).toContain('transition-opacity');
+    expect(rowMoreHtml).toContain('duration-150');
+
+    const playerMoreHtml = renderToStaticMarkup(
+      createElement(TrackMenuButton, {
+        track: { title: 'Track', artist: 'Artist', ref: 'ym:1' },
+        inPlayer: true,
+      }),
+    );
+    expect(playerMoreHtml).not.toContain('data-row-more');
+
+    const artistMoreHtml = renderToStaticMarkup(
+      createElement(ArtistRow, {
+        artist: { name: 'Artist', to: '/artist/1' },
+        onMenu: vi.fn(),
+      }),
+    );
+    expect(artistMoreHtml).toContain('data-row-more=""');
+    expect(artistMoreHtml).toContain('transition-opacity');
+    expect(artistMoreHtml).toContain('duration-150');
+  });
+
+  it('builds 4-digit year labels in multi-year date index models', () => {
+    const items = Array.from({ length: 45 }, (_, idx) => ({
+      added_at: `${2024 + (idx % 3)}-0${1 + (idx % 9)}-15T10:00:00Z`,
+    }));
+    const model = buildDateIndex(items, (x) => x.added_at);
+    expect(model?.mode).toBe('date');
+    expect(model?.buckets.some((b) => b.railLabel === '2026')).toBe(true);
+  });
+
+  it('clears scrub state when pointer capture is lost mid-scrub (onLostPointerCapture)', async () => {
+    const states: unknown[] = [];
+    const refs: Array<{ current: unknown }> = [];
+    let stateIdx = 0;
+    let refIdx = 0;
+
+    vi.doMock('react', async () => {
+      const actual = await vi.importActual<typeof import('react')>('react');
+      return {
+        ...actual,
+        useState: <T,>(init: T | (() => T)) => {
+          const i = stateIdx++;
+          if (!(i in states)) states[i] = typeof init === 'function' ? (init as () => T)() : init;
+          const set = (next: T | ((prev: T) => T)) => {
+            states[i] = typeof next === 'function' ? (next as (prev: T) => T)(states[i] as T) : next;
+          };
+          return [states[i] as T, set] as const;
+        },
+        useRef: <T,>(init: T) => {
+          const i = refIdx++;
+          if (!(i in refs)) refs[i] = { current: init };
+          return refs[i] as { current: T };
+        },
+        useEffect: () => {},
+        useLayoutEffect: () => {},
+        useMemo: <T,>(fn: () => T) => fn(),
+      };
+    });
+    vi.doMock('../lib/desktop', () => ({
+      isDesktop: () => false,
+      useDesktop: () => false,
+      useWideTable: () => false,
+    }));
+
+    const { ListIndexRail } = await import('../components/ListIndexRail');
+    const scrollToIndex = vi.fn();
+    const handleRef = { current: { scrollToIndex } as unknown as VirtualRowsHandle };
+    const model = makeAlphaModel();
+
+    const renderRail = () => {
+      stateIdx = 0;
+      refIdx = 0;
+      return ListIndexRail({ model, topIndex: 0, handleRef }) as unknown as {
+        props: {
+          className: string;
+          onPointerDown: (e: unknown) => void;
+          onPointerUp: (e: unknown) => void;
+          onPointerCancel: (e: unknown) => void;
+          onLostPointerCapture: (e: unknown) => void;
+        };
+      };
+    };
+
+    const el1 = renderRail();
+    expect(typeof el1.props.onLostPointerCapture).toBe('function');
+    expect(el1.props.onLostPointerCapture).toBe(el1.props.onPointerUp);
+    expect(el1.props.onLostPointerCapture).toBe(el1.props.onPointerCancel);
+
+    // Attach mock DOM element to railRef (first ref created in ListIndexRail).
+    refs[0].current = {
+      clientHeight: 400,
+      getBoundingClientRect: () => ({ top: 0, height: 400 }),
+    };
+
+    const releasePointerCapture = vi.fn();
+    el1.props.onPointerDown({
+      button: 0,
+      pointerId: 9,
+      clientY: 160,
+      preventDefault: vi.fn(),
+      stopPropagation: vi.fn(),
+      currentTarget: {
+        setPointerCapture: vi.fn(),
+        hasPointerCapture: () => true,
+        releasePointerCapture,
+      },
+    });
+
+    const el2 = renderRail();
+    expect(el2.props.className).toContain('z-30');
+    expect(scrollToIndex).toHaveBeenCalled();
+
+    // Dropping OS pointer capture without pointerup must still clear scrub state.
+    el2.props.onLostPointerCapture({
+      pointerId: 9,
+      currentTarget: {
+        hasPointerCapture: () => false,
+        releasePointerCapture,
+      },
+    });
+
+    const el3 = renderRail();
+    expect(el3.props.className).toContain('z-[15]');
+    expect(el3.props.className).not.toContain('z-30');
+  });
+});

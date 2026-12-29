@@ -5,6 +5,7 @@ import { buildAnimatedBuiltinPath, setBeatIconEnabled, useBeatIconEnabled, useBe
 import { setPillWaveEnabled, usePillWaveEnabled } from '../lib/pillWave';
 import { AccentPicker } from './Accent';
 import { AppIconPicker, AppLogoMark } from './AppLogo';
+import { FilterBarStyleSection } from './AppearanceFilterBarCard';
 import { SeekPreviewStyleSection } from './DockSeekPreview';
 import { setForYouStyle, useForYouStyle, type ForYouStyle } from './ForYouTiles';
 import { Icon, type IconName } from './Icon';
@@ -423,6 +424,7 @@ export function AppearanceShowcase({ meId }: { meId: number }) {
       <section className="space-y-3">
         <h2 className="font-semibold">Детали интерфейса</h2>
         <DockLyricCard />
+        <FilterBarStyleSection />
         <PillWaveCard />
       </section>
     </div>

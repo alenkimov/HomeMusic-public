@@ -83,7 +83,7 @@ export function ArtistRow({ artist, sub, lead, actions, onMenu, onNavigate, pict
         }}>{body}</Link>
       ) : <div className={main}>{body}</div>}
       {actions}
-      {onMenu && <IconButton icon="more" size={20} label={`Меню исполнителя «${artist.name}»`} onClick={(e) => onMenu(menuAtButton(e.currentTarget))} className="!h-10 !w-10 shrink-0 text-muted hover:text-fg" />}
+      {onMenu && <IconButton icon="more" size={20} data-row-more="" label={`Меню исполнителя «${artist.name}»`} onClick={(e) => onMenu(menuAtButton(e.currentTarget))} className="!h-10 !w-10 shrink-0 text-muted transition-opacity duration-150 hover:text-fg" />}
     </div>
   );
 }

@@ -1,6 +1,17 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../api/client';
+import { currentApiAccount } from '../api/http';
 import type { ListenOut } from '../api/types';
+import {
+  PLAYER_CARD_STYLES,
+  getAppearanceSnapshot,
+  hasLastCachedAppearance,
+  readLegacyPlayerCardStyle,
+  readLegacyPlayerCardUnified,
+  updateAppearanceUi,
+  useAppearanceField,
+  type PlayerCardStyle,
+} from '../lib/appearance';
 import { filePickerTarget, openFindFile } from '../lib/findFile';
 import { fmtDuration, fmtNum } from '../lib/format';
 import { imageUrl } from '../lib/img';
@@ -24,89 +35,38 @@ import { ServiceBadge } from './ServiceBadge';
 import { Cover, cx } from './ui';
 import { OtherVersions } from './Versions';
 
-export const PLAYER_CARD_STYLES = ['solid', 'liquid', 'smoked'] as const;
-
-export type PlayerCardStyle = (typeof PLAYER_CARD_STYLES)[number];
-
-const PLAYER_CARD_STYLE_KEY = 'hm-player-card-style';
-const PLAYER_CARD_UNIFIED_KEY = 'hm-player-card-unified';
-const styleEvents = new EventTarget();
-
-function subscribeStyleStore(cb: () => void): () => void {
-  styleEvents.addEventListener('change', cb);
-  return () => styleEvents.removeEventListener('change', cb);
-}
-
-function trySetStorage(key: string, value: string): void {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    /* Storage is optional. */
-  }
-}
+export { PLAYER_CARD_STYLES, type PlayerCardStyle };
 
 export function readPlayerCardStyle(): PlayerCardStyle {
-  try {
-    const raw = localStorage.getItem(PLAYER_CARD_STYLE_KEY);
-    if (raw === 'unified' || raw === 'panel') {
-      trySetStorage(PLAYER_CARD_STYLE_KEY, 'liquid');
-      if (localStorage.getItem(PLAYER_CARD_UNIFIED_KEY) === null) {
-        trySetStorage(PLAYER_CARD_UNIFIED_KEY, '1');
-      }
-      return 'liquid';
-    }
-    if (raw === 'smoke') {
-      trySetStorage(PLAYER_CARD_STYLE_KEY, 'smoked');
-      return 'smoked';
-    }
-    return PLAYER_CARD_STYLES.find((s) => s === raw) ?? 'solid';
-  } catch {
-    /* Storage is optional. */
-    return 'solid';
+  const uid = currentApiAccount();
+  if (uid != null || hasLastCachedAppearance()) {
+    return getAppearanceSnapshot(uid ?? undefined).player_card_style;
   }
+  return readLegacyPlayerCardStyle();
 }
 
 export function setPlayerCardStyle(style: PlayerCardStyle): void {
-  trySetStorage(PLAYER_CARD_STYLE_KEY, style);
-  styleEvents.dispatchEvent(new Event('change'));
+  updateAppearanceUi({ player_card_style: style });
 }
 
 export function usePlayerCardStyle(): PlayerCardStyle {
-  return useSyncExternalStore(
-    subscribeStyleStore,
-    readPlayerCardStyle,
-    () => 'solid',
-  );
+  return useAppearanceField('player_card_style');
 }
 
 export function isPlayerCardUnified(): boolean {
-  try {
-    const raw = localStorage.getItem(PLAYER_CARD_UNIFIED_KEY);
-    if (raw !== null) return raw === '1' || raw === 'true';
-    const legacyStyle = localStorage.getItem(PLAYER_CARD_STYLE_KEY);
-    if (legacyStyle === 'unified' || legacyStyle === 'panel') {
-      trySetStorage(PLAYER_CARD_STYLE_KEY, 'liquid');
-      trySetStorage(PLAYER_CARD_UNIFIED_KEY, '1');
-      return true;
-    }
-    return false;
-  } catch {
-    /* Storage is optional. */
-    return false;
+  const uid = currentApiAccount();
+  if (uid != null || hasLastCachedAppearance()) {
+    return getAppearanceSnapshot(uid ?? undefined).player_card_unified;
   }
+  return readLegacyPlayerCardUnified();
 }
 
 export function setPlayerCardUnified(next: boolean): void {
-  trySetStorage(PLAYER_CARD_UNIFIED_KEY, next ? '1' : '0');
-  styleEvents.dispatchEvent(new Event('change'));
+  updateAppearanceUi({ player_card_unified: next });
 }
 
 export function usePlayerCardUnified(): boolean {
-  return useSyncExternalStore(
-    subscribeStyleStore,
-    isPlayerCardUnified,
-    () => false,
-  );
+  return useAppearanceField('player_card_unified');
 }
 
 const CARD_SURFACE: Record<PlayerCardStyle, string> = {

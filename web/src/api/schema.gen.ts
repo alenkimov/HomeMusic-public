@@ -8566,6 +8566,55 @@ export interface components {
              * @default []
              */
             translate_skip: string[];
+            /**
+             * Beat Icon
+             * @default true
+             */
+            beat_icon: boolean;
+            /**
+             * Player Card Style
+             * @default solid
+             * @enum {string}
+             */
+            player_card_style: "solid" | "liquid" | "smoked";
+            /**
+             * Player Card Unified
+             * @default false
+             */
+            player_card_unified: boolean;
+            /**
+             * For You Style
+             * @default cards
+             * @enum {string}
+             */
+            for_you_style: "cards" | "sleeves";
+            /**
+             * Seek Preview Style
+             * @default tape
+             * @enum {string}
+             */
+            seek_preview_style: "tape" | "drum";
+            /**
+             * Dock Lyric
+             * @default false
+             */
+            dock_lyric: boolean;
+            /**
+             * Pill Wave
+             * @default false
+             */
+            pill_wave: boolean;
+            /**
+             * Filter Bar Style
+             * @default ribbon
+             * @enum {string}
+             */
+            filter_bar_style: "ribbon" | "icon";
+            /**
+             * Ui Prefs Synced
+             * @default false
+             */
+            ui_prefs_synced: boolean;
         };
         /** AppearanceUpdateIn */
         AppearanceUpdateIn: {
@@ -8583,6 +8632,22 @@ export interface components {
             translate_mode?: ("below" | "replace") | null;
             /** Translate Skip */
             translate_skip?: string[] | null;
+            /** Beat Icon */
+            beat_icon?: boolean | null;
+            /** Player Card Style */
+            player_card_style?: ("solid" | "liquid" | "smoked") | null;
+            /** Player Card Unified */
+            player_card_unified?: boolean | null;
+            /** For You Style */
+            for_you_style?: ("cards" | "sleeves") | null;
+            /** Seek Preview Style */
+            seek_preview_style?: ("tape" | "drum") | null;
+            /** Dock Lyric */
+            dock_lyric?: boolean | null;
+            /** Pill Wave */
+            pill_wave?: boolean | null;
+            /** Filter Bar Style */
+            filter_bar_style?: ("ribbon" | "icon") | null;
         };
         /** AppendIn */
         AppendIn: {

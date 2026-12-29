@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { updateAppearanceUi, useAppearanceField } from '../lib/appearance';
 import { fmtDuration } from '../lib/format';
 import { livePlaybackMs } from '../lib/karaokeClock';
 import { activeLine, breakAt, isAfterLastLine, lineEndMs, type LyricsLine } from '../lib/lyrics';
@@ -9,35 +10,12 @@ import { cx } from './ui';
 
 export { AimedLine, DockSeekLyric };
 
-const DOCK_LYRIC_KEY = 'hm-dock-lyric';
-const dockLyricEvents = new EventTarget();
-
-function readDockLyricEnabled(): boolean {
-  try {
-    return localStorage.getItem(DOCK_LYRIC_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
 export function setDockLyricEnabled(on: boolean) {
-  try {
-    localStorage.setItem(DOCK_LYRIC_KEY, on ? '1' : '0');
-  } catch {
-    /* Storage is optional. */
-  }
-  dockLyricEvents.dispatchEvent(new Event('change'));
+  updateAppearanceUi({ dock_lyric: on });
 }
 
 export function useDockLyricEnabled(): boolean {
-  return useSyncExternalStore(
-    (cb) => {
-      dockLyricEvents.addEventListener('change', cb);
-      return () => dockLyricEvents.removeEventListener('change', cb);
-    },
-    readDockLyricEnabled,
-    () => false,
-  );
+  return useAppearanceField('dock_lyric');
 }
 
 /** The line of the text that is sung at the place the listener aims the seek bar at (`lib/seek.ts`): the word, where

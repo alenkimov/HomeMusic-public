@@ -15,6 +15,18 @@ from app.main import create_app
 from app.models.system import AppSetting
 from tests.support import ND, app_client, offline_respx
 
+_DEFAULT_UI_PREFS: dict[str, object] = {
+    "beat_icon": True,
+    "player_card_style": "solid",
+    "player_card_unified": False,
+    "for_you_style": "cards",
+    "seek_preview_style": "tape",
+    "dock_lyric": False,
+    "pill_wave": False,
+    "filter_bar_style": "ribbon",
+    "ui_prefs_synced": False,
+}
+
 
 def _mock_navidrome(router, nd_base: str) -> None:
     router.get(f"{nd_base}/rest/ping").mock(
@@ -107,11 +119,61 @@ def test_translate_normalization_and_legacy_sanitize_state() -> None:
         "translate_lang": "ru",
         "translate_mode": "below",
         "translate_skip": [],
+        **_DEFAULT_UI_PREFS,
     }
     assert appearance._sanitize_state({"icon": "resonance"})["icon"] == "plectrum"
     assert appearance._sanitize_state({"icon": "overlap"})["icon"] == "plectrum"
     assert appearance._sanitize_state({"accent": "blue", "translate_lyrics": "false"})["translate_lyrics"] is True
     assert appearance._sanitize_state({"translate_lyrics": False})["translate_lyrics"] is False
+
+
+def test_ui_prefs_normalization_and_sanitize() -> None:
+    assert appearance.normalize_player_card_style(" LIQUID ") == "liquid"
+    assert appearance.normalize_player_card_style("smoked") == "smoked"
+    with pytest.raises(ValueError, match="Стиль карточки плеера"):
+        appearance.normalize_player_card_style("glass")
+
+    assert appearance.normalize_for_you_style(" SLEEVES ") == "sleeves"
+    with pytest.raises(ValueError, match="Стиль блока «Для вас»"):
+        appearance.normalize_for_you_style("grid")
+
+    assert appearance.normalize_seek_preview_style(" DRUM ") == "drum"
+    with pytest.raises(ValueError, match="Стиль предпросмотра перемотки"):
+        appearance.normalize_seek_preview_style("slider")
+
+    assert appearance.normalize_filter_bar_style(" ICON ") == "icon"
+    with pytest.raises(ValueError, match="Стиль панели фильтров"):
+        appearance.normalize_filter_bar_style("chips")
+
+    # Legacy DB row with one UI pref (even without explicit ui_prefs_synced key) counts as synced
+    partial = appearance._sanitize_state({"player_card_style": "SMOKED", "beat_icon": False})
+    assert partial["player_card_style"] == "smoked"
+    assert partial["beat_icon"] is False
+    assert partial["ui_prefs_synced"] is True
+
+    # Corrupt UI pref values fall back to defaults without failing
+    corrupt = appearance._sanitize_state({
+        "beat_icon": "no",
+        "player_card_style": "neon",
+        "player_card_unified": 1,
+        "for_you_style": 42,
+        "seek_preview_style": "wave",
+        "dock_lyric": "true",
+        "pill_wave": None,
+        "filter_bar_style": "bad",
+        "ui_prefs_synced": "yes",
+    })
+    assert corrupt["beat_icon"] is True
+    assert corrupt["player_card_style"] == "solid"
+    assert corrupt["player_card_unified"] is False
+    assert corrupt["for_you_style"] == "cards"
+    assert corrupt["seek_preview_style"] == "tape"
+    assert corrupt["dock_lyric"] is False
+    assert corrupt["pill_wave"] is False
+    assert corrupt["filter_bar_style"] == "ribbon"
+    assert corrupt["ui_prefs_synced"] is True
+
+    assert appearance._sanitize_state({"accent": "blue", "ui_prefs_synced": False, "beat_icon": True})["ui_prefs_synced"] is False
 
 
 @pytest.fixture
@@ -143,6 +205,7 @@ async def test_legacy_row_compatibility_and_sanitization(db_env) -> None:
                 "translate_lang": "ru",
                 "translate_mode": "below",
                 "translate_skip": [],
+                **_DEFAULT_UI_PREFS,
             }
 
             async with db.session_scope() as s:
@@ -157,6 +220,15 @@ async def test_legacy_row_compatibility_and_sanitization(db_env) -> None:
                     "translate_lang": "123!",
                     "translate_mode": "sideways",
                     "translate_skip": ["JA", "bad!", "en-US", "ja"],
+                    "beat_icon": "invalid",
+                    "player_card_style": "glass",
+                    "player_card_unified": "invalid",
+                    "for_you_style": "unknown",
+                    "seek_preview_style": "unknown",
+                    "dock_lyric": "invalid",
+                    "pill_wave": "invalid",
+                    "filter_bar_style": "unknown",
+                    "ui_prefs_synced": "corrupt",
                 }
 
             sanitized = await client.get("/api/auth/appearance")
@@ -170,6 +242,8 @@ async def test_legacy_row_compatibility_and_sanitization(db_env) -> None:
                 "translate_lang": "ru",
                 "translate_mode": "below",
                 "translate_skip": ["ja", "en-us"],
+                **_DEFAULT_UI_PREFS,
+                "ui_prefs_synced": True,
             }
 
 
@@ -195,6 +269,7 @@ async def test_appearance_endpoints_per_account_isolation_and_sse(db_env, monkey
                     "translate_lang": "ru",
                     "translate_mode": "below",
                     "translate_skip": [],
+                    **_DEFAULT_UI_PREFS,
                 }
 
                 # Custom hex accent + palette + builtin icon
@@ -212,6 +287,7 @@ async def test_appearance_endpoints_per_account_isolation_and_sse(db_env, monkey
                     "translate_lang": "ru",
                     "translate_mode": "below",
                     "translate_skip": [],
+                    **_DEFAULT_UI_PREFS,
                 }
                 assert json.loads(alice_q.get_nowait()) == {"event": "appearance", "data": {}}
                 assert bob_q.empty()
@@ -267,6 +343,7 @@ async def test_appearance_endpoints_per_account_isolation_and_sse(db_env, monkey
                     "translate_lang": "ru",
                     "translate_mode": "below",
                     "translate_skip": [],
+                    **_DEFAULT_UI_PREFS,
                 }
                 assert bob_q.empty()
 
@@ -282,6 +359,7 @@ async def test_appearance_endpoints_per_account_isolation_and_sse(db_env, monkey
                     "translate_lang": "ru",
                     "translate_mode": "below",
                     "translate_skip": [],
+                    **_DEFAULT_UI_PREFS,
                 }
                 assert json.loads(alice_q.get_nowait()) == {"event": "appearance", "data": {}}
             finally:
@@ -366,3 +444,76 @@ async def test_translate_lyrics_account_persistence_and_validation(db_env) -> No
                 assert (await alice.put("/api/auth/appearance", json={"translate_skip": too_many})).status_code == 400
             finally:
                 events.bus.unsubscribe(alice_id, alice_q)
+
+
+async def test_ui_prefs_sync_lifecycle_and_validation(db_env) -> None:
+    with offline_respx() as router:
+        _mock_navidrome(router, ND)
+        app = create_app()
+        async with (
+            app_client(app, login=("ui_alice", "pw")) as alice,
+            app_client(app, login=("ui_bob", "pw")) as bob,
+        ):
+            alice_id = (await alice.get("/api/auth/me")).json()["id"]
+
+            # Changing only accent keeps ui_prefs_synced=False until UI prefs are uploaded
+            accent_only = await alice.put("/api/auth/appearance", json={"accent": "blue"})
+            assert accent_only.status_code == 200
+            assert accent_only.json()["ui_prefs_synced"] is False
+
+            # Uploading an icon before UI prefs still keeps ui_prefs_synced=False
+            icon_res = await alice.post(
+                "/api/auth/appearance/icons",
+                files={"file": ("i.png", _image_bytes(32, 32), "image/png")},
+                data={"label": "Custom"},
+            )
+            assert icon_res.status_code == 200
+            assert icon_res.json()["ui_prefs_synced"] is False
+
+            # Uploading any of the 8 UI fields flips ui_prefs_synced=True
+            sync_res = await alice.put(
+                "/api/auth/appearance",
+                json={
+                    "beat_icon": False,
+                    "player_card_style": "liquid",
+                    "player_card_unified": True,
+                    "for_you_style": "sleeves",
+                    "seek_preview_style": "drum",
+                    "dock_lyric": True,
+                    "pill_wave": True,
+                    "filter_bar_style": "icon",
+                },
+            )
+            assert sync_res.status_code == 200
+            body = sync_res.json()
+            assert body["ui_prefs_synced"] is True
+            assert body["beat_icon"] is False
+            assert body["player_card_style"] == "liquid"
+            assert body["player_card_unified"] is True
+            assert body["for_you_style"] == "sleeves"
+            assert body["seek_preview_style"] == "drum"
+            assert body["dock_lyric"] is True
+            assert body["pill_wave"] is True
+            assert body["filter_bar_style"] == "icon"
+
+            # Persists on reload and stays isolated from bob
+            reloaded = (await alice.get("/api/auth/appearance")).json()
+            assert reloaded == body
+            bob_body = (await bob.get("/api/auth/appearance")).json()
+            assert bob_body["ui_prefs_synced"] is False
+            assert bob_body["player_card_style"] == "solid"
+
+            # Direct domain validation raises Russian ValueError on invalid enums
+            async with db.session_scope() as s:
+                for bad_kwargs in (
+                    {"player_card_style": "bad"},
+                    {"for_you_style": "bad"},
+                    {"seek_preview_style": "bad"},
+                    {"filter_bar_style": "bad"},
+                ):
+                    with pytest.raises(ValueError):
+                        await appearance.update_appearance(s, alice_id, **bad_kwargs)
+
+            # Schema rejects invalid enum strings on PUT with 422
+            for field in ("player_card_style", "for_you_style", "seek_preview_style", "filter_bar_style"):
+                assert (await alice.put("/api/auth/appearance", json={field: "bad"})).status_code == 422

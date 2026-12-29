@@ -40,6 +40,10 @@ html[data-ios-glass-search='1'] {
   --tabbar-h: 72px;
   --hm-kb-pad: var(--hm-kb-height, 0px);
 }
+html[data-index-rail='1'] [data-row-more] {
+  opacity: 0;
+  pointer-events: none;
+}
 
 @layer base {
   html {

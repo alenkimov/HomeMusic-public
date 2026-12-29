@@ -1,7 +1,5 @@
-import { useEffect, useSyncExternalStore, type RefObject } from 'react';
-
-const STORAGE_KEY = 'hm-pill-wave';
-const pillWaveEvents = new EventTarget();
+import { useEffect, type RefObject } from 'react';
+import { getAppearanceUiSnapshot, updateAppearanceUi, useAppearanceField } from './appearance';
 
 const OFFSCREEN_MARGIN = 60;
 const VELOCITY_IMPULSE = 0.65;
@@ -11,36 +9,15 @@ const VELOCITY_STOP = 0.08;
 const MAX_AMP_PX = 3.5;
 
 export function getPillWaveEnabled(): boolean {
-  try {
-    if (typeof localStorage === 'undefined') return false;
-    const raw = localStorage.getItem(STORAGE_KEY);
-    return raw === '1' || raw === 'true';
-  } catch (err) {
-    console.debug('pillWave storage skipped', err);
-    return false;
-  }
+  return getAppearanceUiSnapshot().pill_wave;
 }
 
 export function setPillWaveEnabled(on: boolean): void {
-  try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(STORAGE_KEY, on ? '1' : '0');
-    }
-  } catch (err) {
-    console.debug('pillWave storage skipped', err);
-  }
-  pillWaveEvents.dispatchEvent(new Event('change'));
+  updateAppearanceUi({ pill_wave: on });
 }
 
 export function usePillWaveEnabled(): boolean {
-  return useSyncExternalStore(
-    (cb) => {
-      pillWaveEvents.addEventListener('change', cb);
-      return () => pillWaveEvents.removeEventListener('change', cb);
-    },
-    getPillWaveEnabled,
-    () => false,
-  );
+  return useAppearanceField('pill_wave');
 }
 
 function clearScrollerTransforms(scroller: HTMLElement): void {

@@ -2,10 +2,13 @@ import { useEffect, useSyncExternalStore } from 'react';
 import {
   contrastOnAccent,
   getAppearanceSnapshot,
+  getAppearanceUiSnapshot,
   hasLastCachedAppearance,
   normalizeHex,
   relativeLuminance,
   subscribeLastAppearance,
+  updateAppearanceUi,
+  useAppearanceField,
   type CustomAppIcon,
 } from './appearance';
 import { isNativeIos, postIosCommand } from './nativeIos';
@@ -25,10 +28,8 @@ export interface AppIconSpec {
 export const DEFAULT_APP_ICON: AppIconId = 'plectrum';
 
 const APP_ICON_STORAGE_KEY = 'hm-app-icon';
-const BEAT_ICON_STORAGE_KEY = 'hm-beat-icon';
 const IOS_ALT_ICON_STORAGE_KEY = 'hm-ios-alt-icon';
 const iconEvents = new EventTarget();
-const beatIconEvents = new EventTarget();
 
 export const PLECTRUM_OUTER =
   'M 240 128 C 240 154, 168 224, 98 224 C 50 224, 28 186, 28 128 C 28 70, 50 32, 98 32 C 168 32, 240 102, 240 128 Z';
@@ -108,36 +109,15 @@ export function useAppIcon(): AppIconId {
 }
 
 export function getBeatIconEnabled(): boolean {
-  try {
-    if (typeof localStorage === 'undefined') return true;
-    const raw = localStorage.getItem(BEAT_ICON_STORAGE_KEY);
-    return raw !== '0' && raw !== 'false';
-  } catch (err) {
-    console.debug('beatIcon storage skipped', err);
-    return true;
-  }
+  return getAppearanceUiSnapshot().beat_icon;
 }
 
 export function setBeatIconEnabled(enabled: boolean): void {
-  try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(BEAT_ICON_STORAGE_KEY, enabled ? '1' : '0');
-    }
-  } catch (err) {
-    console.debug('beatIcon storage skipped', err);
-  }
-  beatIconEvents.dispatchEvent(new Event('change'));
+  updateAppearanceUi({ beat_icon: enabled });
 }
 
 export function useBeatIconEnabled(): boolean {
-  return useSyncExternalStore(
-    (cb) => {
-      beatIconEvents.addEventListener('change', cb);
-      return () => beatIconEvents.removeEventListener('change', cb);
-    },
-    getBeatIconEnabled,
-    () => true,
-  );
+  return useAppearanceField('beat_icon');
 }
 
 export const IOS_ICON_SWATCHES = [

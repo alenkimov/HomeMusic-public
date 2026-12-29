@@ -9,7 +9,8 @@ import { useListSort } from '../lib/listSort';
 import { Icon, type IconName } from '../components/Icon';
 import { BarWindow, ListBar } from '../components/ListBar';
 import { useListSearch } from '../components/ListSearch';
-import { PlaylistFilterBar } from '../components/PlaylistControls';
+import { useFilterBarStyle } from '../lib/appearance';
+import { PlaylistFilterBar, FilterSearchHeaderButton } from '../components/PlaylistControls';
 import { SortHeaderButton } from '../components/PlaylistOrder';
 import { Button, Cover, Empty, ErrorState, Loading, HeroSkeleton, PageHeader, Segmented, Spinner } from '../components/ui';
 import { useHubEvent } from '../lib/events';
@@ -22,7 +23,7 @@ import { tastePath } from '../lib/taste';
 import { useSession } from '../lib/session';
 import { AUTO_PLAYLISTS, usePlayCounts } from '../lib/stats';
 import { filteredListId, forYouListId } from '../lib/playbackModes';
-import { tagKey } from '../lib/tags';
+import { filterActive, tagKey } from '../lib/tags';
 import { useSavedTagFilter } from '../lib/tagFilterStore';
 import { attempt, toast } from '../lib/ui';
 import { orderedDisplayedTracks } from '../lib/listOrder';
@@ -103,6 +104,7 @@ export function ForYouPage({ kind, mix }: { kind: string; mix?: number }) {
   const tracks = useMemo(() => d?.tracks ?? [], [d]);
   const search = useListSearch(tracks, undefined, undefined, { keepQueryOnClose: true });
   const desktop = useDesktop();
+  const filterBarStyle = useFilterBarStyle();
   const [filter, setFilter] = useSavedTagFilter(`foryou:${kind}`);
   const [sort, setSort] = useListSort(`for-you:${kind}`);
   const shown = useShown(tracks, search.found, filter);
@@ -177,10 +179,12 @@ export function ForYouPage({ kind, mix }: { kind: string; mix?: number }) {
         )}
       </BarWindow>
     ) : null;
+  const searchBtn = tracks.length > 0 ? <FilterSearchHeaderButton search={search} filter={filter} /> : null;
   const sortBtn = tracks.length > 1 ? <SortHeaderButton sort={sort} setSort={setSort} allowCustomOrder={false} /> : null;
-  const extra = barWindow || sortBtn ? (
+  const extra = barWindow || searchBtn || sortBtn ? (
     <>
       {barWindow}
+      {searchBtn}
       {sortBtn}
     </>
   ) : undefined;
@@ -188,7 +192,8 @@ export function ForYouPage({ kind, mix }: { kind: string; mix?: number }) {
   const listId = forYouListId(kind);
   const effectiveListId = shown ? filteredListId(listId) : listId;
   const path = kind === 'mix' ? (mix ? '/mix/' + mix : '/mix') : kind === 'weekly' ? '/discoveries' : '/auto/' + kind;
-  const reserveMobileFilter = !desktop && tracks.length > 0 && !search.open;
+  const hasMobileFilter = filterBarStyle === 'ribbon' || Boolean(search.q?.trim()) || filterActive(filter);
+  const reserveMobileFilter = !desktop && tracks.length > 0 && !search.open && hasMobileFilter;
 
   return (
     <div className={reserveMobileFilter ? 'pb-14' : undefined}>

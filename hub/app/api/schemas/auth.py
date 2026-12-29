@@ -223,6 +223,15 @@ class AppearanceOut(Schema):
     translate_lang: str = "ru"
     translate_mode: Literal["below", "replace"] = "below"
     translate_skip: list[str] = []
+    beat_icon: bool = True
+    player_card_style: Literal["solid", "liquid", "smoked"] = "solid"
+    player_card_unified: bool = False
+    for_you_style: Literal["cards", "sleeves"] = "cards"
+    seek_preview_style: Literal["tape", "drum"] = "tape"
+    dock_lyric: bool = False
+    pill_wave: bool = False
+    filter_bar_style: Literal["ribbon", "icon"] = "ribbon"
+    ui_prefs_synced: bool = False
 
 
 class AppearanceUpdateIn(Schema):
@@ -233,3 +242,11 @@ class AppearanceUpdateIn(Schema):
     translate_lang: str | None = None
     translate_mode: Literal["below", "replace"] | None = None
     translate_skip: list[str] | None = None
+    beat_icon: bool | None = None
+    player_card_style: Literal["solid", "liquid", "smoked"] | None = None
+    player_card_unified: bool | None = None
+    for_you_style: Literal["cards", "sleeves"] | None = None
+    seek_preview_style: Literal["tape", "drum"] | None = None
+    dock_lyric: bool | None = None
+    pill_wave: bool | None = None
+    filter_bar_style: Literal["ribbon", "icon"] | None = None

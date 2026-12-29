@@ -22,7 +22,8 @@ export { ArtistsPage, NdArtistPage } from './NdArtistsPage';
 import { LIKED_MARK, PlaylistHero, playlistLook } from '../components/Playlist';
 import { useSession } from '../lib/session';
 import { listChanged, patch, useCardUpdates } from '../lib/cards';
-import { MixHeaderButton, PlaylistFilterBar } from '../components/PlaylistControls';
+import { useFilterBarStyle } from '../lib/appearance';
+import { MixHeaderButton, PlaylistFilterBar, FilterSearchHeaderButton } from '../components/PlaylistControls';
 import { SaveSelection } from '../components/Tags';
 import { Button, Empty, ErrorState, HeroSkeleton, IconButton, PageHeader } from '../components/ui';
 import { fmtLength, tracksWord } from '../lib/format';
@@ -105,7 +106,7 @@ export function SongList<T extends TrackOut>({ tracks, extra, found, sort, onSor
   return (
     <>
       {primary.length > 0 && (
-        <div className={indexModel ? (desktop ? 'pr-8' : 'pr-5') : undefined}>
+        <div className={indexModel && desktop ? 'pr-8' : undefined}>
           <TrackTable tracks={displayed} numbered album tags plays added={dated} periodPlays={!!period}>
             <TrackTableHeader numbered album tags plays playsLabel={period?.label} added={dated} sort={ranked ? null : sort} onSort={setSort} />
             <VirtualRows
@@ -243,7 +244,9 @@ export function LikedPage({ artistId }: { artistId?: number }) {
   const listId = likedListId(artistId);
   const effectiveListId = shown ? filteredListId(listId) : listId;
   const shownCount = shown ? shown.length : songs.length;
-  const reserveMobileFilter = !desktop && songs.length > 0 && !search.open;
+  const filterBarStyle = useFilterBarStyle();
+  const hasMobileFilter = filterBarStyle === 'ribbon' || Boolean(search.q?.trim()) || filterActive(filter);
+  const reserveMobileFilter = !desktop && songs.length > 0 && !search.open && hasMobileFilter;
 
   return (
     <div className={reserveMobileFilter ? 'pb-14' : undefined}>
@@ -258,7 +261,14 @@ export function LikedPage({ artistId }: { artistId?: number }) {
         offline={!scoped && res.data ? { key: 'liked', to: '/liked', tracks: plays(songs) } : undefined}
         searchAlone={search.alone}
         onSearchClose={search.dismiss}
-        extra={songs.length > 1 ? <SortHeaderButton sort={sort} setSort={setSort} allowCustomOrder={false} /> : undefined}
+        extra={
+          songs.length > 0 ? (
+            <>
+              <FilterSearchHeaderButton search={search} filter={filter} />
+              {songs.length > 1 && <SortHeaderButton sort={sort} setSort={setSort} allowCustomOrder={false} />}
+            </>
+          ) : undefined
+        }
       />
       {res.data && !search.alone && (
         <PlaylistHero
@@ -332,6 +342,7 @@ export function SelectionPage({ id }: { id: string }) {
   useHubEvent('library', laterSrc);
   useHubEvent('reconnect', () => src.reload(true));
   const desktop = useDesktop();
+  const filterBarStyle = useFilterBarStyle();
   const queryKey = unsaved ? route.query.toString() : '';
   const saved = sel.data?.filter;
   const [filter, setFilter] = useState<TagFilter>(() => (unsaved ? filterOfQuery(route.query) : (saved ?? {})));
@@ -397,7 +408,8 @@ export function SelectionPage({ id }: { id: string }) {
   const totalDuration = list.reduce((n, t) => n + (t.duration_s ?? 0), 0);
   const listId = selectionListId(id);
   const effectiveListId = shown ? (filteredListId(listId) ?? filteredListId('selection')) : listId;
-  const reserveMobileFilter = !desktop && tracks.length > 0 && !search.open;
+  const hasMobileFilter = filterBarStyle === 'ribbon' || Boolean(search.q?.trim()) || filterActive(filter);
+  const reserveMobileFilter = !desktop && tracks.length > 0 && !search.open && hasMobileFilter;
   return (
     <div className={reserveMobileFilter ? 'pb-14' : undefined}>
       {saving && <SaveSelection scope="library" filter={filter} onClose={() => setSaving(false)} onSaved={(r) => navigate(`/selection/${r.id}`, { replace: true })} />}
@@ -413,7 +425,7 @@ export function SelectionPage({ id }: { id: string }) {
         searchAlone={search.alone}
         onSearchClose={search.dismiss}
         extra={
-          !unsaved || tracks.length > 1 ? (
+          !unsaved || tracks.length > 0 ? (
             <>
               {!unsaved && changed && hasTags && (
                 <Button small variant="primary" busy={busy} onClick={() => void save()}>
@@ -429,6 +441,7 @@ export function SelectionPage({ id }: { id: string }) {
                   className="text-muted hover:text-danger"
                 />
               )}
+              {tracks.length > 0 && <FilterSearchHeaderButton search={search} filter={filter} />}
               {tracks.length > 1 && <SortHeaderButton sort={sort} setSort={setSort} allowCustomOrder={false} />}
             </>
           ) : undefined
@@ -501,6 +514,7 @@ export function PlaylistPage({ id }: { id: string }) {
     },
   });
   const desktop = useDesktop();
+  const filterBarStyle = useFilterBarStyle();
   const online = useHubReachable();
   const parent = desktop ? '/playlists' : '/library';
   useSmartPage(`playlist:${id}`, p?.name ?? null);
@@ -560,7 +574,8 @@ export function PlaylistPage({ id }: { id: string }) {
   const canHarmonicSort = Boolean(p.mix_enabled) && editable && !shown && analyzedCount >= 2 && all.every((t) => t.library_track_id != null);
   const canReorder = editable && !shown && all.length > 1;
   const reorderDisabled = !online || pending.length > 0 || all.some((t) => !t.library_track_id);
-  const reserveMobileFilter = !desktop && !editing && all.length > 0 && !search.open;
+  const hasMobileFilter = filterBarStyle === 'ribbon' || Boolean(search.q?.trim()) || filterActive(filter);
+  const reserveMobileFilter = !desktop && !editing && all.length > 0 && !search.open && hasMobileFilter;
 
   const toggleSaveForeign = async () => {
     setSavingPublic(true);
@@ -639,12 +654,13 @@ export function PlaylistPage({ id }: { id: string }) {
           />
         }
         extra={
-          !editing && all.length > 1 ? (
+          !editing && all.length > 0 ? (
             <>
               {showMixControl && (
                 <MixHeaderButton enabled={Boolean(p.mix_enabled)} editable={editable} onToggle={toggleMix} />
               )}
-              <SortHeaderButton sort={sort} setSort={setSort} allowCustomOrder />
+              <FilterSearchHeaderButton search={search} filter={filter} />
+              {all.length > 1 && <SortHeaderButton sort={sort} setSort={setSort} allowCustomOrder />}
             </>
           ) : undefined
         }

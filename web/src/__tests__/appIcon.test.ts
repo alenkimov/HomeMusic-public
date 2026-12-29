@@ -60,6 +60,7 @@ import {
   useFaviconSync,
 } from '../lib/appIcon';
 import {
+  DEFAULT_APPEARANCE,
   contrastOnAccent,
   normalizeHex,
   resolveAccentHex,
@@ -115,14 +116,11 @@ describe('appIcon store, appearance helpers, and frameless favicon', () => {
         custom_icons: [{ id: 'c1', label: 'My Icon', tint: true, data_url: 'data:image/png;base64,AAA' }],
       }),
     ).toEqual({
+      ...DEFAULT_APPEARANCE,
       accent: '#00aaff',
       custom_accents: ['#00aaff', '#123456'],
       icon: 'plectrum',
       custom_icons: [{ id: 'c1', label: 'My Icon', tint: true, data_url: 'data:image/png;base64,AAA' }],
-      translate_lyrics: true,
-      translate_lang: 'ru',
-      translate_mode: 'below',
-      translate_skip: [],
     });
 
     expect(sanitizeAppearance({ icon: 'resonance' }).icon).toBe('plectrum');
