@@ -22,6 +22,7 @@ import { DesktopPlayer } from './components/DesktopPlayer';
 import { DesktopTopBar, WindowsMinimalTitleBar } from './components/DesktopTopBar';
 import { PlaybackTransferOffer } from './components/PlaybackDevices';
 import { ScrobblerBridge } from './components/ScrobblerBridge';
+import { AppHandoffBanner } from './components/AppHandoffBanner';
 import { UpdateBanner } from './components/UpdateBanner';
 import { MiniPlayer, PlayerSpacer } from './components/MiniPlayer';
 import { QueueSwipeOverlay } from './components/QueueSwipeOverlay';
@@ -634,6 +635,7 @@ export function App() {
     return (
       <>
         <WindowsMinimalTitleBar />
+        <AppHandoffBanner variant="login" />
         <Suspense fallback={<div className="flex min-h-dvh items-center justify-center"><Spinner className="text-accent" /></div>}>
           <LoginPage onLogin={(next) => {
             updateSession(next);
@@ -686,6 +688,9 @@ export function App() {
           {!fullPlayer && <SelectionBar />}
         </div>
       </RouteBackground.Provider>
+      {!(mobilePlayer || fullPlayer) && (
+        <AppHandoffBanner variant={desktop ? 'desktop' : 'mobile'} hideDock={hideMobileDock} />
+      )}
       {mobilePlayer && (
         <Suspense fallback={null}>
           <MobilePlayerSheet />

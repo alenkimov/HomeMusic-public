@@ -199,12 +199,16 @@ async def send_audio(token: str, chat_id: str, path: Path, *, filename: str, tit
                      favorite_data: str, queue_data: str,
                      duration_s: int | None = None, cover: bytes | None = None, lyrics: str | None = None,
                      service_links: list[tuple[str, str]] | None = None,
+                     open_url: str | None = None,
                      sender_id: int | None = None) -> None:
     thumb = thumbnail(cover)
-    markup = InlineKeyboardMarkup(inline_keyboard=[[
+    rows: list[list[InlineKeyboardButton]] = [[
         InlineKeyboardButton(text="В очередь", callback_data=queue_data),
         InlineKeyboardButton(text="❤️", callback_data=favorite_data),
-    ]])
+    ]]
+    if open_url:
+        rows.append([InlineKeyboardButton(text="Открыть в HomeMusic", url=open_url)])
+    markup = InlineKeyboardMarkup(inline_keyboard=rows)
     chat = int(chat_id) if chat_id.lstrip("-").isdigit() else chat_id
     async with bot_of(token, SEND_WAIT_S) as bot:
         signature_plain = ""
@@ -217,7 +221,12 @@ async def send_audio(token: str, chat_id: str, path: Path, *, filename: str, tit
         if signature_plain:
             header_html_parts.append(html.escape(signature_plain, quote=False))
             header_plain_parts.append(signature_plain)
-        links_html, links_plain = format_service_links(service_links)
+        caption_links = (
+            [(link_title, url) for link_title, url in service_links if link_title.strip().lower() != "homemusic"]
+            if open_url and service_links
+            else service_links
+        )
+        links_html, links_plain = format_service_links(caption_links)
         if links_html:
             header_html_parts.append(links_html)
             header_plain_parts.append(links_plain)
@@ -277,20 +286,20 @@ async def send_playlist(
     sender_id: int | None = None,
 ) -> None:
     """Send a playlist or album to Telegram:
-    - 0 tracks: cover photo (or text) with link and optional inline buttons.
-    - 1 track: single audio with header, link and optional inline buttons.
+    - 0 tracks: cover photo (or text) with inline buttons.
+    - 1 track: single audio with header and inline buttons.
     - 2..100 tracks: 1..10 audio media-group batches (`<= 10` items each) paced by 1.1s so Telegram never errors with 400/429.
+    - Inline buttons (`В очередь` / `❤️` / `Открыть в HomeMusic`) attach on 0-track cards and whenever the final batch is a 1-track `send_audio`; multi-track media groups (`>= 2` items in final batch) omit inline buttons and keep the caption link on batch 1 because Telegram's `sendMediaGroup` forbids `reply_markup`.
     """
-    markup: InlineKeyboardMarkup | None = None
+    rows: list[list[InlineKeyboardButton]] = []
     if queue_data and favorite_data:
-        markup = InlineKeyboardMarkup(inline_keyboard=[[
+        rows.append([
             InlineKeyboardButton(text="В очередь", callback_data=queue_data),
             InlineKeyboardButton(text="❤️", callback_data=favorite_data),
-        ]])
-    elif playlist_url:
-        markup = InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text="Открыть в HomeMusic", url=playlist_url),
-        ]])
+        ])
+    if playlist_url:
+        rows.append([InlineKeyboardButton(text="Открыть в HomeMusic", url=playlist_url)])
+    markup = InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
 
     resolved_batches: list[list[PlaylistAudioItem]]
     if batches is not None:
@@ -299,6 +308,8 @@ async def send_playlist(
         resolved_batches = [items[i : i + 10] for i in range(0, len(items), 10)]
     else:
         resolved_batches = []
+
+    has_open_button = bool(playlist_url) and (not resolved_batches or len(resolved_batches[-1]) == 1)
 
     chat = int(chat_id) if chat_id.lstrip("-").isdigit() else chat_id
     async with bot_of(token, SEND_WAIT_S) as bot:
@@ -315,7 +326,7 @@ async def send_playlist(
         parts = [title_line]
         if signature_plain:
             parts.append(html.escape(signature_plain, quote=False))
-        if playlist_url:
+        if playlist_url and not has_open_button:
             parts.append(f'<a href="{html.escape(playlist_url, quote=True)}">Открыть в HomeMusic</a>')
         caption = "\n".join(parts)
 

@@ -38,6 +38,14 @@
                 <data android:scheme="https" android:host="${serverHost}" />
             </intent-filter>
 
+            <!-- Custom URL scheme fallback from Telegram in-app browser / intent:// handoff -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="homemusic" />
+            </intent-filter>
+
             <!-- Share Target: share Spotify / Yandex / YouTube links directly into HomeMusic -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />

@@ -16,7 +16,7 @@ import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert
@@ -73,15 +73,27 @@ async def collect(s: AsyncSession, track_id: int | None = None) -> None:
     await s.execute(text(FROM_SOURCE_MAP + only_map + " on conflict do nothing"), params)
 
 
+_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def _public_http_origin(raw: str) -> str | None:
+    parsed = urlsplit(raw)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme not in {"http", "https"} or not host or host in _LOCAL_HOSTS:
+        return None
+    return raw.rstrip("/")
+
+
 def public_origin() -> str | None:
     """Public HTTPS origin of this Hub (from `PUBLIC_HUB_URL` or `PUBLIC_DOMAIN`), or None if not configured."""
     cfg = get_settings()
     if raw := (cfg.public_hub_url or "").strip():
-        return raw.rstrip("/")
+        return _public_http_origin(raw)
     domain = (cfg.public_domain or "").strip().rstrip("/")
-    if domain and domain.lower() not in {"localhost", "127.0.0.1"}:
-        return domain if domain.startswith(("http://", "https://")) else f"https://{domain}"
-    return None
+    if not domain:
+        return None
+    candidate = domain if domain.startswith(("http://", "https://")) else f"https://{domain}"
+    return _public_http_origin(candidate)
 
 
 def open_url(*, deezer: str | None = None, isrc: str | None = None, spotify: str | None = None,

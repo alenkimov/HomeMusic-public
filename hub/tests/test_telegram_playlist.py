@@ -141,7 +141,7 @@ async def test_send_playlist_and_album_modes(monkeypatch, tmp_path: Path):
     f1.write_bytes(b"mp3-a")
     f2.write_bytes(b"mp3-b")
 
-    # 0 tracks with cover -> 1 send_photo with inline buttons
+    # 0 tracks with cover (playlist mode) -> 1 send_photo with 2 button rows and no caption link
     await telegram.send_playlist(
         "tok", "123", name="Night Drive", total_tracks=12, items=[],
         favorite_data="pl_like:1:abc", queue_data="pl_queue:1:def",
@@ -151,9 +151,37 @@ async def test_send_playlist_and_album_modes(monkeypatch, tmp_path: Path):
     assert "Night Drive" in calls[-1][1]["caption"]
     assert "12 треков" in calls[-1][1]["caption"]
     assert "От @tester" in calls[-1][1]["caption"]
-    assert calls[-1][1]["reply_markup"] is not None
+    assert "Открыть в HomeMusic" not in calls[-1][1]["caption"]
+    photo_rows = calls[-1][1]["reply_markup"].inline_keyboard
+    assert [[btn.text for btn in row] for row in photo_rows] == [["В очередь", "❤️"], ["Открыть в HomeMusic"]]
+    assert photo_rows[1][0].url == "https://music.example.com/open?pl=1"
 
-    # Album mode (no callback buttons, URL button only)
+    # 0 tracks with cover (album mode) -> 1 send_photo with URL button only and no caption link
+    calls.clear()
+    await telegram.send_playlist(
+        "tok", "123", name="Night Album", total_tracks=8, items=[],
+        cover=b"fake-jpg", playlist_url="https://music.example.com/open?album=7", sender_id=123,
+    )
+    assert len(calls) == 1 and calls[-1][0] == "send_photo"
+    assert "Открыть в HomeMusic" not in calls[-1][1]["caption"]
+    album_photo_rows = calls[-1][1]["reply_markup"].inline_keyboard
+    assert [[btn.text for btn in row] for row in album_photo_rows] == [["Открыть в HomeMusic"]]
+    assert album_photo_rows[0][0].url == "https://music.example.com/open?album=7"
+
+    # 0 tracks without cover (playlist mode) -> 1 send_message with 2 button rows and no text link
+    calls.clear()
+    await telegram.send_playlist(
+        "tok", "123", name="Morning Mix", total_tracks=4, batches=[],
+        favorite_data="pl_like:2:abc", queue_data="pl_queue:2:def",
+        cover=None, playlist_url="https://music.example.com/open?pl=2", sender_id=None,
+    )
+    assert len(calls) == 1 and calls[-1][0] == "send_message"
+    assert "Открыть в HomeMusic" not in calls[-1][1]["text"]
+    msg_rows = calls[-1][1]["reply_markup"].inline_keyboard
+    assert [[btn.text for btn in row] for row in msg_rows] == [["В очередь", "❤️"], ["Открыть в HomeMusic"]]
+    assert msg_rows[1][0].url == "https://music.example.com/open?pl=2"
+
+    # 0 tracks without cover (album mode, no callback buttons, URL button only, no text link)
     calls.clear()
     await telegram.send_playlist(
         "tok", "123", name="Daft Punk — Discovery", total_tracks=14, batches=[],
@@ -161,9 +189,12 @@ async def test_send_playlist_and_album_modes(monkeypatch, tmp_path: Path):
     )
     assert len(calls) == 1 and calls[-1][0] == "send_message"
     assert "Daft Punk — Discovery" in calls[-1][1]["text"]
-    assert calls[-1][1]["reply_markup"] is not None
+    assert "Открыть в HomeMusic" not in calls[-1][1]["text"]
+    album_msg_rows = calls[-1][1]["reply_markup"].inline_keyboard
+    assert [[btn.text for btn in row] for row in album_msg_rows] == [["Открыть в HomeMusic"]]
+    assert album_msg_rows[0][0].url == "https://music.example.com/open?album=42"
 
-    # 1 track -> 1 send_audio with inline buttons
+    # 1 track -> 1 send_audio with 2 button rows and no caption link
     calls.clear()
     item1 = telegram.PlaylistAudioItem(path=f1, filename="a.mp3", title="Song A", performer="Artist A", duration_s=180)
     await telegram.send_playlist(
@@ -172,9 +203,12 @@ async def test_send_playlist_and_album_modes(monkeypatch, tmp_path: Path):
         playlist_url="https://music.example.com/open?pl=1", sender_id=123,
     )
     assert len(calls) == 1 and calls[-1][0] == "send_audio"
-    assert calls[-1][1]["reply_markup"] is not None
+    assert "Открыть в HomeMusic" not in calls[-1][1]["caption"]
+    audio_rows = calls[-1][1]["reply_markup"].inline_keyboard
+    assert [[btn.text for btn in row] for row in audio_rows] == [["В очередь", "❤️"], ["Открыть в HomeMusic"]]
+    assert audio_rows[1][0].url == "https://music.example.com/open?pl=1"
 
-    # 12 tracks -> 2 media groups (10 + 2) paced by 1.1s with Часть 1/2 and Часть 2/2
+    # 12 tracks -> 2 media groups (10 + 2) paced by 1.1s with Часть 1/2 and Часть 2/2 and caption link
     calls.clear()
     sleeps.clear()
     item2 = telegram.PlaylistAudioItem(path=f2, filename="b.mp3", title="Song B", performer="Artist B", duration_s=200)
@@ -188,4 +222,64 @@ async def test_send_playlist_and_album_modes(monkeypatch, tmp_path: Path):
     batch1_media = calls[0][1]["media"]
     batch2_media = calls[1][1]["media"]
     assert len(batch1_media) == 10 and "Часть 1/2" in (batch1_media[-1].caption or "")
+    assert '<a href="https://music.example.com/open?album=99">Открыть в HomeMusic</a>' in (batch1_media[-1].caption or "")
     assert len(batch2_media) == 2 and "Часть 2/2" in (batch2_media[-1].caption or "")
+
+    # Mixed batches [[10 items], [1 item]]: batch 1 media group has NO caption link; batch 2 send_audio carries the button
+    calls.clear()
+    sleeps.clear()
+    await telegram.send_playlist(
+        "tok", "123", name="Trailing Solo", total_tracks=11,
+        batches=[[item1] * 10, [item2]],
+        favorite_data="pl_like:5:abc", queue_data="pl_queue:5:def",
+        playlist_url="https://music.example.com/open?pl=5", sender_id=123,
+    )
+    assert [c[0] for c in calls] == ["send_media_group", "send_audio"]
+    assert sleeps == [1.1]
+    assert "Открыть в HomeMusic" not in (calls[0][1]["media"][-1].caption or "")
+    assert "Часть 1/2" in (calls[0][1]["media"][-1].caption or "")
+    assert "Часть 2/2" in (calls[1][1]["caption"] or "")
+    assert "Открыть в HomeMusic" not in (calls[1][1]["caption"] or "")
+    trailing_rows = calls[1][1]["reply_markup"].inline_keyboard
+    assert [[btn.text for btn in row] for row in trailing_rows] == [["В очередь", "❤️"], ["Открыть в HomeMusic"]]
+    assert trailing_rows[1][0].url == "https://music.example.com/open?pl=5"
+
+    # Mixed batches [[1 item], [2 items]]: batch 1 send_audio has reply_markup=None and 1 caption link; batch 2 has neither
+    calls.clear()
+    sleeps.clear()
+    await telegram.send_playlist(
+        "tok", "123", name="Leading Solo", total_tracks=3,
+        batches=[[item1], [item2, item1]],
+        favorite_data="pl_like:6:abc", queue_data="pl_queue:6:def",
+        playlist_url="https://music.example.com/open?pl=6", sender_id=123,
+    )
+    assert [c[0] for c in calls] == ["send_audio", "send_media_group"]
+    assert sleeps == [1.1]
+    b1_caption = calls[0][1]["caption"] or ""
+    assert calls[0][1]["reply_markup"] is None
+    assert b1_caption.count('<a href="https://music.example.com/open?pl=6">Открыть в HomeMusic</a>') == 1
+    assert "Часть 1/2" in b1_caption
+    b2_caption = calls[1][1]["media"][-1].caption or ""
+    assert "Часть 2/2" in b2_caption
+    assert "Открыть в HomeMusic" not in b2_caption
+    assert "reply_markup" not in calls[1][1]
+
+    # playlist_url=None -> neither button nor caption link appears
+    calls.clear()
+    await telegram.send_playlist(
+        "tok", "123", name="Local Album", total_tracks=2,
+        batches=[[item1, item2]],
+        cover=None, playlist_url=None, sender_id=None,
+    )
+    assert len(calls) == 1 and calls[0][0] == "send_media_group"
+    assert "Открыть в HomeMusic" not in (calls[0][1]["media"][-1].caption or "")
+    assert "reply_markup" not in calls[0][1]
+
+    calls.clear()
+    await telegram.send_playlist(
+        "tok", "123", name="Empty Local Album", total_tracks=0,
+        batches=[], cover=None, playlist_url=None, sender_id=None,
+    )
+    assert len(calls) == 1 and calls[0][0] == "send_message"
+    assert "Открыть в HomeMusic" not in (calls[0][1]["text"] or "")
+    assert calls[0][1]["reply_markup"] is None

@@ -19,7 +19,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         mainController = vc
         win.rootViewController = vc
         window = win
-        win.makeKeyAndVisible()
 
         if let urlContext = connectionOptions.urlContexts.first {
             vc.handleIncomingURL(urlContext.url)
@@ -27,6 +26,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                   let url = activity.webpageURL {
             vc.handleIncomingURL(url)
         }
+
+        win.makeKeyAndVisible()
     }
 
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {

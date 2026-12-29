@@ -13,6 +13,7 @@ import './lib/scrollTrap';
 import './lib/smartShuffle';
 import './lib/artistShuffle';
 import './lib/netNotice';
+import { initBootAppHandoff } from './lib/appHandoff';
 import { startUpdateWatcher } from './lib/update';
 import './index.css';
 
@@ -41,6 +42,9 @@ window.addEventListener(
 );
 
 // Convert clean deep-link URLs (`/invite/CODE`, `/open?...`) into hash routes while keeping root `/`.
+const bootPathname = window.location.pathname;
+const bootSearch = window.location.search;
+const bootHash = window.location.hash;
 if (!window.location.hash) {
   const { pathname, search } = window.location;
   if (pathname !== '/' && pathname !== '/index.html') {
@@ -50,6 +54,12 @@ if (!window.location.hash) {
     if (invite) window.history.replaceState(window.history.state, '', `/#/invite/${encodeURIComponent(invite)}`);
   }
 }
+initBootAppHandoff({
+  pathname: bootPathname,
+  search: bootSearch,
+  hash: bootHash,
+  origin: window.location.origin,
+});
 
 // Every entry gets an index so the in-app "back" button knows when to stop (see lib/router).
 if (!window.history.state || typeof (window.history.state as { idx?: unknown }).idx !== 'number') {

@@ -59,6 +59,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     private let webAuth = NativeWebAuthCoordinator()
 
     private var pageReady = false
+    private var initialLoadStarted = false
     private var pendingRoute: String?
     private var pendingAlternateIcon: String??
     private var deckLoadSeq: [Int: Int] = [:]
@@ -88,6 +89,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         WKWebsiteDataStore.default().httpCookieStore.add(self)
         SessionKeychain.restoreIfMissing(in: WKWebsiteDataStore.default().httpCookieStore) { [weak self] in
             self?.syncCookiesToEngine()
+            self?.initialLoadStarted = true
             self?.loadInitialServer()
         }
     }
@@ -503,8 +505,14 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
             pendingRoute = nil
             let cleanRoute = route.hasPrefix("/") ? route : "/\(route)"
             urlString += "/#\(cleanRoute)"
+            if URL(string: urlString) == nil {
+                let allowed = CharacterSet.urlQueryAllowed.union(CharacterSet(charactersIn: "/?#=&%+-._~"))
+                if let encodedRoute = cleanRoute.addingPercentEncoding(withAllowedCharacters: allowed) {
+                    urlString = "\(AppConfig.serverURLString)/#\(encodedRoute)"
+                }
+            }
         }
-        if let url = URL(string: urlString) {
+        if let url = URL(string: urlString) ?? URL(string: AppConfig.serverURLString) {
             webView.load(URLRequest(url: url))
         }
     }
@@ -515,25 +523,35 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
             dispatchNativeAction("openRoute", arg: route)
         } else {
             pendingRoute = route
-            if isViewLoaded {
+            if isViewLoaded && initialLoadStarted {
                 loadInitialServer()
             }
         }
     }
 
+    private static func stripWebParam(from rawQuery: String?) -> String? {
+        guard let rawQuery = rawQuery, !rawQuery.isEmpty else { return nil }
+        let kept = rawQuery
+            .split(separator: "&", omittingEmptySubsequences: true)
+            .filter { $0 != "web=1" }
+        return kept.isEmpty ? nil : kept.joined(separator: "&")
+    }
+
     private static func extractRoute(from url: URL) -> String? {
         if url.scheme?.lowercased() == "homemusic" {
-            if url.host?.lowercased() == "open", let query = url.query, !query.isEmpty {
-                return "/open?\(query)"
-            }
-            let combined = "/" + [url.host, url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))]
+            let hostPart = url.host?.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            let pathPart = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            let combined = "/" + [hostPart, pathPart]
                 .compactMap { $0 }
                 .filter { !$0.isEmpty }
                 .joined(separator: "/")
-            if let q = url.query, !q.isEmpty {
-                return "\(combined)?\(q)"
+            let routePath = combined.lowercased() == "/open"
+                ? "/open"
+                : (combined == "/" ? "/home" : combined)
+            if let q = stripWebParam(from: url.query), !q.isEmpty {
+                return "\(routePath)?\(q)"
             }
-            return combined == "/" ? "/home" : combined
+            return routePath
         }
 
         if url.host?.lowercased() == AppConfig.serverHost {
@@ -542,7 +560,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
             }
             let path = url.path
             if !path.isEmpty && path != "/" {
-                if let q = url.query, !q.isEmpty {
+                if let q = stripWebParam(from: url.query), !q.isEmpty {
                     return "\(path)?\(q)"
                 }
                 return path

@@ -115,6 +115,8 @@ async def env(hub_env, monkeypatch):
 
     state: dict = {}
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", TOKEN)
+    monkeypatch.delenv("PUBLIC_DOMAIN", raising=False)
+    monkeypatch.delenv("PUBLIC_HUB_URL", raising=False)
     get_settings.cache_clear()
     monkeypatch.setattr(telegram, "_shared", None)
     monkeypatch.setattr(telegram_chats, "_offsets", {})
@@ -201,7 +203,7 @@ async def test_link_send_and_disconnect(env):
     r = await c.post("/api/telegram/send", json={"nd_song_id": "nd1", "with_lyrics": True})
     assert r.status_code == 200, r.text
     assert state["sent"][-1]["caption"] == "От @alen_new\n\n<blockquote expandable>Тёплое место\n&lt;но&gt;</blockquote>"
-    # the track's direct HomeMusic link is included in the caption links row when PUBLIC_DOMAIN is set
+    # inline buttons stay within Telegram's 64-byte callback_data limit
     assert (await c.post("/api/telegram/send", json={"nd_song_id": "nd1"})).status_code == 200
     [[enqueue, heart]] = state["sent"][-1]["reply_markup"].inline_keyboard
     assert enqueue.text == "В очередь" and 1 <= len(enqueue.callback_data.encode("utf-8")) <= 64
@@ -412,6 +414,86 @@ async def test_send_audio_formats_sender_service_links_and_single_message_budget
     assert state["messages"][0]["text"] == f"<blockquote expandable>{too_long}</blockquote>"
     assert state["messages"][0]["reply_to_message_id"] == 7
 
+    # When open_url is passed, HomeMusic moves to the second inline button row and is omitted from caption links.
+    await telegram.send_audio(
+        TOKEN, "-100", audio, filename="song.mp3", title="Song", performer="Artist",
+        favorite_data="f", queue_data="q", service_links=links,
+        open_url="https://music.example.test/open?sp=abc", sender_id=42,
+    )
+    last = state["sent"][-1]
+    assert last["caption"] == (
+        'От @alen\n'
+        '<a href="https://open.spotify.com/track/abc">Spotify</a> · '
+        '<a href="https://music.yandex.ru/track/123">Яндекс Музыка</a>'
+    )
+    rows = last["reply_markup"].inline_keyboard
+    assert [[btn.text for btn in row] for row in rows] == [["В очередь", "❤️"], ["Открыть в HomeMusic"]]
+    assert rows[1][0].url == "https://music.example.test/open?sp=abc"
+
+
+async def test_deliver_single_track_puts_homemusic_link_in_open_button(monkeypatch, tmp_path):
+    from app import links, telegram, telegram_chats, telegram_deferred, telegram_share
+    from app.library import tagger
+    from app.models.library import Track
+
+    lib_dir = tmp_path / "library"
+    rel = "Artist/Track.mp3"
+    src = lib_dir / rel
+    src.parent.mkdir(parents=True, exist_ok=True)
+    src.write_bytes(b"\0" * 64)
+
+    state: dict = {}
+    monkeypatch.setattr(telegram, "make_bot", lambda token, wait_s=30: FakeBot(token, state))
+    monkeypatch.setattr(telegram_deferred, "get_settings", lambda: SimpleNamespace(library_dir=lib_dir))
+
+    async def fake_prepare_audio(path, track_id):
+        return path, False
+
+    async def fake_of_track(s, track):
+        return {
+            "homemusic": "https://music.example.test/open?sp=abc",
+            "links": [
+                {"service": "spotify", "title": "Spotify", "url": "https://open.spotify.com/track/abc"},
+                {"service": "yandex", "title": "Яндекс Музыка", "url": "https://music.yandex.ru/track/123"},
+            ],
+        }
+
+    async def fake_label_of(s, track_id):
+        return None
+
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    class DummySession(AsyncSession):
+        async def commit(self) -> None:
+            return None
+
+    monkeypatch.setattr(telegram_share, "prepare_audio", fake_prepare_audio)
+    monkeypatch.setattr(tagger, "read_cover", lambda _src: None)
+    monkeypatch.setattr(links, "of_track", fake_of_track)
+    monkeypatch.setattr(telegram_deferred, "label_of", fake_label_of)
+    monkeypatch.setattr(telegram_chats, "track_button_data", lambda _tr, action: f"tr_{action}:1:sig")
+
+    track = Track(id=1, artist="Artist", title="Track", duration_s=180, fingerprint="artist|track")
+    await telegram_deferred.deliver_single_track(
+        DummySession(),
+        bot_token=TOKEN,
+        track=track,
+        rel_path=rel,
+        target_chat_id="-100",
+        sender_id="42",
+        anonymous=True,
+        want_lyrics=False,
+    )
+
+    sent = state["sent"][-1]
+    assert sent["caption"] == (
+        '<a href="https://open.spotify.com/track/abc">Spotify</a> · '
+        '<a href="https://music.yandex.ru/track/123">Яндекс Музыка</a>'
+    )
+    rows = sent["reply_markup"].inline_keyboard
+    assert [[btn.text for btn in row] for row in rows] == [["В очередь", "❤️"], ["Открыть в HomeMusic"]]
+    assert rows[1][0].url == "https://music.example.test/open?sp=abc"
+
 
 def test_open_url_uses_public_domain_directly(monkeypatch):
     from app import links
@@ -427,6 +509,25 @@ def test_open_url_uses_public_domain_directly(monkeypatch):
         assert "sp=abc123" in url
     finally:
         monkeypatch.delenv("PUBLIC_DOMAIN", raising=False)
+        get_settings.cache_clear()
+
+
+def test_public_origin_rejects_local_and_non_http_hub_urls(monkeypatch):
+    from app import links
+    from app.config import get_settings
+
+    monkeypatch.delenv("PUBLIC_DOMAIN", raising=False)
+    try:
+        for bad in ("http://127.0.0.1:8080", "http://localhost:5173", "http://[::1]:8080", "ftp://music.example.test", ""):
+            monkeypatch.setenv("PUBLIC_HUB_URL", bad)
+            get_settings.cache_clear()
+            assert links.public_origin() is None, bad
+
+        monkeypatch.setenv("PUBLIC_HUB_URL", "https://music.example.test/")
+        get_settings.cache_clear()
+        assert links.public_origin() == "https://music.example.test"
+    finally:
+        monkeypatch.delenv("PUBLIC_HUB_URL", raising=False)
         get_settings.cache_clear()
 
 

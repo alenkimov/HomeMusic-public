@@ -52,6 +52,12 @@ interface AndroidWindow extends Window {
   __hmNativeAction?: (action: string, arg?: string) => void;
 }
 
+const MAX_PENDING_APP_ACTIONS = 16;
+const MAX_PENDING_MEDIA_ACTIONS = 8;
+const pendingAppActions: Array<[string, string | undefined]> = [];
+const pendingMediaActions: Array<[string, string | undefined]> = [];
+let pendingOpenRoute: string | null = null;
+
 let mediaHandlers: NativeMediaHandlers | null = null;
 let appCallbacks: NativeAppCallbacks | null = null;
 let lastPositionMs = 0;
@@ -63,10 +69,102 @@ export function getNativeAndroid(): HomeMusicAndroidBridge | null {
   return (window as AndroidWindow).HomeMusicAndroid ?? null;
 }
 
+function isMediaAction(action: string): boolean {
+  return action === 'play' || action === 'pause' || action === 'next' || action === 'prev' || action === 'seekto';
+}
+
+function executeMediaAction(action: string, arg?: string) {
+  switch (action) {
+    case 'play':
+      mediaHandlers?.resume();
+      break;
+    case 'pause':
+      mediaHandlers?.pause();
+      break;
+    case 'next':
+      mediaHandlers?.next?.();
+      break;
+    case 'prev':
+      mediaHandlers?.prev();
+      break;
+    case 'seekto': {
+      const ms = Number(arg);
+      if (Number.isFinite(ms) && ms >= 0) mediaHandlers?.seek(ms / 1000);
+      break;
+    }
+  }
+}
+
+function executeAppAction(action: string, arg?: string) {
+  switch (action) {
+    case 'toggleLike':
+      appCallbacks?.onToggleLike();
+      break;
+    case 'back': {
+      const handled = appCallbacks?.onBack() ?? false;
+      if (!handled) getNativeAndroid()?.minimize();
+      break;
+    }
+    case 'checkUpdate':
+      appCallbacks?.onCheckUpdate?.();
+      break;
+    case 'setIcon':
+      if (arg) void putAppearance({ icon: arg }).catch((err: unknown) => console.debug('tray setIcon failed', err));
+      break;
+    case 'setAccent':
+      if (arg) void putAppearance({ accent: arg }).catch((err: unknown) => console.debug('tray setAccent failed', err));
+      break;
+    case 'openCustomIconDialog': {
+      const notPrevented = window.dispatchEvent(new CustomEvent('hm:open-custom-icon', { cancelable: true }));
+      if (notPrevented) appCallbacks?.onOpenRoute('/more?section=appearance');
+      break;
+    }
+    case 'openCustomAccentDialog': {
+      const notPrevented = window.dispatchEvent(new CustomEvent('hm:open-custom-accent', { cancelable: true }));
+      if (notPrevented) appCallbacks?.onOpenRoute('/more?section=appearance');
+      break;
+    }
+  }
+}
+
+function dispatchNativeAction(action: string, arg?: string) {
+  if (isMediaAction(action)) {
+    if (mediaHandlers === null) {
+      if (pendingMediaActions.length < MAX_PENDING_MEDIA_ACTIONS) {
+        pendingMediaActions.push([action, arg]);
+      }
+      return;
+    }
+    executeMediaAction(action, arg);
+    return;
+  }
+
+  if (action === 'openRoute') {
+    if (appCallbacks === null) {
+      if (arg) pendingOpenRoute = arg;
+      return;
+    }
+    if (arg) appCallbacks.onOpenRoute(arg);
+    return;
+  }
+
+  if (appCallbacks === null) {
+    if (pendingAppActions.length < MAX_PENDING_APP_ACTIONS) {
+      pendingAppActions.push([action, arg]);
+    }
+    return;
+  }
+  executeAppAction(action, arg);
+}
+
 if (typeof window !== 'undefined') {
+  const win = window as AndroidWindow;
   const top = getNativeAndroid()?.getSafeTop?.();
   if (typeof top === 'number' && top > 0) {
     document.documentElement.style.setProperty('--hm-safe-top', `${top}px`);
+  }
+  if (!win.__hmNativeAction) {
+    win.__hmNativeAction = dispatchNativeAction;
   }
 }
 
@@ -89,6 +187,11 @@ export function isAndroidBrowser(): boolean {
 
 export function setNativeMediaHandlers(handlers: NativeMediaHandlers | null) {
   mediaHandlers = handlers;
+  if (handlers !== null) {
+    for (const [action, arg] of pendingMediaActions.splice(0)) {
+      executeMediaAction(action, arg);
+    }
+  }
 }
 
 export function pushNativeMetadata(meta: {
@@ -232,61 +335,19 @@ export function clearNativeSession() {
 
 export function initNativeAndroidBridge(callbacks: NativeAppCallbacks) {
   appCallbacks = callbacks;
-  if (typeof window === 'undefined') return;
-  const top = getNativeAndroid()?.getSafeTop?.();
-  if (typeof top === 'number' && top > 0) {
-    document.documentElement.style.setProperty('--hm-safe-top', `${top}px`);
-  }
-  const win = window as AndroidWindow;
-  win.__hmNativeAction = (action: string, arg?: string) => {
-    switch (action) {
-      case 'play':
-        mediaHandlers?.resume();
-        break;
-      case 'pause':
-        mediaHandlers?.pause();
-        break;
-      case 'next':
-        mediaHandlers?.next?.();
-        break;
-      case 'prev':
-        mediaHandlers?.prev();
-        break;
-      case 'seekto': {
-        const ms = Number(arg);
-        if (Number.isFinite(ms) && ms >= 0) mediaHandlers?.seek(ms / 1000);
-        break;
-      }
-      case 'toggleLike':
-        appCallbacks?.onToggleLike();
-        break;
-      case 'back': {
-        const handled = appCallbacks?.onBack() ?? false;
-        if (!handled) getNativeAndroid()?.minimize();
-        break;
-      }
-      case 'openRoute':
-        if (arg) appCallbacks?.onOpenRoute(arg);
-        break;
-      case 'checkUpdate':
-        appCallbacks?.onCheckUpdate?.();
-        break;
-      case 'setIcon':
-        if (arg) void putAppearance({ icon: arg }).catch((err: unknown) => console.debug('tray setIcon failed', err));
-        break;
-      case 'setAccent':
-        if (arg) void putAppearance({ accent: arg }).catch((err: unknown) => console.debug('tray setAccent failed', err));
-        break;
-      case 'openCustomIconDialog': {
-        const notPrevented = window.dispatchEvent(new CustomEvent('hm:open-custom-icon', { cancelable: true }));
-        if (notPrevented) appCallbacks?.onOpenRoute('/more?section=appearance');
-        break;
-      }
-      case 'openCustomAccentDialog': {
-        const notPrevented = window.dispatchEvent(new CustomEvent('hm:open-custom-accent', { cancelable: true }));
-        if (notPrevented) appCallbacks?.onOpenRoute('/more?section=appearance');
-        break;
-      }
+  if (typeof window !== 'undefined') {
+    const top = getNativeAndroid()?.getSafeTop?.();
+    if (typeof top === 'number' && top > 0) {
+      document.documentElement.style.setProperty('--hm-safe-top', `${top}px`);
     }
-  };
+    (window as AndroidWindow).__hmNativeAction = dispatchNativeAction;
+  }
+  const route = pendingOpenRoute;
+  pendingOpenRoute = null;
+  if (route) {
+    appCallbacks.onOpenRoute(route);
+  }
+  for (const [action, arg] of pendingAppActions.splice(0)) {
+    executeAppAction(action, arg);
+  }
 }

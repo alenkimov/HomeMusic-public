@@ -291,6 +291,14 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun stripWebParam(rawQuery: String?): String? {
+        if (rawQuery.isNullOrBlank()) return null
+        val kept = rawQuery
+            .split('&')
+            .filter { it.isNotEmpty() && it != "web=1" }
+        return kept.takeIf { it.isNotEmpty() }?.joinToString("&")
+    }
+
     private fun extractRoute(intent: Intent?): String? {
         if (intent == null) return null
         if (intent.action == Intent.ACTION_SEND && intent.type == "text/plain") {
@@ -304,13 +312,26 @@ class MainActivity : AppCompatActivity() {
             }
         }
         val data = intent.data ?: return null
+        if (data.scheme?.equals("homemusic", ignoreCase = true) == true) {
+            val host = data.host?.trim('/')?.takeIf { it.isNotEmpty() }
+            val path = data.encodedPath?.trim('/')?.takeIf { it.isNotEmpty() }
+            val segments = listOfNotNull(host, path)
+            val routePath = if (segments.isEmpty()) {
+                "/home"
+            } else {
+                val joined = "/" + segments.joinToString("/")
+                if (joined.equals("/open", ignoreCase = true)) "/open" else joined
+            }
+            val query = stripWebParam(data.encodedQuery)
+            return if (query != null) "$routePath?$query" else routePath
+        }
         if (data.host?.equals(BuildConfig.SERVER_HOST, ignoreCase = true) == true) {
-            val frag = data.fragment
+            val frag = data.encodedFragment
             if (!frag.isNullOrBlank()) {
                 return if (frag.startsWith("/")) frag else "/$frag"
             }
             val path = data.encodedPath?.takeIf { it.isNotBlank() && it != "/" }
-            val query = data.encodedQuery?.takeIf { it.isNotBlank() }
+            val query = stripWebParam(data.encodedQuery)
             if (path != null) {
                 return if (query != null) "$path?$query" else path
             }

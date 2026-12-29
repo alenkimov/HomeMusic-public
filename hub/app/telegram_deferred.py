@@ -95,11 +95,12 @@ async def deliver_single_track(
 
     name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', " ", f"{track.artist} - {track.title}").strip()[:120] or "track"
     service_links: list[tuple[str, str]] = []
+    open_url: str | None = None
     try:
         resolved = await links.of_track(s, track)
         await s.commit()
         if hm_url := resolved.get("homemusic"):
-            service_links.append(("HomeMusic", str(hm_url)))
+            open_url = str(hm_url)
         service_links.extend(
             (str(item["title"]), str(item["url"]))
             for item in (resolved.get("links") or [])
@@ -124,6 +125,7 @@ async def deliver_single_track(
             cover=cover,
             lyrics=text,
             service_links=service_links,
+            open_url=open_url,
             favorite_data=telegram_chats.track_button_data(track, "like"),
             queue_data=telegram_chats.track_button_data(track, "queue"),
             sender_id=None if anonymous else int(sender_id),

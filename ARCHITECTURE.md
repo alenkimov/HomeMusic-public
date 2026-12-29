@@ -193,7 +193,7 @@ and mutations invalidate affected domains directly instead of broadcasting `wind
 bursts into coalesced domain invalidations (`coalesceInvalidate`), paused while the tab is hidden and flushed on return.
 A JSON GET carries an ETag, so an unchanged list returns a bare 304. Pages that pass `keep` hydrate their last answer
 from IndexedDB (`lastStore.ts`) on cold start and replace it once the Hub responds. The web app reloads itself when
-the Hub serves a newer build (`lib/update.ts`). All per-listener visual and Appearance settings (`app/appearance.py`, `app_settings` key `appearance:<user_id>`, `web/src/lib/appearance.ts`) sync across devices through `/api/auth/appearance` and the `'appearance'` SSE event, with local snapshot caching and offline pending-patch replay.
+the Hub serves a newer build (`lib/update.ts`). All per-listener visual and Appearance settings (`app/appearance.py`, `app_settings` key `appearance:<user_id>`, `web/src/lib/appearance.ts`) sync across devices through `/api/auth/appearance` and the `'appearance'` SSE event, with local snapshot caching and offline pending-patch replay. Shared `/open?...` deep links (`app/links.py`, `app/telegram.py`) attach a single «Открыть в HomeMusic» inline button in Telegram (falling back to a caption link only on multi-file audio groups where Telegram forbids inline keyboards) and open directly inside the installed mobile shells via Android App Links (`/.well-known/assetlinks.json`), custom `homemusic://open?...` URL schemes on iOS (`SceneDelegate.swift`, `MainViewController.swift`, preserving sideload compatibility without restricted entitlements) and Android (`MainActivity.kt`), and automatic browser-to-app handoff (`web/src/lib/appHandoff.ts`, `AppHandoffBanner.tsx`).
 
 ## Versions
 
