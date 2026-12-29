@@ -12,6 +12,7 @@ import logging
 import re
 from pathlib import Path
 
+import anyascii
 import numpy as np
 
 log = logging.getLogger("embedder.vocal.models")
@@ -31,7 +32,6 @@ _MMS_KEEP_RE = re.compile(r"[^a-z']+")
 
 def mms_romanize(word: str) -> str:
     """Transliterate any script (Cyrillic, CJK, Greek, accented Latin…) into MMS_FA's lowercase `[a-z']` alphabet."""
-    anyascii = importlib.import_module("anyascii")
     raw = str(anyascii.anyascii(word)).lower()
     cleaned = _MMS_KEEP_RE.sub("", raw).strip("'")
     return cleaned or "*"

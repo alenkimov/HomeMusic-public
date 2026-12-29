@@ -46,7 +46,7 @@ from app.library import artists, looks, versions
 from app.library.artists import fold
 from app.library.owned import annotate_albums, annotate_tracks
 from app.models.artists import AlbumArtist, Artist, ArtistRef, TrackArtist
-from app.models.library import Track
+from app.models.library import Track, TrackFile
 from app.services import svc
 
 log = logging.getLogger(__name__)
@@ -470,7 +470,9 @@ async def assemble_artist(s: AsyncSession, ref: str, *, progress: SourceProgress
         notify()
     groups = await artist_albums(s, [a for page in pages for a in page.albums], timer)
     t = step("releases", t)
+    assert profile.hub_artist_id is not None
     who = await artists.by_id(s, profile.hub_artist_id)
+    assert who is not None
     heads = [group[0].model_copy(update={"tracks": None}) for group in groups.values()]
     said, _ = looks.banner(who.id, await looks.of(s, who.id))
 
@@ -527,8 +529,10 @@ async def present_artist(s: AsyncSession, who: Any, page: ArtistAssembly, user_i
     banner = own_banner if said else page.banner
     ranked = [(r.track, r.source) for r in page.ranked]
     if not page.has_pages:
-        local_tracks = list(await s.scalars(select(Track).join(TrackArtist).where(
-            TrackArtist.artist_id == who.id, Track.path.is_not(None),
+        local_tracks = list(await s.scalars(select(Track).join(TrackArtist).join(
+            TrackFile, TrackFile.track_id == Track.id,
+        ).where(
+            TrackArtist.artist_id == who.id, TrackFile.main.is_(True),
         ).order_by(Track.id.desc()).limit(popular.WANT)))
         ranked = [(registry.library_track(t), "library") for t in local_tracks]
     # a song is among the most listened once: of its versions the preferred one

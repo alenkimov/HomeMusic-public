@@ -112,6 +112,7 @@ async def test_not_for_everyone(env):
     async with session_scope() as s:
         u = await s.scalar(select(User).limit(1))
         u.is_admin = False
+        u.role = "user"
     assert (await env["client"].get("/api/admin/proxies")).status_code == 403
     assert (await env["client"].get("/api/admin/outbound/summary")).status_code == 403
 

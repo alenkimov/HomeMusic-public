@@ -259,7 +259,7 @@ def parse_track_page(html: str, base_url: str) -> dict:
     """
     tree = HTMLParser(html)
     h1 = tree.css_first("h1.p-track-title")
-    lines = [" ".join(ln.split()) for ln in (h1.text() if h1 is not None else "").splitlines()]
+    lines = [" ".join(ln.split()) for ln in (h1.text_lexbor() if h1 is not None else "").splitlines()]
     lines = [ln for ln in lines if ln]
     full_title = " ".join(lines)
     heading = lines[0] if lines else ""

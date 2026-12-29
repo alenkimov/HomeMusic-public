@@ -171,7 +171,7 @@ async def url_of(artist: CatalogArtist, titles: list[str], wait_s: float = 3.0) 
         task.add_done_callback(lambda _t, ref=artist.ref: _tasks.pop(ref, None))
     try:
         await asyncio.wait_for(asyncio.shield(task), wait_s)
-    except (TimeoutError, asyncio.TimeoutError):
+    except TimeoutError:
         return None
     async with session_scope() as s:
         key = (await s.execute(select(ArtistBanner.key).where(ArtistBanner.artist_ref == artist.ref))).scalar_one_or_none()

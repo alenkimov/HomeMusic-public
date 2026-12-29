@@ -7,21 +7,28 @@ elsewhere; nothing below waits for it.
 
 from __future__ import annotations
 
+import io
+import logging
 from collections.abc import Iterable
 from datetime import datetime, timedelta
 
+from PIL import Image, ImageOps
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.accounts import User
 from app.models.artists import TrackArtist
 from app.models.base import utcnow
 from app.models.library import LibraryEvent, Track, TrackCard, TrackFile
-from app.models.playlists import Playlist, PlaylistCover, PlaylistItem
+from app.models.playlists import Playlist, PlaylistCover, PlaylistItem, SavedPlaylist
+
+log = logging.getLogger(__name__)
 
 LIKED = "liked"
 USER = "user"
 LIKED_NAME = "Любимое"
+COLLAGE_MAX_PX = 600
 
 
 async def create(s: AsyncSession, user_id: int, name: str, *, kind: str = USER) -> Playlist:
@@ -336,3 +343,66 @@ async def clear_banner(s: AsyncSession, p: Playlist) -> bool:
 
 async def get_banner_bytes(s: AsyncSession, playlist_id: int) -> bytes | None:
     return await s.scalar(select(Playlist.banner_image).where(Playlist.id == playlist_id))
+
+
+async def saved_of_user(s: AsyncSession, user_id: int) -> list[Playlist]:
+    return list((await s.scalars(
+        select(Playlist)
+        .join(SavedPlaylist, SavedPlaylist.playlist_id == Playlist.id)
+        .join(User, User.id == Playlist.user_id)
+        .where(
+            SavedPlaylist.user_id == user_id,
+            Playlist.kind == USER,
+            Playlist.user_id != user_id,
+            Playlist.is_public.is_(True),
+            User.show_playlists.is_(True),
+        )
+        .order_by(SavedPlaylist.created_at.desc(), Playlist.id.desc())
+    )).all())
+
+
+async def is_saved(s: AsyncSession, user_id: int, playlist_id: int) -> bool:
+    return (await s.scalar(
+        select(SavedPlaylist.playlist_id).where(
+            SavedPlaylist.user_id == user_id,
+            SavedPlaylist.playlist_id == playlist_id,
+        )
+    )) is not None
+
+
+async def save_playlist(s: AsyncSession, user_id: int, playlist_id: int) -> None:
+    await s.execute(
+        insert(SavedPlaylist).values(user_id=user_id, playlist_id=playlist_id).on_conflict_do_nothing()
+    )
+
+
+async def unsave_playlist(s: AsyncSession, user_id: int, playlist_id: int) -> None:
+    await s.execute(
+        delete(SavedPlaylist).where(SavedPlaylist.user_id == user_id, SavedPlaylist.playlist_id == playlist_id)
+    )
+
+
+def collage_jpeg(raws: list[bytes], size: int) -> bytes:
+    """Build a square 2x2 collage (when >= 4 images decode) or single cropped square cover."""
+    imgs: list[Image.Image] = []
+    for raw in raws:
+        try:
+            imgs.append(ImageOps.exif_transpose(Image.open(io.BytesIO(raw))).convert("RGB"))
+        except (OSError, ValueError, Image.DecompressionBombError) as e:
+            log.debug("collage: skipping unreadable image: %r", e)
+            continue
+    if not imgs:
+        raise ValueError("no valid cover images")
+    px = max(48, min(size, COLLAGE_MAX_PX))
+    if len(imgs) >= 4:
+        half = px // 2
+        px = half * 2
+        canvas = Image.new("RGB", (px, px))
+        for idx, im in enumerate(imgs[:4]):
+            tile = ImageOps.fit(im, (half, half), Image.Resampling.LANCZOS)
+            canvas.paste(tile, ((idx % 2) * half, (idx // 2) * half))
+    else:
+        canvas = ImageOps.fit(imgs[0], (px, px), Image.Resampling.LANCZOS)
+    out = io.BytesIO()
+    canvas.save(out, "JPEG", quality=86)
+    return out.getvalue()

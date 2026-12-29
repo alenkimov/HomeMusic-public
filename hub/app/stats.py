@@ -21,7 +21,7 @@ from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from typing import Any, BinaryIO, Literal
+from typing import BinaryIO, Literal, Protocol, TypedDict
 from zoneinfo import ZoneInfo
 
 from pydantic import Field
@@ -304,17 +304,81 @@ async def plays(
     return result
 
 
+class _PlayEventRow(Protocol):
+    ts: datetime
+    kind: str
+    ref: str | None
+    nd_song_id: str | None
+    track_id: int | None
+    playback_id: str | None
+    device_id: str | None
+    listened_ms: int | None
+    duration_s: float | None
+    track_metadata: dict[str, object] | None
+    client: str | None
+    id: int
+    context: str | None
+    page: str | None
+
+
+_HistoryDbRow = tuple[datetime, int, str, str | None, str, str, str | None, int, str | None]
+_TopKey = str | tuple[str, int | str]
+
+
+class _TopEntry:
+    __slots__ = ("ms", "name", "nd_song_id", "plays", "ref", "sub", "track_id")
+
+    def __init__(
+        self,
+        *,
+        name: str,
+        sub: str | None = None,
+        track_id: int | None = None,
+        ref: str | None = None,
+    ) -> None:
+        self.plays = 0
+        self.ms = 0
+        self.nd_song_id: str | None = None
+        self.name = name
+        self.sub = sub
+        self.track_id = track_id
+        self.ref = ref
+
+
+class _HistoryEntry(TypedDict):
+    ts: datetime
+    ms: int
+    key: str
+    spotify_id: str | None
+    title: str
+    artist: str
+    album: str | None
+
+
 def _plays(
     lib: Library,
-    rows: Sequence[Any],
-    history: Sequence[Any],
+    rows: Sequence[_PlayEventRow],
+    history: Sequence[_HistoryDbRow],
     *,
     excluded: ExcludedTasteSet | None = None,
 ) -> list[Play]:
     out: list[Play] = []
 
-    def play(ts: datetime, ms: int, counted: bool, nd: str | None, ref: str | None, meta: dict[str, Any],
-             track_id: int | None = None, **more: Any) -> None:
+    def play(
+        ts: datetime,
+        ms: int,
+        counted: bool,
+        nd: str | None,
+        ref: str | None,
+        meta: dict[str, object],
+        track_id: int | None = None,
+        *,
+        uid: str = "",
+        context: str | None = None,
+        page: str | None = None,
+        duration_ms: int | None = None,
+        origin: str = "hub",
+    ) -> None:
         tid = track_id if track_id in lib.tracks else None
         if tid is None and nd:
             tid = lib.by_song.get(nd)
@@ -328,9 +392,12 @@ def _plays(
         title, artist = str(meta.get("title") or ""), str(meta.get("artist_credit") or "")
         if tid is None and not title:
             return  # nothing to show it by
-        out.append(Play(ts, ms, counted, tid, ref or f"nd:{nd}", title, artist, meta.get("album"), **more))
+        raw_album = meta.get("album")
+        album = str(raw_album) if raw_album is not None else None
+        out.append(Play(ts, ms, counted, tid, ref or f"nd:{nd}", title, artist, album,
+                        uid=uid, context=context, page=page, duration_ms=duration_ms, origin=origin))
 
-    groups: dict[tuple[str, str], list[Any]] = defaultdict(list)
+    groups: dict[tuple[str, str], list[_PlayEventRow]] = defaultdict(list)
     for r in rows:
         if r.playback_id and r.device_id:
             groups[(r.device_id, r.playback_id)].append(r)
@@ -343,20 +410,23 @@ def _plays(
         listened = [e.listened_ms for e in events if e.listened_ms is not None]
         if not listened:
             continue
-        meta: dict[str, Any] = {}
+        meta: dict[str, object] = {}
         for e in events:
             for k, v in (e.track_metadata or {}).items():
                 meta.setdefault(k, v)
-        duration = next((e.duration_s for e in reversed(events) if e.duration_s), None) or meta.get("duration_s")
+        raw_dur = next((e.duration_s for e in reversed(events) if e.duration_s), None)
+        if raw_dur is None:
+            meta_dur = meta.get("duration_s")
+            raw_dur = float(meta_dur) if isinstance(meta_dur, (int, float)) else None
         ms = max(listened)
         if ms < TOUCHED_MS:
             continue
-        play(events[0].ts, ms, ms >= listened_threshold_ms(duration),
+        play(events[0].ts, ms, ms >= listened_threshold_ms(raw_dur),
              next((e.nd_song_id for e in events if e.nd_song_id), None), next((e.ref for e in events if e.ref), None), meta,
              next((e.track_id for e in events if e.track_id), None),
              uid=f"p:{events[0].device_id}|{events[0].playback_id}",
              context=next((e.context for e in events if e.context), None), page=next((e.page for e in events if e.page), None),
-             duration_ms=int(duration * 1000) if duration else None)
+             duration_ms=int(raw_dur * 1000) if raw_dur else None)
 
     for ts, ms, key, spotify_id, title, artist, album, line, source in history:
         if ms < TOUCHED_MS:
@@ -417,26 +487,37 @@ async def overview(s: AsyncSession, user_id: int, *, period: StatsPeriod = "mont
     by_time = by == "time"
     local = lambda ts: ts.replace(tzinfo=UTC).astimezone(zone)  # noqa: E731
 
-    tops: dict[str, dict[Any, dict[str, Any]]] = {"tracks": {}, "artists": {}, "genres": {}, "albums": {}}
+    tops: dict[str, dict[_TopKey, _TopEntry]] = {"tracks": {}, "artists": {}, "genres": {}, "albums": {}}
 
-    def add_counts(kind: str, key: Any, plays_n: int, ms_n: int, lib_tid: int | None, **info: Any) -> None:
+    def add_counts(
+        kind: str,
+        key: _TopKey,
+        plays_n: int,
+        ms_n: int,
+        lib_tid: int | None,
+        *,
+        name: str,
+        sub: str | None = None,
+        track_id: int | None = None,
+        ref: str | None = None,
+    ) -> None:
         row = tops[kind].get(key)
         if row is None:
-            row = tops[kind][key] = {"plays": 0, "ms": 0, "nd_song_id": None, **info}
-        row["plays"] += plays_n
-        row["ms"] += ms_n
-        if row["nd_song_id"] is None and lib_tid is not None:
-            row["nd_song_id"] = lib.tracks[lib_tid].nd_song_id
+            row = tops[kind][key] = _TopEntry(name=name, sub=sub, track_id=track_id, ref=ref)
+        row.plays += plays_n
+        row.ms += ms_n
+        if row.nd_song_id is None and lib_tid is not None:
+            row.nd_song_id = lib.tracks[lib_tid].nd_song_id
 
     hours, weekdays = [0] * 24, [0] * 7
     total_ms = counted = attempts = 0
-    heard: set[Any] = set()
+    heard: set[_TopKey] = set()
     today = local(now).date()
     heat_from = today - timedelta(days=today.weekday() + 7 * (HEATMAP_WEEKS - 1))
     heat: dict[str, int] = defaultdict(int)
     listened_days: set[date] = set()
-    weeks: dict[Any, list[int]] = {}  # of every track: its listens in each of the last 8 weeks
-    before: dict[Any, int] = defaultdict(int)  # of every track: the same sum in the period before this one
+    weeks: dict[_TopKey, list[int]] = {}  # of every track: its listens in each of the last 8 weeks
+    before: dict[_TopKey, int] = defaultdict(int)  # of every track: the same sum in the period before this one
     first: datetime | None = None
 
     track_durations = {tid: lt.duration_s for tid, lt in lib.tracks.items()}
@@ -542,18 +623,31 @@ async def overview(s: AsyncSession, user_id: int, *, period: StatsPeriod = "mont
         for g in genres.get(t.id, ()) if t else ():
             add_counts("genres", g, cnt_sum, ms_sum, tid, name=g, sub=None)
 
-    metric = "ms" if by_time else "plays"
-
     def top(kind: str) -> StatsTop:
-        rows = sorted(((k, r) for k, r in tops[kind].items() if r[metric] > 0),
-                      key=lambda kr: (-kr[1][metric], -kr[1]["ms"], kr[1]["name"].lower()))
-        items = [StatsItem(**r) for _, r in rows[:limit]]
+        rows = sorted(((k, r) for k, r in tops[kind].items() if (r.ms if by_time else r.plays) > 0),
+                      key=lambda kr: (-(kr[1].ms if by_time else kr[1].plays), -kr[1].ms, kr[1].name.lower()))
         if kind == "tracks":
             # the place a track had in the period before this one — where there was one to compare with
             compared = bool(since and first and first < since)
             was = {k: i + 1 for i, (k, _) in enumerate(sorted(((k, v) for k, v in before.items() if v > 0), key=lambda kv: -kv[1]))}
-            items = [StatsItem(**r, weeks=weeks.get(k, [0] * TREND_WEEKS), was=was.get(k) if compared else None,
-                               fresh=bool(compared and k not in was)) for k, r in rows[:limit]]
+            items = [
+                StatsItem(
+                    name=r.name, sub=r.sub, track_id=r.track_id, ref=r.ref,
+                    plays=r.plays, ms=r.ms, nd_song_id=r.nd_song_id,
+                    weeks=weeks.get(k, [0] * TREND_WEEKS),
+                    was=was.get(k) if compared else None,
+                    fresh=bool(compared and k not in was),
+                )
+                for k, r in rows[:limit]
+            ]
+        else:
+            items = [
+                StatsItem(
+                    name=r.name, sub=r.sub, track_id=r.track_id, ref=r.ref,
+                    plays=r.plays, ms=r.ms, nd_song_id=r.nd_song_id,
+                )
+                for _, r in rows[:limit]
+            ]
         return StatsTop(total=len(rows), items=items)
 
     return StatsOut(
@@ -731,7 +825,7 @@ async def track(s: AsyncSession, user_id: int, nd_song_id: str, now: datetime | 
 _HISTORY_NAME = re.compile(r"(^|/)(streaming_?history|endsong)[^/]*\.json$", re.IGNORECASE)
 
 
-def _entry(x: Any) -> dict[str, Any] | None:
+def _entry(x: object) -> _HistoryEntry | None:
     """One row of an export file: «Extended streaming history» (`ts`, `ms_played`, `master_metadata_*`) or the short
     «Account data» one (`endTime`, `msPlayed`, `trackName`). Podcasts and rows without a track are left out."""
     if not isinstance(x, dict):
@@ -740,11 +834,15 @@ def _entry(x: Any) -> dict[str, Any] | None:
         if "ms_played" in x:
             title, artist = x.get("master_metadata_track_name"), x.get("master_metadata_album_artist_name")
             ts = datetime.fromisoformat(str(x.get("ts")).replace("Z", "+00:00"))
-            ms, album, uri = int(x["ms_played"]), x.get("master_metadata_album_album_name"), x.get("spotify_track_uri")
+            raw_ms = x["ms_played"]
+            ms = int(raw_ms) if isinstance(raw_ms, (int, float, str)) else 0
+            album, uri = x.get("master_metadata_album_album_name"), x.get("spotify_track_uri")
         elif "msPlayed" in x:
             title, artist = x.get("trackName"), x.get("artistName")
             ts = datetime.strptime(str(x.get("endTime")), "%Y-%m-%d %H:%M")
-            ms, album, uri = int(x["msPlayed"]), None, None
+            raw_ms = x["msPlayed"]
+            ms = int(raw_ms) if isinstance(raw_ms, (int, float, str)) else 0
+            album, uri = None, None
         else:
             return None
     except (ValueError, TypeError):
@@ -754,18 +852,18 @@ def _entry(x: Any) -> dict[str, Any] | None:
     if ts.tzinfo is not None:
         ts = ts.astimezone(UTC).replace(tzinfo=None)
     spotify_id = uri.rsplit(":", 1)[-1] if isinstance(uri, str) and uri.startswith("spotify:track:") else None
-    title, artist = str(title)[:512], str(artist)[:512]
-    key = f"sp:{spotify_id}" if spotify_id else f"t:{fingerprint(artist, title)}"
-    return {"ts": ts, "ms": min(ms, 24 * 3600 * 1000), "key": key[:200], "spotify_id": spotify_id, "title": title,
-            "artist": artist, "album": str(album)[:512] if album else None}
+    title_s, artist_s = str(title)[:512], str(artist)[:512]
+    key = f"sp:{spotify_id}" if spotify_id else f"t:{fingerprint(artist_s, title_s)}"
+    return {"ts": ts, "ms": min(ms, 24 * 3600 * 1000), "key": key[:200], "spotify_id": spotify_id, "title": title_s,
+            "artist": artist_s, "album": str(album)[:512] if album else None}
 
 
-def _documents(name: str, data: BinaryIO) -> list[Any]:
+def _documents(name: str, data: BinaryIO) -> list[object]:
     """The rows of an uploaded file: a history .json, or every history .json of the archive Spotify sends."""
     head = data.read(4)
     data.seek(0)
     if head.startswith(b"PK"):
-        out: list[Any] = []
+        out: list[object] = []
         with zipfile.ZipFile(data) as z:
             for info in z.infolist():
                 if info.is_dir() or not _HISTORY_NAME.search(info.filename) or "video" in info.filename.lower():
@@ -781,14 +879,14 @@ def _documents(name: str, data: BinaryIO) -> list[Any]:
     return doc if isinstance(doc, list) else []
 
 
-def parse_history(files: list[tuple[str, BinaryIO]]) -> list[dict[str, Any]]:
+def parse_history(files: list[tuple[str, BinaryIO]]) -> list[_HistoryEntry]:
     """The listens of the uploaded files, oldest first; the same listen told twice is one."""
     rows = [e for name, data in files for e in map(_entry, _documents(name, data)) if e]
     rows.sort(key=lambda e: e["ts"])
     return rows
 
 
-async def import_history(s: AsyncSession, user_id: int, rows: list[dict[str, Any]]) -> dict[str, int]:
+async def import_history(s: AsyncSession, user_id: int, rows: list[_HistoryEntry]) -> dict[str, int]:
     """Adds the listens the user has not got yet. Returns what became of them."""
     lib = await library(s)
     known: dict[str, list[datetime]] = defaultdict(list)
@@ -796,7 +894,8 @@ async def import_history(s: AsyncSession, user_id: int, rows: list[dict[str, Any
                                     .order_by(ListenHistory.ts))).all():
         known[key].append(ts)
     window = timedelta(seconds=SAME_LISTEN_S)
-    fresh: list[dict[str, Any]] = []
+    fresh_entries: list[_HistoryEntry] = []
+    fresh: list[dict[str, object]] = []
     duplicates = 0
     for e in rows:
         times = known[e["key"]]
@@ -805,12 +904,13 @@ async def import_history(s: AsyncSession, user_id: int, rows: list[dict[str, Any
             duplicates += 1
             continue
         times.insert(i, e["ts"])
+        fresh_entries.append(e)
         fresh.append({"user_id": user_id, "source": "spotify", **e})
     for i in range(0, len(fresh), 400):
         await s.execute(insert(ListenHistory).values(fresh[i:i + 400]).on_conflict_do_nothing())
-    linked = sum(1 for e in fresh if _history_track(lib, e["spotify_id"], e["key"]) is not None)
-    return {"found": len(rows), "added": len(fresh), "duplicates": duplicates, "linked": linked,
-            "outside": len(fresh) - linked, "listens": sum(1 for e in fresh if e["ms"] >= COUNTED_MS)}
+    linked = sum(1 for e in fresh_entries if _history_track(lib, e["spotify_id"], e["key"]) is not None)
+    return {"found": len(rows), "added": len(fresh_entries), "duplicates": duplicates, "linked": linked,
+            "outside": len(fresh_entries) - linked, "listens": sum(1 for e in fresh_entries if e["ms"] >= COUNTED_MS)}
 
 
 async def forget_history(s: AsyncSession, user_id: int) -> int:

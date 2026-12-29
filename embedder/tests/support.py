@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 
 import httpx
 import numpy as np
+from fastapi import FastAPI
 
 from app.config import Settings
 from app.main import create_app
@@ -27,13 +28,18 @@ def tone(freq: float, seconds: float = 2.0, amp: float = 0.5, sr: int = SR) -> b
     return buf.getvalue()
 
 
+class TestClient(httpx.AsyncClient):
+    app: FastAPI
+    model: FakeModel
+
+
 @asynccontextmanager
 async def running(settings: Settings, factory=None):
     """The app with its lifespan, an ASGI client and the fake model the factory returns."""
     model = FakeModel()
     app = create_app(settings, factory or (lambda s: model))
     async with app.router.lifespan_context(app):
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://embedder") as c:
+        async with TestClient(transport=httpx.ASGITransport(app=app), base_url="http://embedder") as c:
             c.app, c.model = app, model
             yield c
 

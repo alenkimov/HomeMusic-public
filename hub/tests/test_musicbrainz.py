@@ -56,7 +56,7 @@ async def test_search_recordings_maps_and_caches(mb: MusicBrainzClient, respx_mo
     assert (t.artist, t.artists, t.artist_ref) == ("Кино", ["Кино"], f"mb:{KINO_ID}")
     assert t.duration_s == 292  # 292280 ms
     assert (t.album_title, t.album_artist, t.track_no, t.disc_no) == ("Последний герой", "Кино", 7, 1)
-    assert t.album_ref == "mb:41c1d649-2275-4f72-935a-33c88e6e53a5"
+    assert t.album_ref == "mb:73c0992b-766f-35b7-aa8b-e1d660d11565"  # release-group MBID
     assert t.release_date == date(2023, 1, 16)
     assert tracks[1].isrc == "FRX871523721" and tracks[1].release_date is None  # first-release-date "2008"
 

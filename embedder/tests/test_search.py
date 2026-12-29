@@ -25,7 +25,7 @@ def test_negative_keys_form_their_own_center():
     [r] = score({"a": A}, {"c": (C, 1.0), "b": (B, -2.0)}, top=3)
     assert r.pos == pytest.approx(float(A @ C))
     assert r.neg == pytest.approx(0.0, abs=1e-6)
-    assert r.nearest_neg.key == "b" and r.score == pytest.approx(r.pos)
+    assert r.nearest_neg is not None and r.nearest_neg.key == "b" and r.score == pytest.approx(r.pos)
     [r] = score({"c": C}, {"a": (A, 1.0), "c2": (C, -1.0)}, top=3)
     assert r.score == pytest.approx(float(C @ A) - 0.5 * 1.0)
 

@@ -7,11 +7,9 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import Field
-from sqlalchemy import func, select
-from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import accounts
+from app import accounts, reports
 from app.api.schemas.common import OkOut
 from app.auth import current_user, ensure_perm, require_perm
 from app.db import get_session
@@ -25,7 +23,7 @@ from app.library.schemas import NdSongOut
 from app.models.accounts import User
 from app.models.base import utcnow
 from app.models.library import Track
-from app.models.tidy import ReportReason, ReportStatus, TidyAsked, TrackReport
+from app.models.tidy import ReportReason, ReportStatus, TrackReport
 from app.schema import Schema
 
 router = APIRouter(tags=["reports"])
@@ -92,23 +90,11 @@ async def create_report(
     if track is None:
         raise HTTPException(404, "Трек не найден")
 
-    existing = await s.scalar(
-        select(TrackReport.id).where(
-            TrackReport.track_id == track.id,
-            TrackReport.user_id == user.id,
-            TrackReport.status == "open",
-        ).limit(1)
-    )
-    if existing is not None:
+    if await reports.has_open_report(s, track.id, user.id):
         raise HTTPException(409, "Вы уже отправили жалобу на этот трек — модераторы её увидят")
 
     since = utcnow() - timedelta(hours=24)
-    recent_count = int((await s.scalar(
-        select(func.count(TrackReport.id)).where(
-            TrackReport.user_id == user.id,
-            TrackReport.created_at >= since,
-        )
-    )) or 0)
+    recent_count = await reports.count_recent_reports(s, user.id, since)
     if recent_count >= DAILY_REPORT_LIMIT:
         raise HTTPException(429, f"Слишком много жалоб за сутки (лимит {DAILY_REPORT_LIMIT})")
 
@@ -132,15 +118,12 @@ async def list_reports(
     user: User = Depends(require_perm("manage_tidy")),
     s: AsyncSession = Depends(get_session, scope="function"),
 ) -> list[ReportOut]:
-    q = select(TrackReport).order_by(TrackReport.created_at.desc(), TrackReport.id.desc()).limit(limit)
-    if status != "all":
-        q = q.where(TrackReport.status == status)
-    rows = list((await s.scalars(q)).all())
+    rows = await reports.list_reports(s, status=status, limit=limit)
     if not rows:
         return []
 
     track_ids = list(dict.fromkeys(r.track_id for r in rows))
-    tracks_map = {t.id: t for t in (await s.scalars(select(Track).where(Track.id.in_(track_ids)))).all()}
+    tracks_map = await reports.tracks_by_ids(s, track_ids)
     ordered_tracks = [tracks_map[tid] for tid in track_ids if tid in tracks_map]
     drawn = await tracks_out(s, user, ordered_tracks) if ordered_tracks else []
     cards_map = {t.id: card for t, card in zip(ordered_tracks, drawn, strict=True)}
@@ -218,16 +201,7 @@ async def pending_uploads(
     s: AsyncSession = Depends(get_session, scope="function"),
 ) -> list[PendingUploadOut]:
     """List sandboxed personal uploads (`Track.personal_only == True`) awaiting moderator review."""
-    reviewed_keys = select(TidyAsked.key).where(TidyAsked.key.like("upload_review:%"))
-    rows = list((await s.scalars(
-        select(Track)
-        .where(
-            Track.personal_only.is_(True),
-            func.concat("upload_review:", Track.id).not_in(reviewed_keys),
-        )
-        .order_by(Track.created_at.desc(), Track.id.desc())
-        .limit(limit)
-    )).all())
+    rows = await reports.pending_uploads(s, limit=limit)
     if not rows:
         return []
 
@@ -280,9 +254,7 @@ async def keep_upload_personal(
     t = await s.get(Track, track_id)
     if t is None:
         raise HTTPException(404, "Трек не найден")
-    await s.execute(
-        pg_insert(TidyAsked).values(key=f"upload_review:{t.id}", at=utcnow()).on_conflict_do_nothing()
-    )
+    await reports.mark_upload_reviewed(s, t.id, at=utcnow())
     await s.commit()
     bus.broadcast("tidy", {"kind": "answered"})
     return OkOut()

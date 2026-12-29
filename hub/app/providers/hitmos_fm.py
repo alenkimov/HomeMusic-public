@@ -132,9 +132,9 @@ def parse_search(html: str, base_url: str) -> list[Candidate]:
         out.append(
             make(
                 song_id,
-                " ".join(artist_a.text().split()) if artist_a is not None else "",
-                " ".join(link.text().split()),
-                parse_duration(dur.text() if dur is not None else None),
+                " ".join(artist_a.text_lexbor().split()) if artist_a is not None else "",
+                " ".join(link.text_lexbor().split()),
+                parse_duration(dur.text_lexbor() if dur is not None else None),
                 am.group(1) if am else None,
             )
         )

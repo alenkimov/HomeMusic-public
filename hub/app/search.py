@@ -33,7 +33,7 @@ from app.library import album_names, artist_cards, covers_kept, song_search, tag
 from app.library import artists as artist_names
 from app.library.artwork import cover_info
 from app.library.cards import tracks_out
-from app.library.files import mains
+from app.library.files import main_of, mains
 from app.library.layout import library_abs
 from app.library.owned import annotate_albums, annotate_tracks
 from app.library.tracks import track_out, tracks_by_refs
@@ -403,11 +403,12 @@ async def catalog_search(q: str, user: User, s: AsyncSession, emit: EmitProgress
 
     # MusicBrainz fallback: if streaming catalogs found no albums (e.g. deleted/censored releases), query MB.
     if svc.musicbrainz is not None:
+        mb = svc.musicbrainz
         streaming_albums = [a for name in ("spotify", "applemusic", "yandex") if name in found for a in found[name].albums]
         if _needs_musicbrainz_fallback(q, streaming_albums):
             if emit:
                 emit("source", {"service": "musicbrainz", "state": "searching"})
-            mb_res = await ask("musicbrainz", lambda: svc.musicbrainz.search(q, kinds=("album", "artist"), limit=ROW_LIMIT))  # type: ignore[union-attr]
+            mb_res = await ask("musicbrainz", lambda: mb.search(q, kinds=("album", "artist"), limit=ROW_LIMIT))
             if isinstance(mb_res, SearchResults):
                 found["musicbrainz"] = mb_res
 
@@ -608,6 +609,7 @@ async def search_covers(q: str, *, album: bool = False) -> CoverSearchOut:
     query = q.replace(" - ", " ")
     async with session_scope() as s:
         tracks = await search_library(s, query, limit=6)
+        track_files = await mains(s, [t.id for t in tracks]) if tracks else {}
         albums = await album_names.with_cover(s, query, limit=6) if album else []
 
     async def catalog_results():
@@ -653,7 +655,7 @@ async def search_covers(q: str, *, album: bool = False) -> CoverSearchOut:
     for a in albums:
         add(a.title, a.album_artist, "homemusic", album_id=a.id)
     for t in tracks:
-        if t.cover_key or t.path:
+        if t.cover_key or t.id in track_files:
             add(t.title, t.artist, "homemusic", track_id=t.id)
     for cat in catalogs:
         if isinstance(cat, BaseException):
@@ -680,7 +682,8 @@ async def _library_cover(location: dict) -> bytes | None:
         album_id = t.album_id if t else location.get("album_id")
         a = await s.get(Album, album_id) if album_id is not None else None
         album_path = a.cover_path if a else None
-        track_path = t.path if t else None
+        main_file = await main_of(s, t.id) if t else None
+        track_path = main_file.path if main_file else None
     if album_path and (path := library_abs(album_path)).is_file():
         return await asyncio.to_thread(path.read_bytes)
     if track_path and (path := library_abs(track_path)).is_file():

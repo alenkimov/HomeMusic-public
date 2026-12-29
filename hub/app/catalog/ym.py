@@ -29,7 +29,7 @@ from typing import Any
 
 import httpx
 
-from app.errors import ServiceError, said
+from app.errors import Kind, ServiceError, said
 from app.net import RateLimiter, make_client, request_with_backoff
 from app.outbound import account
 
@@ -51,8 +51,8 @@ _http: httpx.AsyncClient | None = None
 class YandexError(ServiceError):
     """An error of Yandex Music (`app.errors.ServiceError` of the service «yandex»)."""
 
-    def __init__(self, kind: str, message: str, status: int | None = None):
-        super().__init__("yandex", kind, message, status=status)  # type: ignore[arg-type]
+    def __init__(self, kind: Kind, message: str, status: int | None = None):
+        super().__init__("yandex", kind, message, status=status)
 
 
 def _client() -> httpx.AsyncClient:
@@ -148,9 +148,11 @@ class YandexMusic:
         told = (error.get("message") or error.get("name")) if isinstance(error, dict) else error
         if r.status_code >= 400 or error:
             status = r.status_code
-            kind = ("not_found" if status in (400, 404) else "auth" if status in (401, 403)
-                    else "limited" if status == 429 else "unavailable" if status == 451 or status >= 500
-                    else "bad_answer")
+            kind: Kind = (
+                "not_found" if status in (400, 404) else "auth" if status in (401, 403)
+                else "limited" if status == 429 else "unavailable" if status == 451 or status >= 500
+                else "bad_answer"
+            )
             if status < 400:  # an error in a 200
                 kind = "auth" if "auth" in str(told).lower() or "owner" in str(told).lower() else "bad_answer"
             # Yandex's own words go to the log; the user reads ours

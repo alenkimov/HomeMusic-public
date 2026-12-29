@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 from datetime import date
-from typing import Any
 
 from app.providers.base import Candidate, TrackQuery
 
@@ -36,7 +35,7 @@ def clean_artist(name: str | None) -> str:
     return name.strip()
 
 
-def _parse_upload_date(v: Any) -> date | None:
+def _parse_upload_date(v: object) -> date | None:
     if not v:
         return None
     s = str(v)
@@ -140,7 +139,7 @@ def ytm_client_version() -> str:
         return YTM_CLIENT_VERSION
 
 
-def ytm_items(o: Any) -> list[dict]:
+def ytm_items(o: object) -> list[dict]:
     """The song rows (`musicResponsiveListItemRenderer`) of a YouTube Music search response, in order."""
     out: list[dict] = []
     stack = [o]
@@ -188,23 +187,23 @@ def ytm_item_to_candidate(item: dict) -> Candidate | None:
             "browseEndpointContextSupportedConfigs") or {}
         return (cfg.get("browseEndpointContextMusicConfig") or {}).get("pageType", "")
 
-    def text(seg: list[dict]) -> str:
+    def _seg_text(seg: list[dict]) -> str:
         return "".join(r.get("text", "") for r in seg).strip()
 
-    duration = _parse_duration(text(segments[-1])) if len(segments) > 1 else None
+    duration = _parse_duration(_seg_text(segments[-1])) if len(segments) > 1 else None
     if duration is not None:
         segments = segments[:-1]
-    if len(segments) > 1 and text(segments[0]) in _YTM_ROW_TYPES:
+    if len(segments) > 1 and _seg_text(segments[0]) in _YTM_ROW_TYPES:
         segments = segments[1:]
     # the runs link to artist and album pages, or (another variant of the response) are plain text in that order
-    artists = [text([r]) for seg in segments for r in seg if page_type(r) == "MUSIC_PAGE_TYPE_ARTIST"]
-    albums = [text([r]) for seg in segments for r in seg if page_type(r) == "MUSIC_PAGE_TYPE_ALBUM"]
+    artists = [_seg_text([r]) for seg in segments for r in seg if page_type(r) == "MUSIC_PAGE_TYPE_ARTIST"]
+    albums = [_seg_text([r]) for seg in segments for r in seg if page_type(r) == "MUSIC_PAGE_TYPE_ALBUM"]
     if artists or albums:
-        artist = ", ".join(artists) or text(segments[0])
+        artist = ", ".join(artists) or _seg_text(segments[0])
         album = albums[0] if albums else None
     else:
-        artist = text(segments[0])
-        album = text(segments[1]) if len(segments) > 1 else None
+        artist = _seg_text(segments[0])
+        album = _seg_text(segments[1]) if len(segments) > 1 else None
     if not title or not artist:
         return None
     badges = [((b.get("musicInlineBadgeRenderer") or {}).get("icon") or {}).get("iconType")

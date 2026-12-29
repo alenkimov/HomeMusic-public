@@ -190,7 +190,7 @@ async def who(s: AsyncSession, name: str | None, ref: str | None = None, source:
         # a catalog's page of one artist with a guest («Flux Pavilion feat. Kata Kozma» of Yandex) is not somebody
         # of its own, nor a record of the artist's (their own page is): it is the artist, by name
         return await who(s, whole[0], None, source, allow_name_match=allow_name_match)
-    if not key(name):
+    if name is None or not key(name):
         return None
     a = await holder(s, name)
     if ref is None:
@@ -386,8 +386,13 @@ async def credits(s: AsyncSession, text: str | None, refs: dict[str, str] | None
             pairs += ([(n, None) for n in (whole[0], *whole[1])] if whole and await by_ref(s, ref) is None
                       else [(p, ref)])
         seen: set[str] = set()
-        pairs = [(n, ref) for n, ref in pairs if not (key(n) in seen or seen.add(key(n)))]
-        parts, addresses = [n for n, _ in pairs], [ref for _, ref in pairs]
+        deduped: list[tuple[str, str | None]] = []
+        for n, ref in pairs:
+            k = key(n)
+            if k not in seen:
+                seen.add(k)
+                deduped.append((n, ref))
+        parts, addresses = [n for n, _ in deduped], [ref for _, ref in deduped]
     theirs = [a for a in [await who(s, p, ref, source) for p, ref in zip(parts, addresses, strict=True)] if a is not None]
     if len(theirs) != len(parts) or not parts:
         return (text or "").strip(), theirs
@@ -411,7 +416,7 @@ async def credit_track(s: AsyncSession, track: Track, theirs: list[Artist] | Non
         catalog = track.catalog or {}
         names = (catalog.get("artists") or credited) if track.renamed_at is None else None
         refs = catalog.get("artist_refs") if names else None
-        if refs and not refs[0] and key(names[0]) == key(catalog.get("artist")):
+        if names and refs and not refs[0] and key(names[0]) == key(catalog.get("artist")):
             refs = [catalog.get("artist_ref"), *refs[1:]]
         _, theirs = await credits(s, track.artist, refs_of(catalog), names=names,
                                   profile_refs=refs)

@@ -25,6 +25,7 @@ async def _artist_with_page(monkeypatch, name="Кино"):
     monkeypatch.setattr(artist_page, "get_artist_page", page)
     monkeypatch.setattr(artist_page, "spotify_profile", none)
     monkeypatch.setattr(artist_page, "_tie_yandex", none)
+    monkeypatch.setattr(artist_page, "_tie_musicbrainz", none)
     async with session_scope() as s:
         who = Artist(name=name)
         s.add(who)

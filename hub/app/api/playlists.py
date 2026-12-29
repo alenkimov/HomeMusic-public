@@ -10,12 +10,9 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
 from PIL import Image, ImageOps
-from sqlalchemy import delete as sa_delete
-from sqlalchemy import select
-from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import accounts, playlists, quotas, social, telegram_share
+from app import accounts, playlists, quotas, social
 from app.api.schemas.common import OkOut
 from app.api.schemas.medialib import PlaylistAddIn, PlaylistPageOut
 from app.api.schemas.playlists import (
@@ -51,7 +48,7 @@ from app.library.layout import library_abs
 from app.matching.normalize import fingerprint
 from app.mixes import playlist_recs
 from app.models.accounts import User
-from app.models.playlists import Playlist, PlaylistCover, SavedPlaylist
+from app.models.playlists import Playlist, PlaylistCover
 from app.net import make_client
 from app.playlists_mirror import MIX, drop_mirror, enqueue_mirror
 from app.schema import Schema
@@ -166,19 +163,7 @@ async def _changed(s: AsyncSession, *rows: Playlist) -> None:
 async def list_playlists(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
     # Own playlists + saved public playlists of other users.
     own_rows = await playlists.of_user(s, user.id)
-    saved_rows = list((await s.scalars(
-        select(Playlist)
-        .join(SavedPlaylist, SavedPlaylist.playlist_id == Playlist.id)
-        .join(User, User.id == Playlist.user_id)
-        .where(
-            SavedPlaylist.user_id == user.id,
-            Playlist.kind == playlists.USER,
-            Playlist.user_id != user.id,
-            Playlist.is_public.is_(True),
-            User.show_playlists.is_(True),
-        )
-        .order_by(SavedPlaylist.created_at.desc(), Playlist.id.desc())
-    )).all())
+    saved_rows = await playlists.saved_of_user(s, user.id)
     saved_ids = {p.id for p in saved_rows}
     return await _outs(s, [*own_rows, *saved_rows], viewer_id=user.id, saved_ids=saved_ids)
 
@@ -376,13 +361,7 @@ async def get_playlist(playlist_id: str, request: Request, user: User = Depends(
     """The playlist and its tracks — as the database makes them of their kept cards (`cards.list_json`). Asked
     again unchanged (`If-None-Match`): 304, the list not made at all."""
     p = await _viewable(s, user, playlist_id)
-    is_saved = False
-    if p.user_id != user.id:
-        is_saved = (await s.scalar(
-            select(SavedPlaylist.playlist_id).where(
-                SavedPlaylist.user_id == user.id, SavedPlaylist.playlist_id == p.id
-            )
-        )) is not None
+    is_saved = await playlists.is_saved(s, user.id, p.id) if p.user_id != user.id else False
     transitions = await playlists.transitions_of(s, p.id)
     head_obj = (await _out(s, p, viewer_id=user.id, saved=is_saved)).model_dump(mode="json")
     head_obj["transitions"] = transitions
@@ -448,9 +427,7 @@ async def save_playlist(playlist_id: str, user: User = Depends(current_user),
     p = await _viewable(s, user, playlist_id)
     if p.user_id == user.id:
         raise HTTPException(400, "Это ваш собственный плейлист")
-    await s.execute(
-        pg_insert(SavedPlaylist).values(user_id=user.id, playlist_id=p.id).on_conflict_do_nothing()
-    )
+    await playlists.save_playlist(s, user.id, p.id)
     await s.commit()
     _say(user.id, p.id)
     return OkOut()
@@ -460,9 +437,7 @@ async def save_playlist(playlist_id: str, user: User = Depends(current_user),
 async def unsave_playlist(playlist_id: str, user: User = Depends(current_user),
                           s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
     pid = _id(playlist_id)
-    await s.execute(
-        sa_delete(SavedPlaylist).where(SavedPlaylist.user_id == user.id, SavedPlaylist.playlist_id == pid)
-    )
+    await playlists.unsave_playlist(s, user.id, pid)
     await s.commit()
     _say(user.id, pid)
     return OkOut()
@@ -571,7 +546,7 @@ async def drop_cover(playlist_id: str, user: User = Depends(current_user),
 
 _COLLAGE_CACHE: dict[tuple[tuple[str, ...], int], bytes] = {}
 _COLLAGE_CACHE_MAX = 128
-_collage_jpeg = telegram_share.collage_jpeg
+_collage_jpeg = playlists.collage_jpeg
 
 
 @router.get("/{playlist_id}/cover", response_class=Response)

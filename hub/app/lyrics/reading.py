@@ -129,6 +129,6 @@ def of(lines: list[str], lang: str | None) -> Reading | None:
         fn = _chinese if lang == "zh" else _korean
         latin = [fn(x) if x.strip() else "" for x in lines]
         return Reading(lang=lang, lines=[a if a != x.strip() else "" for a, x in zip(latin, lines, strict=True)])
-    except Exception:  # a text is shown without its reading rather than not at all
+    except (ImportError, OSError, RuntimeError, ValueError, KeyError, TypeError, LookupError):  # a text is shown without its reading rather than not at all
         log.exception("lyrics: reading of a %s text failed", lang)
         return None

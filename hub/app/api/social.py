@@ -3,17 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import uuid
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
 from PIL import Image
 from pydantic import Field
-from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import avatars, playlists, quotas, social
-from app.api.playback_devices import online_user_ids
+from app import avatars, quotas, social
 from app.api.playlists import _outs as playlist_outs
 from app.api.schemas.admin import QuotaSummaryOut
 from app.api.schemas.common import OkOut
@@ -25,9 +24,8 @@ from app.library.cards import tracks_out
 from app.library.looks import spotify_photos
 from app.library.schemas import NdSongOut
 from app.models.accounts import User, UserRole
-from app.models.library import Track
-from app.models.playlists import Playlist, SavedPlaylist
 from app.permissions import effective_role
+from app.playback_devices import online_user_ids
 from app.schema import Schema
 
 router = APIRouter(tags=["social"])
@@ -158,16 +156,12 @@ async def list_users(
     s: AsyncSession = Depends(get_session, scope="function"),
 ) -> list[UserCardOut]:
     """Community directory: all users with online status, roles, avatars, and taste match % with viewer."""
-    users = list((await s.scalars(select(User).order_by(User.id))).all())
+    users = await social.all_users(s)
     tg_keys = await avatars.load_tg_photo_keys(s, [u.id for u in users])
     snap = await social.load_all_tastes(s)
     active = online_user_ids()
 
-    pub_counts = dict((await s.execute(
-        select(Playlist.user_id, func.count(Playlist.id))
-        .where(Playlist.kind == playlists.USER, Playlist.is_public.is_(True))
-        .group_by(Playlist.user_id)
-    )).all())
+    pub_counts = await social.public_playlist_counts(s)
 
     my_taste = snap.users.get(viewer.id)
     out: list[UserCardOut] = []
@@ -238,18 +232,7 @@ async def _build_profile(s: AsyncSession, target: User, viewer: User) -> UserPro
 
     pl_out: list[PlaylistOut] = []
     if is_me or target.show_playlists:
-        q = select(Playlist).where(Playlist.user_id == target.id, Playlist.kind == playlists.USER)
-        if not is_me:
-            q = q.where(Playlist.is_public.is_(True))
-        rows = list((await s.scalars(q.order_by(Playlist.position, Playlist.id))).all())
-        saved_ids: set[int] = set()
-        if not is_me and rows:
-            saved_ids = set((await s.scalars(
-                select(SavedPlaylist.playlist_id).where(
-                    SavedPlaylist.user_id == viewer.id,
-                    SavedPlaylist.playlist_id.in_([p.id for p in rows]),
-                )
-            )).all())
+        rows, saved_ids = await social.profile_playlists(s, target.id, viewer.id)
         pl_out = await playlist_outs(s, rows, viewer_id=viewer.id, saved_ids=saved_ids)
 
     compat_out: CompatibilityOut | None = None
@@ -259,11 +242,7 @@ async def _build_profile(s: AsyncSession, target: User, viewer: User) -> UserPro
         needed_tids = list(dict.fromkeys([*comp.shared_track_ids, *comp.discover_track_ids]))
         cards_map: dict[int, NdSongOut] = {}
         if needed_tids:
-            tracks_rows = {
-                t.id: t for t in (await s.scalars(
-                    select(Track).where(Track.id.in_(needed_tids), Track.personal_only.is_(False))
-                )).all()
-            }
+            tracks_rows = await social.public_tracks_map(s, needed_tids)
             ordered = [tracks_rows[tid] for tid in needed_tids if tid in tracks_rows]
             if ordered:
                 drawn = await tracks_out(s, viewer, ordered)
@@ -451,7 +430,7 @@ async def community_map(
     s: AsyncSession = Depends(get_session, scope="function"),
 ) -> CommunityMapOut:
     """2D taste map placing listeners closer when their musical taste matches."""
-    users = list((await s.scalars(select(User).order_by(User.id))).all())
+    users = await social.all_users(s)
     tg_keys = await avatars.load_tg_photo_keys(s, [u.id for u in users])
     snap = await social.load_all_tastes(s)
     active = online_user_ids()
@@ -476,7 +455,6 @@ async def community_map(
     coords: dict[int, tuple[float, float]] = {with_taste[i].id: pts[i] for i in range(n)}
 
     # Place users with little/no taste data neatly on an outer arc so everyone is visible
-    import math
     for idx, u in enumerate(without_taste):
         ang = -math.pi * 0.85 + (2.0 * math.pi * (idx + 0.5) / max(len(without_taste), 1))
         coords[u.id] = (round(0.82 * math.cos(ang), 4), round(0.82 * math.sin(ang), 4))

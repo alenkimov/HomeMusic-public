@@ -2,9 +2,24 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from tests.test_flow import download_one, make_mp3
 from tests.test_flow import env as env  # the fixture
 from tests.test_flow import src_mp3 as src_mp3  # its file
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.models.library import TrackFile
+
+
+async def _main(s: AsyncSession, track_id: int) -> TrackFile:
+    from app.library import files
+
+    file = await files.main_of(s, track_id)
+    assert file is not None
+    return file
 
 
 async def _track(c) -> int:
@@ -26,7 +41,7 @@ async def _beside(s, track_id: int, tmp_path, name: str):
     from app.library.importer import ImportSpec, import_file
     from app.models.library import Track
 
-    track = await s.get(Track, track_id)
+    track = await s.get_one(Track, track_id)
     spec = ImportSpec(artist=track.artist, title=track.title, album=track.album, album_id=track.album_id,
                               track_id=track.id, source="ytdlp", codec="mp3", bitrate_kbps=256, force=True,
                               why="picked")
@@ -43,23 +58,24 @@ async def test_a_replacement_takes_the_main_file_only_and_is_taken_back(env, tmp
     c = env["client"]
     track_id = await _track(c)
     async with session_scope() as s:
-        first = await files.main_of(s, track_id)
+        first = await _main(s, track_id)
         await _beside(s, track_id, tmp_path, "second.mp3")
-        second = await files.main_of(s, track_id)
+        second = await _main(s, track_id)
         assert second.id != first.id and [f.id for f in await files.of_track(s, track_id)] == [second.id, first.id]
         gone = await upgrade.put(s, track_id, await _staged(tmp_path, "better.mp3"), user_id=None, codec="flac",
                                  bitrate_kbps=900, provider="ytdlp", source_url=None)
+        assert gone is not None
         now = await files.of_track(s, track_id)
         # the main one went, the other is still there; the new one is the main one
         assert [f.id for f in now][1:] == [first.id] and now[0].codec == "flac" and now[0].main
-        assert library_abs(first.path).is_file() and gone.file["uid"] == second.uid and files.kept(gone)
+        assert library_abs(first.path).is_file() and gone.file_data["uid"] == second.uid and files.kept(gone)
 
         await files.restore(s, gone, why="revert")
         await files.trash(s, now[0], why="revert")
-        back = await files.main_of(s, track_id)
+        back = await _main(s, track_id)
         assert back.uid == second.uid and library_abs(back.path).is_file()
         assert sorted(f.id for f in await files.of_track(s, track_id)) == sorted([first.id, back.id])
-        kinds = [(e.kind, e.why) for e in await files.history(s, track_id)]
+        kinds = [(e.file_kind, e.why_code) for e in await files.history(s, track_id)]
         assert kinds[:4] == [("trashed", "revert"), ("main", "revert"), ("restored", "revert"), ("added", "upgrade")]
 
 
@@ -67,14 +83,13 @@ async def test_the_listener_makes_another_file_main_and_brings_one_back(env, tmp
     """Through the page of a track's files: another file is made the main one; one kept beside goes to the trash
     folder and comes back from it as the main one. The main one itself is not sent to the trash from there."""
     from app.db import session_scope
-    from app.library import files
 
     c = env["client"]
     track_id = await _track(c)
     async with session_scope() as s:
-        first = (await files.main_of(s, track_id)).id
+        first = (await _main(s, track_id)).id
         await _beside(s, track_id, tmp_path, "second.mp3")
-        second = (await files.main_of(s, track_id)).id
+        second = (await _main(s, track_id)).id
 
     r = await c.post(f"/api/library/tracks/{track_id}/files/{first}/main")
     assert r.status_code == 200, r.text
@@ -96,8 +111,8 @@ async def test_the_listener_makes_another_file_main_and_brings_one_back(env, tmp
     async with session_scope() as s:
         from app.models.library import Track
 
-        t = await s.get(Track, track_id)
-        assert t.path == (await files.main_of(s, track_id)).path
+        t = await s.get_one(Track, track_id)
+        assert t.path == (await _main(s, track_id)).path
 
 
 async def test_a_deleted_track_comes_back_with_its_journal(env, tmp_path):
@@ -114,7 +129,7 @@ async def test_a_deleted_track_comes_back_with_its_journal(env, tmp_path):
     track_id = await _track(c)
     async with session_scope() as s:
         await _beside(s, track_id, tmp_path, "second.mp3")
-        before = [(e.kind, e.why) for e in await files.history(s, track_id)]
+        before = [(e.file_kind, e.why_code) for e in await files.history(s, track_id)]
         text = "A remembered lyric"
         variant = await archive.keep(s, track_id, "lrclib", "plain", None, text)
         lyrics = await s.get_one(Lyrics, track_id)
@@ -129,7 +144,7 @@ async def test_a_deleted_track_comes_back_with_its_journal(env, tmp_path):
         back = await trash.restore(s, row)
         mains = [f for f in await files.of_track(s, back.id) if f.main]
         assert len(mains) == 1 and mains[0].source == "ytdlp"
-        after = [(e.kind, e.why) for e in await files.history(s, back.id)]
+        after = [(e.file_kind, e.why_code) for e in await files.history(s, back.id)]
         assert after[0] == ("restored", "listener") and after[1:] == before
         assert (await s.get_one(Lyrics, back.id)).variant_id == variant_id
         assert (await s.get_one(LyricsTranslation, (back.id, "ru", sig))).edited_json == [0]
@@ -163,10 +178,11 @@ async def test_the_like_moves_to_the_new_main_file_once_navidrome_has_it(env, tm
     async with session_scope() as s:
         user = (await s.execute(select(User).limit(1))).scalar_one()
         await playlists.add(s, await playlists.liked(s, user.id), [track_id])
-        old = (await files.main_of(s, track_id)).nd_song_id
+        old = (await _main(s, track_id)).nd_song_id
+        assert old is not None
         await _beside(s, track_id, tmp_path, "second.mp3")
         assert await files.move_stars(s) == 0 and not moved  # Navidrome has not scanned it yet
-        (await files.main_of(s, track_id)).nd_song_id = "nd-new"
+        (await _main(s, track_id)).nd_song_id = "nd-new"
         assert await files.move_stars(s) == 1
         assert moved == [("star", ["nd-new"]), ("unstar", [old])]
         assert await files.move_stars(s) == 0  # once
@@ -183,7 +199,7 @@ async def test_a_replacement_that_fails_leaves_the_old_file(env, tmp_path, monke
     c = env["client"]
     track_id = await _track(c)
     async with session_scope() as s:
-        before = await files.main_of(s, track_id)
+        before = await _main(s, track_id)
         uid, path = before.uid, before.path
 
     async def broken(*a, **k):
@@ -195,9 +211,9 @@ async def test_a_replacement_that_fails_leaves_the_old_file(env, tmp_path, monke
             await importer.replace_main(s, track_id, await _staged(tmp_path, "better.mp3"), importer.ImportSpec(
                 artist="Кино", title="Группа крови", track_id=track_id), why="upgrade", user_id=None)
     async with session_scope() as s:
-        now = await files.main_of(s, track_id)
+        now = await _main(s, track_id)
         assert (now.uid, now.path) == (uid, path) and library_abs(path).is_file()
-        assert [e.kind for e in await files.history(s, track_id)] == ["added"]
+        assert [e.file_kind for e in await files.history(s, track_id)] == ["added"]
 
 
 async def test_the_main_file_of_each_track_is_read_by_a_query_of_its_fields_alone(env):

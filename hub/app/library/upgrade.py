@@ -199,11 +199,13 @@ async def take(meta: dict[str, Any], path: Path, check: Any, cand: Any, user_id:
         verdict, words, alike = await judge(s, track_id, path, codec, kbps, info.duration_s if info else None)
         if verdict == "no":
             return None, words
-        found = dict(codec=codec, bitrate_kbps=kbps, likeness=alike, provider=getattr(cand, "provider", None),
-                     source_url=getattr(cand, "page_url", None), note=words)
+        provider: str | None = getattr(cand, "provider", None)
+        source_url: str | None = getattr(cand, "page_url", None)
+        found = dict(codec=codec, bitrate_kbps=kbps, likeness=alike, provider=provider,
+                     source_url=source_url, note=words)
         if verdict == "replace":
-            was = await put(s, track_id, path, user_id=user_id, **{k: found[k] for k in ("codec", "bitrate_kbps", "provider", "source_url")},
-                            duration_s=info.duration_s if info else None)
+            was = await put(s, track_id, path, user_id=user_id, codec=codec, bitrate_kbps=kbps,
+                            provider=provider, source_url=source_url, duration_s=info.duration_s if info else None)
             await mark_in(s, meta, state="replaced", staged_path=None, was_event_id=was.id if was is not None else None, **found)
             await s.commit()
             await listen.forget(f"lib:{track_id}")
@@ -236,8 +238,10 @@ async def _settle(s: AsyncSession, meta: dict[str, Any], track_id: int, path: Pa
     if alike < acoustic.ALIKE:
         return None, f"по звуку это другая запись (сходство {alike:.2f})"
     better = quality.better(codec, kbps, old.codec, old.bitrate_kbps)
-    found = dict(codec=codec, bitrate_kbps=kbps, likeness=alike, provider=getattr(cand, "provider", None),
-                 source_url=getattr(cand, "page_url", None))
+    provider: str | None = getattr(cand, "provider", None)
+    source_url: str | None = getattr(cand, "page_url", None)
+    found = dict(codec=codec, bitrate_kbps=kbps, likeness=alike, provider=provider,
+                 source_url=source_url)
     evidence = compare(Recording(duration=track.duration_s), Recording(duration=duration_s),
                        tolerance=SAME_LENGTH_S, sound=alike)
     # where the two part at some places — whichever is the better file: a record is not taken for the track's own
@@ -247,8 +251,8 @@ async def _settle(s: AsyncSession, meta: dict[str, Any], track_id: int, path: Pa
         await adopt(s, track, meta)
         was = None
         if better:
-            was = await put(s, track_id, path, user_id=user_id, **{k: found[k] for k in ("codec", "bitrate_kbps", "provider", "source_url")},
-                            duration_s=duration_s)
+            was = await put(s, track_id, path, user_id=user_id, codec=codec, bitrate_kbps=kbps,
+                            provider=provider, source_url=source_url, duration_s=duration_s)
         else:
             path.unlink(missing_ok=True)
         words = f"та же запись (сходство по звуку {alike:.2f}): взяты данные каталога" + (", файл заменён лучшим" if better else ", файл оставлен ваш")

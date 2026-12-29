@@ -1,4 +1,4 @@
-import { createElement, createRef } from 'react';
+import { createElement, createRef, type ReactElement, type RefObject } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { VirtualRowsHandle } from '../components/VirtualRows';
@@ -182,22 +182,22 @@ describe('ListIndexRail & row more cross-fade', () => {
     }));
 
     const { ListIndexRail } = await import('../components/ListIndexRail');
-    const scrollToIndex = vi.fn();
-    const handleRef = { current: { scrollToIndex } as unknown as VirtualRowsHandle };
+    const scrollToIndex = vi.fn<(index: number) => void>();
+    const handleRef: RefObject<VirtualRowsHandle | null> = { current: { scrollToIndex } };
     const model = makeAlphaModel();
 
-    const renderRail = () => {
+    interface RailElementProps {
+      className: string;
+      onPointerDown: (e: unknown) => void;
+      onPointerUp: (e: unknown) => void;
+      onPointerCancel: (e: unknown) => void;
+      onLostPointerCapture: (e: unknown) => void;
+    }
+
+    const renderRail = (): ReactElement<RailElementProps> => {
       stateIdx = 0;
       refIdx = 0;
-      return ListIndexRail({ model, topIndex: 0, handleRef }) as unknown as {
-        props: {
-          className: string;
-          onPointerDown: (e: unknown) => void;
-          onPointerUp: (e: unknown) => void;
-          onPointerCancel: (e: unknown) => void;
-          onLostPointerCapture: (e: unknown) => void;
-        };
-      };
+      return ListIndexRail({ model, topIndex: 0, handleRef });
     };
 
     const el1 = renderRail();

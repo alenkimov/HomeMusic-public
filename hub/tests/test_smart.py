@@ -60,7 +60,11 @@ def fake_gens(monkeypatch: pytest.MonkeyPatch, tracks: list[CatalogTrack]) -> li
 
         return {"ytm_radio": g}
 
+    async def radio_of(_t):
+        return []
+
     monkeypatch.setattr(smart, "generators", gens)
+    monkeypatch.setattr("app.mixes.wave_sources.radio_of", radio_of)
     return seeds_seen
 
 

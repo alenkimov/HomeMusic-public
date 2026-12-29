@@ -86,6 +86,7 @@ async def test_lib_album_resolves_cross_edition_catalog_release_and_skips_1track
             disc_no=1,
             ref="sp:4k66J8ZPHpY9f1g7ULzB7t",
             isrc="FRX282098210",
+            fingerprint="mosquit|cloud",
             catalog={"album_ref": "sp:07nfdGPDiZoCjXCZlE6nvW"},
         )
         s.add(tr)
@@ -98,13 +99,15 @@ async def test_lib_album_resolves_cross_edition_catalog_release_and_skips_1track
             title="Abode of the Soul",
             artist="Mosquit",
             record_type="single",
+            release_date=date(2020, 5, 15),
             nb_tracks=1,
             tracks=[CatalogTrack(ref="sp:t0", id="t0", source="sp", title="Abode of the Soul", artist="Mosquit", track_no=1)],
         ).model_dump(mode="json")
         single_rel = CatalogRelease(album_json=single_json)
         s.add(single_rel)
         await s.flush()
-        s.add(CatalogReleaseRef(ref="sp:single1", release_id=single_rel.id, title_key="abode of the soul", is_solo=True, has_tracks=True))
+        # Production writes album_json on CatalogReleaseRef; the ORM listener derives title_key/is_solo/has_tracks from it.
+        s.add(CatalogReleaseRef(ref="sp:single1", release_id=single_rel.id, album_json=single_json))
 
         # The full 11-track album already exists in catalog_releases under a newer Spotify ref
         full_tracks = [
@@ -126,13 +129,14 @@ async def test_lib_album_resolves_cross_edition_catalog_release_and_skips_1track
             title="Abode of the Soul",
             artist="Mosquit",
             year=2020,
+            release_date=date(2020, 5, 15),
             nb_tracks=11,
             tracks=full_tracks,
         ).model_dump(mode="json")
         full_rel = CatalogRelease(album_json=full_json)
         s.add(full_rel)
         await s.flush()
-        s.add(CatalogReleaseRef(ref="sp:0hbuafPj16KroC2u62jBr2", release_id=full_rel.id, title_key="abode of the soul", is_solo=True, has_tracks=True))
+        s.add(CatalogReleaseRef(ref="sp:0hbuafPj16KroC2u62jBr2", release_id=full_rel.id, album_json=full_json))
         await s.commit()
 
         # Disable live external fetches to verify pure DB resolution

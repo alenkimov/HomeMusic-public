@@ -576,37 +576,47 @@ async def test_files_are_looked_after_by_who_brought_them(env):
         assert not mine["Общий"]["can_edit"] and mine["Общий"]["track_count"] == 1  # her track of it only
         assert [t["title"] for t in (await anna.get(f"/api/library/albums/{ids['both']}")).json()["tracks"]] == ["Четыре"]
         assert (await anna.get(f"/api/library/albums/{ids['his']}")).status_code == 404
-        # a name is everybody's to put right (app/library/edits.py) — an album's and a track's, whoever brought the
-        # files; deleting them and moving them about stays with who brought them
-        assert (await anna.patch(f"/api/library/albums/{ids['both']}", json={"title": "Общий"})).status_code == 200
-        r = await anna.patch(f"/api/library/tracks/{ids['t_his']}", json={"title": "Его трек"})
-        assert r.status_code == 200 and r.json()["title"] == "Его трек"
-        # a file is deleted by the one who alone keeps the track (library/access.py), whoever brought it:
-        # his track is kept by him — she cannot; hers that he keeps too — she cannot either, though she brought it
+        # shared library edits and deletes require RBAC permissions (`edit_metadata` / `delete_files`);
+        # a regular listener can only edit or delete their own `personal_only` sandbox track
+        assert (await anna.patch(f"/api/library/albums/{ids['both']}", json={"title": "Общий"})).status_code == 403
+        assert (await anna.patch(f"/api/library/tracks/{ids['t_his']}", json={"title": "Его трек"})).status_code == 403
         k = (await anna.get(f"/api/library/tracks/{ids['t_his']}/keeping")).json()
         assert (k["can_delete"], k["others"], k["mine"]) == (False, 1, [])
-        assert (await anna.delete(f"/api/library/tracks/{ids['t_his']}")).status_code == 409
+        assert (await anna.delete(f"/api/library/tracks/{ids['t_his']}")).status_code == 403
         k = (await anna.get(f"/api/library/tracks/{ids['t_shared']}/keeping")).json()
         assert (k["can_delete"], k["others"], [m["liked"] for m in k["mine"]]) == (False, 1, [True])
-        assert (await anna.delete(f"/api/library/tracks/{ids['t_shared']}")).status_code == 409
-        # several at once, by the same rule: what somebody else keeps is left alone
+        assert (await anna.delete(f"/api/library/tracks/{ids['t_shared']}")).status_code == 403
         three = [ids["t_his"], ids["t_shared"], ids["t_free"]]
         dry = (await anna.post("/api/library/tracks/delete", json={"track_ids": three, "dry": True})).json()
-        assert (dry["deleted"], dry["kept"]) == (1, 2)
-        gone = (await anna.post("/api/library/tracks/delete", json={"track_ids": three[:2]})).json()
-        assert (gone["deleted"], gone["kept"]) == (0, 2)
-        # one he brought and nobody keeps: hers to delete
-        assert (await anna.get(f"/api/library/tracks/{ids['t_free']}/keeping")).json()["can_delete"] is True
+        assert (dry["deleted"], dry["kept"]) == (0, 3)
         gone = (await anna.post("/api/library/tracks/delete", json={"track_ids": three})).json()
-        assert (gone["deleted"], gone["kept"]) == (1, 2)
-        assert (await anna.get(f"/api/library/tracks/{ids['t_free']}/keeping")).status_code == 404
-        assert (await anna.post("/api/library/albums/merge", json={"target_id": ids["hers"], "source_ids": [ids["his"]]})).status_code == 404
-        assert (await anna.delete(f"/api/library/tracks/{ids['t_hers']}")).status_code == 200
+        assert (gone["deleted"], gone["kept"]) == (0, 3)
+        assert (await anna.get(f"/api/library/tracks/{ids['t_free']}/keeping")).json()["can_delete"] is False
+        assert (await anna.delete(f"/api/library/tracks/{ids['t_free']}")).status_code == 403
+        assert (await anna.post("/api/library/albums/merge", json={"target_id": ids["hers"], "source_ids": [ids["his"]]})).status_code == 403
+        assert (await anna.delete(f"/api/library/tracks/{ids['t_hers']}")).status_code == 403
+
+        async with session_scope() as s:
+            sandbox = filed_track(
+                uid="f-sandbox",
+                artist="Анна",
+                title="Песочница",
+                fingerprint="анна|песочница",
+                album_id=hers.id,
+                added_by=anna_id,
+            )
+            sandbox.personal_only = True
+            s.add(sandbox)
+            await s.flush()
+            sandbox_id = sandbox.id
+        r = await anna.patch(f"/api/library/tracks/{sandbox_id}", json={"title": "Свой черновик"})
+        assert r.status_code == 200 and r.json()["title"] == "Свой черновик"
+        assert (await anna.get(f"/api/library/tracks/{sandbox_id}/keeping")).json()["can_delete"] is True
+        assert (await anna.delete(f"/api/library/tracks/{sandbox_id}")).status_code == 200
 
     everything = {a["title"]: a for a in (await env["admin"].get("/api/library/albums")).json()}
-    assert {"Его", "Общий"} <= set(everything) and everything["Общий"]["track_count"] == 1  # «Три» she deleted
+    assert {"Его", "Общий"} <= set(everything) and everything["Общий"]["track_count"] == 2
     assert all(a["can_edit"] for a in everything.values())
-    # what she could not delete is still there
     assert len((await env["admin"].get(f"/api/library/albums/{ids['his']}")).json()["tracks"]) == 1
 
 

@@ -28,11 +28,18 @@ from app.library.owned import file_out
 from app.library.tracks import has_file
 from app.listen import forget
 from app.models.accounts import User
-from app.models.library import LibraryEvent, Track, TrackFile, TrashedTrack
+from app.models.library import FileEventKind, LibraryEvent, Track, TrackFile, TrashedTrack
 from app.permissions import has_any_perm
 from app.schema import Schema
 
 router = APIRouter(tags=["library"])
+_FILE_EVENT_KINDS: dict[str, FileEventKind] = {
+    "added": "added",
+    "main": "main",
+    "trashed": "trashed",
+    "restored": "restored",
+    "lost": "lost",
+}
 
 
 @router.get("/api/library/files")
@@ -45,9 +52,14 @@ async def list_files(user: User = Depends(current_user), s: AsyncSession = Depen
     drawn = await tracks_out(s, user, [t for t, _ in rows])
     out = []
     for (t, at), song in zip(rows, drawn, strict=True):
-        out.append(FileRowOut(**{**song.model_dump(), "added_at": at}, added_by=names.get(t.created_by),
-                              mine=t.created_by == user.id, kept=t.id in liked or t.id in listed,
-                              no_album=t.album_id is None))
+        out.append(FileRowOut.model_validate({
+            **song.model_dump(),
+            "added_at": at,
+            "added_by": names.get(t.created_by),
+            "mine": t.created_by == user.id,
+            "kept": t.id in liked or t.id in listed,
+            "no_album": t.album_id is None,
+        }))
     return out
 
 
@@ -160,14 +172,15 @@ async def _files_out(s: AsyncSession, t: Track) -> TrackFilesOut:
     for e in events:
         data = e.file_data
         raw_path = data.get("path")
+        raw_kbps = data.get("bitrate_kbps")
         lines.append(FileEventOut(
-            id=e.id, kind=e.file_kind, why=e.why_code, at=e.at,
+            id=e.id, kind=_FILE_EVENT_KINDS[e.file_kind], why=e.why_code, at=e.at,
             who=people.get(e.actor_user_id) if e.actor_user_id else e.actor_label,
             file_id=e.file_id,
             file=FileOut(
                 source=str(data["source"]) if data.get("source") else None,
                 codec=str(data["codec"]) if data.get("codec") else None,
-                bitrate_kbps=int(data["bitrate_kbps"]) if isinstance(data.get("bitrate_kbps"), int) else None,
+                bitrate_kbps=raw_kbps if isinstance(raw_kbps, int) and not isinstance(raw_kbps, bool) else None,
                 uid=str(data["uid"]) if data.get("uid") else None,
             ),
             name=PurePosixPath(str(raw_path)).name if raw_path else None,

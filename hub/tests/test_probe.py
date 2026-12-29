@@ -194,7 +194,7 @@ def noise(tmp_path_factory: pytest.TempPathFactory) -> Path:
     if FFMPEG is None or FFPROBE is None:
         pytest.skip("ffmpeg/ffprobe not installed")
     d = tmp_path_factory.mktemp("noise")
-    src = ["-f", "lavfi", "-i", "anoisesrc=d=25:c=white:a=0.3:r=44100"]
+    src = ["-f", "lavfi", "-i", "anoisesrc=d=25:c=white:a=0.3:r=44100:s=1"]
     _ffmpeg(*src, "-c:a", "libmp3lame", "-b:a", "320k", str(d / "real320.mp3"))
     # the cut is asked for: ffmpeg's encoder leaves white noise its whole band at any bitrate, where the encoders
     # that made the files of a real library cut at ~16 kHz (the thresholds were set by such files)

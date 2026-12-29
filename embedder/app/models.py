@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -115,14 +116,14 @@ def ensure_gpu_idle(
     settings: Settings,
     *,
     own_vram_mb: int | None = None,
-    status_fn=gpu_status,
+    status_fn: Callable[[], GpuStatus | None] | None = None,
     check_min_free: bool = False,
     check_util: bool = True,
 ) -> None:
     """Yield the GPU to games / 3D applications when other processes use significant VRAM or compute."""
     if settings.device != "auto":
         return
-    st = status_fn()
+    st = gpu_status() if status_fn is None else status_fn()
     if st is None:
         return
     mine = own_gpu_mb() if own_vram_mb is None else own_vram_mb

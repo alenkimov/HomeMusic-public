@@ -8,15 +8,13 @@ import json
 import logging
 import re
 from pathlib import Path
-from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
 from pydantic import Field
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import background_policy, now_playing
+from app import accounts, background_policy, now_playing
 from app.api.schemas.common import OkOut
 from app.api.schemas.health import HealthOut, HealthProvidersOut, HitmozHealthOut
 from app.auth import COOKIE, admin_user, current_user
@@ -134,7 +132,7 @@ async def client_startup(body: ClientStartupIn, request: Request, user: User = D
 class ClientPagesIn(Schema):
     """How long pages took to fill after they were opened (`web/src/lib/pageTiming.ts`), a few at a time."""
 
-    pages: list[dict[str, Any]] = Field(default_factory=list, max_length=30)
+    pages: list[dict[str, object]] = Field(default_factory=list, max_length=30)
 
 
 @router.post("/api/system/client-pages")
@@ -148,7 +146,7 @@ async def client_pages(body: ClientPagesIn, request: Request, user: User = Depen
 class ClientPlayerIn(Schema):
     """A track that played for a moment and gave way with nobody touching anything (`web/src/lib/listen.ts`
     `noteReplaced`): why the player started the next one, on what device."""
-    note: dict[str, Any] = Field(default_factory=dict)
+    note: dict[str, object] = Field(default_factory=dict)
 
 
 @router.post("/api/system/client-player")
@@ -256,7 +254,7 @@ async def tray_summary(
     try:
         pol = await background_policy.read(s)
         by_status = await download_status_counts(s, _ACTIVE_DL_STATUSES + _REVIEW_DL_STATUSES)
-        admin_ids = set((await s.scalars(select(User.id).where(User.is_admin))).all())
+        admin_ids = await accounts.admin_ids(s)
         nav_ok = await nav_task
     finally:
         if not nav_task.done():

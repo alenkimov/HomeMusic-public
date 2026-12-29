@@ -3,10 +3,15 @@
 import hashlib
 import threading
 from dataclasses import dataclass
+from typing import Protocol
 
 import numpy as np
 
-from .db import Store
+
+class GeometryStore(Protocol):
+    version: int
+
+    def geometry_snapshot(self, model: str) -> tuple[int, list[tuple[str, np.ndarray]]]: ...
 
 EPS = 1e-12
 MAX_DIM = 4096
@@ -42,7 +47,7 @@ class Geometry:
     def __init__(self):
         self._lock = threading.Lock()
         self._space: Space | None = None
-        self._store: Store | None = None
+        self._store: GeometryStore | None = None
         self._axes: tuple[str, Axes] | None = None  # the "global" axes of the one retained snapshot
 
     def clear(self):
@@ -61,7 +66,7 @@ class Geometry:
             self._axes = (space.space_id, fitted)
         return fitted
 
-    def current(self, store: Store, model: str) -> Space:
+    def current(self, store: GeometryStore, model: str) -> Space:
         with self._lock:
             if self._store is store and self._space and (self._space.model, self._space.revision) == (model, store.version):
                 return self._space

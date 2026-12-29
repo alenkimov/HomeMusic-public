@@ -63,12 +63,21 @@ case "${1:-}" in
     shift
     load_env
     if [[ "$(uname -s)" == MINGW* || "$(uname -s)" == MSYS* || "$(uname -s)" == CYGWIN* ]]; then
-      WIN_ROOT="$(cygpath -w "$ROOT")"
-      exec env MSYS_NO_PATHCONV=1 docker run --rm --network homemusic-dev_default \
-        -v "$WIN_ROOT:/repo" -v homemusic-dev-uv-cache:/root/.cache/uv -w /repo/hub \
-        -e TEST_DATABASE_URL=postgresql://homemusic:homemusic@postgres:5432/postgres \
-        -e UV_PROJECT_ENVIRONMENT=/opt/venv \
-        homemusic-hub:local bash -c 'uv sync --frozen --no-install-project -q && exec uv run --no-sync pytest -q -n 8 "$@"' -- "$@"
+      if command -v docker >/dev/null 2>&1; then
+        WIN_ROOT="$(cygpath -w "$ROOT")"
+        exec env MSYS_NO_PATHCONV=1 docker run --rm --network homemusic-dev_default \
+          -v "$WIN_ROOT:/repo" -v homemusic-dev-uv-cache:/root/.cache/uv -w /repo/hub \
+          -e TEST_DATABASE_URL=postgresql://homemusic:homemusic@postgres:5432/postgres \
+          -e UV_PROJECT_ENVIRONMENT=/opt/venv \
+          homemusic-hub:local bash -c 'uv sync --frozen --no-install-project -q && exec uv run --no-sync pytest -q -n 8 "$@"' -- "$@"
+      elif command -v wsl.exe >/dev/null 2>&1; then
+        WSL_ROOT="$(MSYS_NO_PATHCONV=1 wsl.exe -e wslpath -u "$(cygpath -m "$ROOT")" | tr -d '\r')"
+        exec env MSYS_NO_PATHCONV=1 wsl.exe -e docker run --rm --network homemusic-dev_default \
+          -v "$WSL_ROOT:/repo" -v homemusic-dev-uv-cache:/root/.cache/uv -w /repo/hub \
+          -e TEST_DATABASE_URL=postgresql://homemusic:homemusic@postgres:5432/postgres \
+          -e UV_PROJECT_ENVIRONMENT=/opt/venv \
+          homemusic-hub:local bash -c 'uv sync --frozen --no-install-project -q && exec uv run --no-sync pytest -q -n 8 "$@"' -- "$@"
+      fi
     fi
     cd hub
     uv sync -q

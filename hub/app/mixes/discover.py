@@ -323,7 +323,7 @@ async def loop() -> None:
             if users:
                 log.info("discoveries queued for users %s", users)
             await _keep_issues()
-        except Exception:
+        except (SQLAlchemyError, *EXTERNAL_ERRORS, OSError, RuntimeError, ValueError):
             log.exception("discoveries schedule failed")
         await asyncio.sleep(CHECK_EVERY_S)
 

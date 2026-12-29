@@ -433,7 +433,10 @@ export function handleMediaFailed(
       const localFile = localSrc.localFile;
       const resumeAt = a.currentTime || s.position;
       void openLocalAudio(localFile)
-        .catch(() => null)
+        .catch((err: unknown) => {
+          console.debug('listenRecovery openLocalAudio failed', localFile.kind, localFile.key, err);
+          return null;
+        })
         .then((localUrl) => {
           if (a !== rt.audio || getListenState().track !== track) return;
           if (localUrl) activateRescuedLocal(a, track, localFile, localUrl, resumeAt);

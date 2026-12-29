@@ -245,4 +245,5 @@ def test_estimate_mms_window_crops_unscripted_intro_skit_and_guards_forced_jump(
             bad_forced.append((base + wi * 240, base + wi * 240 + 200))
     out = align_lyrics(lyrics, whisper, existing_line_starts_ms=line_starts, forced_spans=bad_forced)
     assert out.forced_aligned is False
-    assert int(out.aligned_lines[0]["t"]) >= 29_000
+    first_t = out.aligned_lines[0]["t"]
+    assert isinstance(first_t, int) and first_t >= 29_000

@@ -78,7 +78,7 @@ async def test_connections_and_private_imports_are_scoped_to_the_owner(hub_env, 
             assert received_code == "spotify-code"
             expected = integration_api.spotify_session.authorize(ticket["ticket"], verifier)
             assert expected == granted.json()["authorization_url"]
-            assert (await guest.post(BASE + "/auth/poll", json=ticket)).json() == {"stage": "connected"}
+            assert (await guest.post(BASE + "/auth/poll", json=ticket)).json() == {"stage": "connected", "error": None}
 
             # on a phone the browser cannot open 127.0.0.1 after the sign-in: its address is pasted into the Hub
             again = await guest.post(BASE + "/spotify/connect", json={"shared": False})
@@ -86,7 +86,7 @@ async def test_connections_and_private_imports_are_scoped_to_the_owner(hub_env, 
             assert (await admin.post(BASE + "/spotify/finish", json={"url": pasted})).status_code == 404  # not theirs
             assert (await guest.post(BASE + "/spotify/finish", json={"url": "https://example.com/x"})).status_code == 422
             done = await guest.post(BASE + "/spotify/finish", json={"url": pasted})
-            assert done.status_code == 200 and done.json() == {"stage": "connected"}, done.text
+            assert done.status_code == 200 and done.json() == {"stage": "connected", "error": None}, done.text
             assert exchange.await_args.args[0] == "phone-code"
 
             account = next(row for row in (await guest.get(BASE)).json()["connections"] if row["provider"] == "spotify")
@@ -104,7 +104,10 @@ async def test_connections_and_private_imports_are_scoped_to_the_owner(hub_env, 
             assert (await admin.delete(f"/api/imports/accounts/{vk.id}")).status_code == 404
             assert (await guest.delete(f"/api/imports/accounts/{vk.id}")).status_code == 200
 
-            assert (await guest.patch(url, json={"shared": True})).json()["shared"]
+            assert (await guest.patch(url, json={"shared": True})).status_code == 403
+            async with session_scope() as s:
+                conn_row = await s.get(integrations.IntegrationConnection, account["id"])
+                conn_row.shared = True
             assert await integrations.shared_search_credential("spotify") == credential
             outsider = (await admin.get(BASE)).json()["connections"][-1]
             assert outsider["owner"] == "guest" and outsider["account"] is None and not outsider["can_manage"]
@@ -127,7 +130,7 @@ async def test_connections_and_private_imports_are_scoped_to_the_owner(hub_env, 
             async with session_scope() as s:
                 current = await s.get(IntegrationAuthAttempt, security.hash_token(grant["ticket"]))
                 current.next_poll_at = None
-            assert (await guest.post(BASE + "/auth/poll", json={"ticket": grant["ticket"]})).json() == {"stage": "connected"}
+            assert (await guest.post(BASE + "/auth/poll", json={"ticket": grant["ticket"]})).json() == {"stage": "connected", "error": None}
             yandex = next(row for row in (await guest.get(BASE)).json()["connections"] if row["provider"] == "yandex")
             assert yandex["plan"] == "plus" and yandex["account"] == "yandex-guest" and not yandex["shared"]
             assert not (await admin.get("/api/imports/accounts/yandex")).json()

@@ -23,6 +23,7 @@ from typing import Any
 
 from sqlalchemy import JSON, func, literal, or_, select
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import auth, for_you, listen, plays
@@ -133,7 +134,7 @@ async def build_for(user_id: int) -> Mix | None:
         try:
             async with session_scope() as s:
                 shadow_snapshot = await taste_snapshot.load_snapshot(s, user.id, now=shadow_now)
-        except Exception:
+        except (SQLAlchemyError, OSError, RuntimeError, ValueError, TypeError, KeyError):
             shadow_error = "snapshot_failed"
             log.warning("mix shadow snapshot failed", exc_info=True)
     async with session_scope() as s:
@@ -156,7 +157,7 @@ async def build_for(user_id: int) -> Mix | None:
                 except EXTERNAL_ERRORS:
                     built.stats["taste_shadow"]["sound_status"] = "unavailable"
                     log.warning("mix shadow sound comparison failed", exc_info=True)
-            except Exception:
+            except (SQLAlchemyError, *EXTERNAL_ERRORS, RuntimeError, ValueError, TypeError, KeyError, LookupError, ZeroDivisionError):
                 shadow_error = "comparison_failed"
                 log.warning("mix shadow comparison failed", exc_info=True)
         if shadow_error:
@@ -502,7 +503,7 @@ async def schedule_loop() -> None:
             users = await due_users()
             if users:
                 log.info("mix of the day queued for users %s", users)
-        except Exception:
+        except (SQLAlchemyError, OSError, RuntimeError, ValueError):
             log.exception("mix schedule failed")
         await asyncio.sleep(CHECK_EVERY_S)
 

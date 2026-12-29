@@ -30,14 +30,13 @@ from collections import deque
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import timedelta
-from typing import Any
 from urllib.parse import parse_qsl, quote, urlsplit
 
 import httpx
 import requests
 from spotapi import SpotAPIError
 from spotapi.connection.http import HTTPClient
-from sqlalchemy import insert, select, text
+from sqlalchemy import delete, insert, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from app import relay
@@ -311,7 +310,7 @@ async def _ensure_pm_client() -> ProxyManagerClient | None:
     if not (s.proxy_manager_enabled and s.proxy_manager_api_url.strip()):
         if _pm_client is not None:
             old, _pm_client, _pm_ready, _pm_config_key = _pm_client, None, False, None
-            with suppress(Exception):
+            with suppress(httpx.HTTPError, OSError, RuntimeError):
                 await old.aclose()
         return None
 
@@ -323,7 +322,7 @@ async def _ensure_pm_client() -> ProxyManagerClient | None:
     )
     if _pm_client is None or _pm_config_key != key:
         if _pm_client is not None:
-            with suppress(Exception):
+            with suppress(httpx.HTTPError, OSError, RuntimeError):
                 await _pm_client.aclose()
         _pm_client = ProxyManagerClient(
             api_url=key[0],
@@ -426,7 +425,7 @@ async def delete_account_slot(connection_id: int) -> None:
     changed()
 
 
-async def swap_slot(slot_id: str, *, target_proxy_id: str | None = None, reason: str = "admin_swap") -> dict[str, Any]:
+async def swap_slot(slot_id: str, *, target_proxy_id: str | None = None, reason: str = "admin_swap") -> dict[str, object]:
     """Trigger a proxy-manager hot-swap for `slot_id` and refresh cached slot metadata."""
     if _pm_client is None:
         raise ProxyManagerError("proxy-manager is not enabled")
@@ -435,12 +434,12 @@ async def swap_slot(slot_id: str, *, target_proxy_id: str | None = None, reason:
     return res
 
 
-def proxy_manager_status() -> dict[str, Any] | None:
+def proxy_manager_status() -> dict[str, object] | None:
     """Non-secret snapshot of proxy-manager state and active slots for the admin UI."""
     if not proxy_manager_enabled():
         return None
     s = get_settings()
-    slots: list[dict[str, Any]] = []
+    slots: list[dict[str, object]] = []
     for svc, slot in sorted(_set.pm_services.items()):
         slots.append({
             "kind": "service",
@@ -525,7 +524,7 @@ def _later(work) -> None:
 
 # --- the journal ------------------------------------------------------------------------------------------------
 
-_buffer: deque[dict[str, Any]] = deque(maxlen=MAX_BUFFER)
+_buffer: deque[dict[str, object]] = deque(maxlen=MAX_BUFFER)
 _tasks: set[asyncio.Task] = set()
 _running: list[asyncio.Task] = []
 
@@ -547,7 +546,7 @@ def record(*, service: str, method: str, host: str, path: str, elapsed_s: float,
     })
 
 
-def _keyed(headers: Any, url: str) -> str | None:
+def _keyed(headers: httpx.Headers | set[str], url: str) -> str | None:
     """The request carries a key or a token of its own (an API key, not an account of the Hub's)."""
     if any(h in headers for h in ("authorization", "x-api-key", "api-key")):
         return "key"
@@ -558,8 +557,8 @@ def _keyed(headers: Any, url: str) -> str | None:
 class RoutingTransport(httpx.AsyncBaseTransport):
     """httpx's transport that sends each request through the proxy set for it, or direct, and journals it."""
 
-    def __init__(self, *, http2: bool = True, **kwargs: Any):
-        self.http2, self.kwargs = http2, kwargs
+    def __init__(self, *, http2: bool = True):
+        self.http2 = http2
         self._by_proxy: dict[tuple[str | None, bool], httpx.AsyncHTTPTransport] = {}
 
     def _transport(self, url: str | None, *, http2: bool | None = None) -> httpx.AsyncHTTPTransport:
@@ -567,7 +566,7 @@ class RoutingTransport(httpx.AsyncBaseTransport):
         key = (url, use_h2)
         t = self._by_proxy.get(key)
         if t is None:
-            t = self._by_proxy[key] = httpx.AsyncHTTPTransport(proxy=url, http2=use_h2, **self.kwargs)
+            t = self._by_proxy[key] = httpx.AsyncHTTPTransport(proxy=url, http2=use_h2)
         return t
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
@@ -722,13 +721,13 @@ async def sweep() -> int:
     total = 0
     for _ in range(50):
         async with session_scope() as s:
-            r = await s.execute(
-                text(
-                    "DELETE FROM outbound_requests WHERE id IN "
-                    "(SELECT id FROM outbound_requests WHERE started_at < :old ORDER BY started_at LIMIT :lim)"
-                ),
-                {"old": cutoff, "lim": SWEEP_BATCH},
+            old_ids = (
+                select(OutboundRequest.id)
+                .where(OutboundRequest.started_at < cutoff)
+                .order_by(OutboundRequest.started_at)
+                .limit(SWEEP_BATCH)
             )
+            r = await s.execute(delete(OutboundRequest).where(OutboundRequest.id.in_(old_ids)))
             deleted = r.rowcount or 0
         total += deleted
         if deleted < SWEEP_BATCH:
@@ -775,12 +774,12 @@ async def stop() -> None:
     _running.clear()
     if _pm_client is not None:
         old, _pm_client, _pm_ready, _pm_config_key = _pm_client, None, False, None
-        with suppress(Exception):
+        with suppress(httpx.HTTPError, OSError, RuntimeError):
             await old.aclose()
     await flush()
 
 
-def _relayed(msg: dict[str, Any]) -> None:
+def _relayed(msg: dict[str, object]) -> None:
     _later(refresh())
 
 

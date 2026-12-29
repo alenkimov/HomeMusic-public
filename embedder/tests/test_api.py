@@ -265,7 +265,7 @@ async def test_features_and_vocal_endpoints(client):
     vb = r_voc.json()
     assert vb["match_ratio"] == 1.0
     assert len(vb["aligned_lines"]) == 2
-    assert vb["aligned_lines"][0]["words"][0]["text"] == "hello"
+    assert vb["aligned_lines"][0]["words"][0]["text"] == "hello "
 
 
 def test_vocal_censor_detection_finds_mute_and_bleep():

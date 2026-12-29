@@ -422,23 +422,33 @@ async def test_manual_order_rejects_stale_and_duplicate_edits(env):
 async def test_account_accent_palette(env):
     c = env["client"]
     path = "/api/auth/appearance"
-    assert (await c.get(path)).json() == {
+    defaults = {
         "accent": "green",
         "custom_accents": [],
         "icon": "plectrum",
         "custom_icons": [],
+        "translate_lyrics": True,
+        "translate_lang": "ru",
+        "translate_mode": "below",
+        "translate_skip": [],
+        "beat_icon": True,
+        "player_card_style": "solid",
+        "player_card_unified": False,
+        "for_you_style": "cards",
+        "seek_preview_style": "tape",
+        "dock_lyric": False,
+        "pill_wave": False,
+        "filter_bar_style": "ribbon",
+        "queue_swipe_style": "fly",
+        "ui_prefs_synced": False,
     }
+    assert (await c.get(path)).json() == defaults
     assert (await c.put(path, json={"accent": "not-a-color"})).status_code == 400
     hex_res = await c.put(path, json={"accent": "#000000"})
     assert hex_res.status_code == 200
     assert hex_res.json()["accent"] == "#000000"
     assert (await c.put(path, json={"accent": "blue"})).status_code == 200
-    assert (await c.get(path)).json() == {
-        "accent": "blue",
-        "custom_accents": [],
-        "icon": "plectrum",
-        "custom_icons": [],
-    }
+    assert (await c.get(path)).json() == {**defaults, "accent": "blue"}
 
 
 async def test_existing_album_star_has_library_card(env, monkeypatch):

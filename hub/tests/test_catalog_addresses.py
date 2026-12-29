@@ -233,6 +233,8 @@ async def test_library_merge_is_visible_in_the_same_editions_panel(env):
 
 
 async def test_artist_progress_reports_each_catalog(env, monkeypatch):
+    from types import SimpleNamespace
+
     from app.models.artists import ArtistRef
 
     class Spotify:
@@ -240,24 +242,26 @@ async def test_artist_progress_reports_each_catalog(env, monkeypatch):
             return ArtistPage(artist=CatalogArtist(ref=f"sp:{id_}", source="sp", id=id_, name="Кино"))
 
     async def unavailable(_id):
-        from app.catalog.deezer import DeezerError
-        raise DeezerError("offline")
+        from app.catalog.ym import YandexError
+        raise YandexError("unavailable", "offline")
 
     async with session_scope() as s:
         holder = Artist(name="Кино")
         s.add(holder)
         await s.flush()
         ident = holder.id
-        s.add_all([ArtistRef(ref="sp:kino", artist_id=ident), ArtistRef(ref="dz:1", artist_id=ident)])
+        # Use two clean catalogs (sp + ym): Deezer is intentionally skipped when a clean catalog profile is tied.
+        s.add_all([ArtistRef(ref="sp:kino", artist_id=ident), ArtistRef(ref="ym:1", artist_id=ident)])
     monkeypatch.setattr(svc, "spotify", Spotify())
-    monkeypatch.setattr(svc.deezer, "get_artist_page", unavailable)
+    monkeypatch.setattr(svc, "yandex", SimpleNamespace(get_artist=unavailable))
+    monkeypatch.setattr(svc, "musicbrainz", None)
 
     response = await env["client"].get(f"/api/catalog/artist/{ident}", headers={"Accept": "application/x-ndjson"})
     assert response.status_code == 200
     events = [json.loads(line) for line in response.text.splitlines()]
     states = [(e["data"]["service"], e["data"]["state"]) for e in events if e["type"] == "source"]
-    assert set(states) == {("deezer", "searching"), ("deezer", "error"), ("spotify", "searching"), ("spotify", "ready")}
-    for service, final in [("deezer", "error"), ("spotify", "ready")]:
+    assert set(states) == {("yandex", "searching"), ("yandex", "error"), ("spotify", "searching"), ("spotify", "ready")}
+    for service, final in [("yandex", "error"), ("spotify", "ready")]:
         assert states.index((service, "searching")) < states.index((service, final))
     assert events[-1]["type"] == "done"
     assert events[-1]["data"]["artist"]["hub_artist_id"] == ident

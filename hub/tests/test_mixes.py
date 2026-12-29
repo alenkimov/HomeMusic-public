@@ -665,15 +665,15 @@ async def test_the_map_is_lastfms_word_of_who_is_near(env, monkeypatch) -> None:
     from app import integrations
     from app.db import session_scope
     from app.mixes import build, sources
+    from app.services import svc
 
     client = env["client"]
-    assert (await client.get("/api/auth/me")).json()["artist_map"] is False
-    r = await client.get("/api/taste/map", params={"ref": "dz:1"})
-    assert r.status_code == 404 and "Last.fm" in r.json()["detail"]  # no key: no map
-
-    async with session_scope() as s:
-        await integrations.save(s, provider="lastfm", owner_id=None, secret="key")
     asked = []
+    lb_asked = []
+
+    async def lb_near(name, limit=30, *, title=None):
+        lb_asked.append(name)
+        return [("Земфира", 0.7)]
 
     async def near(name, limit=20):
         asked.append(name)
@@ -685,11 +685,20 @@ async def test_the_map_is_lastfms_word_of_who_is_near(env, monkeypatch) -> None:
     async def get_artist(id_):
         return FakeDeezer().artist(str(id_), {"1": "Кино", "2": "Земфира"}[str(id_)])
 
+    monkeypatch.setattr(sources, "listenbrainz_near_artists", lb_near)
     monkeypatch.setattr(sources, "lastfm_near_artists", near)
     monkeypatch.setattr(build, "artist_by_name", by_name)
-    from app.services import svc
-
     monkeypatch.setattr(svc.deezer, "get_artist", get_artist)
+
+    # Without a Last.fm key, the map stays available via ListenBrainz Labs fallback.
+    assert (await client.get("/api/auth/me")).json()["artist_map"] is True
+    r_lb = await client.get("/api/taste/map", params={"ref": "dz:1"})
+    assert r_lb.status_code == 200, r_lb.text
+    assert lb_asked == ["Кино"] and not asked
+    assert [(x["artist"]["ref"], x["match"]) for x in r_lb.json()["around"]] == [("dz:2", 0.7)]
+
+    async with session_scope() as s:
+        await integrations.save(s, provider="lastfm", owner_id=None, secret="key")
     assert (await client.get("/api/auth/me")).json()["artist_map"] is True
     r = await client.get("/api/taste/map", params={"ref": "dz:1"})
     assert r.status_code == 200, r.text
@@ -742,9 +751,9 @@ async def test_an_artist_of_several_catalog_records_is_one(env) -> None:
         # shown at the address, whichever record the catalog gave
         card = (await artist_cards.shown(s, [CatalogArtist(ref="dz:7", source="dz", id="7", name="Кино")]))[0]
         assert (card.ref, card.id, card.name) == ("dz:1", "1", "КИНО")
-    # picked by the first: followed already, nothing new
+    # picked by the first: resolves directly to the Hub artist record, already followed (nothing new)
     r = await client.post("/api/taste/artists", json={"artist_refs": ["dz:1"]})
-    assert r.status_code == 200 and r.json()["artists"] == [{"ref": "dz:1", "name": "КИНО"}]
+    assert r.status_code == 200 and r.json()["artists"] == [{"ref": f"artist:{kino.id}", "name": "КИНО"}]
     async with session_scope() as s:
         assert (await s.execute(select(func.count(PlayEvent.id)).where(PlayEvent.kind == "like"))).scalar_one() == 1
     # unfollowed by the first: the follow made by the second is gone

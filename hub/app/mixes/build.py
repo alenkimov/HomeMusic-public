@@ -20,6 +20,7 @@ import hashlib
 import logging
 import time
 from collections.abc import Awaitable, Callable, Sequence
+from copy import Error as CopyError
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -27,6 +28,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 
 from app import integrations
 from app.catalog import lookup
@@ -43,6 +45,7 @@ from app.mixes.build_order import (
     MODES,
     POP_WEIGHT,
     SIM_WEIGHT,
+    UNSCORED_SIM_PENALTY,
     _cos,
     known_of,
     order,
@@ -406,7 +409,7 @@ async def run_generators(gens: dict[str, Gen]) -> list[GenResult]:
             out = GenResult(name, tracks=await fn())
         except Off as e:
             out = GenResult(name, error=str(e), off=True)
-        except Exception as e:
+        except (*EXTERNAL_ERRORS, SQLAlchemyError, OSError, RuntimeError, ValueError, KeyError, TypeError, LookupError) as e:
             log.warning("mix generator %s failed: %r", name, e)
             out = GenResult(name, error=repr(e)[:300])
         out.seconds = round(time.monotonic() - t0, 2)
@@ -676,7 +679,7 @@ async def build(p: Profile, mode: str, gens: dict[str, Gen] | None = None,
     if shadow_pool is not None:
         try:
             shadow_pool.extend(deepcopy(list(cands.values())[:500]))
-        except Exception:
+        except (CopyError, TypeError, ValueError, AttributeError, RuntimeError, RecursionError):
             shadow_pool.append(None)  # comparison reports failure without affecting the build
     rejected = dict.fromkeys(REJECT_REASONS, 0)
     kept = []
@@ -718,6 +721,7 @@ __all__ = [
     "MODE_TITLES",
     "POP_WEIGHT",
     "SIM_WEIGHT",
+    "UNSCORED_SIM_PENALTY",
     "Built",
     "Cand",
     "GenResult",

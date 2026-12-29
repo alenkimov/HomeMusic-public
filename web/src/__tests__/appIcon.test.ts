@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { HomeMusicWindowsBridge } from '../lib/nativeWindows';
 
 const storage = vi.hoisted(() => {
   const data = new Map<string, string>();
@@ -258,7 +259,7 @@ describe('appIcon store, appearance helpers, and frameless favicon', () => {
   });
 
   it('rasterizes 6-frame mipmap pyramid for native Windows bridge, deduplicates keys, and drops stale async loads', async () => {
-    const send = vi.fn(async () => ({ ok: true }));
+    const send = vi.fn<HomeMusicWindowsBridge['send']>(async () => ({ ok: true }));
     vi.stubGlobal('window', {
       HomeMusicWindows: {
         versionName: '1.0.0',
@@ -346,11 +347,11 @@ describe('appIcon store, appearance helpers, and frameless favicon', () => {
     pendingImages[2].onload?.();
     await customSync;
     expect(send).toHaveBeenCalledTimes(2);
-    const secondCall = send.mock.calls[1] as unknown as [string, Record<string, string>];
-    expect(secondCall[0]).toBe('setAppIcon');
-    expect(secondCall[1].key.startsWith('custom-c1-t-65aeff-')).toBe(true);
-    expect(secondCall[1].png16).toBe('PNG_16');
-    expect(secondCall[1].png256).toBe('PNG_256');
+    const [cmd, payload] = send.mock.calls[1] ?? [];
+    expect(cmd).toBe('setAppIcon');
+    expect(typeof payload?.key === 'string' && payload.key.startsWith('custom-c1-t-65aeff-')).toBe(true);
+    expect(payload?.png16).toBe('PNG_16');
+    expect(payload?.png256).toBe('PNG_256');
 
     // Image error logs to console.debug and does not invoke bridge.
     const debugSpy = vi.spyOn(console, 'debug').mockImplementation(() => {});

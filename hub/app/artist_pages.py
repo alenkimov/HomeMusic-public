@@ -114,13 +114,13 @@ def warming() -> bool:
 
 def ask(refs: list[int | str]) -> None:
     """These artists' pages put together soon (an artist of the Hub by id, or a catalog's record)."""
-    refs = [str(r) for r in refs if str(r).strip()]
-    if not refs:
+    str_refs = [str(r) for r in refs if str(r).strip()]
+    if not str_refs:
         return
     if relay.role() == "api":
-        relay.send("warm", refs=refs[:50])
+        relay.send("warm", refs=str_refs[:50])
         return
-    _enqueue(refs)
+    _enqueue(str_refs)
 
 
 def _enqueue(refs: list[str]) -> None:

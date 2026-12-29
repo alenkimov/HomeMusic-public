@@ -237,7 +237,14 @@ def _vocal_lyrics_report(case: Case) -> tuple[dict, dict]:
 
 def _cross_ai_gate_report(case: Case) -> tuple[dict, dict]:
     base_raw, other_raw = case["base"], case["other"]
-    base = Track(id=1, artist=base_raw["artist"], title=base_raw["title"], fingerprint="b")
+    base = Track(
+        id=1,
+        artist=base_raw["artist"],
+        title=base_raw["title"],
+        fingerprint="b",
+        isrc=base_raw.get("isrc"),
+        catalog={"spotify_plays": base_raw.get("plays", 0)},
+    )
     other = Track(id=2, artist=other_raw["artist"], title=other_raw["title"], fingerprint="o")
     key = rules.song_key(other.title)
     res = {"eligible": scan_cross_versions.eligible_for_text_ai(base, other, key)}

@@ -190,17 +190,18 @@ def test_taste_math_get_track_registers_aliases_for_unindexed_downloads() -> Non
 
 
 def test_vocal_match_strips_hallucinations_once_per_classify(monkeypatch) -> None:
+    from app.lyrics import vocal_math
     from app.tidy import vocal_match
 
     calls = 0
-    real = vocal_match.strip_whisper_hallucinations
+    real = vocal_math.strip_whisper_hallucinations
 
     def counting(lines: list[str]) -> list[str]:
         nonlocal calls
         calls += 1
         return real(lines)
 
-    monkeypatch.setattr(vocal_match, "strip_whisper_hallucinations", counting)
+    monkeypatch.setattr(vocal_math, "strip_whisper_hallucinations", counting)
     lyrics = [f"real lyric line number {i} with distinct words" for i in range(6)]
     whisper = ["Субтитры сделал DimaTorzok", *lyrics]
     bucket, score = vocal_match.classify_match(lyrics, whisper, vocal_ratio=0.5)

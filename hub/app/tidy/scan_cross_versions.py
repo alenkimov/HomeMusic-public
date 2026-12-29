@@ -143,12 +143,14 @@ def _effective_track_year(track: Track) -> int:
 
 
 def _named_as_remixer(track: Track, peers: list[Track]) -> bool:
-    """True when `track`'s artist name appears inside a derivative version tag of `track` itself or another peer
+    """True when `track`'s artist name appears inside a derivative version tag of `track` itself
     (e.g. `Dazegxd` in `... (Dazegxd Remix)` or `Astrophysics` in `... (Astrophysics Cover)`)."""
     artist_lat = normalize_artist(track.artist).latin
     if len(artist_lat) < 3:
         return False
     for peer in peers:
+        if peer.id != track.id:
+            continue
         v = rules.version_of(peer.title)
         if v is None or version_kind(v.label) not in DERIVATIVE_KINDS:
             continue

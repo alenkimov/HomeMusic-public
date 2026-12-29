@@ -680,7 +680,12 @@ async def test_download_uses_full_file_fallback_only_when_regular_source_fails(e
         assert item["chosen"]["provider_id"] == "full"
 
 
-async def test_search_tracks_come_in_pages(env):
+async def test_search_tracks_come_in_pages(env, monkeypatch):
+    from app.services import svc
+
+    # Deezer is intentionally demoted when clean catalogs are enabled; test its pagination path directly.
+    monkeypatch.setattr(svc, "spotify", None)
+    monkeypatch.setattr(svc, "musicbrainz", None)
     c = env["client"]
     r = await c.get("/api/search", params={"q": "Кино"})
     assert r.status_code == 200, r.text
@@ -707,7 +712,20 @@ async def test_search_stream_sends_matches_while_another_source_is_pending(env, 
         raise OSError("upstream unavailable")
 
     if scope == "catalog":
-        fast, slow, result_key = "deezer", "spotify", "tracks"
+        from types import SimpleNamespace
+
+        from app.catalog.models import SearchResults
+
+        fast, slow, result_key = "yandex", "spotify", "tracks"
+        tracks, _ = await svc.deezer.search_track_page("Кино - Группа крови", 0, 10)
+        fast_results = SearchResults(tracks=tracks)
+
+        async def fast_search(*args, **kwargs):
+            return fast_results
+
+        # Use clean catalogs (yandex + spotify): Deezer is intentionally skipped when clean catalogs are enabled.
+        monkeypatch.setattr(svc, "yandex", SimpleNamespace(search=fast_search, aclose=svc.deezer.aclose))
+        monkeypatch.setattr(svc, "musicbrainz", None)
         monkeypatch.setattr(svc.spotify, "search", slow_search)
     else:
         fast, slow, result_key = "hitmoz", "ytdlp", "candidates"
@@ -772,16 +790,21 @@ async def test_search_keeps_the_sources_of_each_match(env, monkeypatch):
     monkeypatch.setattr(svc.deezer, "search", deezer_search)
     monkeypatch.setattr(svc.deezer, "search_track_page", deezer_page)
     monkeypatch.setattr(svc, "yandex", SimpleNamespace(search=yandex_search, aclose=svc.deezer.aclose))
+    monkeypatch.setattr(svc, "musicbrainz", None)
     monkeypatch.setattr(svc.spotify, "search", spotify_search)
     c = env["client"]
     r = await c.get("/api/search/stream", params={"q": "TAK"})
     assert r.status_code == 200, r.text
     result = json.loads(r.text.splitlines()[-1])["data"]
-    full = ["spotify", "deezer", "yandex"]
+    # Deezer is intentionally demoted from primary search when clean catalogs (Spotify/Yandex) are enabled.
+    full = ["spotify", "yandex"]
     assert [(a["ref"], a["found_in"]) for a in result["artists"]] == [("sp:1", full), ("sp:4", ["spotify"])]
     assert [(a["ref"], a["found_in"]) for a in result["albums"]] == [("sp:2", full)]
     assert [(t["ref"], t["found_in"]) for t in result["tracks"]] == [("sp:3", full), ("sp:5", ["spotify"])]
     assert result["tracks"][0]["spotify_id"] == "3"
+    # With clean catalogs disabled, track paging falls back to Deezer.
+    monkeypatch.setattr(svc, "spotify", None)
+    monkeypatch.setattr(svc, "yandex", None)
     page = (await c.get("/api/search/tracks", params={"q": "TAK", "offset": 25})).json()
     assert page["tracks"][0]["found_in"] == ["deezer"]
 

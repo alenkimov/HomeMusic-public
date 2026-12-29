@@ -1,150 +1,64 @@
 """Short-lived handoffs between web players on the same Hub account."""
 
-from dataclasses import dataclass
 from time import monotonic
-from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import Field, model_validator
 
 from app.auth import current_user
 from app.events import bus
 from app.models.accounts import User
-from app.playback_queue import QueueTrack
-from app.schema import Schema
+from app.playback_devices import (
+    PRESENCE_SECONDS,
+    TRANSFER_SECONDS,
+    Answer,
+    DeviceId,
+    DeviceStateIn,
+    Offer,
+    PlaybackSnapshot,
+    PlaybackTrack,
+    Presence,
+    PresenceOut,
+    Recommendation,
+    RemoteAction,
+    RemoteCommandIn,
+    RemotePlaybackState,
+    Status,
+    Transfer,
+    TransferOut,
+    online_user_ids,
+    prune,
+)
+from app.playback_devices import _devices as _devices
+from app.playback_devices import _transfers as _transfers
+from app.playback_devices import notice as _notice
 
 router = APIRouter(prefix="/api/playback/devices", tags=["playback"])
 
-PRESENCE_SECONDS = 45
-TRANSFER_SECONDS = 90
-DeviceId = Annotated[str, Field(pattern=r"^[a-zA-Z0-9-]{12,64}$")]
-Status = Literal["offered", "completed", "cancelled"]
-
-
-class Recommendation(Schema):
-    label: str = Field(max_length=512)
-    session: str = Field(max_length=128)
-
-
-class PlaybackTrack(QueueTrack):
-    queued: bool = False
-    rec: Recommendation | None = None
-
-
-class PlaybackSnapshot(Schema):
-    queue: list[PlaybackTrack] = Field(min_length=1, max_length=20000)
-    index: int = Field(ge=0)
-    context: str = Field(max_length=256)
-    page: str = Field(max_length=2048, pattern=r"^(?:|/(?:[^/\r\n\\][^\r\n\\]*)?)$")
-    position: float = Field(ge=0, le=86400)
-    autoplay: bool
-    shuffle: bool
-    smart: bool
-    repeat: Literal["off", "all", "one"]
-    originalOrder: list[int] | None = Field(default=None, max_length=20000)
-
-    @model_validator(mode="after")
-    def check_indices(self):
-        size = len(self.queue)
-        if self.index >= size or any(i < 0 or i >= size for i in self.originalOrder or []):
-            raise ValueError("Неверная позиция в очереди")
-        return self
-
-
-class RemotePlaybackState(Schema):
-    """Lightweight snapshot of what a device is currently playing, for Connect remote control."""
-
-    playing: bool = False
-    title: str | None = Field(default=None, max_length=300)
-    artist: str | None = Field(default=None, max_length=300)
-    cover_url: str | None = Field(default=None, max_length=2048)
-    ref: str | None = Field(default=None, max_length=256)
-    position_s: float = Field(default=0.0, ge=0, le=86400)
-    duration_s: float = Field(default=0.0, ge=0, le=86400)
-    volume: float = Field(default=1.0, ge=0, le=1)
-    updated_at_ms: int = Field(default=0, ge=0)
-
-
-class Presence(Schema):
-    id: DeviceId
-    name: str = Field(min_length=1, max_length=96)
-    mobile: bool
-    playback: RemotePlaybackState | None = None
-
-
-class DeviceStateIn(Schema):
-    device: DeviceId
-    playback: RemotePlaybackState
-
-
-RemoteAction = Literal["toggle", "play", "pause", "next", "prev", "seek", "volume", "transfer_here"]
-
-
-class RemoteCommandIn(Schema):
-    source: DeviceId
-    target: DeviceId
-    action: RemoteAction
-    value: float | None = None
-
-
-class Offer(Schema):
-    id: DeviceId
-    source: DeviceId
-    target: DeviceId
-    snapshot: PlaybackSnapshot
-
-
-class Answer(Schema):
-    device: DeviceId
-    status: Literal["completed", "cancelled"]
-
-
-@dataclass
-class Transfer:
-    offer: Offer
-    source_name: str
-    created: float
-    status: Status = "offered"
-
-
-_devices: dict[tuple[int, str], tuple[Presence, float]] = {}
-_transfers: dict[tuple[int, str], Transfer] = {}
+__all__ = [
+    "PRESENCE_SECONDS",
+    "TRANSFER_SECONDS",
+    "Answer",
+    "DeviceId",
+    "DeviceStateIn",
+    "Offer",
+    "PlaybackSnapshot",
+    "PlaybackTrack",
+    "Presence",
+    "PresenceOut",
+    "Recommendation",
+    "RemoteAction",
+    "RemoteCommandIn",
+    "RemotePlaybackState",
+    "Status",
+    "Transfer",
+    "TransferOut",
+    "online_user_ids",
+    "router",
+]
 
 
 def _prune(now: float) -> None:
-    for key, (_, seen) in list(_devices.items()):
-        if now - seen >= PRESENCE_SECONDS:
-            del _devices[key]
-    for key, transfer in list(_transfers.items()):
-        if now - transfer.created >= TRANSFER_SECONDS:
-            del _transfers[key]
-
-
-def online_user_ids() -> set[int]:
-    """Users with an active playback device heartbeat right now."""
-    _prune(monotonic())
-    return {uid for (uid, _dev_id) in _devices}
-
-
-def _notice(user_id: int) -> None:
-    bus.publish(user_id, "playback_devices", {})
-
-
-class TransferOut(Schema):
-    """A playback being handed between two devices of the user, as one of them sees it."""
-
-    id: DeviceId
-    incoming: bool  # to this device
-    status: Status
-    sourceName: str
-    age: float  # seconds since it was offered
-    expiresIn: float
-    snapshot: PlaybackSnapshot | None = None  # what to play: to the device it comes to, while it is offered
-
-
-class PresenceOut(Schema):
-    devices: list[Presence]  # the user's other open players
-    transfers: list[TransferOut]
+    prune(now, _devices, _transfers)
 
 
 @router.post("/presence")

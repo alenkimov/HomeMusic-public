@@ -19,7 +19,6 @@ import time
 from collections import deque
 from contextlib import suppress
 from dataclasses import dataclass, field
-from typing import Any
 from urllib.parse import quote, unquote, urlsplit
 
 import httpx
@@ -60,10 +59,10 @@ class ProxySlot:
     slot_token: str = field(repr=False)
     http_url: str = field(repr=False)
     socks5_url: str = field(repr=False)
-    domain_overrides: tuple[dict[str, Any], ...] = ()
+    domain_overrides: tuple[dict[str, object], ...] = ()
 
 
-def _parse_slot_credentials(slot: dict[str, Any], proxy_addr: str) -> tuple[str, str, str, str]:
+def _parse_slot_credentials(slot: dict[str, object], proxy_addr: str) -> tuple[str, str, str, str]:
     """Extract `(slot_id, slot_token, http_url, socks5_url)` from a `slots/ensure` payload, rewriting host:port."""
     slot_id = str(slot.get("id") or "").strip()
     if not slot_id:
@@ -125,27 +124,24 @@ class ProxyManagerClient:
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
 
-        client_kwargs: dict[str, Any] = {
-            "base_url": self.api_url,
-            "headers": headers,
-            "timeout": httpx.Timeout(10.0, connect=5.0),
-            "trust_env": False,
-        }
-        if transport is not None:
-            client_kwargs["transport"] = transport
-        # Strictly no proxy for talking to proxy-manager itself.
-        self._client = httpx.AsyncClient(**client_kwargs)
+        self._client = httpx.AsyncClient(
+            base_url=self.api_url,
+            headers=headers,
+            timeout=httpx.Timeout(10.0, connect=5.0),
+            trust_env=False,
+            transport=transport,
+        )
 
         # Background L7 telemetry state (thread-safe so `requests` hooks in worker threads can enqueue safely).
         self._tel_lock = threading.Lock()
-        self._tel_queue: deque[dict[str, Any]] = deque()
+        self._tel_queue: deque[dict[str, str | int | float]] = deque()
         self._tel_dropped = 0
         self._tel_last_warn = 0.0
         self._tel_loop: asyncio.AbstractEventLoop | None = None
         self._tel_wake: asyncio.Event | None = None
         self._tel_task: asyncio.Task[None] | None = None
 
-    async def healthz(self) -> dict[str, Any]:
+    async def healthz(self) -> dict[str, object]:
         r = await self._client.get("/healthz")
         r.raise_for_status()
         data = r.json()
@@ -196,7 +192,7 @@ class ProxyManagerClient:
         max_accounts_per_proxy_override: int | None = None,
         pinned: bool = False,
     ) -> ProxySlot:
-        body: dict[str, Any] = {
+        body: dict[str, object] = {
             "project": self.project_slug,
             "external_identity_id": external_identity_id,
             "label": label or external_identity_id,
@@ -242,7 +238,7 @@ class ProxyManagerClient:
         target_proxy_id: str | None = None,
         reason: str = "bot_requested_swap",
         cancel_active_tunnels: bool = True,
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         body = {
             "target_proxy_id": target_proxy_id,
             "reason": reason,
@@ -281,7 +277,7 @@ class ProxyManagerClient:
         try:
             if not slot_id or not domain or not _should_report_status(status_code):
                 return
-            event: dict[str, Any] = {
+            event: dict[str, str | int | float] = {
                 "slot_id": slot_id,
                 "domain": domain.lower().rstrip("."),
                 "status_code": int(status_code),
@@ -302,11 +298,12 @@ class ProxyManagerClient:
             if trigger and self._tel_loop is not None and self._tel_wake is not None:
                 with suppress(RuntimeError):
                     self._tel_loop.call_soon_threadsafe(self._tel_wake.set)
-        except Exception:
+        except (TypeError, ValueError, OverflowError, RuntimeError) as e:
+            self._warn_telemetry(f"enqueue: {type(e).__name__}: {e}")
             return
 
-    def _pop_batch(self, limit: int = TELEMETRY_BATCH_MAX) -> list[dict[str, Any]]:
-        batch: list[dict[str, Any]] = []
+    def _pop_batch(self, limit: int = TELEMETRY_BATCH_MAX) -> list[dict[str, str | int | float]]:
+        batch: list[dict[str, str | int | float]] = []
         with self._tel_lock:
             while self._tel_queue and len(batch) < limit:
                 batch.append(self._tel_queue.popleft())
@@ -351,7 +348,7 @@ class ProxyManagerClient:
                 await self.flush_telemetry()
             except asyncio.CancelledError:
                 raise
-            except Exception as e:
+            except (httpx.HTTPError, OSError, TimeoutError, RuntimeError, ValueError, TypeError) as e:
                 self._warn_telemetry(f"{type(e).__name__}: {e}")
 
     async def stop_telemetry(self) -> None:
@@ -363,7 +360,7 @@ class ProxyManagerClient:
                 await task
         self._tel_wake = None
         self._tel_loop = None
-        with suppress(Exception):
+        with suppress(httpx.HTTPError, OSError, TimeoutError, RuntimeError):
             await self.flush_telemetry()
 
     async def aclose(self) -> None:

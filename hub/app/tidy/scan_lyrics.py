@@ -298,6 +298,181 @@ UNCENSOR_LOOKUP = "uncensor-sources-2"
 _BLEEP_WORDS = frozenset({"beep", "bleep", "бип", "цензура", "censored"})
 
 
+async def _load_whisper_lines(s: AsyncSession, track_ids: list[int]) -> dict[int, list[str]]:
+    out: dict[int, list[str]] = {}
+    if not track_ids:
+        return out
+    w_rows = (await s.execute(
+        select(TrackAudioAnalysis.track_id, TrackAudioAnalysis.transcript_json)
+        .join(TrackFile, TrackFile.uid == TrackAudioAnalysis.file_uid)
+        .where(TrackFile.main.is_(True), TrackAudioAnalysis.track_id.in_(track_ids),
+               TrackAudioAnalysis.transcript_json.is_not(None))
+    )).all()
+    for tid, tjson in w_rows:
+        if isinstance(tjson, list):
+            out[tid] = [str(item.get("text") or "") for item in tjson if isinstance(item, dict) and item.get("text")]
+    return out
+
+
+async def _apply_source_uncensor_fixes(
+    s: AsyncSession,
+    todo: list[dict[str, Any]],
+    found: dict[int, tuple[Lyrics, list[str], dict[int, list[str]]]],
+    tracks: dict[int, Track],
+    fixes: dict[int, dict[int, tuple[list[str], bool, str]]],
+    evidence: dict[int, dict[int, list[dict[str, Any]]]],
+    disagreements: dict[int, set[int]],
+    *,
+    pause_s: float,
+) -> None:
+    told_by: dict[tuple[int, int], set[str]] = defaultdict(set)
+    for idx, q in enumerate(todo):
+        if idx > 0 and pause_s > 0:
+            await asyncio.sleep(pause_s)
+        tid = q["id"]
+        _row, lines, hidden = found[tid]
+        try:
+            others = await lyrics_.candidates(s, tracks[tid])
+        except (*EXTERNAL_ERRORS, ValueError) as e:  # a source away: asked again next time
+            log.info("tidy: the lyrics sources of %s failed: %r", tid, e)
+            continue
+        for f in others:
+            theirs = parse.plain_of(f.lines, f.plain).split("\n")
+            aligned = rules.unmask_aligned(lines, theirs, set(hidden))
+            for i, masks in hidden.items():
+                if (prior := fixes[tid].get(i)) and prior[2] == "mask":
+                    continue
+                u = aligned.get(i)
+                if not (u and len(u.words) == len(masks)
+                        and not any(rules.is_mask(w) or w.casefold() in _BLEEP_WORDS for w in u.words)
+                        and all(profanity.known(w) for m, w in zip(masks, u.words, strict=True) if rules.is_marker(m))):
+                    continue
+                if prior:
+                    if [w.casefold() for w in prior[0]] != [w.casefold() for w in u.words]:
+                        disagreements[tid].add(i)
+                        continue
+                    if f.source not in told_by[(tid, i)]:  # two sources say it: sure
+                        fixes[tid][i] = (prior[0], True, prior[2])
+                else:
+                    sure = ((u.strict and all(not rules.is_marker(m) and any(c.isalpha() for c in m) for m in masks))
+                            or all(profanity.known(w) for w in u.words))
+                    fixes[tid][i] = (list(u.words), sure, f.source)
+                told_by[(tid, i)].add(f.source)
+                evidence[tid][i].append({"source": f.source, "variant_id": f.variant_id})
+        await ai.mark_asked(s, UNCENSOR_LOOKUP, [q])
+
+
+async def _apply_ai_uncensor_fixes(
+    s: AsyncSession,
+    budget: ai.Budget,
+    todo: list[dict[str, Any]],
+    found: dict[int, tuple[Lyrics, list[str], dict[int, list[str]]]],
+    tracks: dict[int, Track],
+    states: dict[int, dict[str, Any]],
+    fixes: dict[int, dict[int, tuple[list[str], bool, str]]],
+    evidence: dict[int, dict[int, list[dict[str, Any]]]],
+    disagreements: dict[int, set[int]],
+    *,
+    defer_ai: bool,
+) -> None:
+    # what is left: a mask several censored words fit, or one that shows a letter (a bare «***» or «(beep)» it
+    # would only guess); and a source's word to confirm
+    asked: list[tuple[int, int]] = []
+    qs = []
+    for q in todo:
+        tid = q["id"]
+        _row, lines, hidden = found[tid]
+        for i, masks in hidden.items():
+            prior = fixes[tid].get(i)
+            if prior and (prior[1] or i in disagreements[tid]):
+                continue
+            if not prior and not all(not rules.is_marker(m) and any(c.isalpha() for c in m) for m in masks):
+                continue
+            item: dict[str, Any] = {"id": len(asked), "artist": tracks[tid].artist, "title": tracks[tid].title,
+                                    "line": lines[i], "masks": masks, "context": lines[max(0, i - 2):i + 3]}
+            if prior:
+                item["from_source"] = prior[0]
+            elif any(choices := [list(profanity.fits_of(m)) for m in masks]):
+                item["candidates"] = choices
+            qs.append(item)
+            asked.append((tid, i))
+    if defer_ai and qs:
+        await ai_queue.enqueue(s, "uncensor", [
+            ("track", tid, item, {"line_idx": line_idx, "state": states[tid],
+                                  "prior": list(fixes[tid][line_idx][0]) if line_idx in fixes[tid] else None})
+            for item, (tid, line_idx) in zip(qs, asked, strict=True)
+        ])
+        return
+    for item in await ai.ask(s, budget, "uncensor", qs):
+        tid, i = asked[item["id"]]
+        words = [str(w).strip() for w in item.get("words") or []]
+        masks = found[tid][2][i]
+        if (len(words) != len(masks)
+                or not all(rules.fits(m, w) for m, w in zip(masks, words, strict=True))
+                or any(rules.is_mask(w) or w.casefold() in _BLEEP_WORDS for w in words)
+                or not all(profanity.known(w) for m, w in zip(masks, words, strict=True) if rules.is_marker(m))):
+            continue
+        sure = bool(item.get("sure"))
+        if prior := fixes[tid].get(i):  # a source's word: the AI confirms it, or it stays for a person
+            if sure and [w.casefold() for w in words] == [w.casefold() for w in prior[0]]:
+                fixes[tid][i] = (prior[0], True, prior[2])
+                evidence[tid][i].append({"source": "ai", "variant_id": None})
+            continue
+        chosen = (
+            sure
+            and all(
+                w.casefold() in profanity.fits_of(m) and rules.fits(m, w) == "strict"
+                for m, w in zip(masks, words, strict=True)
+            )
+        )
+        fixes[tid][i] = (words, chosen, "ai")
+        evidence[tid][i].append({"source": "ai", "variant_id": None})
+
+
+async def _offer_uncensor_proposals(
+    s: AsyncSession,
+    found: dict[int, tuple[Lyrics, list[str], dict[int, list[str]]]],
+    tracks: dict[int, Track],
+    states: dict[int, dict[str, Any]],
+    fixes: dict[int, dict[int, tuple[list[str], bool, str]]],
+    evidence: dict[int, dict[int, list[dict[str, Any]]]],
+    disagreements: dict[int, set[int]],
+) -> int:
+    albums = await albums_of(s, tracks.values())
+    n = 0
+    for tid, fixed in fixes.items():
+        _row, lines, hidden = found[tid]
+        fixed = {i: f for i, f in fixed.items() if rules.put_words(lines[i], f[0]) != lines[i]}
+        if not fixed:
+            continue
+        sources = {src for _, _, src in fixed.values()}
+        src_names = {**SOURCES, "whisper": "вокале"}
+        named = [src_names.get(x, x) for x in sorted(sources - {"ai", "mask"})]
+        if sources == {"ai"}:
+            why = "Восстановил ИИ по маске"
+        else:
+            parts = ([f"без цензуры в {', '.join(named)}"] if named else []) + (
+                ["по маске подходит одно слово"] if "mask" in sources else []) + (
+                ["восстановил ИИ"] if "ai" in sources else [])
+            why = " и ".join(parts)
+            why = why[:1].upper() + why[1:]
+        if disagreements[tid]:
+            why = f"Варианты текста расходятся. Предложены слова из {', '.join(named)}"
+        sure = not disagreements[tid] and all(line_sure for _, line_sure, _ in fixed.values())
+        label = {"ai": "ИИ", "mask": "По маске", "whisper": "По вокалу"}
+        pairs = [{"was": lines[i], "to": rules.put_words(lines[i], words), "source": label.get(src) or SOURCES.get(src, src)}
+                 for i, (words, _, src) in sorted(fixed.items())]
+        n += await kinds.offer(
+            s, kind="uncensor", subject_type="track", subject_id=tid, was=states[tid],
+            to={"replace": {str(i): words for i, (words, _, _) in sorted(fixed.items())}},
+            show=track_show(tracks[tid], albums, title=tracks[tid].title, pairs=pairs,
+                             coverage={"fixed": len(fixed), "total": len(hidden)},
+                             evidence=[{"line": i, "sources": sources, "conflict": i in disagreements[tid]}
+                                       for i, sources in sorted(evidence[tid].items())]),
+            by="ai" if "ai" in sources else "rule", sure=sure, why=why)
+    return n
+
+
 async def find_uncensored(
     s: AsyncSession,
     budget: ai.Budget | None,
@@ -339,22 +514,8 @@ async def find_uncensored(
     tracks = {t.id: t for t in await s.scalars(select(Track).where(Track.id.in_(found)))}
     files = await library_files.mains(s, list(found))
     states = await kind_lyrics.lyrics_states(s, tracks, {i: found[i][0] for i in tracks}, files)
+    whisper_lines_by_track = await _load_whisper_lines(s, list(found))
 
-    whisper_lines_by_track: dict[int, list[str]] = {}
-    if found:
-        w_rows = (await s.execute(
-            select(TrackAudioAnalysis.track_id, TrackAudioAnalysis.transcript_json)
-            .join(TrackFile, TrackFile.uid == TrackAudioAnalysis.file_uid)
-            .where(TrackFile.main.is_(True), TrackAudioAnalysis.track_id.in_(list(found)),
-                   TrackAudioAnalysis.transcript_json.is_not(None))
-        )).all()
-        for tid, tjson in w_rows:
-            if isinstance(tjson, list):
-                whisper_lines_by_track[tid] = [
-                    str(item.get("text") or "") for item in tjson if isinstance(item, dict) and item.get("text")
-                ]
-
-    # a line → (its words, sure, who told them)
     fixes: dict[int, dict[int, tuple[list[str], bool, str]]] = defaultdict(dict)
     evidence: dict[int, dict[int, list[dict[str, Any]]]] = defaultdict(lambda: defaultdict(list))
     disagreements: dict[int, set[int]] = defaultdict(set)
@@ -379,124 +540,9 @@ async def find_uncensored(
         for q in todo:  # proposed of once its sources are read: whole, not a part now and the rest later
             fixes.pop(q["id"], None)
         todo = []
-    told_by: dict[tuple[int, int], set[str]] = defaultdict(set)
-    for idx, q in enumerate(todo):
-        if idx > 0 and pause_s > 0:
-            await asyncio.sleep(pause_s)
-        tid = q["id"]
-        _row, lines, hidden = found[tid]
-        try:
-            others = await lyrics_.candidates(s, tracks[tid])
-        except (*EXTERNAL_ERRORS, ValueError) as e:  # a source away: asked again next time
-            log.info("tidy: the lyrics sources of %s failed: %r", tid, e)
-            continue
-        for f in others:
-            theirs = parse.plain_of(f.lines, f.plain).split("\n")
-            aligned = rules.unmask_aligned(lines, theirs, set(hidden))
-            for i, masks in hidden.items():
-                if (prior := fixes[tid].get(i)) and prior[2] == "mask":
-                    continue
-                u = aligned.get(i)
-                if not (u and len(u.words) == len(masks)
-                        and not any(rules.is_mask(w) or w.casefold() in _BLEEP_WORDS for w in u.words)
-                        and all(profanity.known(w) for m, w in zip(masks, u.words, strict=True) if rules.is_marker(m))):
-                    continue
-                if prior:
-                    if [w.casefold() for w in prior[0]] != [w.casefold() for w in u.words]:
-                        disagreements[tid].add(i)
-                        continue
-                    if f.source not in told_by[(tid, i)]:  # two sources say it: sure
-                        fixes[tid][i] = (prior[0], True, prior[2])
-                else:
-                    sure = ((u.strict and all(not rules.is_marker(m) and any(c.isalpha() for c in m) for m in masks))
-                            or all(profanity.known(w) for w in u.words))
-                    fixes[tid][i] = (list(u.words), sure, f.source)
-                told_by[(tid, i)].add(f.source)
-                evidence[tid][i].append({"source": f.source, "variant_id": f.variant_id})
-        await ai.mark_asked(s, UNCENSOR_LOOKUP, [q])
+    await _apply_source_uncensor_fixes(s, todo, found, tracks, fixes, evidence, disagreements, pause_s=pause_s)
     if budget is not None:
-        # what is left: a mask several censored words fit, or one that shows a letter (a bare «***» or «(beep)» it
-        # would only guess); and a source's word to confirm
-        asked: list[tuple[int, int]] = []
-        qs = []
-        for q in todo:
-            tid = q["id"]
-            _row, lines, hidden = found[tid]
-            for i, masks in hidden.items():
-                prior = fixes[tid].get(i)
-                if prior and (prior[1] or i in disagreements[tid]):
-                    continue
-                if not prior and not all(not rules.is_marker(m) and any(c.isalpha() for c in m) for m in masks):
-                    continue
-                item: dict[str, Any] = {"id": len(asked), "artist": tracks[tid].artist, "title": tracks[tid].title,
-                                        "line": lines[i], "masks": masks, "context": lines[max(0, i - 2):i + 3]}
-                if prior:
-                    item["from_source"] = prior[0]
-                elif any(choices := [list(profanity.fits_of(m)) for m in masks]):
-                    item["candidates"] = choices
-                qs.append(item)
-                asked.append((tid, i))
-        if defer_ai and qs:
-            await ai_queue.enqueue(s, "uncensor", [
-                ("track", tid, item, {"line_idx": line_idx, "state": states[tid],
-                                      "prior": list(fixes[tid][line_idx][0]) if line_idx in fixes[tid] else None})
-                for item, (tid, line_idx) in zip(qs, asked, strict=True)
-            ])
-        else:
-            for item in await ai.ask(s, budget, "uncensor", qs):
-                tid, i = asked[item["id"]]
-                words = [str(w).strip() for w in item.get("words") or []]
-                masks = found[tid][2][i]
-                if (len(words) != len(masks)
-                        or not all(rules.fits(m, w) for m, w in zip(masks, words, strict=True))
-                        or any(rules.is_mask(w) or w.casefold() in _BLEEP_WORDS for w in words)
-                        or not all(profanity.known(w) for m, w in zip(masks, words, strict=True) if rules.is_marker(m))):
-                    continue
-                sure = bool(item.get("sure"))
-                if prior := fixes[tid].get(i):  # a source's word: the AI confirms it, or it stays for a person
-                    if sure and [w.casefold() for w in words] == [w.casefold() for w in prior[0]]:
-                        fixes[tid][i] = (prior[0], True, prior[2])
-                        evidence[tid][i].append({"source": "ai", "variant_id": None})
-                    continue
-                chosen = (
-                    sure
-                    and all(
-                        w.casefold() in profanity.fits_of(m) and rules.fits(m, w) == "strict"
-                        for m, w in zip(masks, words, strict=True)
-                    )
-                )
-                fixes[tid][i] = (words, chosen, "ai")
-                evidence[tid][i].append({"source": "ai", "variant_id": None})
-    albums = await albums_of(s, tracks.values())
-    n = 0
-    for tid, fixed in fixes.items():
-        _row, lines, hidden = found[tid]
-        fixed = {i: f for i, f in fixed.items() if rules.put_words(lines[i], f[0]) != lines[i]}
-        if not fixed:
-            continue
-        sources = {src for _, _, src in fixed.values()}
-        src_names = {**SOURCES, "whisper": "вокале"}
-        named = [src_names.get(x, x) for x in sorted(sources - {"ai", "mask"})]
-        if sources == {"ai"}:
-            why = "Восстановил ИИ по маске"
-        else:
-            parts = ([f"без цензуры в {', '.join(named)}"] if named else []) + (
-                ["по маске подходит одно слово"] if "mask" in sources else []) + (
-                ["восстановил ИИ"] if "ai" in sources else [])
-            why = " и ".join(parts)
-            why = why[:1].upper() + why[1:]
-        if disagreements[tid]:
-            why = f"Варианты текста расходятся. Предложены слова из {', '.join(named)}"
-        sure = not disagreements[tid] and all(line_sure for _, line_sure, _ in fixed.values())
-        label = {"ai": "ИИ", "mask": "По маске", "whisper": "По вокалу"}
-        pairs = [{"was": lines[i], "to": rules.put_words(lines[i], words), "source": label.get(src) or SOURCES.get(src, src)}
-                 for i, (words, _, src) in sorted(fixed.items())]
-        n += await kinds.offer(
-            s, kind="uncensor", subject_type="track", subject_id=tid, was=states[tid],
-            to={"replace": {str(i): words for i, (words, _, _) in sorted(fixed.items())}},
-            show=track_show(tracks[tid], albums, title=tracks[tid].title, pairs=pairs,
-                             coverage={"fixed": len(fixed), "total": len(hidden)},
-                             evidence=[{"line": i, "sources": sources, "conflict": i in disagreements[tid]}
-                                       for i, sources in sorted(evidence[tid].items())]),
-            by="ai" if "ai" in sources else "rule", sure=sure, why=why)
-    return n
+        await _apply_ai_uncensor_fixes(
+            s, budget, todo, found, tracks, states, fixes, evidence, disagreements, defer_ai=defer_ai,
+        )
+    return await _offer_uncensor_proposals(s, found, tracks, states, fixes, evidence, disagreements)

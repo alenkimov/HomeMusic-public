@@ -265,8 +265,8 @@ async def test_raw_whisper_never_shown_as_lyrics_while_manual_text_gets_gpu_kara
                     track_id=t_wrong.id,
                     kind="plain",
                     source="genius",
-                    plain="completely different song words from wrong entry",
-                    search_text="completely different song words from wrong entry",
+                    plain="совершенно другая песня чужие слова текста",
+                    search_text="совершенно другая песня чужие слова текста",
                 )
             )
             await s.flush()

@@ -7,7 +7,7 @@ import re
 from datetime import datetime, timedelta
 from html import escape
 from secrets import token_urlsafe
-from typing import Any, Literal
+from typing import Literal
 from urllib.parse import parse_qs, urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -360,7 +360,9 @@ async def check_connection(connection_id: int, body: CheckIn, user: User = Depen
     target = resource(link) if link and row.provider == "spotify" else None
     if link and (target is None or target[0] != "playlist"):
         raise HTTPException(422, "Вставьте ссылку на плейлист Spotify")
-    result: dict[str, Any] = {}
+    playlist: str | None = None
+    liked_read: int | None = None
+    playlist_error: str | None = None
     token = await integrations.credential(s, row.id)
     if not token:
         row.state, row.checked_at = "reauth", utcnow()
@@ -371,9 +373,9 @@ async def check_connection(connection_id: int, body: CheckIn, user: User = Depen
             subject = name = checked["subject"]
             plan = checked["plan"]
             if target:
-                result["playlist"] = checked["playlist"]
+                playlist = checked["playlist"]
             else:
-                result["liked_read"] = checked["liked_read"]
+                liked_read = checked["liked_read"]
         else:
             subject, name, plan = await _yandex_identity(token)
         if row.subject and row.subject != subject:
@@ -388,10 +390,15 @@ async def check_connection(connection_id: int, body: CheckIn, user: User = Depen
         if error.expired:
             row.state = "reauth"
         elif target:
-            result["playlist_error"] = "Не удалось прочитать этот плейлист"
+            playlist_error = "Не удалось прочитать этот плейлист"
         else:
             row.state = "unavailable"
     except (*EXTERNAL_ERRORS, RuntimeError, ValueError, KeyError):
         row.state = "unavailable"
     row.checked_at = utcnow()
-    return ConnectionCheckOut(connection=_out(row, user), **result)
+    return ConnectionCheckOut(
+        connection=_out(row, user),
+        playlist=playlist,
+        liked_read=liked_read,
+        playlist_error=playlist_error,
+    )

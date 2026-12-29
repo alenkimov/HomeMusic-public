@@ -104,15 +104,9 @@ class TasteSnapshot:
     limitations: tuple[str, ...] = ()
 
 
-async def load_snapshot(session, user_id: int, *, now: datetime) -> TasteSnapshot:
-    """Read local inputs in batches via Core tuples (zero ORM weakref GC), keeping permanent decisions outside the
-    score window.
-
-    Historical evaluation uses evaluate.read_snapshot instead: mutable current tables are
-    suitable for an online read only. No profile cache or ORM mutation is introduced here.
-    """
-    now = utc(now)
-    excl = await load_excluded_set(session, user_id)
+async def _load_events_and_ties(
+    session, user_id: int, now: datetime, excl,
+) -> tuple[list[TasteEvent], set[tuple[int, str]], dict[int, int]]:
     raw_events = (await session.execute(
         select(
             PlayEvent.user_id,
@@ -164,7 +158,10 @@ async def load_snapshot(session, user_id: int, *, now: datetime) -> TasteSnapsho
             for a in aliases(ev):
                 if not a.startswith("t:"):
                     ties.add((tid, a))
+    return events, ties, event_track_ids
 
+
+async def _load_downloads(session, user_id: int, now: datetime, excl) -> list[SavedDownload]:
     downloads: list[SavedDownload] = []
     for query_json, created_at, nd, dl_tid in (await session.execute(
         select(DownloadItem.query_json, DownloadItem.created_at, Track.nd_song_id, DownloadItem.track_id)
@@ -176,7 +173,10 @@ async def load_snapshot(session, user_id: int, *, now: datetime) -> TasteSnapsho
             continue
         if not quiet(query_json):
             downloads.append(SavedDownload(dl_ref, nd, created_at))
+    return downloads
 
+
+async def _load_dislikes(session, user_id: int, now: datetime) -> tuple[DislikedTarget, ...]:
     marked: list[DislikedTarget] = []
     for d_ref, d_nd, d_artist_ref, d_artist, d_title, d_created_at in (await session.execute(
         select(Dislike.ref, Dislike.nd_song_id, Dislike.artist_ref, Dislike.artist, Dislike.title, Dislike.created_at)
@@ -190,8 +190,18 @@ async def load_snapshot(session, user_id: int, *, now: datetime) -> TasteSnapsho
         names = names or [d_artist or ""]
         marked += [DislikedTarget(None, None, r, names[0], "", d_created_at) for r in refs_a]
         marked += [DislikedTarget(None, None, d_artist_ref, n, "", d_created_at) for n in names[1:]]
-    dislikes = tuple(marked)
+    return tuple(marked)
 
+
+async def _resolve_subjects(
+    session,
+    events: list[TasteEvent],
+    downloads: list[SavedDownload],
+    dislikes: tuple[DislikedTarget, ...],
+    ties: set[tuple[int, str]],
+    event_track_ids: dict[int, int],
+    excl,
+) -> tuple[list[Subject], set[str], set[str], set[str]]:
     # Local verified pairs are metadata, not additional user events.
     ids = Ids(session)
     pairs = {(x.ref, x.nd_song_id) for x in events if x.target_type == "track"}
@@ -240,57 +250,87 @@ async def load_snapshot(session, user_id: int, *, now: datetime) -> TasteSnapsho
             if x.ref:
                 album_refs.add(x.ref)
             refs.update(x.data.get("track_refs") or ())
-    metadata = []
-    matched_ids: set[int] = set()
+    return subjects, refs, songs, album_refs
+
+
+async def _load_metadata(
+    session, refs: set[str], songs: set[str], album_refs: set[str], excl,
+) -> list[TrackMetadata]:
+    filters = []
     if songs:
-        matched_ids.update((await session.scalars(
-            select(TrackFile.track_id).where(TrackFile.main, TrackFile.nd_song_id == any_(literal(list(songs))))
-        )).all())
+        filters.append(TrackFile.nd_song_id == any_(literal(list(songs))))
     dz_refs = [r for r in refs if r.startswith("dz:")]
     if dz_refs:
-        matched_ids.update((await session.scalars(select(Track.id).where(Track.ref == any_(literal(dz_refs))))).all())
+        filters.append(Track.ref == any_(literal(dz_refs)))
     dz_albums = [r[3:] for r in album_refs if r.startswith("dz:")]
     if dz_albums:
-        matched_ids.update((await session.scalars(
-            select(Track.id).join(Album, Album.id == Track.album_id).where(Album.deezer_album_id == any_(literal(dz_albums)))
-        )).all())
-    if matched_ids:
-        tags_by_track: dict[int, list[str]] = {}
-        id_list = list(matched_ids)
-        for i in range(0, len(id_list), 500):
-            for tid, group, name in (await session.execute(
-                select(TrackTag.track_id, Tag.group, Tag.name)
-                .join(Tag, Tag.id == TrackTag.tag_id)
-                .where(
-                    TrackTag.track_id == any_(literal(id_list[i:i + 500])),
-                    Tag.group.in_(("genre", "mood")),
-                    Tag.user_id.is_(None),
-                )
-            )).all():
-                tags_by_track.setdefault(tid, []).append(f"{group}:{name}")
-        query = (
-            select(
-                Track.id, Track.ref, TrackFile.nd_song_id, Track.artist, Track.title, Track.duration_s,
-                Album.deezer_album_id, Track.year, Album.year,
+        filters.append(Album.deezer_album_id == any_(literal(dz_albums)))
+    if not filters:
+        return []
+    id_query = select(Track.id)
+    if songs:
+        id_query = id_query.outerjoin(TrackFile, (TrackFile.track_id == Track.id) & TrackFile.main)
+    if dz_albums:
+        id_query = id_query.outerjoin(Album, Album.id == Track.album_id)
+    matched_ids = set((await session.scalars(id_query.where(or_(*filters)).distinct())).all())
+    if not matched_ids:
+        return []
+    tags_by_track: dict[int, list[str]] = {}
+    id_list = list(matched_ids)
+    for i in range(0, len(id_list), 500):
+        for tid, group, name in (await session.execute(
+            select(TrackTag.track_id, Tag.group, Tag.name)
+            .join(Tag, Tag.id == TrackTag.tag_id)
+            .where(
+                TrackTag.track_id == any_(literal(id_list[i:i + 500])),
+                Tag.group.in_(("genre", "mood")),
+                Tag.user_id.is_(None),
             )
-            .outerjoin(TrackFile, (TrackFile.track_id == Track.id) & TrackFile.main)
-            .outerjoin(Album, Album.id == Track.album_id)
-            .where(Track.id == any_(literal(id_list)))
-            .order_by(Track.id.desc())
+        )).all():
+            tags_by_track.setdefault(tid, []).append(f"{group}:{name}")
+    query = (
+        select(
+            Track.id, Track.ref, TrackFile.nd_song_id, Track.artist, Track.title, Track.duration_s,
+            Album.deezer_album_id, Track.year, Album.year,
         )
-        for tr_id, tr_ref, tr_nd, tr_artist, tr_title, tr_dur, dz_alb, tr_year, alb_year in (
-            await session.execute(query)
-        ).all():
-            if excl and excl.matches(track_id=tr_id, ref=tr_ref, nd_song_id=tr_nd):
-                continue
-            metadata.append(TrackMetadata(
-                tr_ref if tr_ref and tr_ref.startswith("dz:") else None,
-                tr_nd, tr_artist, tr_title, tr_dur,
-                f"dz:{dz_alb}" if dz_alb else None,
-                None,  # Album.uid is a Hub id, not a verified Navidrome album id.
-                tuple(sorted(set(tags_by_track.get(tr_id, ())))),
-                tr_year or alb_year,
-            ))
+        .outerjoin(TrackFile, (TrackFile.track_id == Track.id) & TrackFile.main)
+        .outerjoin(Album, Album.id == Track.album_id)
+        .where(Track.id == any_(literal(id_list)))
+        .order_by(Track.id.desc())
+    )
+    metadata: list[TrackMetadata] = []
+    for tr_id, tr_ref, tr_nd, tr_artist, tr_title, tr_dur, dz_alb, tr_year, alb_year in (
+        await session.execute(query)
+    ).all():
+        if excl and excl.matches(track_id=tr_id, ref=tr_ref, nd_song_id=tr_nd):
+            continue
+        metadata.append(TrackMetadata(
+            tr_ref if tr_ref and tr_ref.startswith("dz:") else None,
+            tr_nd, tr_artist, tr_title, tr_dur,
+            f"dz:{dz_alb}" if dz_alb else None,
+            None,  # Album.uid is a Hub id, not a verified Navidrome album id.
+            tuple(sorted(set(tags_by_track.get(tr_id, ())))),
+            tr_year or alb_year,
+        ))
+    return metadata
+
+
+async def load_snapshot(session, user_id: int, *, now: datetime) -> TasteSnapshot:
+    """Read local inputs in batches via Core tuples (zero ORM weakref GC), keeping permanent decisions outside the
+    score window.
+
+    Historical evaluation uses evaluate.read_snapshot instead: mutable current tables are
+    suitable for an online read only. No profile cache or ORM mutation is introduced here.
+    """
+    now = utc(now)
+    excl = await load_excluded_set(session, user_id)
+    events, ties, event_track_ids = await _load_events_and_ties(session, user_id, now, excl)
+    downloads = await _load_downloads(session, user_id, now, excl)
+    dislikes = await _load_dislikes(session, user_id, now)
+    subjects, refs, songs, album_refs = await _resolve_subjects(
+        session, events, downloads, dislikes, ties, event_track_ids, excl,
+    )
+    metadata = await _load_metadata(session, refs, songs, album_refs, excl)
     picked = await session.scalar(select(MixSettings.artists_json).where(MixSettings.user_id == user_id))
     return TasteSnapshot(user_id, tuple(events), tuple(subjects), tuple(metadata), tuple(downloads), dislikes,
                          tuple(picked or ()))

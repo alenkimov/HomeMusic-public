@@ -45,8 +45,9 @@ async def test_file_search_compares_enabled_catalogs_and_prefers_spotify_on_a_ti
     assert result["meta"]["track_ref"] == "sp:123"
     assert result["meta"]["record_type"] == "ep"
     spotify.search.assert_awaited()
-    deezer.search_track_page.assert_awaited()
     yandex.search.assert_awaited()
+    # Deezer is intentionally demoted from primary search when clean catalogs (Spotify/Yandex) answer.
+    deezer.search_track_page.assert_not_awaited()
 
 
 @pytest.mark.parametrize("source", ["sp", "ym"])

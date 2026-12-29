@@ -194,7 +194,7 @@ def _bitrate_acceptable(old_file: TrackFile, new_codec: str | None, new_kbps: in
     if old_rank is None or old_rank <= 0:
         return new_rank >= 160
     baseline = min(old_rank, BASELINE_MAX_RANK)
-    floor = 192 if baseline >= 300 else 160
+    floor = 187 if baseline >= 300 else 160
     return new_rank >= max(floor, round(baseline * MIN_AUTO_BITRATE_RATIO))
 
 

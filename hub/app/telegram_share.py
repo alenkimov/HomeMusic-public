@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import io
 import logging
 import re
 from dataclasses import dataclass
@@ -12,7 +11,6 @@ from pathlib import Path
 import httpx
 from fastapi import HTTPException
 from mutagen import MutagenError
-from PIL import Image, ImageOps
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -35,7 +33,7 @@ log = logging.getLogger(__name__)
 LIGHT_WAIT_S = 120
 MEDIA_GROUP_MAX_ITEMS = 10
 MEDIA_GROUP_MAX_BYTES = 45 * 1024 * 1024
-COLLECTION_COVER_PX = 600
+COLLECTION_COVER_PX = playlists.COLLAGE_MAX_PX
 COLLECTION_COVER_MAX_BYTES = 20 * 1024 * 1024
 TELEGRAM_AUDIO_SUFFIXES = frozenset({".mp3", ".m4a"})
 
@@ -62,30 +60,7 @@ class PreparedCollectionShare:
     queue_data: str | None
 
 
-def collage_jpeg(raws: list[bytes], size: int) -> bytes:
-    """Build a square 2x2 collage (when >= 4 images decode) or single cropped square cover."""
-    imgs: list[Image.Image] = []
-    for raw in raws:
-        try:
-            imgs.append(ImageOps.exif_transpose(Image.open(io.BytesIO(raw))).convert("RGB"))
-        except (OSError, ValueError, Image.DecompressionBombError) as e:
-            log.debug("collage: skipping unreadable image: %r", e)
-            continue
-    if not imgs:
-        raise ValueError("no valid cover images")
-    px = max(48, min(size, COLLECTION_COVER_PX))
-    if len(imgs) >= 4:
-        half = px // 2
-        px = half * 2
-        canvas = Image.new("RGB", (px, px))
-        for idx, im in enumerate(imgs[:4]):
-            tile = ImageOps.fit(im, (half, half), Image.Resampling.LANCZOS)
-            canvas.paste(tile, ((idx % 2) * half, (idx // 2) * half))
-    else:
-        canvas = ImageOps.fit(imgs[0], (px, px), Image.Resampling.LANCZOS)
-    out = io.BytesIO()
-    canvas.save(out, "JPEG", quality=86)
-    return out.getvalue()
+collage_jpeg = playlists.collage_jpeg
 
 
 async def prepare_audio(src: Path, track_id: int) -> tuple[Path, bool]:

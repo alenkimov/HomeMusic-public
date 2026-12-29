@@ -408,6 +408,7 @@ name = "homemusic-embedder"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "anyascii", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
     { name = "fastapi", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
     { name = "httpx", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
     { name = "numpy", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
@@ -417,7 +418,6 @@ dependencies = [
 
 [package.optional-dependencies]
 gpu = [
-    { name = "anyascii", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
     { name = "bs-roformer-infer", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
     { name = "faster-whisper", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
     { name = "huggingface-hub", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
@@ -442,7 +442,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "anyascii", marker = "extra == 'gpu'", specifier = ">=0.3.3" },
+    { name = "anyascii", specifier = ">=0.3.3" },
     { name = "bs-roformer-infer", marker = "extra == 'gpu'", specifier = ">=0.1.5" },
     { name = "fastapi", specifier = "==0.145.0" },
     { name = "faster-whisper", marker = "extra == 'gpu'", specifier = ">=1.1.0" },

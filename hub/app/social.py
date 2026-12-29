@@ -5,14 +5,14 @@ from __future__ import annotations
 import math
 import time
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import avatars, social_share, stats_sql
-from app.api.playback_devices import online_user_ids
+from app import avatars, playlists, social_share, stats_sql
 from app.avatars import AVATAR_PX as AVATAR_PX
 from app.avatars import BANNER_H as BANNER_H
 from app.avatars import BANNER_W as BANNER_W
@@ -26,9 +26,10 @@ from app.models.accounts import User
 from app.models.artists import Artist, TrackArtist
 from app.models.base import utcnow
 from app.models.library import Track
-from app.models.playlists import Playlist, PlaylistItem
+from app.models.playlists import Playlist, PlaylistItem, SavedPlaylist
 from app.models.plays import PlayEvent
 from app.models.tags import Tag, TrackTag
+from app.playback_devices import online_user_ids
 from app.taste_exclusions import load_all_excluded_sets
 from app.taste_exclusions import on_change as on_exclusions_change
 
@@ -775,3 +776,46 @@ async def share_friends_for_track(
     has_ranked.sort(key=lambda item: (-item[0][0], -item[0][1], -item[0][2], item[1].username.casefold()))
     like_ranked.sort(key=lambda item: (-item[0], -(item[1].match_pct or 0), item[1].username.casefold()))
     return [m for _, m in has_ranked[:5]], [m for _, m in like_ranked[:4]]
+
+
+async def all_users(s: AsyncSession) -> list[User]:
+    return list((await s.scalars(select(User).order_by(User.id))).all())
+
+
+async def public_playlist_counts(s: AsyncSession) -> dict[int, int]:
+    return {
+        uid: int(cnt)
+        for uid, cnt in (await s.execute(
+            select(Playlist.user_id, func.count(Playlist.id))
+            .where(Playlist.kind == playlists.USER, Playlist.is_public.is_(True))
+            .group_by(Playlist.user_id)
+        )).all()
+    }
+
+
+async def profile_playlists(s: AsyncSession, target_id: int, viewer_id: int) -> tuple[list[Playlist], set[int]]:
+    is_me = target_id == viewer_id
+    q = select(Playlist).where(Playlist.user_id == target_id, Playlist.kind == playlists.USER)
+    if not is_me:
+        q = q.where(Playlist.is_public.is_(True))
+    rows = list((await s.scalars(q.order_by(Playlist.position, Playlist.id))).all())
+    saved_ids: set[int] = set()
+    if not is_me and rows:
+        saved_ids = set((await s.scalars(
+            select(SavedPlaylist.playlist_id).where(
+                SavedPlaylist.user_id == viewer_id,
+                SavedPlaylist.playlist_id.in_([p.id for p in rows]),
+            )
+        )).all())
+    return rows, saved_ids
+
+
+async def public_tracks_map(s: AsyncSession, track_ids: Iterable[int]) -> dict[int, Track]:
+    ids = list(track_ids)
+    if not ids:
+        return {}
+    return {
+        t.id: t for t in (await s.scalars(
+            select(Track).where(Track.id.in_(ids), Track.personal_only.is_(False))
+        )).all()
+    }

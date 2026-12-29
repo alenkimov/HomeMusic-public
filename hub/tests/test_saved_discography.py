@@ -1,6 +1,9 @@
+from __future__ import annotations
+
 import asyncio
 import json
 from datetime import date
+from typing import TYPE_CHECKING
 
 from alembic import command
 from sqlalchemy import create_engine, select, text
@@ -16,7 +19,7 @@ from app.catalog import (
     release_records,
 )
 from app.catalog.cache import cache_delete, cache_set
-from app.catalog.models import ArtistPage, CatalogAlbum, CatalogArtist, CatalogTrack
+from app.catalog.models import ArtistPage, CatalogAlbum, CatalogArtist, CatalogTrack, Source
 from app.db import get_database_url, migration_config, run_migrations, session_scope
 from app.jobs import queue
 from app.library import artists
@@ -33,7 +36,25 @@ from app.tidy import areas, autopilot, edition_recheck, edition_ties, editions, 
 from tests.test_flow import env as env
 from tests.test_flow import src_mp3 as src_mp3
 
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.models.artists import Artist
+    from app.models.catalog import CatalogRelease
+
 PROFILE = CatalogArtist(source="sp", id="artist", ref="sp:artist", name="Example")
+
+
+async def _who(s: AsyncSession) -> Artist:
+    who = await artists.who(s, PROFILE.name, PROFILE.ref)
+    assert who is not None
+    return who
+
+
+async def _reg(s: AsyncSession, ref: str) -> CatalogRelease:
+    row = await registry.by_address(s, ref)
+    assert row is not None
+    return row
 
 
 def release(id_, name, songs, kind="album"):
@@ -53,9 +74,12 @@ def test_migration_seeds_cached_and_registered_releases(db_url):
     engine = create_engine(get_database_url(db_url))
     try:
         with engine.begin() as conn:
+            # Start from an empty schema instead of downgrading past one-way migrations (e.g. 30a000000054).
+            conn.execute(text("DROP SCHEMA public CASCADE"))
+            conn.execute(text("CREATE SCHEMA public"))
             config = migration_config()
             config.attributes["connection"] = conn
-            command.downgrade(config, "30a000000035")
+            command.upgrade(config, "30a000000035")
             artist_id = conn.scalar(text("INSERT INTO artists (name, created_at) VALUES ('Example', now()) RETURNING id"))
             page = ArtistPage(artist=PROFILE, albums=[profile_album]).model_dump_json()
             conn.execute(text("INSERT INTO artist_refs (ref, artist_id, tied_at, page_json) "
@@ -115,7 +139,8 @@ async def test_discography_survives_cache_cleanup_and_provider_outage(env, monke
     await discography_pages.refresh(job)
     async with session_scope() as s:
         row = await s.get(CatalogReleaseRef, deluxe.ref)
-        assert row and [t["title"] for t in row.album_json["tracks"]] == ["One", "Two", "Bonus"]
+        assert row is not None and row.album_json is not None
+        assert [t["title"] for t in row.album_json["tracks"]] == ["One", "Two", "Bonus"]
         missing = await s.get(ArtistCatalogRelease, (PROFILE.ref, deluxe.ref))
         assert missing and not missing.listed
 
@@ -219,7 +244,7 @@ async def test_tidy_offers_only_clear_editions_and_merges_using_saved_releases(e
         release("unrelated", "Other Song", ("Other Song (Slowed)",), "single"),
     ]
     async with session_scope() as s:
-        who = await artists.who(s, PROFILE.name, PROFILE.ref)
+        who = await _who(s)
         await discographies.save(s, records, {PROFILE.ref: {a.ref for a in records}}, set())
         assert await editions.offer_for_artist(s, who.id) == 3
         assert await editions.offer_for_artist(s, who.id) == 0
@@ -246,7 +271,7 @@ async def test_tidy_offers_only_clear_editions_and_merges_using_saved_releases(e
     r = await c.post(f"/api/tidy/proposals/{fast}/revert")
     assert r.status_code == 200 and r.json()["state"] == "reverted", r.text
     async with session_scope() as s:
-        assert (await registry.by_address(s, "sp:fast")).edition_of_id is None
+        assert (await _reg(s, "sp:fast")).edition_of_id is None
         assert await editions.offer_for_artist(s, who.id) == 0
 
 
@@ -272,10 +297,10 @@ async def test_tidy_attaches_singles_and_remixes_to_original_album(env, monkeypa
     unrelated.tracks[0].isrc = "USABC1900002"
     records = [album, collection, single, bundle, clean, unrelated]
     async with session_scope() as s:
-        who = await artists.who(s, PROFILE.name, PROFILE.ref)
+        who = await _who(s)
         await discographies.save(s, records, {PROFILE.ref: {a.ref for a in records}}, set())
         assert await editions.offer_for_artist(s, who.id) == 2
-        root = (await registry.by_address(s, album.ref)).id
+        root = (await _reg(s, album.ref)).id
     monkeypatch.setattr(svc, "spotify", None)
     client = env["client"]
     proposals = (await client.get("/api/tidy/proposals", params={"tab": "albums"})).json()
@@ -326,15 +351,16 @@ async def test_tidy_automatically_attaches_confirmed_recordings_and_keeps_manual
     alternative.tracks[0].isrc = "USABC1900099"
     records = [album, single, ep, metadata_only, remix, conflicting]
     async with session_scope() as s:
-        who = await artists.who(s, PROFILE.name, PROFILE.ref)
+        who = await _who(s)
         await discographies.save(s, records, {PROFILE.ref: {a.ref for a in records}}, set())
-        disputed = await registry.by_address(s, conflicting.ref)
+        disputed = await _reg(s, conflicting.ref)
         s.add(CatalogReleaseRef(ref=alternative.ref, release_id=disputed.id, album_json=alternative.model_dump(mode="json")))
         # A proposal from before automatic attachment was available can be upgraded without replacing its ID.
         await editions.offer_for_artist(s, who.id)
-        original = (await registry.by_address(s, album.ref)).id
-        single_id = (await registry.by_address(s, single.ref)).id
+        original = (await _reg(s, album.ref)).id
+        single_id = (await _reg(s, single.ref)).id
         proposal = await s.scalar(select(TidyProposal).where(TidyProposal.subject_id == single_id))
+        assert proposal is not None
         proposal_id = proposal.id
         proposal.sure = False
         proposal.show_json = {k: v for k, v in proposal.show_json.items() if k != "confirmed_attachment"}
@@ -370,8 +396,8 @@ async def test_tidy_automatically_attaches_confirmed_recordings_and_keeps_manual
     assert "Общего входа в Spotify нет" in codes["reason"]
     assert [row["title"] for row in waiting if row["kind"] == "release"] == [metadata_only.title]
     async with session_scope() as s:
-        assert (await registry.by_address(s, single.ref)).edition_of_id is None
-        assert (await registry.by_address(s, ep.ref)).edition_of_id == original
+        assert (await _reg(s, single.ref)).edition_of_id is None
+        assert (await _reg(s, ep.ref)).edition_of_id == original
 
 
 async def test_discography_auto_attachment_respects_trust_and_rechecks_the_current_recording(env):
@@ -380,9 +406,10 @@ async def test_discography_auto_attachment_respects_trust_and_rechecks_the_curre
     single = release("single", "Song", ("Song",), "single")
     single.tracks[0].isrc = album.tracks[0].isrc
     async with session_scope() as s:
-        who = await artists.who(s, PROFILE.name, PROFILE.ref)
+        who = await _who(s)
         await discographies.save(s, [album, single], {PROFILE.ref: {album.ref, single.ref}}, set())
         pending = await s.scalar(select(Job).where(Job.kind == edition_recheck.JOB))
+        assert pending is not None
         pending.status = "running"
         await autopilot.set_trust(s, autopilot.Trust(levels={areas.ALBUM_ATTACHMENTS: "ask"}))
 
@@ -393,7 +420,7 @@ async def test_discography_auto_attachment_respects_trust_and_rechecks_the_curre
     changed.tracks[0].duration_s += 2
     async with session_scope() as s:
         p = await s.scalar(select(TidyProposal))
-        assert p.sure and p.state == "open"
+        assert p is not None and p.sure and p.state == "open"
         proposal_id = p.id
         await autopilot.set_trust(s, autopilot.Trust())
         await discographies.save(s, [changed], {PROFILE.ref: {changed.ref}}, set())
@@ -401,14 +428,15 @@ async def test_discography_auto_attachment_respects_trust_and_rechecks_the_curre
     async with session_scope() as s:
         p = await s.get_one(TidyProposal, proposal_id)
         assert p.state == "open" and not p.sure
-        assert (await registry.by_address(s, single.ref)).edition_of_id is None
+        assert (await _reg(s, single.ref)).edition_of_id is None
         await discographies.save(s, [single], {PROFILE.ref: {single.ref}}, set())
         pending = await s.scalar(select(Job).where(Job.kind == edition_recheck.JOB, Job.status == "queued"))
+        assert pending is not None
         pending.status = "running"
 
     await editions.check_refresh(pending)
     async with session_scope() as s:
-        assert (await registry.by_address(s, single.ref)).edition_of_id == (await registry.by_address(s, album.ref)).id
+        assert (await _reg(s, single.ref)).edition_of_id == (await _reg(s, album.ref)).id
         p = await s.get_one(TidyProposal, proposal_id)
         assert p.state == "accepted" and p.auto
 
@@ -426,6 +454,7 @@ async def test_album_isrc_recheck_uses_saved_import_codes_and_only_shared_spotif
         single.tracks[0].duration_s = track.duration_s + 2
     async with session_scope() as s:
         user = await s.scalar(select(User).where(User.is_admin))
+        assert user is not None
         connection = await integrations.save(s, provider="spotify", owner_id=user.id, subject="listener",
                                              secret="session-for-test", shared=False)
         imp = Import(user_id=user.id, source="spotify", method="account", status="done")
@@ -437,7 +466,7 @@ async def test_album_isrc_recheck_uses_saved_import_codes_and_only_shared_spotif
         catalog_track = local.tracks[0].model_copy(update={"isrc": album.tracks[0].isrc})
         s.add(ImportItem(import_id=imp.id, collection_id=collection.id, external_id=catalog_track.id,
                          raw_json={"catalog": catalog_track.model_dump(mode="json")}, status="done"))
-        who = await artists.who(s, PROFILE.name, PROFILE.ref)
+        who = await _who(s)
         records = [album, *singles]
         await discographies.save(s, records, {PROFILE.ref: {a.ref for a in records}}, set())
         await editions.offer_for_artist(s, who.id)
@@ -459,8 +488,8 @@ async def test_album_isrc_recheck_uses_saved_import_codes_and_only_shared_spotif
     assert not requests
     await queue._finish(job.id, ok=True)
     async with session_scope() as s:
-        assert (await registry.by_address(s, local.ref)).edition_of_id is not None
-        assert (await registry.by_address(s, remote.ref)).edition_of_id is None
+        assert (await _reg(s, local.ref)).edition_of_id is not None
+        assert (await _reg(s, remote.ref)).edition_of_id is None
     response = await env["client"].patch(f"/api/integrations/{connection.id}", json={"shared": True})
     assert response.status_code == 200, response.text
     async with session_scope() as s:
@@ -471,13 +500,15 @@ async def test_album_isrc_recheck_uses_saved_import_codes_and_only_shared_spotif
     await spotify_isrc.check(job)
     assert len(requests) == 1 and set(requests[0]) == {item.tracks[0].id for item in (remote, conflict, unavailable)}
     async with session_scope() as s:
-        root = await registry.by_address(s, album.ref)
-        assert (await registry.by_address(s, remote.ref)).edition_of_id == root.id
-        assert (await registry.by_address(s, conflict.ref)).edition_of_id is None
+        root = await _reg(s, album.ref)
+        assert (await _reg(s, remote.ref)).edition_of_id == root.id
+        assert (await _reg(s, conflict.ref)).edition_of_id is None
         assert {p.show_json["source_edition"]["title"] for p in await s.scalars(select(TidyProposal).where(
             TidyProposal.kind == "album_edition", TidyProposal.state == "open",
         ))} == {unavailable.title}
-        assert (await s.get(CatalogReleaseRef, remote.ref)).album_json["tracks"][0]["isrc"] is None
+        remote_ref = await s.get(CatalogReleaseRef, remote.ref)
+        assert remote_ref is not None and remote_ref.album_json is not None
+        assert remote_ref.album_json["tracks"][0]["isrc"] is None
 
 
 async def test_kiss_land_track_alignment_keeps_the_unmarked_bonus_recording(env, monkeypatch):
@@ -489,11 +520,11 @@ async def test_kiss_land_track_alignment_keeps_the_unmarked_bonus_recording(env,
     original.tracks[6].duration_s = deluxe.tracks[6].duration_s = 307
     deluxe.tracks[10].duration_s = 306
     async with session_scope() as s:
-        who = await artists.who(s, PROFILE.name, PROFILE.ref)
+        who = await _who(s)
         await discographies.save(s, [original, deluxe], {PROFILE.ref: {original.ref, deluxe.ref}}, set())
         assert await editions.offer_for_artist(s, who.id) == 1
-        root = (await registry.by_address(s, original.ref)).id
-        other = (await registry.by_address(s, deluxe.ref)).id
+        root = (await _reg(s, original.ref)).id
+        other = (await _reg(s, deluxe.ref)).id
     monkeypatch.setattr(svc, "spotify", None)
     c = env["client"]
     response = await c.get(f"/api/catalog/album/{other}/editions", params={"compare_with": root})
@@ -521,8 +552,8 @@ async def test_kiss_land_track_alignment_keeps_the_unmarked_bonus_recording(env,
         changed = edition_recheck.ReleaseChanges()
         changed.include(late_copy)
         assert await editions.offer_for_artist(s, who.id, changes=changed) == 0
-        assert (await registry.by_address(s, late_copy.ref)).id == other
-        assert (await registry.by_address(s, late_copy.ref)).edition_of_id == root
+        assert (await _reg(s, late_copy.ref)).id == other
+        assert (await _reg(s, late_copy.ref)).edition_of_id == root
 
 
 async def test_album_questions_reconcile_provider_copies_and_count_one_question_per_original(env):
@@ -539,15 +570,15 @@ async def test_album_questions_reconcile_provider_copies_and_count_one_question_
     copy.release_date = date(2026, 9, 22)
     long_copy.cover_url = None
     async with session_scope() as s:
-        who = await artists.who(s, PROFILE.name, PROFILE.ref)
+        who = await _who(s)
         await discographies.save(s, records, {PROFILE.ref: {album.ref for album in records}}, set())
-        old_main = (await registry.by_address(s, copy.ref)).id
+        old_main = (await _reg(s, copy.ref)).id
         assert await editions.offer_for_artist(s, who.id) == 2
-        primary = (await registry.by_address(s, main.ref)).id
-        assert (await registry.by_address(s, copy.ref)).id == primary
-        assert (await registry.by_address(s, str(old_main))).id == primary
-        assert (await registry.by_address(s, short_copy.ref)).id == (await registry.by_address(s, short.ref)).id
-        assert (await registry.by_address(s, long_copy.ref)).id == (await registry.by_address(s, long.ref)).id
+        primary = (await _reg(s, main.ref)).id
+        assert (await _reg(s, copy.ref)).id == primary
+        assert (await _reg(s, str(old_main))).id == primary
+        assert (await _reg(s, short_copy.ref)).id == (await _reg(s, short.ref)).id
+        assert (await _reg(s, long_copy.ref)).id == (await _reg(s, long.ref)).id
     c = env["client"]
     overview = await c.get("/api/tidy")
     assert next(row for row in overview.json()["sections"] if row["id"] == "albums")["count"] == 1
@@ -576,10 +607,10 @@ async def test_attachment_is_proved_by_any_catalog_copy_and_asks_a_person_when_s
     waits = release("other", "Other", ("Other",), "single")  # Spotify's, matched by name; 2 s off: codes prove it
     waits.tracks[0].duration_s = album.tracks[1].duration_s + 2
     async with session_scope() as s:
-        who = await artists.who(s, PROFILE.name, PROFILE.ref)
+        who = await _who(s)
         records = [album, single, waits]
         await discographies.save(s, records, {PROFILE.ref: {a.ref for a in records}}, set())
-        row = await registry.by_address(s, single.ref)
+        row = await _reg(s, single.ref)
         s.add(CatalogReleaseRef(ref=copy.ref, release_id=row.id, album_json=copy.model_dump(mode="json")))
         await s.flush()
         await editions.offer_for_artist(s, who.id)
@@ -593,7 +624,7 @@ async def test_attachment_is_proved_by_any_catalog_copy_and_asks_a_person_when_s
     assert other_id not in {p["id"] for p in asked}
     await cache_set(release_links.no_code_key(waits.tracks[0].ref), True, 3600)
     async with session_scope() as s:
-        await editions.recheck_attachments(s, who.id, {(await registry.by_address(s, waits.ref)).id})
+        await editions.recheck_attachments(s, who.id, {(await _reg(s, waits.ref)).id})
         p = await s.get_one(TidyProposal, other_id)
         assert p.state == "open" and not p.sure and not p.show_json["spotify_isrc_refs"]
     asked = (await client.get("/api/tidy/proposals", params={"tab": "albums"})).json()
@@ -612,9 +643,9 @@ async def test_a_deluxe_whose_every_track_has_one_pair_joins_its_album_by_itself
     assert (await scan.run())["done"] >= 1
     monkeypatch.setattr(svc, "spotify", None)
     async with session_scope() as s:
-        root = (await registry.by_address(s, album.ref)).id
-        assert (await registry.by_address(s, deluxe.ref)).edition_of_id == root
-        assert (await registry.by_address(s, twice.ref)).edition_of_id is None
+        root = (await _reg(s, album.ref)).id
+        assert (await _reg(s, deluxe.ref)).edition_of_id == root
+        assert (await _reg(s, twice.ref)).edition_of_id is None
         [asked] = await s.scalars(select(TidyProposal).where(TidyProposal.state == "open"))
         assert asked.show_json["source_edition"]["title"] == twice.title and not asked.sure
         [done] = await s.scalars(select(TidyProposal).where(TidyProposal.state == "accepted"))
@@ -634,7 +665,7 @@ def test_a_single_is_the_album_s_recording_by_its_code_or_its_name_and_length_to
     # a version named as such is another recording, not the album's one
     quintet = release("quintet", "Song", ("Song (String Quintet Version)",), "single")
     [pair] = release_links.matches(album, quintet)
-    assert pair.label.casefold() == "string quintet version"
+    assert pair.label is not None and pair.label.casefold() == "string quintet version"
     assert release_links._name_version(release("x", "x", ("Song (Album Version)",), "single").tracks[0])[1] is None
 
 
@@ -658,9 +689,9 @@ async def test_an_album_s_other_catalog_tells_the_codes_its_spotify_copy_lacks(e
     single.tracks[0].source, single.tracks[0].ref, single.tracks[0].isrc = "dz", "dz:single-1", deezer.tracks[1].isrc
     single.tracks[0].duration_s += 2  # not by its length: by its code
     async with session_scope() as s:
-        who = await artists.who(s, PROFILE.name, PROFILE.ref)
+        who = await _who(s)
         await discographies.save(s, [album, single], {PROFILE.ref: {album.ref, single.ref}}, set())
-        row = await registry.by_address(s, album.ref)
+        row = await _reg(s, album.ref)
         s.add(CatalogReleaseRef(ref=deezer.ref, release_id=row.id, album_json=deezer.model_dump(mode="json")))
         await s.flush()
         await editions.offer_for_artist(s, who.id)
@@ -680,9 +711,9 @@ async def test_a_copy_whose_catalog_gave_no_tracklist_neither_proves_nor_gainsay
     single = release("single", "Song", ("Song",), "single")
     trackless = single.model_copy(update={"ref": "dz:single", "source": "dz", "id": "single", "tracks": None, "nb_tracks": None})
     async with session_scope() as s:
-        who = await artists.who(s, PROFILE.name, PROFILE.ref)
+        who = await _who(s)
         await discographies.save(s, [album, single], {PROFILE.ref: {album.ref, single.ref}}, set())
-        row = await registry.by_address(s, single.ref)
+        row = await _reg(s, single.ref)
         s.add(CatalogReleaseRef(ref=trackless.ref, release_id=row.id, album_json=trackless.model_dump(mode="json")))
         await s.flush()
         await editions.offer_for_artist(s, who.id)
@@ -739,7 +770,7 @@ def test_one_artist_here_is_one_whatever_the_catalogs_call_them():
     assert pair.album_track.title == "Тиша" and release_links._proved(pair)
 
 
-def _copy(source: str, id_: str, name: str, songs: list[str], *, main: str = "", guest: bool = False) -> CatalogAlbum:
+def _copy(source: Source, id_: str, name: str, songs: list[str], *, main: str = "", guest: bool = False) -> CatalogAlbum:
     """A copy of a release in a catalog, of the artist's profile there (`<source>:artist`)."""
     ref, profile = f"{source}:{id_}", f"{source}:artist"
     artist, artist_ref = (main, f"{source}:other") if main else (PROFILE.name, profile)
@@ -763,20 +794,21 @@ async def test_copies_of_one_release_join_by_one_proved_pair_whatever_language_o
     deezer = _copy("dz", "vps", "VIRTUAL POP STAR", latin)
     yandex = _copy("ym", "vps", "VIRTUAL POP STAR", latin, guest=True)
     wah = _copy("dz", "wah", "Wah Wah World", ["Wah Wah World", "Wah Wah World (Instrumental)", "Wah Wah World (TV)"])
+    assert wah.tracks is not None
     wah_ym = _copy("ym", "wah", "Wah Wah World (feat. Hatsune Miku & Kagamine Rin)",
                    [t.title for t in wah.tracks], main="Giga")
     async with session_scope() as s:
-        who = await artists.who(s, PROFILE.name, PROFILE.ref)
+        who = await _who(s)
         for ref in ("dz:artist", "ym:artist"):
             await profiles.tie_profile(s, who.id, ref)
         await discographies.save(s, [spotify, deezer], {"sp:artist": {spotify.ref}, "dz:artist": {deezer.ref}}, set())
         await release_matches_save(s, [(spotify, deezer)])
         await discographies.save(s, [yandex, wah, wah_ym], {"ym:artist": {yandex.ref, wah_ym.ref}, "dz:artist": {wah.ref}}, set())
         await editions.offer_for_artist(s, who.id)
-        one = (await registry.by_address(s, deezer.ref)).id
-        assert (await registry.by_address(s, spotify.ref)).id == one
-        assert (await registry.by_address(s, yandex.ref)).id == one
-        assert (await registry.by_address(s, wah_ym.ref)).id == (await registry.by_address(s, wah.ref)).id
+        one = (await _reg(s, deezer.ref)).id
+        assert (await _reg(s, spotify.ref)).id == one
+        assert (await _reg(s, yandex.ref)).id == one
+        assert (await _reg(s, wah_ym.ref)).id == (await _reg(s, wah.ref)).id
 
 
 async def release_matches_save(s, pairs):

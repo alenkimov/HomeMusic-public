@@ -247,7 +247,7 @@
     "id": "adv-cross-ai-fan-hoodtrap-allowed",
     "kind": "cross_ai_gate",
     "origin": "adversarial",
-    "base": {"artist": "Frou Frou", "title": "A New Kind Of Love (Demo)"},
+    "base": {"artist": "Frou Frou", "title": "A New Kind Of Love (Demo)", "plays": 1500000},
     "other": {"artist": "neverbadagain", "title": "A New Kind Of Love (Hoodtrap)"},
     "expected": {"eligible": true}
   },

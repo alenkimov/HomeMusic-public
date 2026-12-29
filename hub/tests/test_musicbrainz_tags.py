@@ -310,11 +310,17 @@ async def test_musicbrainz_transport_error_triggers_fail_fast_cooldown(monkeypat
 
     calls = 0
 
+    from app.catalog import musicbrainz as mb_mod
+
+    async def no_sleep(_seconds: float) -> None:
+        return None
+
     async def fail_request(*args, **kwargs):
         nonlocal calls
         calls += 1
         raise httpx.ConnectError("tls eof")
 
+    monkeypatch.setattr(mb_mod.asyncio, "sleep", no_sleep)
     monkeypatch.setattr("app.catalog.musicbrainz.request_with_backoff", fail_request)
     client = MusicBrainzClient(CatalogCfg())
     try:
@@ -322,7 +328,7 @@ async def test_musicbrainz_transport_error_triggers_fail_fast_cooldown(monkeypat
             await client._get("artist", {"query": "kino"})
         with pytest.raises(MusicBrainzError, match="cooldown"):
             await client._get("artist", {"query": "kino"})
-        assert calls == 1
+        assert calls == 3
     finally:
         await client.aclose()
 

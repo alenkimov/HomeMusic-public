@@ -283,6 +283,10 @@ async def first_admin(s: AsyncSession) -> User | None:
     return (await s.execute(select(User).where(User.is_admin).order_by(User.id).limit(1))).scalar_one_or_none()
 
 
+async def admin_ids(s: AsyncSession) -> set[int]:
+    return set((await s.scalars(select(User.id).where(User.is_admin))).all())
+
+
 async def lock_user(s: AsyncSession, user_id: int) -> None:
     """Serialize per-user order/preference updates."""
     await s.execute(select(User.id).where(User.id == user_id).with_for_update())

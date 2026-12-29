@@ -52,8 +52,8 @@ async def _pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> N
         while data := await reader.read(CHUNK_SIZE):
             writer.write(data)
             await writer.drain()
-    except (OSError, ConnectionError, asyncio.CancelledError):
-        pass
+    except (OSError, ConnectionError) as e:
+        log.debug("proxy_bridge: pipe closed: %r", e)
     finally:
         with suppress(OSError):
             if writer.can_write_eof():
@@ -76,8 +76,8 @@ async def _handle(client_r: asyncio.StreamReader, client_w: asyncio.StreamWriter
         t1 = asyncio.create_task(_pipe(client_r, upstream_w))
         t2 = asyncio.create_task(_pipe(upstream_r, client_w))
         await asyncio.gather(t1, t2, return_exceptions=True)
-    except (OSError, TimeoutError):
-        pass
+    except (OSError, TimeoutError) as e:
+        log.debug("proxy_bridge: upstream %s:%d failed: %r", target_host, target_port, e)
     finally:
         for w in (client_w, upstream_w):
             if w is not None:

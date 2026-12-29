@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import io
+import logging
 import re
 import uuid
 from typing import TypedDict
@@ -14,6 +15,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import accounts
 from app.models.system import AppSetting
+
+log = logging.getLogger(__name__)
 
 PRESET_ACCENTS = ("green", "blue", "orange", "lavender", "pink", "mono")
 BUILTIN_ICONS = ("plectrum", "crystal", "spirit")
@@ -225,7 +228,8 @@ def _sanitize_state(raw: dict[str, object] | None) -> AppearanceState:
                 continue
             try:
                 color = normalize_hex_color(item)
-            except ValueError:
+            except ValueError as e:
+                log.debug("appearance: skipping invalid custom accent %r: %s", item, e)
                 continue
             if color not in seen_accents:
                 seen_accents.add(color)
@@ -300,7 +304,8 @@ def _sanitize_state(raw: dict[str, object] | None) -> AppearanceState:
                 continue
             try:
                 lang = normalize_translate_lang(item)
-            except ValueError:
+            except ValueError as e:
+                log.debug("appearance: skipping invalid translate_skip lang %r: %s", item, e)
                 continue
             if lang not in seen_skip:
                 seen_skip.add(lang)

@@ -114,18 +114,15 @@ async def _corroborated_external_lyric_sources(
     return ext_count
 
 
-async def reconcile_wrong_lyrics(s: AsyncSession, budget: ai.Budget | None) -> tuple[int, int]:
-    """Audit open `wrong_lyrics` proposals and arbitrate grey-zone tracks via LLM (`task='vocal_lyrics'`).
-
-    Returns `(created_count, dropped_count)`:
-    - False open proposals (`same` / `unusable` by math, or cleared as `same` by LLM) are deleted immediately.
-    - 1-2 line troll/placeholder lyrics on full vocal tracks are marked `sure=True` for automatic clearing.
-    - Corroborated multi-source lyrics (`>= 2` providers) whose audio file fails catalog preview are routed to
-      `wrong_file` so accurate lyrics are never deleted because of a mis-downloaded audio file.
-    """
-    dropped = 0
-    created = 0
-
+async def _audit_open_wrong_lyrics(
+    s: AsyncSession,
+) -> tuple[
+    int,
+    int,
+    set[int],
+    dict[int, tuple[TidyProposal, Track, Lyrics, TrackAudioAnalysis, float, list[str], list[str]]],
+]:
+    dropped = created = 0
     open_rows = (await s.execute(
         select(TidyProposal, Track, Lyrics, TrackFile, TrackAudioAnalysis)
         .join(Track, Track.id == TidyProposal.subject_id)
@@ -134,7 +131,6 @@ async def reconcile_wrong_lyrics(s: AsyncSession, budget: ai.Budget | None) -> t
         .outerjoin(TrackAudioAnalysis, TrackAudioAnalysis.file_uid == TrackFile.uid)
         .where(TidyProposal.kind == "wrong_lyrics", TidyProposal.state == "open")
     )).all()
-
     wf_busy = await with_open_proposal(s, kind="wrong_file") if open_rows else set()
     open_albums = await albums_of(s, [tr for _, tr, _, _, _ in open_rows]) if open_rows else {}
 
@@ -224,101 +220,134 @@ async def reconcile_wrong_lyrics(s: AsyncSession, budget: ai.Budget | None) -> t
                 continue
         if bucket == "grey":
             grey_open[track.id] = (prop, track, lyr, analysis, score, l_lines, w_lines)
+    return created, dropped, open_ids, grey_open
 
+
+async def _collect_new_grey_tracks(
+    s: AsyncSession,
+    open_ids: set[int],
+) -> dict[int, tuple[Track, Lyrics, TrackAudioAnalysis, float, list[str], list[str]]]:
     grey_new: dict[int, tuple[Track, Lyrics, TrackAudioAnalysis, float, list[str], list[str]]] = {}
+    busy = await with_open_proposal(s, kind="wrong_lyrics")
+    analysis_rows = (await s.execute(
+        select(TrackAudioAnalysis, Track, Lyrics)
+        .join(TrackFile, (TrackFile.uid == TrackAudioAnalysis.file_uid) & TrackFile.main.is_(True))
+        .join(Track, Track.id == TrackFile.track_id)
+        .join(Lyrics, Lyrics.track_id == Track.id)
+        .where(
+            Lyrics.kind != "none",
+            Lyrics.source != "manual",
+            TrackAudioAnalysis.vocal_ratio >= 0.08,
+            TrackAudioAnalysis.lyrics_match_ratio.is_not(None),
+            TrackAudioAnalysis.lyrics_match_ratio < SIMILARITY_SAME,
+        )
+    )).all()
+    for analysis, track, lyr in analysis_rows:
+        if track.id in open_ids or ("track", track.id) in busy or track.id in grey_new:
+            continue
+        l_lines = kind_common.text_lines(lyr)
+        raw_w_lines = _transcript_texts(analysis.transcript_json)
+        w_lines = strip_whisper_hallucinations(raw_w_lines)
+        vr = float(analysis.vocal_ratio) if analysis.vocal_ratio is not None else None
+        bucket, score = classify_match(l_lines, raw_w_lines, vocal_ratio=vr, cleaned_w=w_lines)
+        if bucket == "grey":
+            grey_new[track.id] = (track, lyr, analysis, score, l_lines, w_lines)
+    return grey_new
+
+
+async def _arbitrate_grey_zone(
+    s: AsyncSession,
+    budget: ai.Budget,
+    grey_open: dict[int, tuple[TidyProposal, Track, Lyrics, TrackAudioAnalysis, float, list[str], list[str]]],
+    grey_new: dict[int, tuple[Track, Lyrics, TrackAudioAnalysis, float, list[str], list[str]]],
+) -> tuple[int, int]:
+    questions: list[dict[str, object]] = [
+        {
+            "id": tid,
+            "artist": track.artist,
+            "title": track.title,
+            "similarity": score,
+            "lyrics": "\n".join(l_lines[:12])[:450],
+            "whisper": "\n".join(w_lines[:12])[:450],
+        }
+        for tid, (_, track, _, _, score, l_lines, w_lines) in grey_open.items()
+    ]
+    questions.extend(
+        {
+            "id": tid,
+            "artist": track.artist,
+            "title": track.title,
+            "similarity": score,
+            "lyrics": "\n".join(l_lines[:12])[:450],
+            "whisper": "\n".join(w_lines[:12])[:450],
+        }
+        for tid, (track, _, _, score, l_lines, w_lines) in grey_new.items()
+    )
+    if not questions:
+        return 0, 0
+    created = dropped = 0
+    answers = await ai.ask(s, budget, "vocal_lyrics", questions)
+    still_unasked = {int(q["id"]) for q in await ai.unasked(s, "vocal_lyrics", questions)}
+    by_id = {int(item["id"]): item for item in answers if isinstance(item.get("id"), int)}
+
+    # Open grey-zone proposals that were actually evaluated by the AI (not in `still_unasked`) and NOT flagged -> same song!
+    for tid, (prop, _track, _lyr, _analysis, score, _l_lines, _w_lines) in grey_open.items():
+        ans = by_id.get(tid)
+        if ans is None:
+            if tid not in still_unasked:
+                await s.delete(prop)
+                dropped += 1
+            continue
+        verdict = str(ans.get("verdict") or "wrong_song")
+        prop.by = "ai"
+        prop.why = _verdict_why(verdict, str(ans.get("why") or ""), round(score * 100))
+
+    # Newly confirmed grey-zone mismatches -> create `wrong_lyrics` proposals.
+    new_tracks = [grey_new[tid][0] for tid in by_id if tid in grey_new]
+    albums = await albums_of(s, new_tracks) if new_tracks else {}
+    for tid, ans in by_id.items():
+        if tid not in grey_new:
+            continue
+        track, lyr, analysis, score, _l_lines, w_lines = grey_new[tid]
+        transcript = analysis.transcript_json if isinstance(analysis.transcript_json, list) else []
+        if not transcript:
+            continue
+        verdict = str(ans.get("verdict") or "wrong_song")
+        why = _verdict_why(verdict, str(ans.get("why") or ""), round(score * 100))
+        created += await kinds.offer(
+            s,
+            kind="wrong_lyrics",
+            subject_type="track",
+            subject_id=track.id,
+            was={"hash": kind_common.text_hash(lyr), "variant_id": lyr.variant_id, "file_uid": analysis.file_uid},
+            to={"clear": True},
+            show={
+                **track_show(track, albums),
+                "match_ratio": score,
+                "whisper_preview": "\n".join(w_lines[:4]),
+            },
+            by="ai",
+            sure=False,
+            why=why,
+        )
+    return created, dropped
+
+
+async def reconcile_wrong_lyrics(s: AsyncSession, budget: ai.Budget | None) -> tuple[int, int]:
+    """Audit open `wrong_lyrics` proposals and arbitrate grey-zone tracks via LLM (`task='vocal_lyrics'`).
+
+    Returns `(created_count, dropped_count)`:
+    - False open proposals (`same` / `unusable` by math, or cleared as `same` by LLM) are deleted immediately.
+    - 1-2 line troll/placeholder lyrics on full vocal tracks are marked `sure=True` for automatic clearing.
+    - Corroborated multi-source lyrics (`>= 2` providers) whose audio file fails catalog preview are routed to
+      `wrong_file` so accurate lyrics are never deleted because of a mis-downloaded audio file.
+    """
+    created, dropped, open_ids, grey_open = await _audit_open_wrong_lyrics(s)
     if budget is not None and budget.left:
-        busy = await with_open_proposal(s, kind="wrong_lyrics")
-        analysis_rows = (await s.execute(
-            select(TrackAudioAnalysis, Track, Lyrics)
-            .join(TrackFile, (TrackFile.uid == TrackAudioAnalysis.file_uid) & TrackFile.main.is_(True))
-            .join(Track, Track.id == TrackFile.track_id)
-            .join(Lyrics, Lyrics.track_id == Track.id)
-            .where(
-                Lyrics.kind != "none",
-                Lyrics.source != "manual",
-                TrackAudioAnalysis.vocal_ratio >= 0.08,
-                TrackAudioAnalysis.lyrics_match_ratio.is_not(None),
-                TrackAudioAnalysis.lyrics_match_ratio < SIMILARITY_SAME,
-            )
-        )).all()
-        for analysis, track, lyr in analysis_rows:
-            if track.id in open_ids or ("track", track.id) in busy or track.id in grey_new:
-                continue
-            l_lines = kind_common.text_lines(lyr)
-            raw_w_lines = _transcript_texts(analysis.transcript_json)
-            w_lines = strip_whisper_hallucinations(raw_w_lines)
-            vr = float(analysis.vocal_ratio) if analysis.vocal_ratio is not None else None
-            bucket, score = classify_match(l_lines, raw_w_lines, vocal_ratio=vr)
-            if bucket == "grey":
-                grey_new[track.id] = (track, lyr, analysis, score, l_lines, w_lines)
-
-    questions: list[dict[str, object]] = []
-    for tid, (_, track, _, _, score, l_lines, w_lines) in grey_open.items():
-        questions.append({
-            "id": tid,
-            "artist": track.artist,
-            "title": track.title,
-            "similarity": score,
-            "lyrics": "\n".join(l_lines[:12])[:450],
-            "whisper": "\n".join(w_lines[:12])[:450],
-        })
-    for tid, (track, _, _, score, l_lines, w_lines) in grey_new.items():
-        questions.append({
-            "id": tid,
-            "artist": track.artist,
-            "title": track.title,
-            "similarity": score,
-            "lyrics": "\n".join(l_lines[:12])[:450],
-            "whisper": "\n".join(w_lines[:12])[:450],
-        })
-
-    if budget is not None and budget.left and questions:
-        answers = await ai.ask(s, budget, "vocal_lyrics", questions)
-        still_unasked = {int(q["id"]) for q in await ai.unasked(s, "vocal_lyrics", questions)}
-        by_id = {int(item["id"]): item for item in answers if isinstance(item.get("id"), int)}
-
-        # Open grey-zone proposals that were actually evaluated by the AI (not in `still_unasked`) and NOT flagged -> same song!
-        for tid, (prop, _track, _lyr, _analysis, score, _l_lines, _w_lines) in grey_open.items():
-            ans = by_id.get(tid)
-            if ans is None:
-                if tid not in still_unasked:
-                    await s.delete(prop)
-                    dropped += 1
-                continue
-            verdict = str(ans.get("verdict") or "wrong_song")
-            prop.by = "ai"
-            prop.why = _verdict_why(verdict, str(ans.get("why") or ""), round(score * 100))
-
-        # Newly confirmed grey-zone mismatches -> create `wrong_lyrics` proposals.
-        new_tracks = [grey_new[tid][0] for tid in by_id if tid in grey_new]
-        albums = await albums_of(s, new_tracks) if new_tracks else {}
-        for tid, ans in by_id.items():
-            if tid not in grey_new:
-                continue
-            track, lyr, analysis, score, _l_lines, w_lines = grey_new[tid]
-            transcript = analysis.transcript_json if isinstance(analysis.transcript_json, list) else []
-            if not transcript:
-                continue
-            verdict = str(ans.get("verdict") or "wrong_song")
-            why = _verdict_why(verdict, str(ans.get("why") or ""), round(score * 100))
-            offered = await kinds.offer(
-                s,
-                kind="wrong_lyrics",
-                subject_type="track",
-                subject_id=track.id,
-                was={"hash": kind_common.text_hash(lyr), "variant_id": lyr.variant_id, "file_uid": analysis.file_uid},
-                to={"clear": True},
-                show={
-                    **track_show(track, albums),
-                    "match_ratio": score,
-                    "whisper_preview": "\n".join(w_lines[:4]),
-                },
-                by="ai",
-                sure=False,
-                why=why,
-            )
-            created += offered
-
+        grey_new = await _collect_new_grey_tracks(s, open_ids)
+        ai_created, ai_dropped = await _arbitrate_grey_zone(s, budget, grey_open, grey_new)
+        created += ai_created
+        dropped += ai_dropped
     if dropped or created:
         await s.flush()
     return created, dropped

@@ -17,20 +17,20 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from collections.abc import Mapping
 from itertools import zip_longest
 from time import monotonic
-from typing import Any
 
 from app.catalog import lookup
 from app.catalog.models import CatalogAlbum, CatalogArtist, CatalogNotFound, CatalogTrack
-from app.config import get_settings
+from app.config import MatchingCfg, get_settings
 from app.errors import EXTERNAL_ERRORS
 from app.identity.recordings import SAME_RECORDING_S
 from app.jobs.download_meta import complete_meta, meta_from_catalog
 from app.library.credits import main_artist
 from app.matching.normalize import has_cyrillic, normalize_artist, split_version, to_latin, version_kind
-from app.matching.score import artist_sim
-from app.matching.select import classify_scores, match_catalog
+from app.matching.score import ScoreBreakdown, artist_sim
+from app.matching.select import Verdict, classify_scores, match_catalog
 from app.services import svc
 
 log = logging.getLogger(__name__)
@@ -41,7 +41,7 @@ SAME_LENGTH_S = SAME_RECORDING_S  # two lengths this near are one recording's
 DOUBT_LENGTH_S = 5  # a record whose length differs by more is not surely the file's recording
 
 
-def names_of(tags: dict[str, Any], file_name: str) -> tuple[str, str]:
+def names_of(tags: Mapping[str, object], file_name: str) -> tuple[str, str]:
     """(artist, title) of a file: its tags; what they do not say — out of «Artist - Title» of its name."""
     artist, title = str(tags.get("artist") or "").strip(), str(tags.get("title") or "").strip()
     stem = _EXT.sub("", file_name or "")
@@ -138,7 +138,7 @@ TITLE_SURE = 0.85  # a name as like as this is the file's name, spelt a little o
 TITLE_FLOOR = 0.6  # a record named less like the file than this is not «like» it, whoever made it
 
 
-def _unstarred(t: Any, title: str) -> Any:
+def _unstarred(t: CatalogTrack, title: str) -> CatalogTrack:
     """The catalog hides rude words under stars («Д*******М — НЕТ!»). A name that is the file's under them is the
     file's name: the record is weighed, and filed, under the name written out."""
     if "*" not in t.title:
@@ -148,8 +148,10 @@ def _unstarred(t: Any, title: str) -> Any:
     return t.model_copy(update={"title": title}) if re.fullmatch(mask, plain(title)) else t
 
 
-def _weigh(found: list[Any], artist: str, raw_title: str, album: str | None, duration: int | None, version: str | None,
-           cfg: Any) -> tuple[list[tuple[Any, Any]], str]:
+def _weigh(
+    found: list[CatalogTrack], artist: str, raw_title: str, album: str | None, duration: int | None, version: str | None,
+    cfg: MatchingCfg,
+) -> tuple[list[tuple[CatalogTrack, ScoreBreakdown]], Verdict]:
     """The records that may be the file's, the likest first, and what they come to. One song stands in the catalog
     several times — a single, its album, the album's new edition: those are not rivals of each other, so the
     likest record is «the one» when no *other song* comes near it."""
@@ -161,7 +163,7 @@ def _weigh(found: list[Any], artist: str, raw_title: str, album: str | None, dur
     scored.sort(key=lambda row: (-row[1].total, lookup.SOURCE_PRIORITY.get(row[0].source, len(lookup.SOURCE_PRIORITY))))
     top = scored[0][0]
 
-    def same_song(t: Any) -> bool:
+    def same_song(t: CatalogTrack) -> bool:
         return (_words(t.title).casefold() == _words(top.title).casefold()
                 and bool(t.duration_s and top.duration_s and abs(t.duration_s - top.duration_s) <= SAME_LENGTH_S))
 
@@ -176,7 +178,7 @@ _kinds: dict[str, str] = {}  # a track's ref -> the kind of the release it stand
 _RANKS = {"album": 0, "ep": 1, "compile": 2, "single": 3}
 
 
-def _release_rank(t: Any) -> int:
+def _release_rank(t: CatalogTrack) -> int:
     """How much a release is a song's home: an album before an EP, an EP before a single."""
     kind = _kinds.get(t.ref) or ("single" if _same_name(t.album_title, t.title) else "album")
     return _RANKS.get(kind, 1)
@@ -186,7 +188,7 @@ def _same_name(a: str | None, b: str | None) -> bool:
     return bool(a and b) and " ".join(a.split()).casefold() == " ".join(b.split()).casefold()
 
 
-def _of_album(scored: list[tuple[Any, Any]], album: str | None) -> Any:
+def _of_album(scored: list[tuple[CatalogTrack, ScoreBreakdown]], album: str | None) -> CatalogTrack:
     """The likest record — and, where the song stands on several releases (a single, then the album), the one on
     the release the file itself names: files of one album stay one album."""
     top = scored[0][0]
@@ -201,7 +203,7 @@ def _of_album(scored: list[tuple[Any, Any]], album: str | None) -> Any:
     return top
 
 
-def _theirs(t: Any, sc: Any, title: str, album: str | None, duration: int | None, cfg: Any) -> bool:
+def _theirs(t: CatalogTrack, sc: ScoreBreakdown, title: str, album: str | None, duration: int | None, cfg: MatchingCfg) -> bool:
     """A record that may be the file's at all: of the file's artist — or, under another name of theirs (an album
     put out as «M00NCHILD»), the same name on the same album over the same length. A song of the same name by
     somebody else is not a record «like» the file: it is another song."""
@@ -218,13 +220,13 @@ def _theirs(t: Any, sc: Any, title: str, album: str | None, duration: int | None
     return _on_the_album(t, sc, title, album)
 
 
-def _other_name(t: Any, sc: Any, title: str, album: str | None, duration: int | None) -> bool:
+def _other_name(t: CatalogTrack, sc: ScoreBreakdown, title: str, album: str | None, duration: int | None) -> bool:
     """The record is the file's under another name of its artist: the same name of the song, on the album the file
     names, over the same length — three things that do not agree by chance."""
     return _on_the_album(t, sc, title, album) and bool(duration and t.duration_s and abs(duration - t.duration_s) <= SAME_LENGTH_S)
 
 
-def _on_the_album(t: Any, sc: Any, title: str, album: str | None) -> bool:
+def _on_the_album(t: CatalogTrack, sc: ScoreBreakdown, title: str, album: str | None) -> bool:
     """A song of the file's name on the album the file names: likely the file's song, whoever the catalog credits
     it to and whatever its length — if not surely (`_other_name`), then to be settled by the sound."""
     return _same_name(t.album_title, album) and (sc.title >= 0.95 or _goes_on(title, t.title))
@@ -249,7 +251,7 @@ def _mmss(s: int | float | None) -> str:
     return f"{int(s) // 60}:{int(s) % 60:02d}" if s else "?"
 
 
-async def of_file(tags: dict[str, Any], file_name: str, duration_s: float | None) -> dict[str, Any]:
+async def of_file(tags: Mapping[str, object], file_name: str, duration_s: float | None) -> dict[str, object]:
     """{state: "found" | "doubt" | "none", why, meta}: `meta` — the record as a download carries it
     (`jobs.download_meta.meta_from_catalog`), with its title and artist line."""
     artist, raw_title = names_of(tags, file_name)
@@ -269,12 +271,18 @@ async def of_file(tags: dict[str, Any], file_name: str, duration_s: float | None
     asks.append(wanted)
     # the album the file names, to look for the song on: a name of its own — or the track's (an album has a song
     # of its name), only not «Single» and the like, which name nothing
-    album = None if single_album(tags.get("album"), "") else str(tags.get("album"))
+    raw_album = tags.get("album")
+    album_tag = raw_album if isinstance(raw_album, str) else None
+    album = None if single_album(album_tag, "") else album_tag
     # …and the album it names as its release: not the track's own name — that is how a single is tagged, and a
     # single's song is filed on its album where it has one
-    release = None if single_album(tags.get("album"), raw_title) else album
+    release = None if single_album(album_tag, raw_title) else album
     cfg = get_settings().cfg.matching
-    found, seen, failed, scored, verdict = [], set(), None, [], "not_found"
+    found: list[CatalogTrack] = []
+    seen: set[str] = set()
+    failed: lookup.CatalogUnavailable | None = None
+    scored: list[tuple[CatalogTrack, ScoreBreakdown]] = []
+    verdict: Verdict = "not_found"
     for ask in dict.fromkeys(a for a in asks if a.strip()):
         try:
             got, _ = await lookup.track_page(ask, 0, 25 if ask == wanted else 10)
@@ -342,7 +350,7 @@ async def of_file(tags: dict[str, Any], file_name: str, duration_s: float | None
     return {"state": "doubt" if why else "found", "why": why, "meta": await meta_of(top)}
 
 
-async def of_ref(ref: str) -> dict[str, Any]:
+async def of_ref(ref: str) -> dict[str, object]:
     """The record the listener picked by hand: it is the file's, no doubt about it."""
     src, _, ident = ref.partition(":")
     if src not in lookup.SOURCE_PRIORITY or not ident:
@@ -350,7 +358,7 @@ async def of_ref(ref: str) -> dict[str, Any]:
     return {"state": "found", "why": None, "meta": await meta_of(await svc.track(ref)), "by_hand": True}
 
 
-async def meta_of(t: Any) -> dict[str, Any]:
+async def meta_of(t: CatalogTrack) -> dict[str, object]:
     album = None
     if t.source == "dz":
         # The Deezer tracklist may only credit the main artist.

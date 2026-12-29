@@ -132,9 +132,9 @@ async def test_discography_stream_reports_active_catalogs_and_pending_spotify(en
         release = CatalogAlbum(ref=f"{source}:600", source=source, id="600", title=f"{source} album", artist=a.name)
         return ArtistPage(artist=a, albums=[release])
 
-    pages = {source: page(source) for source in ("dz", "sp")}
+    pages = {source: page(source) for source in ("am", "sp")}
     async with session_scope() as s:
-        who = await artists.who(s, "TAK", "dz:50")
+        who = await artists.who(s, "TAK", "am:50")
         await profiles.tie_profile(s, who.id, "sp:50")
         await profiles.tie_profile(s, who.id, "ym:50")
 
@@ -145,12 +145,12 @@ async def test_discography_stream_reports_active_catalogs_and_pending_spotify(en
         return pages[source]
 
     albums_started = asyncio.Event()
-    deezer_requests = 0
+    apple_requests = 0
     background_pending = True
 
     async def get_album(ref):
         source = ref.partition(":")[0]
-        if source == "dz":
+        if source == "am":
             await albums_started.wait()
         return pages[source].albums[0]
 
@@ -160,25 +160,28 @@ async def test_discography_stream_reports_active_catalogs_and_pending_spotify(en
     monkeypatch.setattr(artist_page, "get_artist_page", get_artist_page)
     monkeypatch.setattr(release_records, "get_album", get_album)
     monkeypatch.setattr(svc.spotify, "discography", spotify_discography)
+    # Use clean catalogs (am/sp/ym): Deezer is intentionally skipped when a clean catalog profile is tied.
+    monkeypatch.setattr(svc, "apple", object())
     monkeypatch.setattr(svc, "yandex", object())
+    monkeypatch.setattr(svc, "musicbrainz", None)
 
     async def capture(scope, receive, send):
         async def observe(message):
-            nonlocal deezer_requests
+            nonlocal apple_requests
             await send(message)
             if message["type"] != "http.response.body" or not message.get("body"):
                 return
             event = json.loads(message["body"])
-            if event == {"type": "source", "data": {"service": "deezer", "state": "searching"}}:
-                deezer_requests += 1
-                if deezer_requests == 2:  # the album request starts after the artist response
+            if event == {"type": "source", "data": {"service": "applemusic", "state": "searching"}}:
+                apple_requests += 1
+                if apple_requests == 2:  # the album request starts after the artist response
                     albums_started.set()
 
         await env["app"](scope, receive, observe)
 
     transport = httpx.ASGITransport(app=capture)
     async with httpx.AsyncClient(transport=transport, base_url="http://hub.test", cookies=env["client"].cookies) as c:
-        path = "/api/catalog/artist/dz:50/discography"
+        path = "/api/catalog/artist/am:50/discography"
         headers = {"Accept": "application/x-ndjson"}
         for pending in (True, False):
             background_pending = pending
@@ -186,10 +189,10 @@ async def test_discography_stream_reports_active_catalogs_and_pending_spotify(en
             assert r.status_code == 200 and r.headers["Content-Type"] == "application/x-ndjson"
             events = [json.loads(line) for line in r.text.splitlines()]
             states = {e["data"]["service"]: e["data"]["state"] for e in events if e["type"] == "source"}
-            assert states == ({"deezer": "ready", "yandex": "error", "spotify": "searching"} if pending else {})
+            assert states == ({"applemusic": "ready", "yandex": "error", "spotify": "searching"} if pending else {})
             assert events[-1]["type"] == "done" and events[-1]["data"]["spotify_pending"] is pending
             assert events[-1]["data"]["refreshing"]
-            assert {a["ref"] for a in events[-1]["data"]["albums"]} == {"dz:600", "sp:600"}
+            assert {a["ref"] for a in events[-1]["data"]["albums"]} == {"am:600", "sp:600"}
 
 
 async def test_two_artists_are_joined_and_one_may_be_set_apart(env):
@@ -449,7 +452,8 @@ async def test_yandexs_record_adds_releases_to_an_artists_page_and_not_its_most_
             top_tracks=[CatalogTrack(ref=f"{src}:t{n}", source=src, id=f"t{n}", title=title, artist=who, artists=[who], rank=rank)
                         for n, title, who, rank in top])
 
-    pages = {"dz:1": page("dz", 1, 2000, [(1, "ОКЕАНАРИУМ", "single"), (2, "Движение", "album")], [(1, "Давай поправимся", "Автостопом", 9)]),
+    # Use Spotify as the leading clean catalog because Deezer is intentionally demoted once Yandex is tied.
+    pages = {"sp:1": page("sp", 1, 2000, [(1, "ОКЕАНАРИУМ", "single"), (2, "Движение", "album")], [(1, "Давай поправимся", "Автостопом", 9)]),
              "ym:7": page("ym", 7, 200000, [(3, "ОКЕАНАРИУМ (prod. by Evil Xan)", "single"), (4, "Только в Яндексе", "album")],
                           [(2, "Утиль", "m0roks0n", None), (3, "Проблема", "Heart Sorrower", None)])}
 
@@ -468,11 +472,12 @@ async def test_yandexs_record_adds_releases_to_an_artists_page_and_not_its_most_
 
     monkeypatch.setattr(artist_page, "get_artist_page", get_artist_page)
     monkeypatch.setattr(svc, "yandex", Yandex())
-    got = (await env["client"].get("/api/catalog/artist/dz:1")).json()
-    assert got["profiles"] == ["dz:1", "ym:7"]  # tied: the same name, a release in common; Deezer's record leads
+    monkeypatch.setattr(svc, "musicbrainz", None)
+    got = (await env["client"].get("/api/catalog/artist/sp:1")).json()
+    assert got["profiles"] == ["sp:1", "ym:7"]  # tied: the same name, a release in common; Spotify's record leads
     assert [t["title"] for t in got["top_tracks"]] == ["Давай поправимся"]
     found_in = {a["title"]: a["found_in"] for a in [*got["albums"], *got["singles"]]}
-    assert found_in == {"Движение": ["deezer"], "ОКЕАНАРИУМ": ["deezer", "yandex"], "Только в Яндексе": ["yandex"]}
+    assert found_in == {"Движение": ["spotify"], "ОКЕАНАРИУМ": ["spotify", "yandex"], "Только в Яндексе": ["yandex"]}
     yandex = next(x for x in got["sources"] if x["service"] == "yandex")
     assert (yandex["listeners"], yandex["url"]) == (4321, "https://music.yandex.ru/artist/7")
 
@@ -483,15 +488,15 @@ async def test_yandexs_record_adds_releases_to_an_artists_page_and_not_its_most_
     from app.library import artists
     from app.models.system import Job
 
-    pages["sp:8"] = page("sp", 8, 0, [], [])
+    pages["am:8"] = page("am", 8, 0, [(9, "Движение", "album")], [])
     async with session_scope() as s:
-        who = await artists.by_ref(s, "dz:1")
-        await profiles.tie_profile(s, who.id, "sp:8")
+        who = await artists.by_ref(s, "sp:1")
+        await profiles.tie_profile(s, who.id, "am:8")
         await s.commit()
 
     async def spotify_discography(id_, *, wait=False):
-        assert id_ == "8"
-        return page("sp", 8, 0, [(9, "Движение", "album")], []).albums, False, False
+        assert id_ == "1"
+        return pages["sp:1"].albums, False, False
 
     async def get_album(ref):
         from app.catalog.models import CatalogNotFound
@@ -501,9 +506,10 @@ async def test_yandexs_record_adds_releases_to_an_artists_page_and_not_its_most_
             raise CatalogNotFound(ref)
         return found
 
+    monkeypatch.setattr(svc, "apple", object())
     monkeypatch.setattr(svc.spotify, "discography", spotify_discography)
     monkeypatch.setattr(release_records, "get_album", get_album)
-    path = "/api/catalog/artist/dz:1/discography"
+    path = "/api/catalog/artist/sp:1/discography"
     saved = await env["client"].get(path)
     assert saved.status_code == 200 and saved.json()["refreshing"]
     async with session_scope() as s:
@@ -511,7 +517,7 @@ async def test_yandexs_record_adds_releases_to_an_artists_page_and_not_its_most_
     await discography_pages.refresh(job)
     result = await env["client"].get(path)
     assert result.status_code == 200
-    found_in["Движение"] = ["deezer", "spotify"]
+    found_in["Движение"] = ["spotify", "applemusic"]
     assert {a["title"]: a["found_in"] for a in result.json()["albums"]} == found_in
 
 
@@ -525,6 +531,7 @@ async def test_popular_tracks_fill_missing_covers_from_the_library_and_catalog(e
     from app.catalog.models import CatalogAlbum, CatalogArtist, CatalogTrack
     from app.db import session_scope
     from app.library.artwork import album_cover_url
+    from app.library.layout import library_abs
     from app.models.artists import Artist
     from app.models.library import Album
     from app.services import svc
@@ -540,6 +547,10 @@ async def test_popular_tracks_fill_missing_covers_from_the_library_and_catalog(e
         for key, title in (("owned", "Owned"), ("album", "On an album"), ("remote", "Catalog only"))
     ]
     release.album_ref = catalog_album.ref
+    # Local cover file must exist on disk (missing files intentionally fall back to catalog art).
+    cover_file = library_abs("cover.jpg")
+    cover_file.parent.mkdir(parents=True, exist_ok=True)
+    cover_file.write_bytes(b"jpg")
     async with session_scope() as s:
         who = Artist(name=profile.name)
         album = Album(uid=str(uuid4()), title="Library album", album_artist=profile.name, cover_path="cover.jpg")
