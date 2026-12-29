@@ -24,6 +24,7 @@ import { PlaybackTransferOffer } from './components/PlaybackDevices';
 import { ScrobblerBridge } from './components/ScrobblerBridge';
 import { UpdateBanner } from './components/UpdateBanner';
 import { MiniPlayer, PlayerSpacer } from './components/MiniPlayer';
+import { QueueSwipeOverlay } from './components/QueueSwipeOverlay';
 import { Sidebar } from './components/Sidebar';
 import { closeAccountOverlays, Overlays } from './components/Overlays';
 import { SelectionBar } from './components/SelectionBar';
@@ -671,6 +672,7 @@ export function App() {
           ) : !hideMobileDock ? (
             <>
               <MiniPlayer />
+              <QueueSwipeOverlay />
               <TabBar active={resolved?.tab ?? null} last={lastByTab} />
             </>
           ) : null}

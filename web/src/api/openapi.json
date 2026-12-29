@@ -23730,6 +23730,16 @@
       "title": "Filter Bar Style",
       "default": "ribbon"
      },
+     "queue_swipe_style": {
+      "type": "string",
+      "enum": [
+       "fly",
+       "stack",
+       "undo"
+      ],
+      "title": "Queue Swipe Style",
+      "default": "fly"
+     },
      "ui_prefs_synced": {
       "type": "boolean",
       "title": "Ui Prefs Synced",
@@ -23754,6 +23764,7 @@
      "dock_lyric",
      "pill_wave",
      "filter_bar_style",
+     "queue_swipe_style",
      "ui_prefs_synced"
     ],
     "title": "AppearanceOut"
@@ -23951,6 +23962,22 @@
        }
       ],
       "title": "Filter Bar Style"
+     },
+     "queue_swipe_style": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "fly",
+         "stack",
+         "undo"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Queue Swipe Style"
      }
     },
     "type": "object",

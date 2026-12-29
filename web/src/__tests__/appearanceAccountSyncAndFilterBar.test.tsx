@@ -157,7 +157,9 @@ import {
   putAppearance,
   sanitizeAppearance,
   setFilterBarStyle,
+  setQueueSwipeStyle,
   useAppearance,
+  useQueueSwipeStyle,
 } from '../lib/appearance';
 import { setPillWaveEnabled } from '../lib/pillWave';
 import { queryClient } from '../lib/queryClient';
@@ -251,8 +253,10 @@ describe('account-synced appearance UI preferences & filter_bar_style', () => {
     vi.restoreAllMocks();
   });
 
-  it('sanitizes all 8 UI preference fields and syncs optimistic changes to PUT /api/auth/appearance', async () => {
-    expect(sanitizeAppearance({ filter_bar_style: 'unknown', player_card_style: 'bad' })).toEqual(DEFAULT_APPEARANCE);
+  it('sanitizes all 9 UI preference fields and syncs optimistic changes to PUT /api/auth/appearance', async () => {
+    expect(
+      sanitizeAppearance({ filter_bar_style: 'unknown', player_card_style: 'bad', queue_swipe_style: 'laser' }),
+    ).toEqual(DEFAULT_APPEARANCE);
 
     const uid = 42;
     setApiAccount(uid);
@@ -266,6 +270,7 @@ describe('account-synced appearance UI preferences & filter_bar_style', () => {
     setDockLyricEnabled(true);
     setPillWaveEnabled(true);
     setFilterBarStyle('icon');
+    setQueueSwipeStyle('undo');
 
     expect(getAppearanceSnapshot(uid)).toMatchObject({
       beat_icon: false,
@@ -276,8 +281,10 @@ describe('account-synced appearance UI preferences & filter_bar_style', () => {
       dock_lyric: true,
       pill_wave: true,
       filter_bar_style: 'icon',
+      queue_swipe_style: 'undo',
     });
     expect(getFilterBarStyle()).toBe('icon');
+    expect(useQueueSwipeStyle()).toBe('undo');
 
     await vi.waitFor(() => {
       expect(vi.mocked(hubFetch)).toHaveBeenCalledWith(
@@ -286,11 +293,12 @@ describe('account-synced appearance UI preferences & filter_bar_style', () => {
       );
     });
     const lastBody = JSON.parse((vi.mocked(hubFetch).mock.lastCall?.[1] as { body?: string })?.body ?? '{}');
-    expect(lastBody).toEqual({ filter_bar_style: 'icon' });
+    expect(lastBody).toEqual({ queue_swipe_style: 'undo' });
     // Logged-in updates must never leak back into un-namespaced LEGACY_KEYS.
     expect(localStorage.getItem('hm-beat-icon')).toBeNull();
     expect(localStorage.getItem('hm-player-card-style')).toBeNull();
     expect(localStorage.getItem('hm-pill-wave')).toBeNull();
+    expect(localStorage.getItem('hm_queue_swipe_style')).toBeNull();
   });
 
   it('migrates legacy localStorage preferences once when ui_prefs_synced is false, clears legacy keys, and skips empty fresh devices', async () => {
@@ -303,6 +311,7 @@ describe('account-synced appearance UI preferences & filter_bar_style', () => {
     localStorage.setItem('hm-seek-preview-style', 'drum');
     localStorage.setItem('hm-dock-lyric', '1');
     localStorage.setItem('hm-pill-wave', '1');
+    localStorage.setItem('hm_queue_swipe_style', 'stack');
 
     // Simulate fetched server payload with ui_prefs_synced: false (dataUpdatedAt > 0).
     queryClient.setQueryData(appearanceQueryKey(uid), { ...DEFAULT_APPEARANCE, ui_prefs_synced: false });
@@ -336,6 +345,7 @@ describe('account-synced appearance UI preferences & filter_bar_style', () => {
       seek_preview_style: 'drum',
       dock_lyric: true,
       pill_wave: true,
+      queue_swipe_style: 'stack',
     });
     for (const k of [
       'hm-beat-icon',
@@ -345,6 +355,7 @@ describe('account-synced appearance UI preferences & filter_bar_style', () => {
       'hm-seek-preview-style',
       'hm-dock-lyric',
       'hm-pill-wave',
+      'hm_queue_swipe_style',
     ]) {
       expect(localStorage.getItem(k)).toBeNull();
     }

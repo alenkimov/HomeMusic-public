@@ -8571,6 +8571,12 @@ export interface components {
              */
             filter_bar_style: "ribbon" | "icon";
             /**
+             * Queue Swipe Style
+             * @default fly
+             * @enum {string}
+             */
+            queue_swipe_style: "fly" | "stack" | "undo";
+            /**
              * Ui Prefs Synced
              * @default false
              */
@@ -8608,6 +8614,8 @@ export interface components {
             pill_wave?: boolean | null;
             /** Filter Bar Style */
             filter_bar_style?: ("ribbon" | "icon") | null;
+            /** Queue Swipe Style */
+            queue_swipe_style?: ("fly" | "stack" | "undo") | null;
         };
         /** AppendIn */
         AppendIn: {

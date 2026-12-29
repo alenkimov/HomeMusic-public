@@ -93,29 +93,47 @@ function canWriteDirectly() {
   return hubReachable() && !waiting().some((change) => change.kind === 'queue-add' || change.kind === 'queue-remove');
 }
 
-/** Queue the same ordered request online and offline. The local entries use the server's idempotency keys. */
-export async function addToQueue(tracks: readonly ListenTrack[], options?: { front?: boolean }): Promise<number> {
+async function enqueueTracks(
+  tracks: readonly ListenTrack[],
+  options?: { front?: boolean },
+): Promise<{ count: number; firstEntryKey: string | null }> {
   const user = account;
-  if (!tracks.length || user === null) return 0;
+  if (!tracks.length || user === null) return { count: 0, firstEntryKey: null };
   const front = Boolean(options?.front);
   let count = 0;
+  let firstEntryKey: string | null = null;
   try {
     for (let i = 0; i < tracks.length && user === account; i += 400) {
       const batch = tracks.slice(i, i + 400);
       const key = newEventId();
-      if (keep({ kind: 'queue-add', key, tracks: batch, ...(front ? { front: true } : {}) })) count += batch.length;
-      else if (canWriteDirectly()) {
-        count += (await api.appendManualQueue(batch, user, key, [], front)).count;
+      if (keep({ kind: 'queue-add', key, tracks: batch, ...(front ? { front: true } : {}) })) {
+        count += batch.length;
+        firstEntryKey ??= queueSourceKey(key, 0);
+      } else if (canWriteDirectly()) {
+        const added = (await api.appendManualQueue(batch, user, key, [], front)).count;
+        count += added;
+        if (added > 0) firstEntryKey ??= queueSourceKey(key, 0);
         await refreshManualQueue();
+      } else {
+        throw new Error('Не удалось сохранить очередь на устройстве');
       }
-      else throw new Error('Не удалось сохранить очередь на устройстве');
     }
   } catch (e) {
     toast(errorMessage(e), 'error');
   } finally {
     if (user === account && hubReachable()) void flushOutbox();
   }
-  return count;
+  return { count, firstEntryKey: count > 0 ? firstEntryKey : null };
+}
+
+/** Queue the same ordered request online and offline. The local entries use the server's idempotency keys. */
+export async function addToQueue(tracks: readonly ListenTrack[], options?: { front?: boolean }): Promise<number> {
+  return (await enqueueTracks(tracks, options)).count;
+}
+
+/** Queue a single track and return its exact `web:<key>:0` entry key when enqueued, or `null` otherwise. */
+export async function addOneToQueue(track: ListenTrack, options?: { front?: boolean }): Promise<string | null> {
+  return (await enqueueTracks([track], options)).firstEntryKey;
 }
 
 /** Insert tracks at the very front of the manual queue so they play immediately after the current track. */

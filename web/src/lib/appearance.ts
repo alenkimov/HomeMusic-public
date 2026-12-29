@@ -19,6 +19,8 @@ export const SEEK_PREVIEW_STYLES = ['tape', 'drum'] as const;
 export type SeekPreviewStyle = (typeof SEEK_PREVIEW_STYLES)[number];
 export const FILTER_BAR_STYLES = ['ribbon', 'icon'] as const;
 export type FilterBarStyle = (typeof FILTER_BAR_STYLES)[number];
+export const QUEUE_SWIPE_STYLES = ['fly', 'stack', 'undo'] as const;
+export type QueueSwipeStyle = (typeof QUEUE_SWIPE_STYLES)[number];
 
 export interface AppearanceData {
   accent: string;
@@ -37,6 +39,7 @@ export interface AppearanceData {
   dock_lyric: boolean;
   pill_wave: boolean;
   filter_bar_style: FilterBarStyle;
+  queue_swipe_style: QueueSwipeStyle;
   ui_prefs_synced: boolean;
 }
 
@@ -56,6 +59,7 @@ export interface AppearancePatch {
   dock_lyric?: boolean;
   pill_wave?: boolean;
   filter_bar_style?: FilterBarStyle;
+  queue_swipe_style?: QueueSwipeStyle;
 }
 
 export const PRESET_ACCENTS = {
@@ -87,6 +91,7 @@ export const DEFAULT_APPEARANCE: AppearanceData = {
   dock_lyric: false,
   pill_wave: false,
   filter_bar_style: 'ribbon',
+  queue_swipe_style: 'fly',
   ui_prefs_synced: false,
 };
 
@@ -103,6 +108,7 @@ const LEGACY_KEYS = {
   seekPreviewStyle: 'hm-seek-preview-style',
   dockLyric: 'hm-dock-lyric',
   pillWave: 'hm-pill-wave',
+  queueSwipeStyle: 'hm_queue_swipe_style',
 } as const;
 const BUILTIN_ICON_IDS = new Set(['plectrum', 'crystal', 'spirit']);
 const LANG_CODE_RE = /^[a-z]{2,8}(?:-[a-z0-9]{2,8})?$/;
@@ -256,6 +262,7 @@ export function sanitizeAppearance(raw: unknown): AppearanceData {
     dock_lyric: boolOrDefault(obj.dock_lyric, DEFAULT_APPEARANCE.dock_lyric),
     pill_wave: boolOrDefault(obj.pill_wave, DEFAULT_APPEARANCE.pill_wave),
     filter_bar_style: normalizeChoice(obj.filter_bar_style, FILTER_BAR_STYLES) ?? DEFAULT_APPEARANCE.filter_bar_style,
+    queue_swipe_style: normalizeChoice(obj.queue_swipe_style, QUEUE_SWIPE_STYLES) ?? DEFAULT_APPEARANCE.queue_swipe_style,
     ui_prefs_synced: boolOrDefault(obj.ui_prefs_synced, DEFAULT_APPEARANCE.ui_prefs_synced),
   };
 }
@@ -414,6 +421,8 @@ function readLegacyUiPrefsPatch(): AppearancePatch {
   if (forYouRaw !== null) patch.for_you_style = forYouRaw === 'sleeves' ? 'sleeves' : 'cards';
   const seekValid = normalizeChoice(readStorageItem(LEGACY_KEYS.seekPreviewStyle), SEEK_PREVIEW_STYLES);
   if (seekValid) patch.seek_preview_style = seekValid;
+  const queueSwipeValid = normalizeChoice(readStorageItem(LEGACY_KEYS.queueSwipeStyle), QUEUE_SWIPE_STYLES);
+  if (queueSwipeValid) patch.queue_swipe_style = queueSwipeValid;
   return patch;
 }
 
@@ -425,6 +434,7 @@ function mirrorLegacyUiPrefStorage(patch: AppearancePatch): void {
   if (patch.player_card_style !== undefined) writeStorageItem(LEGACY_KEYS.playerCardStyle, patch.player_card_style);
   if (patch.for_you_style !== undefined) writeStorageItem(LEGACY_KEYS.forYouStyle, patch.for_you_style);
   if (patch.seek_preview_style !== undefined) writeStorageItem(LEGACY_KEYS.seekPreviewStyle, patch.seek_preview_style);
+  if (patch.queue_swipe_style !== undefined) writeStorageItem(LEGACY_KEYS.queueSwipeStyle, patch.queue_swipe_style);
 }
 
 function clearLegacyUiPrefStorage(): void {
@@ -446,7 +456,8 @@ export type AppearanceUiKey =
   | 'seek_preview_style'
   | 'dock_lyric'
   | 'pill_wave'
-  | 'filter_bar_style';
+  | 'filter_bar_style'
+  | 'queue_swipe_style';
 
 export const getAppearanceSnapshot = (uid?: number): AppearanceData =>
   uid != null ? sanitizeAppearance(queryClient.getQueryData<AppearanceData>(appearanceQueryKey(uid)) ?? readCachedAppearance(uid)) : readStableLastAppearance();
@@ -475,6 +486,14 @@ export function updateAppearanceUi(patch: AppearancePatch): void {
 export const getFilterBarStyle = (): FilterBarStyle => getAppearanceUiSnapshot().filter_bar_style;
 export const setFilterBarStyle = (style: FilterBarStyle): void => updateAppearanceUi({ filter_bar_style: style });
 export const useFilterBarStyle = (): FilterBarStyle => useAppearanceField('filter_bar_style');
+
+export function useQueueSwipeStyle(): QueueSwipeStyle {
+  return useAppearanceField('queue_swipe_style');
+}
+export function setQueueSwipeStyle(style: QueueSwipeStyle): void {
+  if (!QUEUE_SWIPE_STYLES.includes(style)) return;
+  updateAppearanceUi({ queue_swipe_style: style });
+}
 
 function migrateLegacyUiPrefsOnce(uid: number, serverData: AppearanceData): void {
   if (serverData.ui_prefs_synced) return;
@@ -535,7 +554,13 @@ function pendingAppearanceKey(uid: number | undefined): string {
 }
 
 function pickPatchChoice<
-  K extends 'translate_mode' | 'player_card_style' | 'for_you_style' | 'seek_preview_style' | 'filter_bar_style',
+  K extends
+    | 'translate_mode'
+    | 'player_card_style'
+    | 'for_you_style'
+    | 'seek_preview_style'
+    | 'filter_bar_style'
+    | 'queue_swipe_style',
 >(
   obj: Record<string, unknown>,
   key: K,
@@ -574,6 +599,7 @@ function extractCleanPatch(raw: unknown, fallbackOnInvalid: boolean): Appearance
   pickPatchChoice(obj, 'for_you_style', FOR_YOU_STYLES, fallbackOnInvalid, patch);
   pickPatchChoice(obj, 'seek_preview_style', SEEK_PREVIEW_STYLES, fallbackOnInvalid, patch);
   pickPatchChoice(obj, 'filter_bar_style', FILTER_BAR_STYLES, fallbackOnInvalid, patch);
+  pickPatchChoice(obj, 'queue_swipe_style', QUEUE_SWIPE_STYLES, fallbackOnInvalid, patch);
   return patch;
 }
 

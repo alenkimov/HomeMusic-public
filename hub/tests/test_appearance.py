@@ -24,6 +24,7 @@ _DEFAULT_UI_PREFS: dict[str, object] = {
     "dock_lyric": False,
     "pill_wave": False,
     "filter_bar_style": "ribbon",
+    "queue_swipe_style": "fly",
     "ui_prefs_synced": False,
 }
 
@@ -145,6 +146,12 @@ def test_ui_prefs_normalization_and_sanitize() -> None:
     with pytest.raises(ValueError, match="Стиль панели фильтров"):
         appearance.normalize_filter_bar_style("chips")
 
+    assert appearance.normalize_queue_swipe_style(" STACK ") == "stack"
+    assert appearance.normalize_queue_swipe_style("Undo") == "undo"
+    for bad_swipe in (None, "bounce"):
+        with pytest.raises(ValueError, match="Неизвестный стиль анимации свайпа в очередь"):
+            appearance.normalize_queue_swipe_style(bad_swipe)
+
     # Legacy DB row with one UI pref (even without explicit ui_prefs_synced key) counts as synced
     partial = appearance._sanitize_state({"player_card_style": "SMOKED", "beat_icon": False})
     assert partial["player_card_style"] == "smoked"
@@ -161,6 +168,7 @@ def test_ui_prefs_normalization_and_sanitize() -> None:
         "dock_lyric": "true",
         "pill_wave": None,
         "filter_bar_style": "bad",
+        "queue_swipe_style": "bad",
         "ui_prefs_synced": "yes",
     })
     assert corrupt["beat_icon"] is True
@@ -171,6 +179,7 @@ def test_ui_prefs_normalization_and_sanitize() -> None:
     assert corrupt["dock_lyric"] is False
     assert corrupt["pill_wave"] is False
     assert corrupt["filter_bar_style"] == "ribbon"
+    assert corrupt["queue_swipe_style"] == "fly"
     assert corrupt["ui_prefs_synced"] is True
 
     assert appearance._sanitize_state({"accent": "blue", "ui_prefs_synced": False, "beat_icon": True})["ui_prefs_synced"] is False
@@ -470,7 +479,7 @@ async def test_ui_prefs_sync_lifecycle_and_validation(db_env) -> None:
             assert icon_res.status_code == 200
             assert icon_res.json()["ui_prefs_synced"] is False
 
-            # Uploading any of the 8 UI fields flips ui_prefs_synced=True
+            # Uploading any of the 9 UI fields flips ui_prefs_synced=True
             sync_res = await alice.put(
                 "/api/auth/appearance",
                 json={
@@ -482,6 +491,7 @@ async def test_ui_prefs_sync_lifecycle_and_validation(db_env) -> None:
                     "dock_lyric": True,
                     "pill_wave": True,
                     "filter_bar_style": "icon",
+                    "queue_swipe_style": "stack",
                 },
             )
             assert sync_res.status_code == 200
@@ -495,6 +505,7 @@ async def test_ui_prefs_sync_lifecycle_and_validation(db_env) -> None:
             assert body["dock_lyric"] is True
             assert body["pill_wave"] is True
             assert body["filter_bar_style"] == "icon"
+            assert body["queue_swipe_style"] == "stack"
 
             # Persists on reload and stays isolated from bob
             reloaded = (await alice.get("/api/auth/appearance")).json()
@@ -502,6 +513,14 @@ async def test_ui_prefs_sync_lifecycle_and_validation(db_env) -> None:
             bob_body = (await bob.get("/api/auth/appearance")).json()
             assert bob_body["ui_prefs_synced"] is False
             assert bob_body["player_card_style"] == "solid"
+            assert bob_body["queue_swipe_style"] == "fly"
+
+            # Updating queue_swipe_style to "undo" persists on reload and keeps bob at "fly"
+            undo_res = await alice.put("/api/auth/appearance", json={"queue_swipe_style": "undo"})
+            assert undo_res.status_code == 200
+            assert undo_res.json()["queue_swipe_style"] == "undo"
+            assert (await alice.get("/api/auth/appearance")).json()["queue_swipe_style"] == "undo"
+            assert (await bob.get("/api/auth/appearance")).json()["queue_swipe_style"] == "fly"
 
             # Direct domain validation raises Russian ValueError on invalid enums
             async with db.session_scope() as s:
@@ -510,10 +529,17 @@ async def test_ui_prefs_sync_lifecycle_and_validation(db_env) -> None:
                     {"for_you_style": "bad"},
                     {"seek_preview_style": "bad"},
                     {"filter_bar_style": "bad"},
+                    {"queue_swipe_style": "bad"},
                 ):
                     with pytest.raises(ValueError):
                         await appearance.update_appearance(s, alice_id, **bad_kwargs)
 
             # Schema rejects invalid enum strings on PUT with 422
-            for field in ("player_card_style", "for_you_style", "seek_preview_style", "filter_bar_style"):
+            for field in (
+                "player_card_style",
+                "for_you_style",
+                "seek_preview_style",
+                "filter_bar_style",
+                "queue_swipe_style",
+            ):
                 assert (await alice.put("/api/auth/appearance", json={field: "bad"})).status_code == 422

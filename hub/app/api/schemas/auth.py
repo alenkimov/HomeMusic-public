@@ -231,6 +231,7 @@ class AppearanceOut(Schema):
     dock_lyric: bool = False
     pill_wave: bool = False
     filter_bar_style: Literal["ribbon", "icon"] = "ribbon"
+    queue_swipe_style: Literal["fly", "stack", "undo"] = "fly"
     ui_prefs_synced: bool = False
 
 
@@ -250,3 +251,4 @@ class AppearanceUpdateIn(Schema):
     dock_lyric: bool | None = None
     pill_wave: bool | None = None
     filter_bar_style: Literal["ribbon", "icon"] | None = None
+    queue_swipe_style: Literal["fly", "stack", "undo"] | None = None

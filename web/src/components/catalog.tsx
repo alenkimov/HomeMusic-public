@@ -13,7 +13,7 @@ import { useLasting } from '../lib/hooks';
 import { downloadRef, listen, touchTrack, useListen, useTrackListenPhase, watchOnScreen } from '../lib/listen';
 import { listenTrack } from '../lib/playList';
 import { type ListenTrack } from '../lib/listenTrack';
-import { addToQueue, addToQueueNext } from '../lib/manualQueue';
+import { performTrackSwipeQueue } from '../lib/queueSwipeFeedback';
 import { Link, albumPath, artistPath, enc } from '../lib/router';
 import { beginDragAction, dragActionOver, useDragMark } from '../lib/dragAction';
 import { beginDragSelect, dragSelectMoved, dragSelectOver, selectRange, showList, toggleSelected, useSelected, useSelectionCount, type SelTrack } from '../lib/selection';
@@ -27,7 +27,6 @@ import { ServiceIcon } from './ServiceBadge';
 import { AlbumSourceMarks, CatalogSourceMarks } from './CatalogSourceMarks';
 import { TRACK_COLUMN_LABELS, setTrackColumn, trackGrid, useTrackColumns, type TrackColumns } from '../lib/trackColumns';
 import { audienceKey } from '../lib/trackAudience';
-import { toast } from '../lib/ui';
 import { Icon } from './Icon';
 import { openShare, prefetchTrackLinks } from '../lib/shareTrack';
 import { useTags } from '../lib/tags';
@@ -532,8 +531,8 @@ export function TrackRow({
       if (!e.defaultPrevented) onPick(e);
     }} aria-selected={selected} data-track-row={releaseFeed || undefined}>
       <SwipeRow
-        right={{ icon: 'queue', onAction: () => { void (async () => { if (needsFile) return void toast('У трека нет файла: выберите его в меню', 'info'); if (await addToQueue([menuTrack.listen as ListenTrack])) toast('Добавлено в очередь', 'success', { label: 'Очередь', to: '/player' }, false, { icon: 'queue', sub: `«${displayTitle}»` }); })(); } }}
-        left={{ icon: 'queueNext', onAction: () => { void (async () => { if (needsFile) return void toast('У трека нет файла: выберите его в меню', 'info'); if (await addToQueueNext([menuTrack.listen as ListenTrack])) toast('Включится следующим', 'success', { label: 'Очередь', to: '/player' }, false, { icon: 'queueNext', sub: `«${displayTitle}»` }); })(); } }}
+        right={{ icon: 'queue', onAction: (ctx) => void performTrackSwipeQueue({ needsFile, track: menuTrack.listen, title: displayTitle, front: false, ctx }) }}
+        left={{ icon: 'queueNext', onAction: (ctx) => void performTrackSwipeQueue({ needsFile, track: menuTrack.listen, title: displayTitle, front: true, ctx }) }}
       >
         <div className={cx('flex min-h-16 items-center transition-colors duration-150', releaseFeed ? 'group/track min-w-0 gap-2 rounded-lg px-2 py-1 @min-[27rem]/releases:pr-2 [@media(hover:hover)]:hover:bg-fg/[0.06] active:bg-fg/[0.10]' : 'gap-1 pl-4 pr-1 active:bg-fg/[0.08]', selected && 'bg-accent/15', unreachable && 'opacity-40', grey)}>
           {releaseFeed ? (

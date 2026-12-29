@@ -6,6 +6,13 @@ const THRESHOLD = 84; // past it the action fires on release
 const MAX = 170;
 const EDGE = 24; // a swipe from the very edge of the screen is the browser's «back»
 
+export interface SwipeActionContext {
+  rowEl: HTMLDivElement | null;
+  coverEl: HTMLElement | null;
+  dir: 'left' | 'right';
+  dx: number;
+}
+
 /** A list row on a touch screen that is swiped aside: to the right — `right` (end of queue), to the left — `left`
  * (front of queue / play next). The plate under the row turns to the accent color once the action would fire; released
  * earlier, the row goes back and nothing happens. Crossing that point buzzes the phone. A vertical move scrolls the page as usual. */
@@ -14,12 +21,13 @@ export function SwipeRow({
   left,
   children,
 }: {
-  right?: { icon: IconName; onAction: () => void };
-  left?: { icon: IconName; armedIcon?: IconName; onAction: () => void };
+  right?: { icon: IconName; onAction: (ctx: SwipeActionContext) => void };
+  left?: { icon: IconName; armedIcon?: IconName; onAction: (ctx: SwipeActionContext) => void };
   children: ReactNode;
 }) {
   const [dx, setDx] = useState(0);
   const [dragging, setDragging] = useState(false);
+  const innerRef = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; y: number; lock: 'x' | 'y' | null; dx: number } | null>(null);
   const swiped = useRef(false);
 
@@ -59,8 +67,10 @@ export function SwipeRow({
     setDragging(false);
     setDx(0);
     if (!fire) return;
-    if (d.dx >= THRESHOLD) right?.onAction();
-    else if (d.dx <= -THRESHOLD) left?.onAction();
+    const rowEl = innerRef.current;
+    const coverEl = rowEl?.querySelector<HTMLElement>('img, [role="img"]') ?? null;
+    if (d.dx >= THRESHOLD) right?.onAction({ rowEl, coverEl, dir: 'right', dx: d.dx });
+    else if (d.dx <= -THRESHOLD) left?.onAction({ rowEl, coverEl, dir: 'left', dx: d.dx });
   };
 
   const armed = Math.abs(dx) >= THRESHOLD;
@@ -76,6 +86,7 @@ export function SwipeRow({
         </div>
       )}
       <div
+        ref={innerRef}
         onPointerDown={down}
         onPointerMove={move}
         onPointerUp={() => end(true)}
@@ -85,8 +96,8 @@ export function SwipeRow({
           e.preventDefault();
           e.stopPropagation();
         }}
-        className={cx('relative', side && 'bg-bg', !dragging && 'transition-transform duration-200')}
-        style={dx ? { transform: `translateX(${dx}px)` } : undefined}
+        className={cx('relative', side && 'bg-bg', !dragging && 'transition-transform duration-200 motion-reduce:transition-none')}
+        style={dx ? { transform: `translate3d(${dx}px, 0, 0)` } : undefined}
       >
         {children}
       </div>

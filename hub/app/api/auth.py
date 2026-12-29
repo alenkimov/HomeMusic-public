@@ -142,6 +142,7 @@ async def set_appearance(
             dock_lyric=body.dock_lyric,
             pill_wave=body.pill_wave,
             filter_bar_style=body.filter_bar_style,
+            queue_swipe_style=body.queue_swipe_style,
         )
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
