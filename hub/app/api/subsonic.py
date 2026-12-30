@@ -27,7 +27,9 @@ import base64
 import hashlib
 import json
 import logging
+import uuid
 from collections import OrderedDict
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import parse_qsl, urlencode
 from xml.sax.saxutils import escape, quoteattr
@@ -38,7 +40,7 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.background import BackgroundTask
 
-from app import accounts, guard, listen, playlists
+from app import accounts, guard, listen, playlists, plays
 from app.catalog import artist_page, lookup, release_records
 from app.catalog.identity import same_recording
 from app.catalog.models import CatalogAlbum, CatalogArtist, CatalogNotFound, CatalogTrack, split_ref
@@ -51,8 +53,11 @@ from app.jobs.queue import notify
 from app.jobs.schemas import DownloadIn
 from app.library.owned import annotate_albums, annotate_tracks
 from app.listen import state
+from app.mixes import context_seed, embedder, wave_picking
 from app.models.accounts import User
+from app.models.base import utcnow
 from app.net import make_client
+from app.play_events import PlayEventIn
 from app.security import decrypt
 from app.services import svc
 
@@ -65,6 +70,15 @@ SEARCH_LIMIT = 25
 SEARCH_ROW = 10  # albums and artists of the catalog a search adds
 SEARCH_TIMEOUT_S = 6  # the catalog is asked this long; the library's own answer never waits longer
 KNOWN_MAX = 5000
+WAVE_PLAYLIST_ID = "hmw-wave"
+WAVE_PLAYLIST_COUNT = 20
+SIMILAR_DEFAULT_COUNT = 50
+SIMILAR_MAX_COUNT = 100
+OPEN_SUBSONIC_EXTENSIONS = [
+    {"name": "formPost", "versions": [1]},
+    {"name": "songLyrics", "versions": [1]},
+    {"name": "sonicSimilarity", "versions": [1]},
+]
 PASSED = ("content-type", "content-length", "content-range", "accept-ranges", "etag", "last-modified", "cache-control",
           "content-disposition", "x-content-duration")
 # calls that name a song and can do without the catalog's one: an empty answer of their kind
@@ -444,6 +458,195 @@ async def _keep(refs: list[str], albums: list[str], user: User) -> None:
     notify()
 
 
+async def _tracks_to_subsonic(tracks: list[CatalogTrack], user: User) -> list[dict[str, object]]:
+    if not tracks:
+        return []
+    async with session_scope() as s:
+        annotated = await annotate_tracks(s, tracks, user.id)
+    entries: list[dict[str, object]] = []
+    for t in annotated:
+        entry: dict[str, object] = song(t)
+        if t.owned and t.nd_song_id:
+            entry["id"] = t.nd_song_id
+        entries.append(entry)
+    return entries
+
+
+async def _similar_songs(
+    endpoint: str,
+    request: Request,
+    params: list[tuple[str, str]],
+    user: User,
+    fmt: str | None,
+) -> Response:
+    raw_id = _one(params, "id")
+    count = max(1, min(SIMILAR_MAX_COUNT, _int(params, "count", SIMILAR_DEFAULT_COUNT)))
+    box_key = "similarSongs2" if endpoint == "getSimilarSongs2" else "similarSongs"
+    of = ext_of(raw_id)
+    seed_track: CatalogTrack | None = None
+    seed_keys: list[str] = []
+    if of is not None:
+        if of[0] != SONG:
+            return _ok(fmt, **{box_key: {}})
+        seed_track = await _track(of[1])
+        seed_keys = [of[1]]
+    elif raw_id:
+        seed_keys = [embedder.song_key(raw_id)]
+
+    similar: list[CatalogTrack] = []
+    seen_refs: set[str] = {seed_track.ref} if seed_track is not None else set()
+    if seed_keys and embedder.configured():
+        nn_tracks, _ = await context_seed.library_audio_nn(seed_keys, exclude_keys=set(seed_keys), limit=count)
+        for tr in nn_tracks:
+            if tr.ref not in seen_refs:
+                seen_refs.add(tr.ref)
+                similar.append(tr)
+
+    if of is not None and len(similar) < count and seed_track is not None and seed_track.artist_ref:
+        extra: list[CatalogTrack] = []
+        try:
+            if seed_track.artist_ref.startswith("dz:") and svc.deezer is not None:
+                extra = await svc.deezer.get_artist_radio(split_ref(seed_track.artist_ref)[1])
+            elif not seed_track.artist_ref.startswith("dz:"):
+                extra = (await artist_page.get_artist_page(seed_track.artist_ref)).top_tracks
+        except (HTTPException, CatalogNotFound, *EXTERNAL_ERRORS) as e:
+            log.debug("subsonic: fallback similar lookup failed for %s: %r", seed_track.ref, e)
+        for tr in extra:
+            if tr.ref not in seen_refs and not same_recording(seed_track, tr):
+                seen_refs.add(tr.ref)
+                similar.append(tr)
+                if len(similar) >= count:
+                    break
+
+    if similar:
+        entries = await _tracks_to_subsonic(similar[:count], user)
+        return _ok(fmt, **{box_key: {"song": entries}})
+    if of is None:
+        return await _pass(request, endpoint, params)
+    return _ok(fmt, **{box_key: {}})
+
+
+async def _artist_info(endpoint: str, ref: str, fmt: str | None) -> Response:
+    box_key = "artistInfo2" if endpoint == "getArtistInfo2" else "artistInfo"
+    try:
+        page = await artist_page.get_artist_page(ref)
+    except (HTTPException, CatalogNotFound, *EXTERNAL_ERRORS):
+        return _ok(fmt, **{box_key: {}})
+    info: dict[str, object] = {}
+    small = page.artist.picture_small_url or page.artist.picture_url
+    large = page.artist.picture_url or page.artist.picture_small_url
+    if small:
+        info["smallImageUrl"] = small
+        info["mediumImageUrl"] = small
+    if large:
+        info["largeImageUrl"] = large
+    if ref.startswith("ym:") and svc.yandex is not None:
+        try:
+            related = await svc.yandex.similar(split_ref(ref)[1])
+            if related:
+                info["similarArtist"] = [artist(a) for a in related[:10]]
+        except (CatalogNotFound, *EXTERNAL_ERRORS) as e:
+            log.debug("subsonic: yandex similar artists failed for %s: %r", ref, e)
+    return _ok(fmt, **{box_key: info})
+
+
+async def _playlists(params: list[tuple[str, str]], user: User, fmt: str | None) -> Response:
+    resp = await _ask("getPlaylists", params)
+    if resp is None:
+        return _error(fmt, 0, "Библиотека не отвечает")
+    if resp.get("status") == "ok":
+        box = resp.setdefault("playlists", {})
+        items = list(box.get("playlist") or [])
+        if not any(isinstance(p, dict) and p.get("id") == WAVE_PLAYLIST_ID for p in items):
+            items.append({
+                "id": WAVE_PLAYLIST_ID,
+                "name": "Моя волна",
+                "comment": "Персональная волна HomeMusic",
+                "owner": user.nd_username,
+                "public": False,
+                "songCount": WAVE_PLAYLIST_COUNT,
+                "duration": WAVE_PLAYLIST_COUNT * 210,
+                "created": "2026-01-01T00:00:00Z",
+                "changed": utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+            })
+        box["playlist"] = items
+    return _render(fmt, resp)
+
+
+async def _wave_playlist(user: User, fmt: str | None) -> Response:
+    cands = await wave_picking.reserve(None, user, WAVE_PLAYLIST_COUNT, set())
+    entries = await _tracks_to_subsonic([c.track for c in cands], user)
+    duration = sum(d for e in entries if isinstance(d := e.get("duration"), int))
+    return _ok(fmt, playlist={
+        "id": WAVE_PLAYLIST_ID,
+        "name": "Моя волна",
+        "comment": "Персональная волна HomeMusic",
+        "owner": user.nd_username,
+        "public": False,
+        "songCount": len(entries),
+        "duration": duration,
+        "created": "2026-01-01T00:00:00Z",
+        "changed": utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "entry": entries,
+    })
+
+
+def _scrobble_ts(raw_time: str | None, fallback: datetime) -> tuple[datetime, str | None]:
+    if not raw_time:
+        return fallback, None
+    try:
+        ms = int(raw_time)
+    except ValueError:
+        return fallback, None
+    if ms <= 0:
+        return fallback, None
+    return datetime.fromtimestamp(ms / 1000.0, UTC).replace(tzinfo=None), str(ms)
+
+
+async def _scrobble(
+    request: Request,
+    params: list[tuple[str, str]],
+    user: User,
+    fmt: str | None,
+) -> Response:
+    submission = (_one(params, "submission") or "true").strip().lower() != "false"
+    raw_ids = [v for k, v in params if k == "id" and v]
+    raw_times = [v for k, v in params if k == "time"]
+    if submission and raw_ids:
+        now = utcnow()
+        client_app = (_one(params, "c") or "").strip()
+        client = f"subsonic:{client_app}"[:32] if client_app else "subsonic"
+        events: list[PlayEventIn] = []
+        for idx, raw_id in enumerate(raw_ids):
+            cat_ref = ext_ref(raw_id, SONG)
+            nd_id = None if cat_ref else (None if ext_of(raw_id) else raw_id)
+            if not cat_ref and not nd_id:
+                continue
+            time_val = raw_times[idx] if idx < len(raw_times) else (raw_times[0] if raw_times else None)
+            ts, stamp = _scrobble_ts(time_val, now)
+            suffix = stamp or uuid.uuid4().hex[:16]
+            event_id = f"sub:{user.id}:{raw_id[:24]}:{suffix}"[:64]
+            events.append(PlayEventIn(
+                event_id=event_id,
+                ts=ts,
+                kind="finish",
+                ref=cat_ref,
+                nd_song_id=nd_id,
+                context="subsonic",
+                client=client,
+            ))
+        if events:
+            try:
+                async with session_scope() as s:
+                    await plays.record_events(s, user.id, events, now=now)
+            except SQLAlchemyError as e:
+                log.warning("subsonic: could not record scrobble in PlayEvent: %r", e)
+    rest_ = [(k, v) for k, v in params if ext_of(v) is None]
+    if any(k == "id" for k, _ in rest_):
+        return await _pass(request, "scrobble", rest_)
+    return _ok(fmt)
+
+
 @router.api_route("/rest/{endpoint:path}", methods=["GET", "POST", "HEAD"], include_in_schema=False)
 async def rest(endpoint: str, request: Request) -> Response:
     endpoint = endpoint.removesuffix(".view")
@@ -459,6 +662,16 @@ async def rest(endpoint: str, request: Request) -> Response:
     if user is None:
         guard.wrong(address, name)
         return _error(fmt, 40, "Wrong username or password")
+    if endpoint == "getOpenSubsonicExtensions":
+        return _ok(fmt, openSubsonicExtensions=OPEN_SUBSONIC_EXTENSIONS)
+    if endpoint == "scrobble":
+        return await _scrobble(request, params, user, fmt)
+    if endpoint in ("getSimilarSongs", "getSimilarSongs2"):
+        return await _similar_songs(endpoint, request, params, user, fmt)
+    if endpoint == "getPlaylists":
+        return await _playlists(params, user, fmt)
+    if endpoint == "getPlaylist" and _one(params, "id") == WAVE_PLAYLIST_ID:
+        return await _wave_playlist(user, fmt)
     if not ext and not searching:
         return await _pass(request, endpoint, params)
     if searching:
@@ -477,6 +690,8 @@ async def rest(endpoint: str, request: Request) -> Response:
         return await _album(of[1], user, fmt)
     if endpoint == "getArtist" and of and of[0] == ARTIST:
         return await _artist(of[1], fmt)
+    if endpoint in ("getArtistInfo", "getArtistInfo2") and of and of[0] == ARTIST:
+        return await _artist_info(endpoint, of[1], fmt)
     if endpoint == "star":
         try:
             await _keep(list(dict.fromkeys(r for k, r in ext if k == SONG)),

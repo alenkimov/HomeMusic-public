@@ -249,8 +249,7 @@ class MuQMuLan:
 
         self._torch = torch
         self.device = pick_device(settings)
-        if self.device == "cpu":
-            torch.set_num_threads(settings.cpu_threads)
+        torch.set_num_threads(max(1, settings.cpu_threads))
         self.name = settings.model_repo
         self.clip_batch = settings.clip_batch
         # autocast dtype of the audio tower, None — plain fp32

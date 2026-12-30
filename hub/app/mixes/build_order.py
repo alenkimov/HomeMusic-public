@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 from app.catalog.models import CATALOGS
 from app.matching.normalize import fingerprint
@@ -138,10 +138,13 @@ def select_songs(
     return a_fam + a_new, sorted(r_fam + r_new, key=lambda c: -score_fn(c))
 
 
-def _cos(a: list[float] | None, b: list[float] | None) -> float:
+def _cos(a: Sequence[float] | None, b: Sequence[float] | None) -> float:
     if not a or not b:
         return 0.0
-    return sum(x * y for x, y in zip(a, b, strict=False))
+    if len(a) == len(b):
+        return math.sumprod(a, b)
+    n = min(len(a), len(b))
+    return math.sumprod(a[:n], b[:n])
 
 
 def order(songs: list[Cand], vectors: dict[str, list[float]]) -> list[Cand]:

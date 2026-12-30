@@ -26,6 +26,10 @@ class Settings:
     device: str = field(default_factory=lambda: _env("EMBEDDER_DEVICE", "auto"))
     # threads for the model on CPU / faster-whisper / numpy BLAS: capped so background stays cool on desktop CPUs
     cpu_threads: int = field(default_factory=lambda: int(_env("EMBEDDER_CPU_THREADS", "4")))
+    # glibc arena cap (matches hub) to avoid memory fragmentation on long-running workers
+    malloc_arena_max: int = field(default_factory=lambda: int(_env("MALLOC_ARENA_MAX", "2")))
+    # fraction of new vectors that triggers a full centered-space mean/space_id rebuild (avoids 409 storms per track)
+    geometry_rebuild_frac: float = field(default_factory=lambda: float(_env("EMBEDDER_GEOMETRY_REBUILD_FRAC", "0.05")))
     # the model takes ~4 GB of the card by nvidia-smi with clip_batch 4 (3.4 GB reserved by torch)
     min_free_gpu_mb: int = field(default_factory=lambda: int(_env("EMBEDDER_MIN_FREE_GPU_MB", "5000")))
     # yield the GPU to games / 3D apps when other processes use more VRAM or GPU utilization than this
@@ -46,7 +50,7 @@ class Settings:
     max_attempts: int = field(default_factory=lambda: int(_env("EMBEDDER_MAX_ATTEMPTS", "3")))
     retry_s: float = field(default_factory=lambda: float(_env("EMBEDDER_RETRY_S", "60")))
     # the model leaves the GPU after this long without work (the card is shared); 0 — keep it loaded
-    idle_unload_s: float = field(default_factory=lambda: float(_env("EMBEDDER_IDLE_UNLOAD_S", "300")))
+    idle_unload_s: float = field(default_factory=lambda: float(_env("EMBEDDER_IDLE_UNLOAD_S", "90")))
     # idle queue poll; a POST /embed wakes the worker at once
     poll_s: float = field(default_factory=lambda: float(_env("EMBEDDER_POLL_S", "5")))
     disable_worker: bool = field(default_factory=lambda: _env("EMBEDDER_DISABLE_WORKER", "") in ("1", "true"))

@@ -178,11 +178,12 @@ def mmr_select(
     limit: int,
     max_per_artist: int = 2,
     mmr_lambda: float = 0.78,
+    prior_vecs: Sequence[Sequence[float]] = (),
 ) -> list[candidates.Cand]:
     """Greedy Maximal Marginal Relevance selection balancing relevance and sonic/artist diversity."""
     remaining = sorted(cands, key=lambda c: -scores.get(c.track.ref, c.score))
     selected: list[candidates.Cand] = []
-    selected_vecs: list[list[float]] = []
+    selected_vecs: list[Sequence[float]] = [v for v in prior_vecs if v]
     per_artist: dict[str, int] = {}
 
     while remaining and len(selected) < limit:
@@ -196,6 +197,8 @@ def mmr_select(
             if vec and selected_vecs:
                 redundancy = max(max(0.0, build._cos(vec, sv)) for sv in selected_vecs)
                 val = mmr_lambda * rel - (1.0 - mmr_lambda) * redundancy * 2.0
+            elif selected_vecs:
+                val = mmr_lambda * rel
             else:
                 val = rel
             if val > best_val:

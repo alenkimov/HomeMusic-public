@@ -295,3 +295,132 @@ async def test_the_whole_discography_of_an_artist(env, monkeypatch):
     assert got["artist"]["name"] == "Кино" and sorted(asked) == ["10", "11"]
     assert [(a["title"], [t["title"] for t in a["tracks"] or []]) for a in got["albums"]] == [
         ("Группа крови", ["Группа крови"]), ("Раньше", [])]  # newest first; the one without tracks comes without them
+
+
+async def test_opensubsonic_extensions_in_json_and_xml(env):
+    c = env["client"]
+    r_json = await c.get("/rest/getOpenSubsonicExtensions", params={**AUTH, "f": "json"})
+    body = r_json.json()["subsonic-response"]
+    assert body["status"] == "ok" and body["openSubsonic"] is True
+    names = {e["name"]: e["versions"] for e in body["openSubsonicExtensions"]}
+    assert names == {"formPost": [1], "songLyrics": [1], "sonicSimilarity": [1]}
+
+    r_xml = await c.get("/rest/getOpenSubsonicExtensions.view", params=AUTH)
+    assert r_xml.headers["content-type"].startswith("application/xml")
+    assert '<openSubsonicExtensions name="sonicSimilarity"><versions>1</versions></openSubsonicExtensions>' in r_xml.text
+    assert not [x for x in env["calls"] if x[1] == "getOpenSubsonicExtensions"]
+
+
+async def test_similar_songs_uses_audio_nn_and_falls_back_cleanly(env, monkeypatch):
+    from app.catalog.models import CatalogTrack
+    from app.mixes import context_seed, embedder
+
+    c = env["client"]
+    nn_track = CatalogTrack(ref="dz:200", source="dz", id="200", title="Перемен", artist="Кино", artists=["Кино"], duration_s=295)
+    calls: list[tuple[list[str], int]] = []
+
+    async def fake_nn(seed_keys, *, exclude_keys=None, limit=50, **_kw):
+        calls.append((list(seed_keys), limit))
+        return [nn_track], None
+
+    monkeypatch.setattr(embedder, "configured", lambda: True)
+    monkeypatch.setattr(context_seed, "library_audio_nn", fake_nn)
+
+    r_cat = await c.get("/rest/getSimilarSongs2", params={**AUTH, "f": "json", "id": ext("dz:100"), "count": "10"})
+    songs = r_cat.json()["subsonic-response"]["similarSongs2"]["song"]
+    assert len(songs) == 1 and songs[0]["id"] == ext("dz:200") and songs[0]["title"] == "Перемен"
+    assert calls[0] == (["dz:100"], 10)
+
+    r_nd = await c.get("/rest/getSimilarSongs", params={**AUTH, "f": "json", "id": "nd1", "count": "5"})
+    songs_nd = r_nd.json()["subsonic-response"]["similarSongs"]["song"]
+    assert len(songs_nd) == 1 and songs_nd[0]["title"] == "Перемен"
+    assert calls[1] == (["nd:nd1"], 5)
+
+    # When embedder is off and id is Navidrome's, pass through to Navidrome.
+    monkeypatch.setattr(embedder, "configured", lambda: False)
+    r_pass = await c.get("/rest/getSimilarSongs2", params={**AUTH, "f": "json", "id": "nd1"})
+    assert r_pass.status_code == 200 and env["calls"][-1][1] == "getSimilarSongs2"
+
+
+async def test_artist_info2_returns_images_and_similar_for_catalog_artist(env, monkeypatch):
+    from app.catalog import artist_page
+    from app.catalog.models import ArtistPage, CatalogArtist
+    from app.services import svc
+
+    async def fake_page(ref):
+        return ArtistPage(
+            artist=CatalogArtist(
+                ref=ref, source="ym", id="55", name="Кино",
+                picture_url="https://covers.test/artist_big.jpg",
+                picture_small_url="https://covers.test/artist_small.jpg",
+            ),
+        )
+
+    async def fake_similar(ident):
+        assert ident == "55"
+        return [CatalogArtist(ref="ym:77", source="ym", id="77", name="Алиса", nb_albums=10)]
+
+    monkeypatch.setattr(artist_page, "get_artist_page", fake_page)
+    monkeypatch.setattr(svc, "yandex", SimpleNamespace(similar=fake_similar))
+
+    r = await env["client"].get("/rest/getArtistInfo2", params={**AUTH, "f": "json", "id": ext("ym:55", "r")})
+    info = r.json()["subsonic-response"]["artistInfo2"]
+    assert info["smallImageUrl"] == "https://covers.test/artist_small.jpg"
+    assert info["largeImageUrl"] == "https://covers.test/artist_big.jpg"
+    assert info["similarArtist"] == [{"id": ext("ym:77", "r"), "name": "Алиса", "coverArt": ext("ym:77", "r"), "albumCount": 10}]
+
+
+async def test_wave_virtual_playlist_appears_and_resolves_tracks(env, monkeypatch):
+    from app.catalog.models import CatalogTrack
+    from app.mixes import candidates, wave_picking
+
+    async def fake_reserve(_s, _user, limit, _exclude, session_id=None):
+        return [
+            candidates.Cand(
+                track=CatalogTrack(ref="dz:100", source="dz", id="100", title="Группа крови", artist="Кино", duration_s=245),
+                nd_song_id="nd-owned-1",
+            ),
+            candidates.Cand(
+                track=CatalogTrack(ref="dz:200", source="dz", id="200", title="Кукушка", artist="Кино", duration_s=310),
+            ),
+        ][:limit]
+
+    monkeypatch.setattr(wave_picking, "reserve", fake_reserve)
+    c = env["client"]
+
+    r_lists = await c.get("/rest/getPlaylists", params={**AUTH, "f": "json"})
+    pl_ids = [p["id"] for p in r_lists.json()["subsonic-response"]["playlists"]["playlist"]]
+    assert "hmw-wave" in pl_ids
+
+    r_wave = await c.get("/rest/getPlaylist", params={**AUTH, "f": "json", "id": "hmw-wave"})
+    pl = r_wave.json()["subsonic-response"]["playlist"]
+    assert pl["id"] == "hmw-wave" and pl["name"] == "Моя волна" and pl["songCount"] == 2
+    assert [e["id"] for e in pl["entry"]] == [ext("dz:100"), ext("dz:200")]
+
+
+async def test_scrobble_records_play_event_for_library_and_catalog_tracks(env):
+    from app.db import session_scope
+    from app.models.plays import PlayEvent
+
+    c = env["client"]
+    t_ms = "1798600000000"
+    r1 = await c.post("/rest/scrobble", data={**AUTH, "f": "json", "id": "nd1", "time": t_ms})
+    assert r1.status_code == 200 and env["calls"][-1][1] == "scrobble"
+
+    # Retrying the same scrobble timestamp deduplicates cleanly; catalog scrobble stays off Navidrome.
+    r2 = await c.post("/rest/scrobble", data={**AUTH, "f": "json", "id": "nd1", "time": t_ms})
+    assert r2.status_code == 200
+    r3 = await c.post("/rest/scrobble", data={**AUTH, "f": "json", "id": ext("dz:100"), "time": "1798600100000"})
+    assert r3.status_code == 200 and env["calls"][-1][2].get("id") == "nd1"
+
+    # submission=false is a "now playing" ping, not a finished PlayEvent.
+    r4 = await c.post("/rest/scrobble", data={**AUTH, "f": "json", "id": ext("dz:200"), "submission": "false"})
+    assert r4.status_code == 200
+
+    async with session_scope() as s:
+        events = list((await s.execute(select(PlayEvent).where(PlayEvent.context == "subsonic"))).scalars())
+    assert len(events) == 2
+    assert {(e.nd_song_id, e.ref, e.kind, e.client) for e in events} == {
+        ("nd1", None, "finish", "subsonic:test"),
+        (None, "dz:100", "finish", "subsonic:test"),
+    }

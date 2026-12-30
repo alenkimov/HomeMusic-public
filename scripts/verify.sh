@@ -35,6 +35,15 @@ deptry_all() { (cd hub && uv run --no-sync deptry .) && (cd embedder && uv run -
 vulture_all() {
   (cd hub && uv run --no-sync vulture app --min-confidence 80) && (cd embedder && uv run --no-sync vulture app --min-confidence 80)
 }
+vg06_hygiene() {
+  local hits
+  hits=$(git grep -nI -E '([A-Za-z]:[/\\]Users[/\\]|(^|[^A-Za-z0-9._-])/Users/[A-Za-z0-9._-]+|sk-(proj-|live-|or-v1-)?[A-Za-z0-9]{20,}|gh[ps]_[A-Za-z0-9]{30,}|AIza[0-9A-Za-z_-]{30,}|xox[baprs]-[A-Za-z0-9-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)' -- . ':!*.lock' ':!scripts/verify.sh' || true)
+  if [[ -n "$hits" ]]; then
+    echo "VG-06 hygiene violation (secret or local machine path in tracked files):"
+    echo "$hits"
+    return 1
+  fi
+}
 
 step hub-tests hub_tests
 step embedder-tests embedder_tests
@@ -43,6 +52,7 @@ step web-build web_build
 step deptry deptry_all
 step vulture vulture_all
 step strict python3 scripts/strict.py
+step vg06-hygiene vg06_hygiene
 
 if ((${#FAILED[@]})); then
   echo "Failed: ${FAILED[*]}. Fix the cause; do not silence the tool, raise the baseline or bend a test."

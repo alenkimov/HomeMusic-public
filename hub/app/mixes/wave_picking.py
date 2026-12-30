@@ -6,12 +6,14 @@ import asyncio
 import logging
 import math
 import time
+from collections.abc import Sequence
 from datetime import datetime
 
 from sqlalchemy import JSON, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import social
 from app.catalog.models import CatalogTrack
 from app.config import get_settings
 from app.db import session_scope
@@ -20,6 +22,7 @@ from app.favorites import fold
 from app.jobs.download_meta import meta_from_catalog, query_from_track
 from app.jobs.queue import enqueue, notify
 from app.library.owned import ACTIVE_STATUSES, find_owned
+from app.matching.normalize import normalize_title
 from app.mixes import build, candidates, context_seed, embedder, wave_pool, wave_sources, wave_tags
 from app.mixes.core import settings_of
 from app.mixes.taste import EARLY_SKIP_S, Profile, artist_key, artist_keys_of, heard_seconds, skip_weight
@@ -29,6 +32,7 @@ from app.mixes.taste_select import geometry_scores, prepare
 from app.mixes.taste_snapshot import Subject, TasteEvent
 from app.mixes.wave_pool import weights
 from app.mixes.wave_state import (
+    ALBUM_GAP,
     ARTIST_GAP,
     ASK_AGAIN_S,
     BATCH,
@@ -71,14 +75,26 @@ INITIAL_EMBED_TOP = 15
 INITIAL_EMBED_WAIT_S = 2.0
 INITIAL_EMBED_POLL_S = 0.25
 FOCUS_SOUND_WEIGHT = 1.4
+COLLAB_WEIGHT = 0.30
+COLLAB_MAX_BOOST = 1.5
+COLLAB_MIN_SIM = 0.25
+MMR_WINDOW = 30
+MMR_RECENT = 5
+MMR_LAMBDAS = {"discover": 0.72, "favorites": 0.82}
 
 
 def _center(keys: list[str], vectors: dict[str, list[float]]) -> list[float] | None:
     vs = [vectors[k] for k in keys if vectors.get(k)]
     if not vs:
         return None
-    c = [sum(x) / len(vs) for x in zip(*vs, strict=False)]
-    n = math.sqrt(sum(x * x for x in c)) or 1.0
+    dim = len(vs[0])
+    sums = [0.0] * dim
+    for v in vs:
+        for i in range(min(dim, len(v))):
+            sums[i] += v[i]
+    inv = 1.0 / len(vs)
+    c = [x * inv for x in sums]
+    n = math.sqrt(math.sumprod(c, c)) or 1.0
     return [x / n for x in c]
 
 
@@ -86,8 +102,12 @@ def _weighted_center(weights: dict[str, float], vectors: dict[str, list[float]])
     rows = [(vectors[k], weight) for k, weight in weights.items() if k in vectors and weight > 0]
     if not rows:
         return None
-    center = [sum(v[i] * weight for v, weight in rows) for i in range(len(rows[0][0]))]
-    norm = math.sqrt(sum(x * x for x in center))
+    dim = len(rows[0][0])
+    center = [0.0] * dim
+    for v, weight in rows:
+        for i in range(min(dim, len(v))):
+            center[i] += v[i] * weight
+    norm = math.sqrt(math.sumprod(center, center))
     return [x / norm for x in center] if norm > 1e-12 else None
 
 
@@ -288,14 +308,21 @@ def _required_gap(c: candidates.Cand, st: State) -> int:
     return base
 
 
+def _album_key(title: str | None) -> str:
+    return normalize_title(title or "").text
+
+
 def value(c: candidates.Cand, st: State, vectors: dict[str, list[float]], pos: list[float] | None,
           neg: list[float] | None, queued: bool = False, context_neutral: float | None = None,
           *, mode: str = "normal", liked: bool = False, cand_tags: tuple[str, ...] = (),
           profile: Profile | None = None, artist_match: float | None = None,
-          focus_active: bool = False) -> float:
+          focus_active: bool = False, neg_vecs: Sequence[Sequence[float]] | None = None,
+          collab_boost: float = 0.0) -> float:
     """The mix's score, minus the session's early skips of any artist on the track, plus closeness by sound to what
     the session liked minus to what it skipped, multi-facet closeness in autoplay, and mode-specific nudges."""
     v = c.score - SKIP_ARTIST_PENALTY * _artist_skips(c, st) + (QUEUED_BONUS if queued else 0.0)
+    if collab_boost > 0:
+        v += COLLAB_WEIGHT * min(COLLAB_MAX_BOOST, collab_boost)
     if st.context_psim:
         neutral = _context_neutral(st) if context_neutral is None else context_neutral
         v += CONTEXT_SOUND_WEIGHT * st.context_psim.get(c.key, neutral)
@@ -334,7 +361,8 @@ def value(c: candidates.Cand, st: State, vectors: dict[str, list[float]], pos: l
     if vec is not None:
         if st.taste_model == "v2":
             weight = FOCUS_SOUND_WEIGHT if focus_active else SOUND_WEIGHT
-            nearest = max((max(0.0, build._cos(vec, vectors.get(key))) for key in st.neg), default=0.0)
+            negs = neg_vecs if neg_vecs is not None else [nv for key in st.neg if (nv := vectors.get(key)) is not None]
+            nearest = max((max(0.0, build._cos(vec, nv)) for nv in negs), default=0.0)
             v += weight * (build._cos(vec, pos) - .5 * nearest)
         else:
             v += SOUND_WEIGHT * (build._cos(vec, pos) - build._cos(vec, neg))
@@ -346,14 +374,16 @@ def pick(st: State, p: Profile, mode: str, vectors: dict[str, list[float]], n: i
          values: dict[str, float] | None = None,
          *, cand_tags: dict[str, tuple[str, ...]] | None = None,
          artist_match: dict[str, float] | None = None,
-         seed_keys: list[str] | tuple[str, ...] = ()) -> list[candidates.Cand]:
+         seed_keys: list[str] | tuple[str, ...] = (),
+         collab_scores: dict[int, float] | None = None) -> list[candidates.Cand]:
     """The next `n`: best by `value` keeping the wave mode's familiar share, spacing all credited artists (including
-    feats) by `ARTIST_GAP` / `FAMILIAR_ARTIST_GAP` / `SEED_ARTIST_GAP` plus skip cooldowns, throttling already-liked
-    tracks in discovery-oriented modes, and never recycling heavily skipped familiar artists just to fill a quota."""
+    feats) by `ARTIST_GAP` / `FAMILIAR_ARTIST_GAP` / `SEED_ARTIST_GAP` plus skip cooldowns, spacing albums via
+    `ALBUM_GAP`, balancing diversity via MMR when vectors exist, and throttling already-liked tracks."""
     pos = _weighted_center(st.positive_weights, vectors) if st.taste_model == "v2" else _center(st.pos, vectors)
     if pos is None and st.taste_model == "v2" and seed_keys:
         pos = _center(list(seed_keys), vectors)
     neg = None if st.taste_model == "v2" else _center(st.neg, vectors)
+    neg_vecs = [nv for key in st.neg if (nv := vectors.get(key)) is not None] if st.taste_model == "v2" else ()
     focus_active = st.taste_model == "v2" and (
         len(st.positive_weights) >= 2 or bool(st.seed_artist) or bool(st.context_keys) or bool(seed_keys)
     )
@@ -362,6 +392,7 @@ def pick(st: State, p: Profile, mode: str, vectors: dict[str, list[float]], n: i
             and (c.track.ref in queued or st.offered.isdisjoint(_recording_keys(c)))]
     ctx_neutral = _context_neutral(st) if st.context_psim else None
     cand_keys = {id(c): set(c.artist_keys) for c in pool}
+    cand_albums = {id(c): _album_key(c.track.album_title) for c in pool}
     cand_liked = {id(c): _is_liked(c, p) for c in pool}
     vals = {
         id(c): value(
@@ -374,6 +405,8 @@ def pick(st: State, p: Profile, mode: str, vectors: dict[str, list[float]], n: i
                 if artist_match is not None else None
             ),
             focus_active=focus_active,
+            neg_vecs=neg_vecs,
+            collab_boost=(collab_scores.get(c.library_track_id, 0.0) if collab_scores and c.library_track_id else 0.0),
         )
         for c in pool
     }
@@ -386,7 +419,12 @@ def pick(st: State, p: Profile, mode: str, vectors: dict[str, list[float]], n: i
         keys = _recording_keys(first)
         ranked = [c for c in ranked if keys.isdisjoint(_recording_keys(c))]
     recent_artists = [set(played_artist_keys(x)) for x in st.played]
+    recent_albums = [_album_key((x.track or {}).get("album_title")) for x in st.played]
     recent_liked = [_played_is_liked(x, p) for x in st.played]
+    prior_vecs: list[Sequence[float]] = [v for x in st.played[-MMR_RECENT:] if (v := vectors.get(x.key)) is not None]
+    if first is not None and (fv := vectors.get(first.key)) is not None:
+        prior_vecs.append(fv)
+    mmr_lambda = MMR_LAMBDAS.get(mode, 0.78)
 
     def _fits_gap(c: candidates.Cand, seq_artists: list[set[str]], max_cap: int | None = None) -> bool:
         req = _required_gap(c, st)
@@ -397,28 +435,51 @@ def pick(st: State, p: Profile, mode: str, vectors: dict[str, list[float]], n: i
         keys = cand_keys[id(c)]
         return all(not (w & keys) for w in seq_artists[-(req - 1):])
 
+    def _fits_album(c: candidates.Cand, seq_albums: list[str]) -> bool:
+        if ALBUM_GAP <= 1 or not seq_albums:
+            return True
+        ak = cand_albums[id(c)]
+        return not ak or ak not in seq_albums[-(ALBUM_GAP - 1):]
+
+    def _pick_mmr(group: list[candidates.Cand]) -> candidates.Cand:
+        if len(group) <= 1 or not vectors or not prior_vecs:
+            return group[0]
+        window = group[:MMR_WINDOW]
+        if not any(c.key in vectors for c in window):
+            return group[0]
+        score_map = {c.track.ref: vals[id(c)] for c in window}
+        picked = context_seed.mmr_select(
+            window, score_map, vectors, limit=1, max_per_artist=len(window) + 1,
+            mmr_lambda=mmr_lambda, prior_vecs=prior_vecs,
+        )
+        return picked[0] if picked else group[0]
+
     def _choose(eligible: list[candidates.Cand], want_fam: bool, liked_blocked: bool) -> candidates.Cand | None:
         if not eligible:
             return None
         if want_fam:
             fam_ok = [c for c in eligible if c.familiar and vals[id(c)] >= 0 and _artist_skips(c, st) < 2]
             if fam_ok:
-                return next((c for c in fam_ok if not (liked_blocked and cand_liked[id(c)])), fam_ok[0])
+                preferred = [c for c in fam_ok if not (liked_blocked and cand_liked[id(c)])] or fam_ok
+                return _pick_mmr(preferred)
             unfam_ok = [c for c in eligible if not c.familiar]
-            return unfam_ok[0] if unfam_ok else eligible[0]
+            return _pick_mmr(unfam_ok) if unfam_ok else _pick_mmr(eligible)
         unfam_ok = [c for c in eligible if not c.familiar]
         if unfam_ok:
-            return unfam_ok[0]
-        return next((c for c in eligible if not (liked_blocked and cand_liked[id(c)])), eligible[0])
+            return _pick_mmr(unfam_ok)
+        preferred = [c for c in eligible if not (liked_blocked and cand_liked[id(c)])] or eligible
+        return _pick_mmr(preferred)
 
     while len(out) < n and ranked:
         seq_artists = recent_artists + [cand_keys.get(id(c), set(c.artist_keys)) for c in out]
+        seq_albums = recent_albums + [cand_albums.get(id(c), _album_key(c.track.album_title)) for c in out]
         seq_liked = recent_liked + [cand_liked.get(id(c), _is_liked(c, p)) for c in out]
         total, fam = st.started + len(out), st.started_familiar + sum(c.familiar for c in out)
         want_fam = share > 0 and (fam + 1 <= share * (total + 1) + 0.35)
         liked_blocked = mode in ("normal", "popular") and LIKED_GAP > 1 and any(seq_liked[-(LIKED_GAP - 1):])
 
-        ok = [c for c in ranked if _fits_gap(c, seq_artists)]
+        artist_ok = [c for c in ranked if _fits_gap(c, seq_artists)]
+        ok = [c for c in artist_ok if _fits_album(c, seq_albums)] or artist_ok
         best = _choose(ok, want_fam, liked_blocked)
         if best is None:
             for cap in (6, 4, 2):
@@ -430,6 +491,8 @@ def pick(st: State, p: Profile, mode: str, vectors: dict[str, list[float]], n: i
         keys = _recording_keys(best)
         ranked = [c for c in ranked if keys.isdisjoint(_recording_keys(c))]
         out.append(best)
+        if (bv := vectors.get(best.key)) is not None:
+            prior_vecs.append(bv)
     return out
 
 
@@ -512,11 +575,42 @@ async def _load_artist_match_bg(rt: Runtime, seed_names: list[str], seed_titles:
         log.debug("wave_picking: artist match unavailable: %r", e)
 
 
+async def _load_collab_scores(user_id: int) -> dict[int, float]:
+    """Optional collaborative friend-taste signal from cached `social.load_all_tastes`."""
+    async with session_scope() as s:
+        users = await social.all_users(s)
+        if len(users) <= 1:
+            return {}
+        public_uids = {u.id for u in users if u.show_stats and u.id != user_id}
+        if not public_uids:
+            return {}
+        snap = await social.load_all_tastes(s)
+    me = snap.users.get(user_id)
+    if me is None or len(me.track_weights) < 3:
+        return {}
+    boosts: dict[int, float] = {}
+    for uid in public_uids:
+        other = snap.users.get(uid)
+        raw_sim, _, _, _ = social.raw_similarity(me, other)
+        if other is None or raw_sim is None or raw_sim < COLLAB_MIN_SIM:
+            continue
+        for tid, w in other.track_weights.items():
+            if tid not in me.track_weights and w > 0:
+                boosts[tid] = min(COLLAB_MAX_BOOST, boosts.get(tid, 0.0) + raw_sim * w)
+    return boosts
+
+
 async def attach_signals(rt: Runtime) -> None:
-    """Populate cached DB tags and schedule background Last.fm/ListenBrainz artist match for v2 Wave scoring."""
+    """Populate cached DB tags, optional friend-taste collaborative scores, and background artist match for v2 Wave."""
     p = rt.profile
     if rt.state.taste_model != "v2" or not isinstance(p, V2Profile):
         return
+    if not rt.collab_loaded:
+        rt.collab_loaded = True
+        try:
+            rt.collab_scores = await _load_collab_scores(rt.user_id)
+        except (SQLAlchemyError, ValueError, OSError) as e:
+            log.debug("wave_picking: collab tastes unavailable: %r", e)
     cands = [c for c in (*rt.state.out.values(), *rt.state.pool.values()) if c.track.ref not in rt.cand_tags]
     if cands:
         try:

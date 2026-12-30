@@ -48,6 +48,9 @@ FAMILIAR_ARTIST_GAP = 12  # a familiar artist at most once in this many tracks
 SEED_ARTIST_GAP = 4  # ... the artist a wave started from: at most once in this many
 
 
+ALBUM_GAP = 4  # tracks from the same album stay spaced by at least this many positions when alternatives exist
+
+
 LIKED_GAP = 5  # already-liked / favorites-only tracks at most once in this many (outside `favorites` mode)
 
 
@@ -100,7 +103,7 @@ SESSION_WEIGHTS = {"seed": 10.0, SESSION_RADIO: 1.2, ARTIST_SONGS: 1.2}
 
 
 TITLES = {"seed": "С чего началась волна", SESSION_RADIO: "Похоже на понравившееся",
-          ARTIST_SONGS: "Песни исполнителя"}
+          ARTIST_SONGS: "Песни исполнителя", "friends_taste": "Из вкусов друзей"}
 
 
 IDLE = timedelta(hours=24)  # a session not asked for this long is over
@@ -274,6 +277,8 @@ class Runtime:
     cand_tags: dict[str, tuple[str, ...]] = field(default_factory=dict)  # ref -> canonical (genre:..., mood:...)
     artist_match: dict[str, float] | None = None
     artist_match_loaded: bool = False
+    collab_scores: dict[int, float] = field(default_factory=dict)
+    collab_loaded: bool = False
     seed_vector_keys: list[str] = field(default_factory=list)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     tasks: set[asyncio.Task] = field(default_factory=set)

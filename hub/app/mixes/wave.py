@@ -651,6 +651,7 @@ async def _hand_out(sid: str, rt: Runtime, queued: set[str], first: candidates.C
         cand_tags=rt.cand_tags if isinstance(rt.profile, V2Profile) else None,
         artist_match=rt.artist_match if isinstance(rt.profile, V2Profile) else None,
         seed_keys=rt.seed_vector_keys if isinstance(rt.profile, V2Profile) else (),
+        collab_scores=rt.collab_scores if isinstance(rt.profile, V2Profile) else None,
     )
     for c in tracks:
         st.offered.update(_recording_keys(c))

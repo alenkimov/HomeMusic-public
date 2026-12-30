@@ -2,6 +2,7 @@
 
 import hashlib
 import threading
+import zlib
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -15,11 +16,13 @@ class GeometryStore(Protocol):
 
 EPS = 1e-12
 MAX_DIM = 4096
+DEFAULT_REBUILD_FRAC = 0.05
 
 
 def unit(v: np.ndarray) -> np.ndarray | None:
-    n = float(np.linalg.norm(v))
-    return v / n if np.isfinite(n) and n > EPS else None
+    arr = np.asarray(v, dtype=np.float32)
+    n = float(np.linalg.norm(arr))
+    return (arr / n).astype(np.float32, copy=False) if np.isfinite(n) and n > EPS else None
 
 
 @dataclass(frozen=True)
@@ -42,18 +45,23 @@ class Space:
 
 
 class Geometry:
-    """Exactly one snapshot is retained; old ids expire instead of mixing coordinate systems."""
+    """Exactly one snapshot is retained; old ids expire on removals, edits, or >= rebuild_frac additions."""
 
-    def __init__(self):
+    def __init__(self, *, rebuild_frac: float = DEFAULT_REBUILD_FRAC):
         self._lock = threading.Lock()
+        self._rebuild_frac = max(0.0, rebuild_frac)
         self._space: Space | None = None
         self._store: GeometryStore | None = None
+        self._mean: np.ndarray | None = None
+        self._base_sigs: dict[str, int] = {}
         self._axes: tuple[str, Axes] | None = None  # the "global" axes of the one retained snapshot
 
     def clear(self):
         with self._lock:
             self._space = None
             self._store = None
+            self._mean = None
+            self._base_sigs = {}
             self._axes = None
 
     def global_axes(self, space: Space) -> Axes:
@@ -77,9 +85,41 @@ class Geometry:
                 if 0 < len(v) <= MAX_DIM and np.isfinite(v).all():
                     sizes[len(v)] = sizes.get(len(v), 0) + 1
             dim = min(sizes, key=lambda d: (-sizes[d], d)) if sizes else None
-            good = [(k, v.astype(np.float64)) for k, v in rows
+            good = [(k, np.asarray(v, dtype=np.float32)) for k, v in rows
                     if len(v) == dim and np.isfinite(v).all()]
             invalid = frozenset(k for k, _ in rows) - {k for k, _ in good}
+
+            if (
+                self._store is store
+                and self._space is not None
+                and self._space.model == model
+                and self._space.dim == dim
+                and self._mean is not None
+                and self._base_sigs
+            ):
+                good_map = dict(good)
+                added = [k for k in good_map if k not in self._base_sigs]
+                removed = len(self._base_sigs) > len(good_map) - len(added)
+                threshold = max(1, int(len(self._base_sigs) * self._rebuild_frac))
+                if not removed and len(added) < threshold:
+                    modified = any(
+                        zlib.crc32(good_map[k].tobytes()) != sig
+                        for k, sig in self._base_sigs.items()
+                    )
+                    if not modified:
+                        vectors = dict(self._space.vectors)
+                        zero = set(self._space.zero)
+                        for key in added:
+                            residual = unit(good_map[key] - self._mean)
+                            if residual is None:
+                                zero.add(key)
+                            else:
+                                residual.setflags(write=False)
+                                vectors[key] = residual
+                        self._space = Space(model, self._space.space_id, revision, dim, vectors,
+                                            frozenset(zero), invalid)
+                        return self._space
+
             digest = hashlib.sha256(b"homemusic-centered-v2\0" + model.encode())
             # Content identity also survives restarts (the in-memory revision does not).
             for key, v in rows:
@@ -88,15 +128,20 @@ class Geometry:
                 digest.update(len(v).to_bytes(4, "big"))
                 digest.update(v.tobytes())
             vectors, zero = {}, set()
+            mean: np.ndarray | None = None
+            base_sigs: dict[str, int] = {}
             if good:
-                mean = np.mean(np.stack([v for _, v in good]), axis=0)
+                mean = np.mean(np.stack([v for _, v in good]), axis=0, dtype=np.float64).astype(np.float32)
                 for key, v in good:
+                    base_sigs[key] = zlib.crc32(v.tobytes())
                     residual = unit(v - mean)
                     if residual is None:
                         zero.add(key)
                     else:
                         residual.setflags(write=False)
                         vectors[key] = residual
+            self._mean = mean
+            self._base_sigs = base_sigs
             self._space = Space(model, digest.hexdigest(), revision, dim, vectors,
                                 frozenset(zero), invalid)
             self._store = store
@@ -139,8 +184,8 @@ def facets(vectors: dict[str, np.ndarray], weights: dict[str, float]) -> list[Fa
     keys = sorted(k for k, w in weights.items() if w >= 1 and k in vectors)
     if not keys:
         return []
-    matrix = np.stack([vectors[k] for k in keys])
-    w = np.array([weights[k] for k in keys], dtype=np.float64)
+    matrix = np.stack([vectors[k] for k in keys]).astype(np.float32, copy=False)
+    w = np.array([weights[k] for k in keys], dtype=np.float32)
     labels, centers, objective = _fit(matrix, w, 1)
     for k in range(2, min(5, 1 + len(keys) // 15) + 1):
         proposed, cs, value = _fit(matrix, w, k)
@@ -172,17 +217,17 @@ def facets(vectors: dict[str, np.ndarray], weights: dict[str, float]) -> list[Fa
 
 
 def similarity(vectors: dict[str, np.ndarray], centers: list[list[float]], negatives: dict[str, np.ndarray]):
-    positive = [u for c in centers if (u := unit(np.asarray(c, dtype=np.float64))) is not None]
-    negative = [negatives[k] for k in sorted(negatives)]
+    positive = [u for c in centers if (u := unit(np.asarray(c, dtype=np.float32))) is not None]
+    negative = [np.asarray(negatives[k], dtype=np.float32) for k in sorted(negatives)]
     keys = list(vectors)
     p = np.stack(positive).T if positive else None
     n = np.stack(negative).T if negative else None
     # Bound temporary memory even for 5000 candidates against 5000 negatives.
     for start in range(0, len(keys), 128):
         chunk = keys[start:start + 128]
-        matrix = np.stack([vectors[k] for k in chunk])
-        pos = np.max(matrix @ p, axis=1) if p is not None else np.zeros(len(chunk))
-        neg = np.maximum(0., np.max(matrix @ n, axis=1)) if n is not None else np.zeros(len(chunk))
+        matrix = np.stack([vectors[k] for k in chunk]).astype(np.float32, copy=False)
+        pos = np.max(matrix @ p, axis=1) if p is not None else np.zeros(len(chunk), dtype=np.float32)
+        neg = np.maximum(0., np.max(matrix @ n, axis=1)) if n is not None else np.zeros(len(chunk), dtype=np.float32)
         for i, key in enumerate(chunk):
             yield {"key": key, "pos": float(pos[i]), "neg": float(neg[i]), "score": float(pos[i] - .5 * neg[i])}
 
@@ -215,13 +260,13 @@ def fit_axes(vectors: dict[str, np.ndarray]) -> Axes:
     """PCA of the two leading axes. Keys are sorted, so the result does not depend on the request order."""
     dim = len(next(iter(vectors.values()))) if vectors else 0
     if not vectors:
-        return Axes(np.zeros(dim), np.zeros((dim, 2)), (0.0, 0.0))
-    matrix = np.stack([vectors[k] for k in sorted(vectors)])
+        return Axes(np.zeros(dim, dtype=np.float32), np.zeros((dim, 2), dtype=np.float32), (0.0, 0.0))
+    matrix = np.stack([vectors[k] for k in sorted(vectors)]).astype(np.float32, copy=False)
     mean = matrix.mean(axis=0)
     centered = matrix - mean
     values, directions = np.linalg.eigh(centered.T @ centered)
     total = float(values.clip(min=0).sum())
-    axes = np.zeros((dim, 2))
+    axes = np.zeros((dim, 2), dtype=np.float32)
     explained = [0.0, 0.0]
     for slot, j in enumerate((dim - 1, dim - 2)):
         # a degenerate axis (no variance left) stays zero instead of an arbitrary direction
@@ -237,15 +282,15 @@ def fit_axes(vectors: dict[str, np.ndarray]) -> Axes:
 
 
 def project(axes: Axes, points: dict[str, np.ndarray]) -> dict[str, list[float]]:
-    return {k: [float(x) for x in (v - axes.mean) @ axes.axes] for k, v in points.items()}
+    return {k: [float(x) for x in (np.asarray(v, dtype=np.float32) - axes.mean) @ axes.axes] for k, v in points.items()}
 
 
 def facet_cosines(vectors: dict[str, np.ndarray], centers: list[list[float]]) -> dict[str, list[float]]:
     """Cosine of each (unit, centered) vector to every facet center, in the order of `centers`."""
-    units = [unit(np.asarray(c, dtype=np.float64)) for c in centers]
+    units = [unit(np.asarray(c, dtype=np.float32)) for c in centers]
     if not vectors or not centers:
         return {k: [] for k in vectors}
     keys = list(vectors)
-    matrix = np.stack([vectors[k] for k in keys])
-    cos = matrix @ np.stack([u if u is not None else np.zeros(matrix.shape[1]) for u in units]).T
+    matrix = np.stack([vectors[k] for k in keys]).astype(np.float32, copy=False)
+    cos = matrix @ np.stack([u if u is not None else np.zeros(matrix.shape[1], dtype=np.float32) for u in units]).T
     return {k: [float(x) for x in cos[i]] for i, k in enumerate(keys)}

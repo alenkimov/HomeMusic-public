@@ -368,6 +368,10 @@ def model_name(settings: Settings) -> str:
 
 def create_app(settings: Settings | None = None, factory: Callable[[Settings], Model] = load_model) -> FastAPI:
     settings = settings or Settings()
+    threads = str(max(1, settings.cpu_threads))
+    for var in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+        os.environ.setdefault(var, threads)
+    os.environ.setdefault("MALLOC_ARENA_MAX", str(max(1, settings.malloc_arena_max)))
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -381,7 +385,7 @@ def create_app(settings: Settings | None = None, factory: Callable[[Settings], M
         sr = 8000 if settings.model == "fake" else 24000
         worker = Worker(settings, store, engine, client, sr, on_idle=vocal.maybe_unload)
         app.state.store, app.state.engine, app.state.worker, app.state.index = store, engine, worker, Index()
-        app.state.geometry = Geometry()
+        app.state.geometry = Geometry(rebuild_frac=settings.geometry_rebuild_frac)
         app.state.text_cache = {}
         app.state.vocal = vocal
         task = None if settings.disable_worker else asyncio.create_task(worker.run())
@@ -753,7 +757,7 @@ def create_app(settings: Settings | None = None, factory: Callable[[Settings], M
             else:
                 axes = fit_axes({k: space.vectors[k] for k in dict.fromkeys(body.fit_keys) if k in space.vectors})
             found = {k: space.vectors[k] for k in wanted if k in space.vectors}
-            centers = {f.id: np.asarray(f.center, dtype=np.float64) for f in body.facets}
+            centers = {f.id: np.asarray(f.center, dtype=np.float32) for f in body.facets}
             return ProjectOutV2(
                 **metadata_v2(space, wanted), basis=body.basis, explained=list(axes.explained),
                 points=project(axes, found), facets=project(axes, centers),
