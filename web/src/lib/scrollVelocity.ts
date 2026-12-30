@@ -1,9 +1,9 @@
 import { useEffect, useSyncExternalStore } from 'react';
 
-const VELOCITY_THRESHOLD_PX_S = 3800;
+const VELOCITY_THRESHOLD_PX_S = 1200;
 const MIN_DELTA_MS = 16;
-const SETTLE_MS = 110;
-const MAX_SEEN_COVERS = 600;
+const SETTLE_MS = 160;
+const MAX_SEEN_COVERS = 100;
 
 let deferNewImages = false;
 let railScrubbing = false;
@@ -101,11 +101,16 @@ export function setRailScrubbing(active: boolean): void {
   }
 }
 
+/** Whether the list is currently flying fast or scrubbing the index rail. */
+export function useIsFastScrolling(): boolean {
+  return useSyncExternalStore(subscribe, () => deferNewImages, () => false);
+}
+
 /** Defer mounting uncached `<img src=...>` covers during fast scrolling or rail scrubbing to avoid WebKit decode OOM. */
-export function useDeferUncachedCover(activeSrc: string | undefined, isKept: boolean): boolean {
+export function useDeferUncachedCover(activeSrc: string | undefined): boolean {
   const deferred = useSyncExternalStore(
     subscribe,
-    () => Boolean(deferNewImages && activeSrc && !isKept && !seenCoverUrls.has(activeSrc)),
+    () => Boolean(deferNewImages && activeSrc && !seenCoverUrls.has(activeSrc)),
     () => false,
   );
 

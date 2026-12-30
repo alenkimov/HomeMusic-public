@@ -174,11 +174,22 @@ const coverAliases = new Map<string, string>(); // a larger cover URL -> the sma
 const missingCovers = new Set<string>(); // OPFS keys confirmed absent (cleared when holdImage writes them)
 const loadingCovers = new Set<string>(); // OPFS keys currently being read
 let imagesVersion = 0;
+let notifyScheduled = false;
 const imageSubs = new Set<() => void>();
 
 function notifyImages() {
+  notifyScheduled = false;
   imagesVersion++;
   imageSubs.forEach((f) => f());
+}
+
+function scheduleNotifyImages() {
+  if (notifyScheduled) return;
+  notifyScheduled = true;
+  queueMicrotask(() => {
+    if (!notifyScheduled) return;
+    notifyImages();
+  });
 }
 
 /** Remember that `largeUrl` can fall back offline to the kept `smallUrl` cover in OPFS (strings only, no blob URLs). */
@@ -204,7 +215,12 @@ function evictOverflowImages() {
   }
 }
 
-function holdLocalImageUrl(url: string, local: string, stands: readonly (string | null | undefined)[] = []) {
+function holdLocalImageUrl(
+  url: string,
+  local: string,
+  stands: readonly (string | null | undefined)[] = [],
+  deferNotify = false,
+) {
   const old = images.get(url);
   if (old) {
     images.delete(url);
@@ -220,7 +236,8 @@ function holdLocalImageUrl(url: string, local: string, stands: readonly (string 
     }
   }
   evictOverflowImages();
-  notifyImages();
+  if (deferNotify) scheduleNotifyImages();
+  else notifyImages();
 }
 
 /** A cover kept on the device, shown for its address (`stands` — larger ones of the same cover: shown for them too
@@ -274,7 +291,7 @@ export function ensureKeptImage(src: string) {
     void iosFileStat('covers', key)
       .then((st) => {
         if (st) {
-          holdLocalImageUrl(key, iosOfflineFileUrl('covers', key), key !== src ? [src] : []);
+          holdLocalImageUrl(key, iosOfflineFileUrl('covers', key), key !== src ? [src] : [], true);
           return;
         }
         missingCovers.add(key);
@@ -289,7 +306,7 @@ export function ensureKeptImage(src: string) {
   void readFile('covers', key)
     .then((file) => {
       if (file) {
-        holdImage(key, file, key !== src ? [src] : []);
+        holdLocalImageUrl(key, URL.createObjectURL(file), key !== src ? [src] : [], true);
         return;
       }
       missingCovers.add(key);
@@ -302,16 +319,16 @@ export function ensureKeptImage(src: string) {
 }
 
 /** The address an <img> shows: the kept file of it, if the device has one. */
-export function useKeptImage(src: string | null | undefined): string | null | undefined {
+export function useKeptImage(src: string | null | undefined, deferLookup = false): string | null | undefined {
   const online = useHubReachable();
   const ver = useSyncExternalStore((cb) => {
     imageSubs.add(cb);
     return () => void imageSubs.delete(cb);
   }, () => imagesVersion, () => 0);
   useEffect(() => {
-    if (!src || images.has(src) || standIns.has(src)) return;
+    if (deferLookup || !src || images.has(src) || standIns.has(src)) return;
     if (!missingCovers.has(src) || coverAliases.has(src)) ensureKeptImage(src);
-  }, [src, online, ver]);
+  }, [src, online, ver, deferLookup]);
   if (!src) return src;
   return images.get(src) ?? (online ? undefined : standIns.get(src)) ?? src;
 }

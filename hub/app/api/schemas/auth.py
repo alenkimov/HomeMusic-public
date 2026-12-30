@@ -305,6 +305,7 @@ class AppearanceOut(Schema):
     pill_wave: bool = False
     filter_bar_style: Literal["ribbon", "icon"] = "ribbon"
     queue_swipe_style: Literal["fly", "stack", "undo"] = "fly"
+    list_rail_style: Literal["off", "labels", "tracks"] = "tracks"
     ui_prefs_synced: bool = False
 
 
@@ -325,3 +326,4 @@ class AppearanceUpdateIn(Schema):
     pill_wave: bool | None = None
     filter_bar_style: Literal["ribbon", "icon"] | None = None
     queue_swipe_style: Literal["fly", "stack", "undo"] | None = None
+    list_rail_style: Literal["off", "labels", "tracks"] | None = None

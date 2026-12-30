@@ -42,6 +42,8 @@ FILTER_BAR_STYLES = ("ribbon", "icon")
 DEFAULT_FILTER_BAR_STYLE = "ribbon"
 QUEUE_SWIPE_STYLES = ("fly", "stack", "undo")
 DEFAULT_QUEUE_SWIPE_STYLE = "fly"
+LIST_RAIL_STYLES = ("off", "labels", "tracks")
+DEFAULT_LIST_RAIL_STYLE = "tracks"
 DEFAULT_BEAT_ICON = True
 DEFAULT_PLAYER_CARD_UNIFIED = False
 DEFAULT_DOCK_LYRIC = False
@@ -57,6 +59,7 @@ _UI_PREF_KEYS = (
     "pill_wave",
     "filter_bar_style",
     "queue_swipe_style",
+    "list_rail_style",
 )
 
 _HEX3_RE = re.compile(r"^#([0-9a-f]{3})$")
@@ -89,6 +92,7 @@ class AppearanceState(TypedDict):
     pill_wave: bool
     filter_bar_style: str
     queue_swipe_style: str
+    list_rail_style: str
     ui_prefs_synced: bool
 
 
@@ -165,6 +169,12 @@ def normalize_queue_swipe_style(raw: str | None) -> str:
     if raw is None:
         raise ValueError("Неизвестный стиль анимации свайпа в очередь")
     return _normalize_choice(raw, QUEUE_SWIPE_STYLES, "Неизвестный стиль анимации свайпа в очередь")
+
+
+def normalize_list_rail_style(raw: str | None) -> str:
+    if raw is None:
+        raise ValueError("Стиль правой шкалы должен быть «off», «labels» или «tracks»")
+    return _normalize_choice(raw, LIST_RAIL_STYLES, "Стиль правой шкалы должен быть «off», «labels» или «tracks»")
 
 
 def normalize_translate_skip(items: list[str]) -> list[str]:
@@ -339,6 +349,7 @@ def _sanitize_state(raw: dict[str, object] | None) -> AppearanceState:
         "pill_wave": _sanitize_bool(raw, "pill_wave", DEFAULT_PILL_WAVE),
         "filter_bar_style": _sanitize_choice(raw, "filter_bar_style", FILTER_BAR_STYLES, DEFAULT_FILTER_BAR_STYLE),
         "queue_swipe_style": _sanitize_choice(raw, "queue_swipe_style", QUEUE_SWIPE_STYLES, DEFAULT_QUEUE_SWIPE_STYLE),
+        "list_rail_style": _sanitize_choice(raw, "list_rail_style", LIST_RAIL_STYLES, DEFAULT_LIST_RAIL_STYLE),
         "ui_prefs_synced": ui_prefs_synced,
     }
 
@@ -362,6 +373,7 @@ def _as_dict(state: AppearanceState) -> dict[str, object]:
         "pill_wave": state["pill_wave"],
         "filter_bar_style": state["filter_bar_style"],
         "queue_swipe_style": state["queue_swipe_style"],
+        "list_rail_style": state["list_rail_style"],
         "ui_prefs_synced": state["ui_prefs_synced"],
     }
 
@@ -401,6 +413,7 @@ async def update_appearance(
     pill_wave: bool | None = None,
     filter_bar_style: str | None = None,
     queue_swipe_style: str | None = None,
+    list_rail_style: str | None = None,
 ) -> dict[str, object]:
     await accounts.lock_user(s, user_id)
     state = _sanitize_state(await accounts.get_appearance(s, user_id))
@@ -451,6 +464,9 @@ async def update_appearance(
         ui_touched = True
     if queue_swipe_style is not None:
         state["queue_swipe_style"] = normalize_queue_swipe_style(queue_swipe_style)
+        ui_touched = True
+    if list_rail_style is not None:
+        state["list_rail_style"] = normalize_list_rail_style(list_rail_style)
         ui_touched = True
     if ui_touched:
         state["ui_prefs_synced"] = True

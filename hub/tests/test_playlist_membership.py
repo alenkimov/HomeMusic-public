@@ -440,6 +440,7 @@ async def test_account_accent_palette(env):
         "pill_wave": False,
         "filter_bar_style": "ribbon",
         "queue_swipe_style": "fly",
+        "list_rail_style": "tracks",
         "ui_prefs_synced": False,
     }
     assert (await c.get(path)).json() == defaults

@@ -6,6 +6,7 @@ import { setPillWaveEnabled, usePillWaveEnabled } from '../lib/pillWave';
 import { AccentPicker } from './Accent';
 import { AppIconPicker, AppLogoMark } from './AppLogo';
 import { FilterBarStyleSection } from './AppearanceFilterBarCard';
+import { ListRailStyleSection } from './AppearanceListRailCard';
 import { QueueSwipeStyleSection } from './AppearanceQueueSwipeCard';
 import { SeekPreviewStyleSection } from './DockSeekPreview';
 import { setForYouStyle, useForYouStyle, type ForYouStyle } from './ForYouTiles';
@@ -426,6 +427,7 @@ export function AppearanceShowcase({ meId }: { meId: number }) {
         <h2 className="font-semibold">Детали интерфейса</h2>
         <DockLyricCard />
         <FilterBarStyleSection />
+        <ListRailStyleSection />
         <QueueSwipeStyleSection />
         <PillWaveCard />
       </section>

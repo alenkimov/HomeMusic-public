@@ -21,6 +21,8 @@ export const FILTER_BAR_STYLES = ['ribbon', 'icon'] as const;
 export type FilterBarStyle = (typeof FILTER_BAR_STYLES)[number];
 export const QUEUE_SWIPE_STYLES = ['fly', 'stack', 'undo'] as const;
 export type QueueSwipeStyle = (typeof QUEUE_SWIPE_STYLES)[number];
+export const LIST_RAIL_STYLES = ['off', 'labels', 'tracks'] as const;
+export type ListRailStyle = (typeof LIST_RAIL_STYLES)[number];
 
 export interface AppearanceData {
   accent: string;
@@ -40,6 +42,7 @@ export interface AppearanceData {
   pill_wave: boolean;
   filter_bar_style: FilterBarStyle;
   queue_swipe_style: QueueSwipeStyle;
+  list_rail_style: ListRailStyle;
   ui_prefs_synced: boolean;
 }
 
@@ -60,6 +63,7 @@ export interface AppearancePatch {
   pill_wave?: boolean;
   filter_bar_style?: FilterBarStyle;
   queue_swipe_style?: QueueSwipeStyle;
+  list_rail_style?: ListRailStyle;
 }
 
 export const PRESET_ACCENTS = {
@@ -92,6 +96,7 @@ export const DEFAULT_APPEARANCE: AppearanceData = {
   pill_wave: false,
   filter_bar_style: 'ribbon',
   queue_swipe_style: 'fly',
+  list_rail_style: 'tracks',
   ui_prefs_synced: false,
 };
 
@@ -263,6 +268,7 @@ export function sanitizeAppearance(raw: unknown): AppearanceData {
     pill_wave: boolOrDefault(obj.pill_wave, DEFAULT_APPEARANCE.pill_wave),
     filter_bar_style: normalizeChoice(obj.filter_bar_style, FILTER_BAR_STYLES) ?? DEFAULT_APPEARANCE.filter_bar_style,
     queue_swipe_style: normalizeChoice(obj.queue_swipe_style, QUEUE_SWIPE_STYLES) ?? DEFAULT_APPEARANCE.queue_swipe_style,
+    list_rail_style: normalizeChoice(obj.list_rail_style, LIST_RAIL_STYLES) ?? DEFAULT_APPEARANCE.list_rail_style,
     ui_prefs_synced: boolOrDefault(obj.ui_prefs_synced, DEFAULT_APPEARANCE.ui_prefs_synced),
   };
 }
@@ -457,7 +463,8 @@ export type AppearanceUiKey =
   | 'dock_lyric'
   | 'pill_wave'
   | 'filter_bar_style'
-  | 'queue_swipe_style';
+  | 'queue_swipe_style'
+  | 'list_rail_style';
 
 export const getAppearanceSnapshot = (uid?: number): AppearanceData =>
   uid != null ? sanitizeAppearance(queryClient.getQueryData<AppearanceData>(appearanceQueryKey(uid)) ?? readCachedAppearance(uid)) : readStableLastAppearance();
@@ -493,6 +500,13 @@ export function useQueueSwipeStyle(): QueueSwipeStyle {
 export function setQueueSwipeStyle(style: QueueSwipeStyle): void {
   if (!QUEUE_SWIPE_STYLES.includes(style)) return;
   updateAppearanceUi({ queue_swipe_style: style });
+}
+
+export const getListRailStyle = (): ListRailStyle => getAppearanceUiSnapshot().list_rail_style;
+export const useListRailStyle = (): ListRailStyle => useAppearanceField('list_rail_style');
+export function setListRailStyle(style: ListRailStyle): void {
+  if (!LIST_RAIL_STYLES.includes(style)) return;
+  updateAppearanceUi({ list_rail_style: style });
 }
 
 function migrateLegacyUiPrefsOnce(uid: number, serverData: AppearanceData): void {
@@ -560,7 +574,8 @@ function pickPatchChoice<
     | 'for_you_style'
     | 'seek_preview_style'
     | 'filter_bar_style'
-    | 'queue_swipe_style',
+    | 'queue_swipe_style'
+    | 'list_rail_style',
 >(
   obj: Record<string, unknown>,
   key: K,
@@ -600,6 +615,7 @@ function extractCleanPatch(raw: unknown, fallbackOnInvalid: boolean): Appearance
   pickPatchChoice(obj, 'seek_preview_style', SEEK_PREVIEW_STYLES, fallbackOnInvalid, patch);
   pickPatchChoice(obj, 'filter_bar_style', FILTER_BAR_STYLES, fallbackOnInvalid, patch);
   pickPatchChoice(obj, 'queue_swipe_style', QUEUE_SWIPE_STYLES, fallbackOnInvalid, patch);
+  pickPatchChoice(obj, 'list_rail_style', LIST_RAIL_STYLES, fallbackOnInvalid, patch);
   return patch;
 }
 

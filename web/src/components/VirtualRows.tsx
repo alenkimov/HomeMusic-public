@@ -48,7 +48,7 @@ const isCoarsePointer = () =>
 
 const overscanCount = (screens: number) =>
   isCoarsePointer()
-    ? Math.max(6, Math.round(screens * 5))
+    ? Math.max(4, Math.round(screens * 3))
     : Math.max(8, Math.round(screens * 10));
 
 function useCoreVirtualizer<TScroll extends Element | Window>(

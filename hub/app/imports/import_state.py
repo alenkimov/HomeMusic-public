@@ -270,9 +270,17 @@ async def _running_transfer(s: AsyncSession, import_id: int, *, lock: bool = Fal
 async def resume_orphaned() -> int:
     """Repair a running transfer whose matching or finishing chain was interrupted."""
     # Select and insert in one statement so a concurrent worker cannot advance the chain between them.
-    orphaned = select(literal("import_resolve"), func.jsonb_build_object("import_id", Import.id), literal(PRIORITY_IMPORT),
-                      literal(utcnow()), literal(get_settings().cfg.jobs.max_attempts)).where(
-        Import.status == "running", ~_active_transfer_jobs())
+    orphaned = (
+        select(
+            literal("import_resolve"),
+            func.jsonb_build_object("import_id", Import.id),
+            literal(PRIORITY_IMPORT),
+            literal(utcnow()),
+            literal(get_settings().cfg.jobs.max_attempts),
+        )
+        .where(Import.status == "running", ~_active_transfer_jobs())
+        .with_for_update(of=Import, skip_locked=True)
+    )
     async with session_scope() as s:
         recovered = list(await s.scalars(insert(Job).from_select(
             ["kind", "payload_json", "priority", "run_after", "max_attempts"], orphaned,

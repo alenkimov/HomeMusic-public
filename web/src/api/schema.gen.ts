@@ -8794,6 +8794,12 @@ export interface components {
              */
             queue_swipe_style: "fly" | "stack" | "undo";
             /**
+             * List Rail Style
+             * @default tracks
+             * @enum {string}
+             */
+            list_rail_style: "off" | "labels" | "tracks";
+            /**
              * Ui Prefs Synced
              * @default false
              */
@@ -8833,6 +8839,8 @@ export interface components {
             filter_bar_style?: ("ribbon" | "icon") | null;
             /** Queue Swipe Style */
             queue_swipe_style?: ("fly" | "stack" | "undo") | null;
+            /** List Rail Style */
+            list_rail_style?: ("off" | "labels" | "tracks") | null;
         };
         /** AppendIn */
         AppendIn: {

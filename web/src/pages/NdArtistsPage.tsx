@@ -23,6 +23,7 @@ import {
   SkeletonRows,
   iconButtonClass,
 } from '../components/ui';
+import { useListRailStyle } from '../lib/appearance';
 import { useDesktop } from '../lib/desktop';
 import { tracksWord } from '../lib/format';
 import { useRememberScrollX } from '../lib/hooks';
@@ -44,6 +45,7 @@ const albumsWord = (n: number) => {
 
 export function ArtistsPage() {
   const desktop = useDesktop();
+  const railStyle = useListRailStyle();
   const listRef = useRef<VirtualRowsHandle>(null);
   const res = useHubQuery({
     queryKey: qk.library.ndArtists(),
@@ -57,8 +59,8 @@ export function ArtistsPage() {
     return (res.data ?? []).filter((a) => !q || a.name.toLocaleLowerCase('ru').includes(q));
   }, [res.data, needle]);
   const indexModel = useMemo(
-    () => (needle ? null : buildAlphaIndex(shown, (a) => a.name)),
-    [shown, needle],
+    () => (needle || railStyle === 'off' ? null : buildAlphaIndex(shown, (a) => a.name)),
+    [shown, needle, railStyle],
   );
   return (
     <div>

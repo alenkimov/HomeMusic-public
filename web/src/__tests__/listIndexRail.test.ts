@@ -44,11 +44,25 @@ describe('ListIndexRail & row more cross-fade', () => {
       })),
       location: { hash: '#/library', origin: 'https://music.example.test' },
     });
+    vi.doMock('react-dom', async () => {
+      const actual = await vi.importActual<typeof import('react-dom')>('react-dom');
+      return {
+        ...actual,
+        createPortal: (node: unknown) => node,
+      };
+    });
     vi.resetModules();
   });
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.doMock('react-dom', async () => {
+      const actual = await vi.importActual<typeof import('react-dom')>('react-dom');
+      return {
+        ...actual,
+        createPortal: (node: unknown) => node,
+      };
+    });
     vi.resetModules();
   });
 
@@ -179,6 +193,7 @@ describe('ListIndexRail & row more cross-fade', () => {
         useEffect: () => {},
         useLayoutEffect: () => {},
         useMemo: <T,>(fn: () => T) => fn(),
+        useSyncExternalStore: <T,>(_sub: (cb: () => void) => () => void, snap: () => T) => snap(),
       };
     });
     vi.doMock('../lib/desktop', () => ({
@@ -203,7 +218,9 @@ describe('ListIndexRail & row more cross-fade', () => {
     const renderRail = (): ReactElement<RailElementProps> => {
       stateIdx = 0;
       refIdx = 0;
-      return ListIndexRail({ model, topIndex: 0, handleRef });
+      const el = ListIndexRail({ model, topIndex: 0, handleRef });
+      if (!el) throw new Error('Expected ListIndexRail element');
+      return el as ReactElement<RailElementProps>;
     };
 
     const el1 = renderRail();
@@ -249,7 +266,7 @@ describe('ListIndexRail & row more cross-fade', () => {
     expect(el3.props.className).not.toContain('z-30');
   });
 
-  it('renders landmark cover card during scrub when active bucket has a landmark', async () => {
+  it('returns null when list_rail_style is off and renders top-center pill in labels mode vs landmark card in tracks mode', async () => {
     const states: unknown[] = [];
     const refs: Array<{ current: unknown }> = [];
     let stateIdx = 0;
@@ -285,6 +302,7 @@ describe('ListIndexRail & row more cross-fade', () => {
     }));
 
     const { ListIndexRail } = await import('../components/ListIndexRail');
+    const { setListRailStyle } = await import('../lib/appearance');
     const baseModel = makeAlphaModel();
     const landmarkModel = {
       ...baseModel,
@@ -299,13 +317,19 @@ describe('ListIndexRail & row more cross-fade', () => {
     };
     const handleRef: RefObject<VirtualRowsHandle | null> = { current: { scrollToIndex: vi.fn() } };
 
-    const renderRail = () => {
+    setListRailStyle('off');
+    stateIdx = 0;
+    refIdx = 0;
+    expect(ListIndexRail({ model: landmarkModel, handleRef })).toBeNull();
+
+    setListRailStyle('tracks');
+    const renderRail = (styleMode?: 'labels' | 'tracks') => {
       stateIdx = 0;
       refIdx = 0;
-      return ListIndexRail({ model: landmarkModel, handleRef });
+      return ListIndexRail({ model: landmarkModel, handleRef, styleMode });
     };
 
-    const el1 = renderRail() as ReactElement<{ onPointerDown: (e: unknown) => void }>;
+    const el1 = renderRail('tracks') as ReactElement<{ onPointerDown: (e: unknown) => void }>;
     refs[0].current = {
       clientHeight: 400,
       getBoundingClientRect: () => ({ top: 0, height: 400 }),
@@ -324,12 +348,21 @@ describe('ListIndexRail & row more cross-fade', () => {
       },
     });
 
-    const el2 = renderRail();
-    const scrubHtml = renderToStaticMarkup(el2);
-    expect(scrubHtml).toContain('max-w-[224px]');
-    expect(scrubHtml).toContain('Landmark Title');
-    expect(scrubHtml).toContain('Landmark Artist');
-    expect(scrubHtml).toContain('width="36" height="36"');
-    expect(scrubHtml).toContain('right-11');
+    const tracksHtml = renderToStaticMarkup(renderRail('tracks'));
+    expect(tracksHtml).toContain('left-[calc(50%+var(--side-w,0px)/2)]');
+    expect(tracksHtml).toContain('-translate-x-1/2');
+    expect(tracksHtml).toContain('z-40');
+    expect(tracksHtml).toContain('w-[min(calc(100vw-5.5rem),21rem)]');
+    expect(tracksHtml).toContain('Landmark Title');
+    expect(tracksHtml).toContain('Landmark Artist');
+    expect(tracksHtml).toContain('width="44" height="44"');
+    expect(tracksHtml).toContain('scale-125 font-bold text-accent');
+    expect(tracksHtml).not.toContain('max-w-[224px]');
+
+    const labelsHtml = renderToStaticMarkup(renderRail('labels'));
+    expect(labelsHtml).toContain('left-[calc(50%+var(--side-w,0px)/2)]');
+    expect(labelsHtml).toContain('rounded-full border border-white/14 bg-surface/96 px-4 py-1.5');
+    expect(labelsHtml).not.toContain('Landmark Title');
+    expect(labelsHtml).not.toContain('<img');
   });
 });

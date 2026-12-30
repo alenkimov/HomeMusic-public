@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type CSS
 import { createPortal } from 'react-dom';
 import { directImageFallback, imageUrl } from '../lib/img';
 import { useKeptImage } from '../lib/deviceFiles';
-import { useDeferUncachedCover } from '../lib/scrollVelocity';
+import { useDeferUncachedCover, useIsFastScrolling } from '../lib/scrollVelocity';
 import { hubReachable, useHubReachEpoch } from '../lib/reach';
 import { goBack } from '../lib/router';
 import { downloadStatusLabel, percent } from '../lib/format';
@@ -380,7 +380,8 @@ export function Cover({
 }) {
   const rawSrc = src;
   const epoch = useHubReachEpoch();
-  const kept = useKeptImage(rawSrc); // a cover kept on the device shows from its file, with the network and without
+  const fastScrolling = useIsFastScrolling();
+  const kept = useKeptImage(rawSrc, !eager && fastScrolling); // a cover kept on the device shows from its file, with the network and without
   const online = hubReachable();
   const hubSrc = imageUrl(rawSrc);
   const directSrc = directImageFallback(rawSrc);
@@ -396,7 +397,8 @@ export function Cover({
   const [failedState, setFailedState] = useState<{ scope: string; urls: readonly string[] } | null>(null);
   const failedUrls = failedState?.scope === failScope ? failedState.urls : [];
   const activeSrc = candidates.find((u) => !failedUrls.includes(u));
-  const deferred = useDeferUncachedCover(activeSrc, Boolean(kept) || eager);
+  const deferUncached = useDeferUncachedCover(eager ? undefined : activeSrc);
+  const deferred = !eager && deferUncached;
   const style = size ? { width: size, height: size } : undefined;
   const shape = round ? 'rounded-full' : 'rounded-md';
   if (!activeSrc || deferred) {

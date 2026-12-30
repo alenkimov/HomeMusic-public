@@ -24225,6 +24225,16 @@
       "title": "Queue Swipe Style",
       "default": "fly"
      },
+     "list_rail_style": {
+      "type": "string",
+      "enum": [
+       "off",
+       "labels",
+       "tracks"
+      ],
+      "title": "List Rail Style",
+      "default": "tracks"
+     },
      "ui_prefs_synced": {
       "type": "boolean",
       "title": "Ui Prefs Synced",
@@ -24250,6 +24260,7 @@
      "pill_wave",
      "filter_bar_style",
      "queue_swipe_style",
+     "list_rail_style",
      "ui_prefs_synced"
     ],
     "title": "AppearanceOut"
@@ -24463,6 +24474,22 @@
        }
       ],
       "title": "Queue Swipe Style"
+     },
+     "list_rail_style": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "off",
+         "labels",
+         "tracks"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "List Rail Style"
      }
     },
     "type": "object",

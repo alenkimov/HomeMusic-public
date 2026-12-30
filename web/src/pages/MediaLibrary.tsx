@@ -22,7 +22,7 @@ export { ArtistsPage, NdArtistPage } from './NdArtistsPage';
 import { LIKED_MARK, PlaylistHero, playlistLook } from '../components/Playlist';
 import { useSession } from '../lib/session';
 import { listChanged, patch, useCardUpdates } from '../lib/cards';
-import { useFilterBarStyle } from '../lib/appearance';
+import { useFilterBarStyle, useListRailStyle } from '../lib/appearance';
 import { MixHeaderButton, PlaylistFilterBar, FilterSearchHeaderButton } from '../components/PlaylistControls';
 import { SaveSelection } from '../components/Tags';
 import { Button, Empty, ErrorState, HeroSkeleton, IconButton, PageHeader } from '../components/ui';
@@ -85,6 +85,7 @@ export interface SongListMixOptions<T extends TrackOut> {
 
 export function SongList<T extends TrackOut>({ tracks, extra, found, sort, onSort, period, listId, mix, defaultDateIndex = false }: { period?: { label: string; of: Record<string, number> }; tracks: readonly T[]; extra?: (t: T, i: number) => Parameters<typeof TrackRow>[0]['menuExtra']; found?: Found[] | null; sort: ListSort; onSort: (next: ListSort) => void; listId?: string | null; mix?: SongListMixOptions<T>; defaultDateIndex?: boolean }) {
   const desktop = useDesktop();
+  const railStyle = useListRailStyle();
   const listRef = useRef<VirtualRowsHandle>(null);
   const setSort = onSort;
   const dated = useMemo(() => tracks.some((t) => t.added_at), [tracks]);
@@ -95,8 +96,10 @@ export function SongList<T extends TrackOut>({ tracks, extra, found, sort, onSor
     [tracks, found, sort, sortCounts],
   );
   const indexModel = useMemo(
-    () => buildTrackListIndex(primary, (row) => row.t, { sort, ranked, defaultDateWhenUnsorted: defaultDateIndex, playCounts: counts }),
-    [primary, sort, ranked, defaultDateIndex, counts],
+    () => (railStyle === 'off'
+      ? null
+      : buildTrackListIndex(primary, (row) => row.t, { sort, ranked, defaultDateWhenUnsorted: defaultDateIndex, playCounts: counts })),
+    [railStyle, primary, sort, ranked, defaultDateIndex, counts],
   );
   const allRows = useMemo(() => (lyrics.length ? [...primary, ...lyrics] : primary), [primary, lyrics]);
   const displayed = useMemo(() => allRows.map(({ t }) => t), [allRows]);

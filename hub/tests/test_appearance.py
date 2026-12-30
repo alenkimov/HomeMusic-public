@@ -25,6 +25,7 @@ _DEFAULT_UI_PREFS: dict[str, object] = {
     "pill_wave": False,
     "filter_bar_style": "ribbon",
     "queue_swipe_style": "fly",
+    "list_rail_style": "tracks",
     "ui_prefs_synced": False,
 }
 
@@ -152,6 +153,13 @@ def test_ui_prefs_normalization_and_sanitize() -> None:
         with pytest.raises(ValueError, match="Неизвестный стиль анимации свайпа в очередь"):
             appearance.normalize_queue_swipe_style(bad_swipe)
 
+    assert appearance.normalize_list_rail_style(" OFF ") == "off"
+    assert appearance.normalize_list_rail_style("Labels") == "labels"
+    assert appearance.normalize_list_rail_style("tracks") == "tracks"
+    for bad_rail in (None, "dots"):
+        with pytest.raises(ValueError, match="Стиль правой шкалы"):
+            appearance.normalize_list_rail_style(bad_rail)
+
     # Legacy DB row with one UI pref (even without explicit ui_prefs_synced key) counts as synced
     partial = appearance._sanitize_state({"player_card_style": "SMOKED", "beat_icon": False})
     assert partial["player_card_style"] == "smoked"
@@ -169,6 +177,7 @@ def test_ui_prefs_normalization_and_sanitize() -> None:
         "pill_wave": None,
         "filter_bar_style": "bad",
         "queue_swipe_style": "bad",
+        "list_rail_style": "bad",
         "ui_prefs_synced": "yes",
     })
     assert corrupt["beat_icon"] is True
@@ -180,6 +189,7 @@ def test_ui_prefs_normalization_and_sanitize() -> None:
     assert corrupt["pill_wave"] is False
     assert corrupt["filter_bar_style"] == "ribbon"
     assert corrupt["queue_swipe_style"] == "fly"
+    assert corrupt["list_rail_style"] == "tracks"
     assert corrupt["ui_prefs_synced"] is True
 
     assert appearance._sanitize_state({"accent": "blue", "ui_prefs_synced": False, "beat_icon": True})["ui_prefs_synced"] is False
@@ -492,6 +502,7 @@ async def test_ui_prefs_sync_lifecycle_and_validation(db_env) -> None:
                     "pill_wave": True,
                     "filter_bar_style": "icon",
                     "queue_swipe_style": "stack",
+                    "list_rail_style": "labels",
                 },
             )
             assert sync_res.status_code == 200
@@ -506,6 +517,7 @@ async def test_ui_prefs_sync_lifecycle_and_validation(db_env) -> None:
             assert body["pill_wave"] is True
             assert body["filter_bar_style"] == "icon"
             assert body["queue_swipe_style"] == "stack"
+            assert body["list_rail_style"] == "labels"
 
             # Persists on reload and stays isolated from bob
             reloaded = (await alice.get("/api/auth/appearance")).json()
@@ -530,6 +542,7 @@ async def test_ui_prefs_sync_lifecycle_and_validation(db_env) -> None:
                     {"seek_preview_style": "bad"},
                     {"filter_bar_style": "bad"},
                     {"queue_swipe_style": "bad"},
+                    {"list_rail_style": "bad"},
                 ):
                     with pytest.raises(ValueError):
                         await appearance.update_appearance(s, alice_id, **bad_kwargs)
@@ -541,5 +554,6 @@ async def test_ui_prefs_sync_lifecycle_and_validation(db_env) -> None:
                 "seek_preview_style",
                 "filter_bar_style",
                 "queue_swipe_style",
+                "list_rail_style",
             ):
                 assert (await alice.put("/api/auth/appearance", json={field: "bad"})).status_code == 422

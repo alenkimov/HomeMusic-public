@@ -413,14 +413,7 @@ html[data-index-rail='1'] [data-row-more] {
     animation: hm-fade-in 160ms ease-out 80ms backwards;
   }
   .hm-view-enter > * {
-    animation: hm-fade-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  }
-  .hm-view-enter > div > :is(section, table, ul) {
-    opacity: 1;
-    transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
-    @starting-style {
-      opacity: 0;
-    }
+    animation: hm-fade-in 180ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
   }
 }
 @media (forced-colors: active) {

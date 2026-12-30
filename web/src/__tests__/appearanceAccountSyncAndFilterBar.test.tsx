@@ -140,6 +140,7 @@ vi.mock('../lib/tags', async (importOriginal) => {
 
 import { setApiAccount } from '../api/http';
 import { FilterBarStyleSection } from '../components/AppearanceFilterBarCard';
+import { ListRailStyleSection } from '../components/AppearanceListRailCard';
 import { setForYouStyle, useForYouStyle } from '../components/ForYouTiles';
 import { setPlayerCardStyle, setPlayerCardUnified } from '../components/PlayerDetails';
 import { FilterSearchHeaderButton, PlaylistFilterBar } from '../components/PlaylistControls';
@@ -153,12 +154,15 @@ import {
   clearLastAppearanceCache,
   getAppearanceSnapshot,
   getFilterBarStyle,
+  getListRailStyle,
   readPendingAppearance,
   putAppearance,
   sanitizeAppearance,
   setFilterBarStyle,
+  setListRailStyle,
   setQueueSwipeStyle,
   useAppearance,
+  useListRailStyle,
   useQueueSwipeStyle,
 } from '../lib/appearance';
 import { setPillWaveEnabled } from '../lib/pillWave';
@@ -253,9 +257,9 @@ describe('account-synced appearance UI preferences & filter_bar_style', () => {
     vi.restoreAllMocks();
   });
 
-  it('sanitizes all 9 UI preference fields and syncs optimistic changes to PUT /api/auth/appearance', async () => {
+  it('sanitizes all 10 UI preference fields and syncs optimistic changes to PUT /api/auth/appearance', async () => {
     expect(
-      sanitizeAppearance({ filter_bar_style: 'unknown', player_card_style: 'bad', queue_swipe_style: 'laser' }),
+      sanitizeAppearance({ filter_bar_style: 'unknown', player_card_style: 'bad', queue_swipe_style: 'laser', list_rail_style: 'giant' }),
     ).toEqual(DEFAULT_APPEARANCE);
 
     const uid = 42;
@@ -271,6 +275,7 @@ describe('account-synced appearance UI preferences & filter_bar_style', () => {
     setPillWaveEnabled(true);
     setFilterBarStyle('icon');
     setQueueSwipeStyle('undo');
+    setListRailStyle('labels');
 
     expect(getAppearanceSnapshot(uid)).toMatchObject({
       beat_icon: false,
@@ -282,9 +287,12 @@ describe('account-synced appearance UI preferences & filter_bar_style', () => {
       pill_wave: true,
       filter_bar_style: 'icon',
       queue_swipe_style: 'undo',
+      list_rail_style: 'labels',
     });
     expect(getFilterBarStyle()).toBe('icon');
     expect(useQueueSwipeStyle()).toBe('undo');
+    expect(getListRailStyle()).toBe('labels');
+    expect(useListRailStyle()).toBe('labels');
 
     await vi.waitFor(() => {
       expect(vi.mocked(hubFetch)).toHaveBeenCalledWith(
@@ -293,7 +301,7 @@ describe('account-synced appearance UI preferences & filter_bar_style', () => {
       );
     });
     const lastBody = JSON.parse((vi.mocked(hubFetch).mock.lastCall?.[1] as { body?: string })?.body ?? '{}');
-    expect(lastBody).toEqual({ queue_swipe_style: 'undo' });
+    expect(lastBody).toEqual({ list_rail_style: 'labels' });
     // Logged-in updates must never leak back into un-namespaced LEGACY_KEYS.
     expect(localStorage.getItem('hm-beat-icon')).toBeNull();
     expect(localStorage.getItem('hm-player-card-style')).toBeNull();
@@ -442,6 +450,24 @@ describe('account-synced appearance UI preferences & filter_bar_style', () => {
     const iconHtml = renderToStaticMarkup(createElement(FilterBarStyleSection));
     expect(iconHtml).toContain('Только значок поиска рядом с сортировкой');
     expect(iconHtml).toMatch(/aria-checked="false"[^>]*>[\s\S]*Лента с тегами[\s\S]*aria-checked="true"[^>]*>[\s\S]*Кнопка в шапке/);
+  });
+
+  it('renders ListRailStyleSection selector with off, labels, and tracks preview cards', () => {
+    const defaultHtml = renderToStaticMarkup(createElement(ListRailStyleSection));
+    expect(defaultHtml).toContain('role="radiogroup"');
+    expect(defaultHtml).toContain('aria-label="Быстрая шкала справа в списках"');
+    expect(defaultHtml).toContain('Выключено');
+    expect(defaultHtml).toContain('Годы и буквы');
+    expect(defaultHtml).toContain('Годы и трек');
+    expect(defaultHtml).toMatch(/aria-checked="false"[^>]*>[\s\S]*Выключено[\s\S]*aria-checked="false"[^>]*>[\s\S]*Годы и буквы[\s\S]*aria-checked="true"[^>]*>[\s\S]*Годы и трек/);
+
+    setListRailStyle('off');
+    const offHtml = renderToStaticMarkup(createElement(ListRailStyleSection));
+    expect(offHtml).toMatch(/aria-checked="true"[^>]*>[\s\S]*Выключено[\s\S]*aria-checked="false"[^>]*>[\s\S]*Годы и буквы[\s\S]*aria-checked="false"[^>]*>[\s\S]*Годы и трек/);
+
+    setListRailStyle('labels');
+    const labelsHtml = renderToStaticMarkup(createElement(ListRailStyleSection));
+    expect(labelsHtml).toMatch(/aria-checked="false"[^>]*>[\s\S]*Выключено[\s\S]*aria-checked="true"[^>]*>[\s\S]*Годы и буквы[\s\S]*aria-checked="false"[^>]*>[\s\S]*Годы и трек/);
   });
 
   it('renders FilterSearchHeaderButton only in icon mode and highlights active filters', () => {
