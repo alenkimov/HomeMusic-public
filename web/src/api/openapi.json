@@ -375,6 +375,112 @@
     }
    }
   },
+  "/api/auth/tokens": {
+   "get": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "List Api Tokens",
+    "operationId": "list_api_tokens_api_auth_tokens_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/ApiTokenOut"
+         },
+         "type": "array",
+         "title": "Response List Api Tokens Api Auth Tokens Get"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "Create Api Token",
+    "operationId": "create_api_token_api_auth_tokens_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ApiTokenCreateIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ApiTokenCreatedOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/auth/tokens/{token_id}": {
+   "delete": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "Revoke Api Token",
+    "operationId": "revoke_api_token_api_auth_tokens__token_id__delete",
+    "parameters": [
+     {
+      "name": "token_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Token Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OkOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/auth/login": {
    "post": {
     "tags": [
@@ -3014,6 +3120,16 @@
        ],
        "title": "Can"
       }
+     },
+     {
+      "name": "side_effects",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "default": true,
+       "title": "Side Effects"
+      }
      }
     ],
     "responses": {
@@ -3110,7 +3226,7 @@
      "listen"
     ],
     "summary": "Stream",
-    "description": "Audio of the chosen file (Range → 206): the library file, the server copy of the picked file (read while\nit downloads), or the copy of a file of a source without plain HTTP audio.\n`q=mobile`: the light variant for a metered network (Opus copy of a heavy file, `app.light`); the answer says\nwhich variant it is in `X-HomeMusic-Variant`.\n`cant=ogg,webm,flac`: the formats the player cannot play — a file in one of them comes as its copy (m4a): Opus put\ninto MP4 as it is if the player says `can=opus-mp4`, else AAC.",
+    "description": "Audio of the chosen file (Range → 206): the library file, the server copy of the picked file (read while\nit downloads), or the copy of a file of a source without plain HTTP audio.\n`q=mobile`: the light variant for a metered network (Opus copy of a heavy file, `app.light`); the answer says\nwhich variant it is in `X-HomeMusic-Variant`.\n`cant=ogg,webm,flac`: the formats the player cannot play — a file in one of them comes as its copy (m4a): Opus put\ninto MP4 as it is if the player says `can=opus-mp4`, else AAC.\n`side_effects=0` (always forced for Bearer PAT requests): skip `activity.note()` and `core.listened()`.",
     "operationId": "stream_api_listen_stream_get",
     "parameters": [
      {
@@ -3194,6 +3310,16 @@
         }
        ],
        "title": "V"
+      }
+     },
+     {
+      "name": "side_effects",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "default": true,
+       "title": "Side Effects"
       }
      }
     ],
@@ -21966,6 +22092,184 @@
      }
     }
    }
+  },
+  "/api/ext/v1/search": {
+   "get": {
+    "tags": [
+     "external"
+    ],
+    "summary": "Ext Search",
+    "description": "Search the library and configured external catalogs without listener side-effects.",
+    "operationId": "ext_search_api_ext_v1_search_get",
+    "parameters": [
+     {
+      "name": "q",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 512,
+       "title": "Q"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 30,
+       "minimum": 1,
+       "default": 10,
+       "title": "Limit"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ExtSearchOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/ext/v1/resolve": {
+   "get": {
+    "tags": [
+     "external"
+    ],
+    "summary": "Ext Resolve",
+    "description": "Resolve and prepare an owned or ephemeral track into a Telegram-ready `.mp3` or AAC `.m4a` (`<= 50 MiB`).",
+    "operationId": "ext_resolve_api_ext_v1_resolve_get",
+    "parameters": [
+     {
+      "name": "ref",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 255,
+       "title": "Ref"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ExtResolvedTrackOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/ext/v1/audio": {
+   "get": {
+    "tags": [
+     "external"
+    ],
+    "summary": "Ext Audio",
+    "description": "Serve the prepared Telegram-ready `.mp3` or AAC `.m4a` via `X-Accel-Redirect` (or Range `FileResponse`).",
+    "operationId": "ext_audio_api_ext_v1_audio_get",
+    "parameters": [
+     {
+      "name": "ref",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 255,
+       "title": "Ref"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/ext/v1/thumb": {
+   "get": {
+    "tags": [
+     "external"
+    ],
+    "summary": "Ext Thumb",
+    "description": "Return a Telegram `sendAudio`-compliant baseline RGB JPEG thumbnail (`<= 320x320 px`, `<= 200 KB`).",
+    "operationId": "ext_thumb_api_ext_v1_thumb_get",
+    "parameters": [
+     {
+      "name": "ref",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 255,
+       "title": "Ref"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -24102,6 +24406,175 @@
      "status"
     ],
     "title": "Answer"
+   },
+   "ApiTokenCreateIn": {
+    "properties": {
+     "name": {
+      "type": "string",
+      "maxLength": 80,
+      "minLength": 1,
+      "title": "Name"
+     },
+     "expires_in_days": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "maximum": 3650.0,
+        "minimum": 1.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Expires In Days"
+     },
+     "scopes": {
+      "items": {
+       "type": "string",
+       "const": "ext:audio"
+      },
+      "type": "array",
+      "maxItems": 4,
+      "minItems": 1,
+      "title": "Scopes"
+     }
+    },
+    "type": "object",
+    "required": [
+     "name"
+    ],
+    "title": "ApiTokenCreateIn"
+   },
+   "ApiTokenCreatedOut": {
+    "properties": {
+     "id": {
+      "type": "integer",
+      "title": "Id"
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "token_prefix": {
+      "type": "string",
+      "title": "Token Prefix"
+     },
+     "scopes": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Scopes"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "last_used_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Last Used At"
+     },
+     "expires_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Expires At"
+     },
+     "token": {
+      "type": "string",
+      "title": "Token"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "name",
+     "token_prefix",
+     "scopes",
+     "created_at",
+     "last_used_at",
+     "expires_at",
+     "token"
+    ],
+    "title": "ApiTokenCreatedOut"
+   },
+   "ApiTokenOut": {
+    "properties": {
+     "id": {
+      "type": "integer",
+      "title": "Id"
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "token_prefix": {
+      "type": "string",
+      "title": "Token Prefix"
+     },
+     "scopes": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Scopes"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "last_used_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Last Used At"
+     },
+     "expires_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Expires At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "name",
+     "token_prefix",
+     "scopes",
+     "created_at",
+     "last_used_at",
+     "expires_at"
+    ],
+    "title": "ApiTokenOut"
    },
    "AppearanceOut": {
     "properties": {
@@ -29992,6 +30465,227 @@
      "links"
     ],
     "title": "EvidenceEditionOut"
+   },
+   "ExtResolvedTrackOut": {
+    "properties": {
+     "ref": {
+      "type": "string",
+      "title": "Ref"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "artist": {
+      "type": "string",
+      "title": "Artist"
+     },
+     "album_title": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Album Title"
+     },
+     "duration_s": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Duration S"
+     },
+     "filename": {
+      "type": "string",
+      "title": "Filename"
+     },
+     "media_type": {
+      "type": "string",
+      "title": "Media Type"
+     },
+     "size_bytes": {
+      "type": "integer",
+      "title": "Size Bytes"
+     },
+     "transcoded": {
+      "type": "boolean",
+      "title": "Transcoded"
+     },
+     "audio_url": {
+      "type": "string",
+      "title": "Audio Url"
+     },
+     "thumb_url": {
+      "type": "string",
+      "title": "Thumb Url"
+     }
+    },
+    "type": "object",
+    "required": [
+     "ref",
+     "title",
+     "artist",
+     "album_title",
+     "duration_s",
+     "filename",
+     "media_type",
+     "size_bytes",
+     "transcoded",
+     "audio_url",
+     "thumb_url"
+    ],
+    "title": "ExtResolvedTrackOut"
+   },
+   "ExtSearchItemOut": {
+    "properties": {
+     "ref": {
+      "type": "string",
+      "title": "Ref"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "artist": {
+      "type": "string",
+      "title": "Artist"
+     },
+     "artists": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Artists",
+      "default": []
+     },
+     "album_title": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Album Title"
+     },
+     "duration_s": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Duration S"
+     },
+     "owned": {
+      "type": "boolean",
+      "title": "Owned",
+      "default": false
+     },
+     "codec": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Codec"
+     },
+     "bitrate_kbps": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Bitrate Kbps"
+     },
+     "cover_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Cover Url"
+     },
+     "audio_url": {
+      "type": "string",
+      "title": "Audio Url"
+     },
+     "resolve_url": {
+      "type": "string",
+      "title": "Resolve Url"
+     },
+     "thumb_url": {
+      "type": "string",
+      "title": "Thumb Url"
+     }
+    },
+    "type": "object",
+    "required": [
+     "ref",
+     "title",
+     "artist",
+     "artists",
+     "album_title",
+     "duration_s",
+     "owned",
+     "codec",
+     "bitrate_kbps",
+     "cover_url",
+     "audio_url",
+     "resolve_url",
+     "thumb_url"
+    ],
+    "title": "ExtSearchItemOut"
+   },
+   "ExtSearchOut": {
+    "properties": {
+     "query": {
+      "type": "string",
+      "title": "Query"
+     },
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/ExtSearchItemOut"
+      },
+      "type": "array",
+      "title": "Items",
+      "default": []
+     },
+     "errors": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Errors",
+      "default": []
+     }
+    },
+    "type": "object",
+    "required": [
+     "query",
+     "items",
+     "errors"
+    ],
+    "title": "ExtSearchOut"
    },
    "FavoriteSubjectOut": {
     "properties": {

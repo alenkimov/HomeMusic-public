@@ -191,6 +191,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/auth/tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Api Tokens */
+        get: operations["list_api_tokens_api_auth_tokens_get"];
+        put?: never;
+        /** Create Api Token */
+        post: operations["create_api_token_api_auth_tokens_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/tokens/{token_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revoke Api Token */
+        delete: operations["revoke_api_token_api_auth_tokens__token_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/login": {
         parameters: {
             query?: never;
@@ -1291,6 +1326,7 @@ export interface paths {
          *     which variant it is in `X-HomeMusic-Variant`.
          *     `cant=ogg,webm,flac`: the formats the player cannot play — a file in one of them comes as its copy (m4a): Opus put
          *     into MP4 as it is if the player says `can=opus-mp4`, else AAC.
+         *     `side_effects=0` (always forced for Bearer PAT requests): skip `activity.note()` and `core.listened()`.
          */
         get: operations["stream_api_listen_stream_get"];
         put?: never;
@@ -7974,6 +8010,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ext/v1/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ext Search
+         * @description Search the library and configured external catalogs without listener side-effects.
+         */
+        get: operations["ext_search_api_ext_v1_search_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ext/v1/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ext Resolve
+         * @description Resolve and prepare an owned or ephemeral track into a Telegram-ready `.mp3` or AAC `.m4a` (`<= 50 MiB`).
+         */
+        get: operations["ext_resolve_api_ext_v1_resolve_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ext/v1/audio": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ext Audio
+         * @description Serve the prepared Telegram-ready `.mp3` or AAC `.m4a` via `X-Accel-Redirect` (or Range `FileResponse`).
+         */
+        get: operations["ext_audio_api_ext_v1_audio_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ext/v1/thumb": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ext Thumb
+         * @description Return a Telegram `sendAudio`-compliant baseline RGB JPEG thumbnail (`<= 320x320 px`, `<= 200 KB`).
+         */
+        get: operations["ext_thumb_api_ext_v1_thumb_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -8699,6 +8815,57 @@ export interface components {
              * @enum {string}
              */
             status: "completed" | "cancelled";
+        };
+        /** ApiTokenCreateIn */
+        ApiTokenCreateIn: {
+            /** Name */
+            name: string;
+            /** Expires In Days */
+            expires_in_days?: number | null;
+            /** Scopes */
+            scopes?: "ext:audio"[];
+        };
+        /** ApiTokenCreatedOut */
+        ApiTokenCreatedOut: {
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
+            /** Token Prefix */
+            token_prefix: string;
+            /** Scopes */
+            scopes: string[];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Last Used At */
+            last_used_at: string | null;
+            /** Expires At */
+            expires_at: string | null;
+            /** Token */
+            token: string;
+        };
+        /** ApiTokenOut */
+        ApiTokenOut: {
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
+            /** Token Prefix */
+            token_prefix: string;
+            /** Scopes */
+            scopes: string[];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Last Used At */
+            last_used_at: string | null;
+            /** Expires At */
+            expires_at: string | null;
         };
         /** AppearanceOut */
         AppearanceOut: {
@@ -10837,6 +11004,81 @@ export interface components {
              * @default []
              */
             links: components["schemas"]["ServiceLinkOut"][];
+        };
+        /** ExtResolvedTrackOut */
+        ExtResolvedTrackOut: {
+            /** Ref */
+            ref: string;
+            /** Title */
+            title: string;
+            /** Artist */
+            artist: string;
+            /** Album Title */
+            album_title: string | null;
+            /** Duration S */
+            duration_s: number | null;
+            /** Filename */
+            filename: string;
+            /** Media Type */
+            media_type: string;
+            /** Size Bytes */
+            size_bytes: number;
+            /** Transcoded */
+            transcoded: boolean;
+            /** Audio Url */
+            audio_url: string;
+            /** Thumb Url */
+            thumb_url: string;
+        };
+        /** ExtSearchItemOut */
+        ExtSearchItemOut: {
+            /** Ref */
+            ref: string;
+            /** Title */
+            title: string;
+            /** Artist */
+            artist: string;
+            /**
+             * Artists
+             * @default []
+             */
+            artists: string[];
+            /** Album Title */
+            album_title: string | null;
+            /** Duration S */
+            duration_s: number | null;
+            /**
+             * Owned
+             * @default false
+             */
+            owned: boolean;
+            /** Codec */
+            codec: string | null;
+            /** Bitrate Kbps */
+            bitrate_kbps: number | null;
+            /** Cover Url */
+            cover_url: string | null;
+            /** Audio Url */
+            audio_url: string;
+            /** Resolve Url */
+            resolve_url: string;
+            /** Thumb Url */
+            thumb_url: string;
+        };
+        /** ExtSearchOut */
+        ExtSearchOut: {
+            /** Query */
+            query: string;
+            /**
+             * Items
+             * @default []
+             */
+            items: components["schemas"]["ExtSearchItemOut"][];
+            /**
+             * Errors
+             * @default []
+             */
+            errors: string[];
         };
         /**
          * FavoriteSubjectOut
@@ -21260,6 +21502,90 @@ export interface operations {
             };
         };
     };
+    list_api_tokens_api_auth_tokens_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiTokenOut"][];
+                };
+            };
+        };
+    };
+    create_api_token_api_auth_tokens_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApiTokenCreateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiTokenCreatedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_api_token_api_auth_tokens__token_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     login_api_auth_login_post: {
         parameters: {
             query?: never;
@@ -23117,6 +23443,7 @@ export interface operations {
                 ahead?: ("whole" | "head") | null;
                 cant?: string | null;
                 can?: string | null;
+                side_effects?: boolean;
             };
             header?: never;
             path?: never;
@@ -23206,6 +23533,7 @@ export interface operations {
                 can?: string | null;
                 fresh?: boolean;
                 v?: string | null;
+                side_effects?: boolean;
             };
             header?: never;
             path?: never;
@@ -35571,6 +35899,127 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["EnrichmentBatchOut"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ext_search_api_ext_v1_search_get: {
+        parameters: {
+            query: {
+                q: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtSearchOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ext_resolve_api_ext_v1_resolve_get: {
+        parameters: {
+            query: {
+                ref: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtResolvedTrackOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ext_audio_api_ext_v1_audio_get: {
+        parameters: {
+            query: {
+                ref: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ext_thumb_api_ext_v1_thumb_get: {
+        parameters: {
+            query: {
+                ref: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

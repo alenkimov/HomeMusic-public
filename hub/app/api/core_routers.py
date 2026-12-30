@@ -15,6 +15,7 @@ from app.api import (
     discoveries,
     downloads,
     events,
+    external,
     file_picker,
     for_you,
     history,
@@ -77,5 +78,5 @@ CORE_ROUTERS: tuple[APIRouter, ...] = (
     subsonic.router, integrations.router, tidy.router, backup.router, outbound.router, version.router, checks.router,
     diag.router, android.router, android.well_known_router, integrations.callback_router, now_playing.router, cast.router,
     reports.router, social.router, lyrics_lab.router, ios.router, windows.router,
-    taste_exclusions.router, song_facts.router, music_videos.router, track_enrichment.router,
+    taste_exclusions.router, song_facts.router, music_videos.router, track_enrichment.router, external.router,
 )

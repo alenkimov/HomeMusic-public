@@ -109,12 +109,13 @@ def parse_can(value: str | None) -> frozenset[str]:
 
 
 async def open_media(ref: str, range_header: str | None, *, ahead: bool = False, quality: str | None = None,
-                     cant: frozenset[str] = frozenset(), can: frozenset[str] = frozenset()) -> Media:
+                     cant: frozenset[str] = frozenset(), can: frozenset[str] = frozenset(),
+                     record_heard: bool = True) -> Media:
     """The audio for the client's Range: the library file, a local copy, or the server copy of the picked file.
     `ahead`: the app loads a track of its queue ahead; its server copy waits for those of
     played tracks. `quality` "mobile": the light variant when the file is heavy (`app.light`). `cant`: the formats
     the player cannot play (`FORMATS`): a file in one of them comes as its copy (`can`: what that may be). A pick
-    none of whose files opens is replaced by a new one (once)."""
+    none of whose files opens is replaced by a new one (once). `record_heard=False` skips post-listen enrichment."""
     c = await choose(ref, background=ahead)
     searched_again = False
     while True:
@@ -133,10 +134,47 @@ async def open_media(ref: str, range_header: str | None, *, ahead: bool = False,
             searched_again = True
             c = await choose(ref, background=ahead, stale=c)
         else:
-            if not ahead and media.status in (200, 206):
+            if not ahead and record_heard and media.status in (200, 206):
                 _heard(c)
                 _ensure_sources(c)
             return media
+
+
+async def materialize_file(ref: str) -> tuple[Choice, Path, str, str]:
+    """Resolve `ref` to a complete on-disk audio file without listener side-effects or DB Track creation.
+
+    Returns `(choice, path, ident, media_type_hint)`.
+    """
+    c = await choose(ref)
+    searched_again = False
+    while True:
+        try:
+            if c.kind == "library":
+                if c.path is None:
+                    raise ListenError(404, "Файл трека не найден")
+                return c, c.path, _library_ident(c.path), local_media_type(c.path)
+            if _uses_local_copy(c):
+                await _predownload(c)
+                if c.local is None:
+                    raise ListenError(502, "Источник не отдал аудио")
+                return c, c.local, _file_ident(c), local_media_type(c.local)
+            cp = _server_copy(c, background=False)
+            cp.whole()
+            await cp.until(cp.settled)
+            if not cp.done:
+                raise cp.failed or ListenError(502, "Источник не отдал аудио")
+            return c, cp.path, _file_ident(c), cp.media_type
+        except ListenError:
+            if c.candidate is None:
+                raise
+            _defer_source(c, c.candidate)
+            if backup := await _backup_choice(c):
+                c = backup
+                continue
+            if searched_again:
+                raise
+            searched_again = True
+            c = await choose(ref, stale=c)
 
 
 async def _open_choice(c: Choice, range_header: str | None, ahead: bool, lite: bool, cant: frozenset[str],

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Literal
 
 from sqlalchemy import (
@@ -27,6 +27,12 @@ from app.models.base import Base, utcnow
 RecentKind = Literal["query", "track", "album", "artist"]  # a line of the search's «Недавнее»
 UserRole = Literal["admin", "moderator", "user"]
 EmailCodePurpose = Literal["register", "bind", "reset"]
+ApiTokenScope = Literal["ext:audio"]
+API_TOKEN_SCOPES: tuple[str, ...] = ("ext:audio",)
+
+
+def _utcnow_aware() -> datetime:
+    return datetime.now(UTC)
 
 
 class User(Base):
@@ -177,3 +183,19 @@ class AuthChallenge(Base):
     payload: Mapped[dict[str, object]] = mapped_column(JSONB, default=dict, server_default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+
+
+class ApiToken(Base):
+    """Scoped Personal Access Token (`Authorization: Bearer hm_pat_...`) for external apps and bots."""
+
+    __tablename__ = "api_tokens"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(80))
+    token_prefix: Mapped[str] = mapped_column(String(20))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    scopes: Mapped[list[str]] = mapped_column(JSONB, default=lambda: ["ext:audio"])
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow_aware)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

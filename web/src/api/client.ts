@@ -8,6 +8,9 @@ import { hubFetch } from '../lib/reach';
 import type { GenreSourcesData, Tag, TagSelection, TagsData } from '../lib/tags';
 import type { TelegramChat, TelegramStatus } from '../lib/telegram';
 import type {
+  ApiTokenCreateIn,
+  ApiTokenCreatedOut,
+  ApiTokenOut,
   AboutOut,
   UpdatesOut,
   ServiceChecksOut,
@@ -229,6 +232,9 @@ export const api = {
   telegramLoginPoll: (body: { poll_token: string }, signal?: AbortSignal) =>
     request<TelegramLoginPollOut>('POST', '/api/auth/telegram/poll', { json: body, signal }),
   revokeOtherSessions: () => request<SecurityStatusOut>('POST', '/api/auth/sessions/revoke-others'),
+  apiTokens: (signal?: AbortSignal) => request<ApiTokenOut[]>('GET', '/api/auth/tokens', { signal }),
+  createApiToken: (body: ApiTokenCreateIn) => request<ApiTokenCreatedOut>('POST', '/api/auth/tokens', { json: body }),
+  revokeApiToken: (id: number) => request<OkOut>('DELETE', `/api/auth/tokens/${id}`),
 
   // admin
   adminUsers: (signal?: AbortSignal) => request<AdminUsersOut>('GET', '/api/admin/users', { signal }),
