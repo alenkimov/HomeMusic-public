@@ -614,14 +614,14 @@ async def search_covers(q: str, *, album: bool = False) -> CoverSearchOut:
 
     async def catalog_results():
         requests = []
-        if svc.deezer is not None:
-            requests.append(svc.deezer.search(query, kinds=("album", "track") if album else ("track",), limit=8))
-        if svc.yandex is not None:
-            requests.append(svc.yandex.search(query))
         if svc.spotify is not None:
             requests.append(svc.spotify.search(query, kinds=("album", "track") if album else ("track",), limit=8))
         if svc.apple is not None:
             requests.append(svc.apple.search(query, kinds=("album", "track") if album else ("track",), limit=8))
+        if svc.yandex is not None:
+            requests.append(svc.yandex.search(query))
+        if not requests and svc.deezer is not None:
+            requests.append(svc.deezer.search(query, kinds=("album", "track") if album else ("track",), limit=8))
         return await asyncio.gather(*(asyncio.wait_for(request, 10) for request in requests), return_exceptions=True)
 
     sources, catalogs = await asyncio.gather(

@@ -273,7 +273,7 @@ export function FindRecord({ u, onClose, onPick }: { u: UploadOut; onClose: () =
     queryKey: qk.search.tracks(dq, 0),
     queryFn: (s) => (dq.length > 1 ? api.searchTracks(dq, 0, s).then((r) => r.tracks) : Promise.resolve([] as TrackOut[])),
   });
-  const found = (res.data ?? []).filter((t) => t.ref.startsWith('dz:'));
+  const found = (res.data ?? []).filter((t) => /^(sp|am|ym|mb|dz):/.test(t.ref));
   const on = useListen((s) => (s.track && s.phase !== 'paused' && s.phase !== 'error' ? s.track.ref : null));
   return (
     <Sheet open onClose={onClose} title="Какая это запись">

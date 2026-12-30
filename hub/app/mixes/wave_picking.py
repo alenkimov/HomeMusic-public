@@ -14,7 +14,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import social
-from app.catalog.models import CatalogTrack
+from app.catalog.models import STREAMING_CATALOGS, CatalogTrack
 from app.config import get_settings
 from app.db import session_scope
 from app.errors import EXTERNAL_ERRORS
@@ -328,9 +328,9 @@ def value(c: candidates.Cand, st: State, vectors: dict[str, list[float]], pos: l
         v += CONTEXT_SOUND_WEIGHT * st.context_psim.get(c.key, neutral)
     if mode == "popular":
         if not (st.taste_model == "v2" and st.space is not None and c.sim is None):
-            v += POPULAR_BOOST * build.popularity(c.track.rank)
-    elif mode == "discover" and c.track.rank:
-        v += DISCOVER_LONG_TAIL * (1.0 - build.popularity(c.track.rank))
+            v += POPULAR_BOOST * build.popularity(c.track.rank, c.track.spotify_plays)
+    elif mode == "discover" and (c.track.rank or c.track.spotify_plays):
+        v += DISCOVER_LONG_TAIL * (1.0 - build.popularity(c.track.rank, c.track.spotify_plays))
     if liked and mode in ("normal", "popular"):
         v -= LIKED_DAMPING
     if st.tag_filter and cand_tags:
@@ -498,8 +498,8 @@ def pick(st: State, p: Profile, mode: str, vectors: dict[str, list[float]], n: i
 
 def _disliked(c: candidates.Cand, p: Profile) -> bool:
     t = c.track
-    return p.disliked(ref=t.ref if t.source in ("dz", "file") else None, nd_song_id=c.nd_song_id, artist=t.artist,
-                      artist_ref=t.artist_ref, artists=t.artists, artist_refs=t.artist_refs)
+    return p.disliked(ref=t.ref if t.source in build.CATALOGS or t.source == "file" else None, nd_song_id=c.nd_song_id,
+                      artist=t.artist, artist_ref=t.artist_ref, artists=t.artists, artist_refs=t.artist_refs)
 
 
 async def _read_reserve_context(
@@ -791,7 +791,13 @@ async def download_played(sid: str, rt: Runtime, x: Played) -> None:
     way already (the ♥ one, another session's)."""
 
     st = rt.state
-    if not rt.download_finished or x.nd_song_id or not x.track or x.ref in st.downloads or not x.ref.startswith(("dz:", "sp:", "ym:")):
+    if (
+        not rt.download_finished
+        or x.nd_song_id
+        or not x.track
+        or x.ref in st.downloads
+        or x.ref.partition(":")[0] not in STREAMING_CATALOGS
+    ):
         return
     st.downloads.append(x.ref)
     t = CatalogTrack.model_validate(x.track)

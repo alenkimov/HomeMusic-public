@@ -815,7 +815,7 @@ async def test_file_picker_closes_the_transfers_old_download(env):
     assert (group["review"], group["done"]) == (0, 1)
 
 
-async def test_cover_search_and_saving_for_track_and_catalog_album(env):
+async def test_cover_search_and_saving_for_track_and_catalog_album(env, monkeypatch):
     import io
 
     from PIL import Image
@@ -830,7 +830,21 @@ async def test_cover_search_and_saving_for_track_and_catalog_album(env):
     source_image = picture(720, 404, "seagreen")
     from_catalog = "https://covers.test/catalog.png"
     from_provider = "https://covers.test/recording.png"
-    svc.deezer = FakeDeezer(cover_url=from_catalog)
+    from app.catalog.models import CatalogAlbum, CatalogTrack, SearchResults
+
+    class FakeApple:
+        async def search(self, query, *, kinds=("track",), limit=8):
+            return SearchResults(
+                albums=[CatalogAlbum(ref="am:a1", source="am", id="a1", title="Группа крови", artist="Кино",
+                                     cover_url=from_catalog)],
+                tracks=[CatalogTrack(ref="am:t1", source="am", id="t1", title="Группа крови", artist="Кино",
+                                     cover_url=from_catalog)],
+            )
+
+    monkeypatch.setattr(svc, "deezer", FakeDeezer(cover_url=from_catalog))
+    monkeypatch.setattr(svc, "spotify", None)
+    monkeypatch.setattr(svc, "yandex", None)
+    monkeypatch.setattr(svc, "apple", FakeApple())
     headers = {"Content-Type": "image/png"}
     env["mock"].get(from_catalog).mock(return_value=httpx.Response(200, content=picture(500, 500, "blue"), headers=headers))
     env["mock"].get(from_provider).mock(return_value=httpx.Response(200, content=source_image, headers=headers))
@@ -840,7 +854,7 @@ async def test_cover_search_and_saving_for_track_and_catalog_album(env):
     query = await c.get("/api/search/covers", params={"q": "Группа крови", "album": True})
     assert query.status_code == 200, query.text
     covers = query.json()["covers"]
-    assert sorted(o["source"] for o in covers) == ["deezer", "hitmoz"]
+    assert sorted(o["source"] for o in covers) == ["applemusic", "hitmoz"]
     result = next(o for o in covers if o["source"] == "hitmoz")
     response = await c.get(f"/api/search/covers/{result['key']}")
     assert response.status_code == 200 and response.content == source_image
@@ -1563,3 +1577,28 @@ async def test_services_isolates_yt_reupload_semaphore(hub_env, monkeypatch):
         assert reup._sem.value == 2
     finally:
         await s.stop()
+
+
+async def test_backup_choice_preserves_remaining_alternates(hub_env, monkeypatch):
+    from app.catalog import cache
+    from app.listen import resolve, state
+    from app.providers.base import TrackQuery
+
+    async def no_cache(_key):
+        return []
+
+    monkeypatch.setattr(cache, "cache_get", no_cache)
+    monkeypatch.setattr(resolve, "cache_get", no_cache)
+    c1 = cand("1", "https://cdn.test/1.mp3", provider="hitmoz")
+    c2 = cand("2", "https://cdn.test/2.mp3", provider="hitmoz")
+    c3 = cand("3", "https://cdn.test/3.mp3", provider="hitmoz")
+    pq = TrackQuery(artist="Кино", title="Группа крови", duration_s=245).model_dump()
+    first = state.Choice("sp:100", "full", "Кино", "Группа крови", 245, candidate=c1, alternates=[c2, c3],
+                         pquery=pq, recording="sp:100")
+    state._choices["sp:100"] = first
+    try:
+        second = await resolve._backup_choice(first)
+        assert second is not None and second.candidate is not None and second.candidate.provider_id == "2"
+        assert [a.provider_id for a in second.alternates] == ["3"]
+    finally:
+        state._choices.pop("sp:100", None)

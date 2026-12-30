@@ -195,11 +195,11 @@ async def _build_pool(
                 vectors = vecs.vectors
         except embedder.EmbedderDown as e:
             log.debug("playlist_recs: vectors_v2 unavailable: %r", e)
-        # Queue missing Deezer previews in background for future refreshes without blocking.
+        # Queue missing 30s previews in background for future refreshes without blocking.
         by_key = {c.key: c for c in top}
-        todo = [by_key[k] for k in missing if k in by_key and by_key[k].track.source == "dz"][:30]
+        todo = [by_key[k] for k in missing if k in by_key and by_key[k].track.source in build.PREVIEW_SOURCES][:30]
         if todo:
-            urls = await asyncio.gather(*(build._preview(c.track) for c in todo))
+            urls = await asyncio.gather(*(build.preview_for_embed(c.track) for c in todo))
             items = [{"key": c.key, "url": u} for c, u in zip(todo, urls, strict=True) if u]
             if items:
                 try:

@@ -22,6 +22,7 @@ import httpx
 from app.errors import EXTERNAL_ERRORS
 from app.identity.recordings import SAME_AUDIO
 from app.library import acoustic
+from app.matching.normalize import fingerprint
 from app.net import make_client
 from app.services import svc
 
@@ -85,19 +86,12 @@ async def resolve_preview_url(
     deezer_track_id: str | None = None,
     preview_url: str | None = None,
     isrc: str | None = None,
+    artist: str | None = None,
+    title: str | None = None,
 ) -> tuple[str, str] | None:
-    """Find a fresh official 30s preview `(source, url)` for a catalog track."""
-    dz_id = deezer_track_id or (ref[3:] if ref and ref.startswith("dz:") else None)
-    if dz_id and svc.deezer is not None:
-        try:
-            url = await svc.deezer.preview_url(dz_id)
-            if url:
-                return ("deezer", url)
-        except EXTERNAL_ERRORS as e:
-            log.debug("verify: deezer preview_url(%s) failed: %r", dz_id, e)
-
-    if preview_url and preview_url.startswith(("http://", "https://")):
-        src = "apple" if "apple.com" in preview_url else "deezer" if "dzcdn.net" in preview_url else "catalog"
+    """Find a fresh official 30s preview `(source, url)` Apple-first, then silent Deezer ISRC fallback."""
+    if preview_url and preview_url.startswith(("http://", "https://")) and "dzcdn.net" not in preview_url:
+        src = "apple" if "apple.com" in preview_url else "catalog"
         return (src, preview_url)
 
     if ref and ref.startswith("am:") and svc.apple is not None:
@@ -108,6 +102,15 @@ async def resolve_preview_url(
         except EXTERNAL_ERRORS as e:
             log.debug("verify: apple preview(%s) failed: %r", ref, e)
 
+    if svc.apple is not None and artist and title:
+        try:
+            target_fp = fingerprint(artist, title)
+            for t in await svc.apple.search_tracks(artist, title, limit=5):
+                if t.preview_url and fingerprint(t.artist, t.title) == target_fp:
+                    return ("apple", t.preview_url)
+        except EXTERNAL_ERRORS as e:
+            log.debug("verify: apple search preview(%s - %s) failed: %r", artist, title, e)
+
     if isrc and svc.deezer is not None:
         try:
             t = await svc.deezer.get_track_by_isrc(isrc)
@@ -115,6 +118,18 @@ async def resolve_preview_url(
                 return ("deezer", t.preview_url)
         except EXTERNAL_ERRORS as e:
             log.debug("verify: deezer isrc(%s) failed: %r", isrc, e)
+
+    dz_id = deezer_track_id or (ref[3:] if ref and ref.startswith("dz:") else None)
+    if dz_id and svc.deezer is not None:
+        try:
+            url = await svc.deezer.preview_url(dz_id)
+            if url:
+                return ("deezer", url)
+        except EXTERNAL_ERRORS as e:
+            log.debug("verify: deezer preview_url(%s) failed: %r", dz_id, e)
+
+    if preview_url and preview_url.startswith(("http://", "https://")):
+        return ("deezer", preview_url)
 
     return None
 
@@ -125,11 +140,16 @@ async def fetch_preview_ref(
     deezer_track_id: str | None = None,
     preview_url: str | None = None,
     isrc: str | None = None,
+    artist: str | None = None,
+    title: str | None = None,
 ) -> PreviewRef | None:
     """Download the catalog's 30s preview into a temp file and extract its Chromaprint."""
     if not acoustic.available():
         return None
-    resolved = await resolve_preview_url(ref=ref, deezer_track_id=deezer_track_id, preview_url=preview_url, isrc=isrc)
+    resolved = await resolve_preview_url(
+        ref=ref, deezer_track_id=deezer_track_id, preview_url=preview_url,
+        isrc=isrc, artist=artist, title=title,
+    )
     if resolved is None:
         return None
     source, url = resolved

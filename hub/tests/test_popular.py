@@ -16,11 +16,17 @@ def test_ranked_popular_keeps_the_source_for_each_position():
 
     spotify = page("sp", ["PPPP", "numb numb"])
     deezer = page("dz", ["numb numb", "LEMON"])
+    apple = page("am", ["numb numb", "Apple Song"])
     yandex = page("ym", ["mochimochi", "Psycho Mode", "a guest track"])
     yandex.top_tracks[-1].artist_ref = "ym:99"
 
-    ranked = popular.ranked([yandex, deezer, spotify])
+    ranked = popular.ranked([yandex, deezer, apple, spotify])
     assert [(t.title, service) for t, service in ranked] == [
-        ("PPPP", "spotify"), ("numb numb", "spotify"), ("LEMON", "deezer"),
+        ("PPPP", "spotify"), ("numb numb", "spotify"),
         ("mochimochi", "yandex"), ("Psycho Mode", "yandex"),
+        ("Apple Song", "applemusic"),
+    ]
+    # Legacy Deezer tracks are only used when no clean catalog returns results.
+    assert [(t.title, service) for t, service in popular.ranked([deezer])] == [
+        ("numb numb", "deezer"), ("LEMON", "deezer"),
     ]

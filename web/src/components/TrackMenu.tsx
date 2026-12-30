@@ -239,7 +239,7 @@ function TrackMenu({ track, extra, at, inPlayer, onPlaylists, onAlbum }: TrackMe
     menuGroup('wave', 'Волна и рекомендации', [
       trackWave && !track.unknown && { icon: 'wave', label: 'Волна по треку', shortcut: 'R', disabled: !online, onSelect: () => void startWave(trackWave, inPlayer ? 'player' : trackWave.ref?.startsWith('file:') ? 'search_file' : 'track_menu') },
       artistWave && { icon: 'user', label: 'Волна по исполнителю', disabled: !online, onSelect: () => void startWave(artistWave, inPlayer ? 'player' : 'artist_menu') },
-      canMap && track.artist_ref?.startsWith('dz:') && { icon: 'nodes', label: 'Карта похожих', disabled: !online, onSelect: () => navigate(`/map/${enc(track.artist_ref!)}`) },
+      canMap && /^(sp|am|ym|mb|dz):/.test(track.artist_ref ?? '') && { icon: 'nodes', label: 'Карта похожих', disabled: !online, onSelect: () => navigate(`/map/${enc(track.artist_ref!)}`) },
       'sep',
       { icon: 'ban', label: 'Не нравится', active: disliked, done: disliked, onSelect: () => dislike(target, disliked) },
       artist && { icon: 'user', label: 'Не включать исполнителя', active: artistDisliked, done: artistDisliked, onSelect: () => dislike(artist, artistDisliked) },
@@ -281,7 +281,7 @@ function TrackMenu({ track, extra, at, inPlayer, onPlaylists, onAlbum }: TrackMe
       canEditMeta && known && { icon: 'edit', priority: 'title', label: 'Переименовать', shortcut: 'F2', disabled: !online, onSelect: () => openTrackEdit({ title: track.title, artist: track.artist, library_track_id: track.library_track_id, ref: track.ref, nd_song_id: track.nd_song_id }) },
       // who a track of the library is by: one's own — the person's to say; a catalog's — the catalog's, others added
       canEditMeta && track.library_track_id && { icon: 'user', label: 'Исполнители…', disabled: !online, onSelect: () => openTrackEdit({ title: track.title, artist: track.artist, library_track_id: track.library_track_id, ref: track.ref, nd_song_id: track.nd_song_id, artists: true }) },
-      canEditArt && (track.library_track_id || track.nd_song_id || /^(dz|ym):/.test(track.ref ?? '')) && { icon: 'image', priority: 'cover', label: 'Сменить обложку', disabled: !online, onSelect: () => editTrackArtwork({ ...track, src: track.listen?.cover_url ?? track.cover }) },
+      canEditArt && (track.library_track_id || track.nd_song_id || /^(sp|am|ym|dz):/.test(track.ref ?? '')) && { icon: 'image', priority: 'cover', label: 'Сменить обложку', disabled: !online, onSelect: () => editTrackArtwork({ ...track, src: track.listen?.cover_url ?? track.cover }) },
       canEditMeta && trackId != null && albumMembership?.can_change && { icon: 'disc', label: 'Привязать к альбому', disabled: !online, onSelect: () => onAlbum(trackId) },
       canEditMeta && trackId != null && albumMembership?.can_change && albumMembership.album_id != null && {
         icon: 'unlink', label: 'Убрать из альбома', disabled: !online, onSelect: () => void detachTrackAlbum(trackId, albumMembership.title ?? ''),

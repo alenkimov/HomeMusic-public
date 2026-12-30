@@ -1,13 +1,13 @@
 """Building a «Микс дня»: generators → filters → score → 50 songs (+ reserve) → order → name.
 
 - Generators give ranked lists of catalog tracks: «Любимое» (`favorites`), «Тайник» (`stash`), «Похожее»
-  (`ytm_radio`, `lastfm_similar`, `deezer_radio`), «Незнакомое» (`yandex_similar`, `similar_artists`), «Новинки»
+  (`ytm_radio`, `lastfm_similar`), «Незнакомое» (`yandex_similar`, `similar_artists`), «Новинки»
   (`new_releases`), «Моя волна» Яндекса (`yandex_wave`). A generator that fails is left out (its error goes to the
   mix's stats); the mix is made of the others.
 - Familiar — the track is in the user's history, or its artist was listened to more than 5 times; new — neither
   (the «Незнакомое» rule of Yandex). Familiar songs heard in the last 3 days are left out.
 - Score: Σ weight / log2(position + 2) over the generators that gave it, + 1.5·sim (the embedder: closeness to the
-  taste by sound), + 0.2·popularity (Deezer rank, log); a picked artist's next song is worth less.
+  taste by sound), + 0.2·popularity (Deezer rank or Spotify plays, log); a picked artist's next song is worth less.
 - Mode shares (familiar / new): normal 40/60, favorites 80/20, discover 10/90; ≤ 2 songs of an artist; order —
   a strong familiar song first, then the shares interleaved, the next song the closest by sound of a few best ones,
   never the same artist twice in a row.
@@ -63,7 +63,7 @@ from app.mixes.taste_math import V2Profile, facet_names
 from app.mixes.taste_select import cold_seeds, geometry_scores, prepare
 from app.mixes.taste_select import seeds as select_seeds
 from app.models.base import utcnow
-from app.models.library import TrackFile
+from app.models.library import Track, TrackFile
 from app.services import svc
 
 log = logging.getLogger(__name__)
@@ -82,7 +82,7 @@ UNFAMILIAR_MAX_LISTENS = 5
 RECENT_DAYS = 3
 FAVORITE_REST_DAYS = 7
 STASH_REST_DAYS = 60
-PREVIEW_SOURCES = ("dz", "am", "sp", "ym")
+PREVIEW_SOURCES = ("sp", "am", "ym", "dz")
 EMBED_CANDIDATES = 300  # candidates sent to the embedder (best by score without sound)
 
 
@@ -212,14 +212,6 @@ async def _artist_refs(p: Profile, n: int, source: str | None = None) -> list[st
                                  if source is None or ref.startswith(source + ":"))
 
 
-async def deezer_radio(p: Profile) -> list[CatalogTrack]:
-    if svc.deezer is None:
-        raise Off("Deezer")
-    refs = await _artist_refs(p, 3, "dz")
-    lists = await asyncio.gather(*(svc.deezer.get_artist_radio(split_ref(r)[1]) for r in refs))
-    return interleave(list(lists))
-
-
 CATALOG_PARALLEL = 4
 
 
@@ -253,9 +245,7 @@ async def similar_artists(p: Profile) -> list[CatalogTrack]:
     related = []
     for ref in refs:
         source, ident = split_ref(ref)
-        if source == "dz" and svc.deezer is not None:
-            related.append(svc.deezer.get_artist_related(ident))
-        elif source == "ym" and svc.yandex is not None:
+        if source == "ym" and svc.yandex is not None:
             related.append(svc.yandex.similar(ident))
     shelves = await asyncio.gather(*related, return_exceptions=True)
     names = [a.name for a in interleave([shelf for shelf in shelves if isinstance(shelf, list)])]
@@ -297,7 +287,7 @@ async def similar_artists(p: Profile) -> list[CatalogTrack]:
     seen: set[str] = set()
     for name in names:
         k = artist_key(name)
-        if k in seen or k in p.artists or p.artist_listens.get(k):
+        if not k or k in seen or k in p.artists or k in p.disliked_artists or p.artist_listens.get(k):
             continue
         seen.add(k)
         picked.append(name)
@@ -393,7 +383,6 @@ def generators(p: Profile, seeds: list[TasteTrack]) -> dict[str, Gen]:
         "stash": lambda: const(stash(p)),
         "ytm_radio": lambda: _by_seeds(seeds, lambda t: sources.ytm_radio(t.artist, t.title), "ytm"),
         "lastfm_similar": lastfm,
-        "deezer_radio": lambda: deezer_radio(p),
         "yandex_similar": lambda: _by_seeds(seeds, lambda t: sources.yandex_similar(t.artist, t.title, t.duration_s),
                                             "yandex"),
         "similar_artists": lambda: similar_artists(p),
@@ -421,6 +410,23 @@ async def run_generators(gens: dict[str, Gen]) -> list[GenResult]:
 # --- candidates ---------------------------------------------------------------------------------------------------
 
 
+def _merge_track_fields(base: CatalogTrack, incoming: CatalogTrack) -> CatalogTrack:
+    """Backfill missing metadata from a duplicate-fingerprint catalog record without mutating shared objects."""
+    updates: dict[str, object] = {}
+    if not base.isrc and incoming.isrc:
+        updates["isrc"] = incoming.isrc
+    if incoming.preview_url and incoming.preview_url.startswith(("http://", "https://")):
+        base_is_dz = not base.preview_url or "dzcdn.net" in base.preview_url
+        incoming_is_clean = "dzcdn.net" not in incoming.preview_url
+        if not base.preview_url or (base_is_dz and incoming_is_clean):
+            updates["preview_url"] = incoming.preview_url
+    if base.spotify_plays is None and incoming.spotify_plays is not None:
+        updates["spotify_plays"] = incoming.spotify_plays
+    if base.rank is None and incoming.rank is not None:
+        updates["rank"] = incoming.rank
+    return base.model_copy(update=updates) if updates else base
+
+
 def merge(results: list[GenResult]) -> dict[str, Cand]:
     """One candidate per song (the same song from several generators adds up)."""
     out: dict[str, Cand] = {}
@@ -434,7 +440,9 @@ def merge(results: list[GenResult]) -> dict[str, Cand]:
                 c = out[key] = Cand(track=t)
                 by_fp[fp] = key
             elif c.track.source == "nd" and t.source in CATALOGS:
-                c.track = t  # the catalog record is the better one
+                c.track = _merge_track_fields(t, c.track)  # the catalog record is the better one
+            else:
+                c.track = _merge_track_fields(c.track, t)
             c.gens[r.name] = min(c.gens.get(r.name, pos), pos)
     return out
 
@@ -521,7 +529,8 @@ async def library_items() -> list[dict[str, str]]:
     async with session_scope() as s:
         rows = (await s.execute(
             select(TrackFile.nd_song_id, TrackFile.path)
-            .where(TrackFile.main, TrackFile.nd_song_id.is_not(None))
+            .join(Track, Track.id == TrackFile.track_id)
+            .where(TrackFile.main, TrackFile.nd_song_id.is_not(None), Track.personal_only.is_(False))
         )).all()
     return [{"key": embedder.song_key(song), "path": path} for song, path in rows if song and path]
 
@@ -536,7 +545,7 @@ async def _preview(c: CatalogTrack) -> str | None:
 
 
 async def _preview_fallback(c: CatalogTrack) -> str | None:
-    """Resolve a 30s preview URL for non-Deezer tracks or after Deezer fails to return one."""
+    """Resolve a 30s preview URL Apple-first, then silent Deezer ISRC lookup, then legacy stored Deezer ref."""
     if c.preview_url and c.preview_url.startswith(("http://", "https://")) and "dzcdn.net" not in c.preview_url:
         return c.preview_url
     if c.source == "am" and svc.apple is not None:
@@ -546,13 +555,6 @@ async def _preview_fallback(c: CatalogTrack) -> str | None:
                 return t.preview_url
         except (CatalogNotFound, *EXTERNAL_ERRORS) as e:
             log.debug("mixes: apple preview lookup (%s) failed: %r", c.ref, e)
-    if c.isrc and svc.deezer is not None and c.source != "dz":
-        try:
-            t = await svc.deezer.get_track_by_isrc(c.isrc)
-            if t and t.preview_url:
-                return t.preview_url
-        except (CatalogNotFound, *EXTERNAL_ERRORS) as e:
-            log.debug("mixes: deezer isrc preview lookup (%s) failed: %r", c.ref, e)
     if svc.apple is not None and c.artist and c.title:
         try:
             target_fp = fingerprint(c.artist, c.title)
@@ -561,21 +563,58 @@ async def _preview_fallback(c: CatalogTrack) -> str | None:
                     return t.preview_url
         except (CatalogNotFound, *EXTERNAL_ERRORS) as e:
             log.debug("mixes: apple search preview lookup (%s) failed: %r", c.ref, e)
+    if c.isrc and svc.deezer is not None:
+        try:
+            t = await svc.deezer.get_track_by_isrc(c.isrc)
+            if t and t.preview_url:
+                return t.preview_url
+        except (CatalogNotFound, *EXTERNAL_ERRORS) as e:
+            log.debug("mixes: deezer isrc preview lookup (%s) failed: %r", c.ref, e)
+    if c.source == "dz":
+        return await _preview(c)
     return None
 
 
 async def preview_for_embed(c: CatalogTrack) -> str | None:
-    """Primary Deezer preview lookup, falling back to Apple Music / catalog preview URL when missing."""
-    if c.source == "dz":
-        url = await _preview(c)
-        if url:
-            return url
+    """Apple-first 30s preview bridge with silent Deezer ISRC fallback when Apple misses."""
     return await _preview_fallback(c)
+
+
+MAX_PREVIEW_LOOKUPS = 64
+PREVIEW_BATCH_TIMEOUT_S = 18.0
+
+
+async def _bounded_preview_urls(tracks: list[CatalogTrack | None]) -> list[str | None]:
+    """Resolve 30s preview URLs with a bounded network budget and deadline so large candidate pools never stall."""
+    out: list[str | None] = [None] * len(tracks)
+    pending: dict[asyncio.Task[str | None], int] = {}
+    network_used = 0
+    for idx, trk in enumerate(tracks):
+        if trk is None:
+            continue
+        if trk.preview_url and trk.preview_url.startswith(("http://", "https://")) and "dzcdn.net" not in trk.preview_url:
+            out[idx] = trk.preview_url
+            continue
+        if network_used >= MAX_PREVIEW_LOOKUPS:
+            continue
+        network_used += 1
+        pending[asyncio.create_task(preview_for_embed(trk))] = idx
+    if not pending:
+        return out
+    done, rest = await asyncio.wait(pending.keys(), timeout=PREVIEW_BATCH_TIMEOUT_S)
+    for task in rest:
+        task.cancel()
+    if rest:
+        await asyncio.gather(*rest, return_exceptions=True)
+    for task in done:
+        if not task.cancelled() and task.exception() is None:
+            out[pending[task]] = task.result()
+    return out
 
 
 async def sound(p: Profile, cands: list[Cand], stats: dict[str, Any]) -> dict[str, list[float]]:
     """`sim` of the candidates (the embedder: closeness to the taste by sound). New candidates and catalog songs of
-    the profile are embedded from their Deezer previews first; the build waits for them `mix_embed_wait_s`.
+    the profile are embedded from their 30s previews first; the build waits for them `mix_embed_wait_s`.
     Returns the vectors of the candidates (for the order). The service down — no audio term."""
     if isinstance(p, V2Profile):
         return await _sound_v2(p, cands, stats)
@@ -591,10 +630,11 @@ async def sound(p: Profile, cands: list[Cand], stats: dict[str, Any]) -> dict[st
             keys = [c.key for c in cands]
             sim = await e.similarity(keys, profile)
             need = [k for k in profile if k in sim.missing and not k.startswith("nd:")]
-            todo = [c for c in cands if c.key in sim.missing and c.track.source == "dz"]
+            todo = [c for c in cands if c.key in sim.missing and c.track.source in PREVIEW_SOURCES]
             by_key = {t.key: t for t in p.tracks.values()}
-            urls = await asyncio.gather(*(_preview(c.track) for c in todo),
-                                        *(_preview(by_key[k].track) if by_key[k].track else _none() for k in need))
+            urls = await _bounded_preview_urls(
+                [*(c.track for c in todo), *(by_key[k].track for k in need)]
+            )
             items = [{"key": c.key, "url": u} for c, u in zip(todo, urls[:len(todo)], strict=True) if u]
             items += [{"key": k, "url": u} for k, u in zip(need, urls[len(todo):], strict=True) if u]
             if items:
@@ -625,7 +665,7 @@ async def _sound_v2(p: V2Profile, cands: list[Cand], stats: dict[str, Any]) -> d
             log.debug("mixes: embedder unavailable during library embed: %r", e)
     vectors = await geometry_scores(p, cands)
     todo = [c for c in cands if c.sim is None and not c.nd_song_id and c.track.source in PREVIEW_SOURCES]
-    urls = await asyncio.gather(*(preview_for_embed(c.track) for c in todo)) if p.geometry else []
+    urls = await _bounded_preview_urls([c.track for c in todo]) if p.geometry else []
     items = [{"key": c.key, "url": url} for c, url in zip(todo, urls, strict=False) if url]
     if items:
         try:
@@ -643,10 +683,6 @@ async def _sound_v2(p: V2Profile, cands: list[Cand], stats: dict[str, Any]) -> d
     stats["embedder"] = {"space_id": p.geometry.space_id, "model": p.geometry.model} if p.geometry else "down/off"
     stats["facets"], stats["maturity"] = facet_names(p), p.maturity
     return vectors
-
-
-async def _none() -> None:
-    return None
 
 
 # --- all together -------------------------------------------------------------------------------------------------

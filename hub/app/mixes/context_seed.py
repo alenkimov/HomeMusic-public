@@ -12,24 +12,18 @@ from collections.abc import Sequence
 
 from sqlalchemy import select
 
-from app.catalog.models import CatalogTrack, split_ref
+from app.catalog import lookup
+from app.catalog.models import CatalogTrack
 from app.db import session_scope
 from app.mixes import build, candidates, embedder, sources
 from app.mixes.resolve import library_track
 from app.mixes.taste import Profile, TasteTrack
 from app.models.library import Track, TrackFile
-from app.services import svc
 
 log = logging.getLogger(__name__)
 
 LIBRARY_NN_LIMIT = 50
 CONTEXT_SEEDS_MAX = 200
-
-
-async def _artist_radio(artist_ref: str) -> list[CatalogTrack]:
-    if svc.deezer is None:
-        raise build.Off("Deezer")
-    return await svc.deezer.get_artist_radio(split_ref(artist_ref)[1])
 
 
 async def _resolve_library_keys(keys: list[str]) -> list[CatalogTrack]:
@@ -41,7 +35,7 @@ async def _resolve_library_keys(keys: list[str]) -> list[CatalogTrack]:
         rows = (await s.execute(
             select(TrackFile.nd_song_id, Track)
             .join(Track, Track.id == TrackFile.track_id)
-            .where(TrackFile.main, TrackFile.nd_song_id.in_(song_ids))
+            .where(TrackFile.main, TrackFile.nd_song_id.in_(song_ids), Track.personal_only.is_(False))
         )).all()
     by_nd = {nd: t for nd, t in rows if nd}
     return [library_track(by_nd[sid]) for sid in song_ids if sid in by_nd]
@@ -146,15 +140,13 @@ def context_generators(
             names[t.artist] = names.get(t.artist, 0) + 1
     top_artists = [a for a, _ in sorted(names.items(), key=lambda x: -x[1])][:2]
 
-    async def deezer_radio() -> list[CatalogTrack]:
-        if svc.deezer is None:
-            raise build.Off("Deezer")
-        refs = [r for r in [await build.artist_by_name(a) for a in top_artists] if r]
-        lists = await asyncio.gather(*(_artist_radio(r) for r in refs))
-        return sources.interleave(list(lists))
+    async def artist_top() -> list[CatalogTrack]:
+        refs = [r for r in await asyncio.gather(*(build.artist_by_name(a) for a in top_artists)) if r]
+        pages = await asyncio.gather(*(lookup.artist_page([r]) for r in refs), return_exceptions=True)
+        return sources.interleave([p.top_tracks[:10] for p in pages if p is not None and not isinstance(p, BaseException)])
 
     if top_artists:
-        out["deezer_radio"] = deezer_radio
+        out["favorites"] = artist_top
 
     if seed_keys and embedder.configured():
         seed_list = list(seed_keys)

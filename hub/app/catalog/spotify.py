@@ -6,11 +6,11 @@ import asyncio
 import copy
 import logging
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from contextlib import aclosing
 from datetime import date
 from hashlib import sha256
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urljoin, urlsplit
 
 import httpx
@@ -26,7 +26,15 @@ from app import outbound
 from app.catalog import spotify_genres, spotify_session
 from app.catalog.cache import cache_get, cache_set, cached, produced
 from app.catalog.cache import fresh as read_anew
-from app.catalog.models import ArtistPage, CatalogAlbum, CatalogArtist, CatalogPlaylist, CatalogTrack, SearchResults
+from app.catalog.models import (
+    ArtistPage,
+    CatalogAlbum,
+    CatalogArtist,
+    CatalogPlaylist,
+    CatalogTrack,
+    RecordType,
+    SearchResults,
+)
 from app.errors import EXTERNAL_ERRORS
 from app.integrations import shared_search_credential
 from app.outbound import RoutingTransport
@@ -134,11 +142,17 @@ def _artist(row: Any) -> CatalogArtist:
                          nb_fans=getattr(stats, "followers", None), monthly_listeners=getattr(stats, "monthly_listeners", None))
 
 
+_RECORD_TYPES: dict[str, RecordType] = {"SINGLE": "single", "EP": "ep", "COMPILATION": "compile"}
+_SEARCH_KINDS: dict[str, Literal["artist", "album", "track", "playlist"]] = {
+    "artist": "artist", "album": "album", "track": "track", "playlist": "playlist",
+}
+
+
 def _album(row: Any, artist: CatalogArtist | None = None) -> CatalogAlbum:
     id_ = _id(row)
     names = _credits(row) or ([(artist.name, artist.ref)] if artist else [])
     dt, year = _date(getattr(row, "date", None))
-    kind = {"SINGLE": "single", "EP": "ep", "COMPILATION": "compile"}.get((row.type or "").upper(), "album")
+    kind: RecordType = _RECORD_TYPES.get((row.type or "").upper(), "album")
     observed_date = getattr(row, "date", None)
     return CatalogAlbum(ref=f"sp:{id_}", source="sp", id=id_, title=row.name,
                         artist=names[0][0] if names else "", artist_ref=names[0][1] if names else None,
@@ -249,6 +263,98 @@ class SpotifyLocalTrack(BaseModel):
         return "local:" + sha256(self.uri.encode("utf-8")).hexdigest()
 
 
+class SpotifyArtistDiscovery(BaseModel):
+    related_artists: list[CatalogArtist] = []
+    discovered_playlists: list[tuple[str, str]] = []
+
+
+def _avatar_urls(visuals: object) -> tuple[str | None, str | None]:
+    if not isinstance(visuals, dict):
+        return None, None
+    avatar = visuals.get("avatarImage")
+    sources = avatar.get("sources") if isinstance(avatar, dict) else None
+    if not isinstance(sources, list):
+        return None, None
+    sized: list[tuple[int, str]] = []
+    for src in sources:
+        if not isinstance(src, dict):
+            continue
+        url = src.get("url")
+        if not isinstance(url, str) or not url:
+            continue
+        raw_w = src.get("width")
+        width = raw_w if isinstance(raw_w, int) and raw_w > 0 else 0
+        sized.append((width, url))
+    if not sized:
+        return None, None
+    big = max(sized, key=lambda item: item[0])[1]
+    small = min(sized, key=lambda item: abs((item[0] or 240) - 240))[1]
+    return big, small
+
+
+def _parse_artist_discovery(raw: Mapping[str, object]) -> SpotifyArtistDiscovery:
+    related_content = raw.get("relatedContent")
+    if not isinstance(related_content, dict):
+        return SpotifyArtistDiscovery()
+
+    related_artists: list[CatalogArtist] = []
+    seen_artists: set[str] = set()
+    rel_block = related_content.get("relatedArtists")
+    rel_items = rel_block.get("items") if isinstance(rel_block, dict) else None
+    if isinstance(rel_items, list):
+        for item in rel_items:
+            if not isinstance(item, dict):
+                continue
+            uri = item.get("uri")
+            aid = uri.removeprefix("spotify:artist:") if isinstance(uri, str) and uri.startswith("spotify:artist:") else ""
+            if not aid and isinstance(item.get("id"), str):
+                aid = item["id"]
+            if not ID.fullmatch(aid) or aid in seen_artists:
+                continue
+            profile = item.get("profile")
+            raw_name = profile.get("name") if isinstance(profile, dict) else None
+            if not isinstance(raw_name, str) or not raw_name.strip():
+                continue
+            seen_artists.add(aid)
+            pic, pic_small = _avatar_urls(item.get("visuals"))
+            related_artists.append(
+                CatalogArtist(
+                    ref=f"sp:{aid}",
+                    source="sp",
+                    id=aid,
+                    name=raw_name.strip(),
+                    picture_url=pic,
+                    picture_small_url=pic_small,
+                )
+            )
+
+    discovered_playlists: list[tuple[str, str]] = []
+    seen_playlists: set[str] = set()
+    disc_v2 = related_content.get("discoveredOnV2")
+    disc_v1 = related_content.get("discoveredOn")
+    v2_items = disc_v2.get("items") if isinstance(disc_v2, dict) and isinstance(disc_v2.get("items"), list) else []
+    v1_items = disc_v1.get("items") if isinstance(disc_v1, dict) and isinstance(disc_v1.get("items"), list) else []
+    for item in v2_items or v1_items:
+        if not isinstance(item, dict):
+            continue
+        inner = item.get("data")
+        data = inner if isinstance(inner, dict) else item
+        uri = data.get("uri")
+        if not isinstance(uri, str) or not uri.startswith("spotify:playlist:"):
+            continue
+        pid = uri.removeprefix("spotify:playlist:")
+        if not ID.fullmatch(pid) or pid in seen_playlists:
+            continue
+        raw_title = data.get("name")
+        title = raw_title.strip() if isinstance(raw_title, str) else ""
+        seen_playlists.add(pid)
+        discovered_playlists.append((pid, title))
+        if len(discovered_playlists) >= 8:
+            break
+
+    return SpotifyArtistDiscovery(related_artists=related_artists, discovered_playlists=discovered_playlists)
+
+
 def _playlist_track(entry: dict) -> CatalogTrack | SpotifyLocalTrack | None:
     data = (entry.get("itemV2") or {}).get("data") or {}
     uri = data.get("uri")
@@ -263,11 +369,18 @@ def _playlist_track(entry: dict) -> CatalogTrack | SpotifyLocalTrack | None:
     return None
 
 
-async def read_playlist(client: Catalogue, id_: str) -> tuple[CatalogPlaylist, list[CatalogTrack | SpotifyLocalTrack], int]:
+async def read_playlist(
+    client: Catalogue,
+    id_: str,
+    *,
+    max_items: int | None = None,
+) -> tuple[CatalogPlaylist, list[CatalogTrack | SpotifyLocalTrack], int]:
     uri = f"spotify:playlist:{id_}"
     info = _playlist(await client.get_playlist(uri))
     tracks: list[CatalogTrack | SpotifyLocalTrack] = []
     skipped = 0
+    if max_items is not None and max_items <= 0:
+        return info, tracks, skipped
     # The typed playlist method omits tracks stored locally by the playlist owner.
     pages = client.queries.paginate(
         Operations.FETCH_PLAYLIST_CONTENTS.value,
@@ -280,6 +393,8 @@ async def read_playlist(client: Catalogue, id_: str) -> tuple[CatalogPlaylist, l
             for entry in page["items"]:
                 if (track := _playlist_track(entry)) is not None:
                     tracks.append(track)
+                    if max_items is not None and len(tracks) >= max_items:
+                        return info, tracks, skipped
                 else:
                     skipped += 1
     return info, tracks, skipped
@@ -369,8 +484,9 @@ class SpotifyCatalog:
                      limit: int = 20) -> SearchResults:
         async def read() -> dict:
             try:
+                typed_kinds = [_SEARCH_KINDS[k] for k in kinds]
                 async with self._gate, asyncio.timeout(22):
-                    result = await (await self._get()).search(q, types=kinds, limit=limit)
+                    result = await (await self._get()).search(q, types=typed_kinds, limit=limit)
             except (*EXTERNAL_ERRORS, TypeError, ValueError, KeyError):
                 token = await shared_search_credential("spotify") if "track" in kinds else None
                 if not token:
@@ -432,6 +548,21 @@ class SpotifyCatalog:
             return ArtistPage(artist=artist, top_tracks=list(top_rows.values()), albums=list(albums.values())).model_dump(mode="json")
 
         return ArtistPage.model_validate(await cached(f"sp:artist:{id_}", ARTIST_TTL_S, read))
+
+    async def artist_discovery(self, id_: str) -> SpotifyArtistDiscovery:
+        async def read() -> dict:
+            op = Operations.QUERY_ARTIST_OVERVIEW
+            uri = f"spotify:artist:{id_}"
+            async with self._gate, asyncio.timeout(22):
+                c = await self._get()
+                response = await c.queries.query(op.value, {"uri": uri, "locale": "", "preReleaseV2": False,
+                                                            "includeMusicVideoPreviews": False})
+            raw = Queries.resource_data(response, op, ArtistDetails, uri)
+            return _parse_artist_discovery(raw).model_dump(mode="json")
+
+        return SpotifyArtistDiscovery.model_validate(
+            await self._cached_read(f"sp:artist-discovery:{id_}", ARTIST_TTL_S, read)
+        )
 
     async def discography(self, id_: str, *, wait: bool = False) -> tuple[list[CatalogAlbum], bool, bool]:
         page = await self.artist_page(id_)
@@ -506,14 +637,23 @@ class SpotifyCatalog:
         async with self._gate, asyncio.timeout(30):
             return await spotify_genres.fetch(await self._get(), ids)
 
-    async def playlist(self, id_: str, *, fresh: bool = False) -> tuple[CatalogPlaylist, list[CatalogTrack | SpotifyLocalTrack], int]:
+    async def playlist(
+        self,
+        id_: str,
+        *,
+        fresh: bool = False,
+        max_items: int | None = None,
+    ) -> tuple[CatalogPlaylist, list[CatalogTrack | SpotifyLocalTrack], int]:
+        timeout_s = 25 if max_items is not None else 75
+        cache_key = f"sp:playlist-items:{id_}:top{max_items}" if max_items is not None else f"sp:playlist-items:{id_}"
+
         async def read() -> dict:
-            async with self._gate, asyncio.timeout(75):
-                info, tracks, skipped = await read_playlist(await self._get(), id_)
+            async with self._gate, asyncio.timeout(timeout_s):
+                info, tracks, skipped = await read_playlist(await self._get(), id_, max_items=max_items)
             return {"playlist": info.model_dump(mode="json"),
                     "tracks": [track.model_dump(mode="json") for track in tracks], "skipped": skipped}
 
-        result = await self._cached_read(f"sp:playlist-items:{id_}", PLAYLIST_TTL_S, read, fresh=fresh)
+        result = await self._cached_read(cache_key, PLAYLIST_TTL_S, read, fresh=fresh)
         return CatalogPlaylist.model_validate(result["playlist"]), [
             SpotifyLocalTrack.model_validate(track) if "uri" in track else CatalogTrack.model_validate(track)
             for track in result["tracks"]

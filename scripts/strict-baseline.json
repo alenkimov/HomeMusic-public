@@ -1,6 +1,6 @@
 {
   "py.suppressions": 40,
-  "py.any": 707,
+  "py.any": 705,
   "py.cast": 3,
   "py.broad_except": 40,
   "py.silent_except": 0,
@@ -16,7 +16,7 @@
   "ts.any": 1,
   "ts.empty_catch": 0,
   "hub.ruff": 159,
-  "hub.ty": 1220,
+  "hub.ty": 1205,
   "embedder.ruff": 0,
   "embedder.ty": 11,
   "web.oxlint": 0

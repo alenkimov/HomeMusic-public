@@ -9,6 +9,7 @@ from dataclasses import replace
 from sqlalchemy import select
 
 from app.catalog import lookup
+from app.catalog.models import CATALOGS
 from app.catalog.registry import library_track
 from app.db import session_scope
 from app.library import artists
@@ -96,7 +97,7 @@ async def seeds(p: V2Profile, n: int) -> list[TasteTrack]:
         # album's locally known songs. No track score/like is fabricated for it.
         artists += [{"ref": state.ref, "name": (state.data or {}).get("name", "")}
                     for state in sorted(p.favorite_states.values(), key=lambda x: (x.target_type, x.key))
-                    if state.target_type == "artist" and state.liked and state.ref and state.ref.startswith("dz:")]
+                    if state.target_type == "artist" and state.liked and state.ref and state.ref.partition(":")[0] in CATALOGS]
     artists = list({a["ref"]: a for a in artists if a.get("ref")}.values())[:n]
     cold = await cold_seeds(replace(p, picked_artists=artists), n) if artists else []
     out, seen, counts = [], set(), Counter()
@@ -138,7 +139,7 @@ async def cold_seeds(p: Profile, n: int) -> list[TasteTrack]:
                 continue
             if artist := await artists.by_ref(s, ref):
                 local = await s.scalars(select(Track).join(TrackArtist).where(
-                    TrackArtist.artist_id == artist.id, Track.path.is_not(None),
+                    TrackArtist.artist_id == artist.id, Track.path.is_not(None), Track.personal_only.is_(False),
                 ).order_by(Track.id.desc()).limit(2))
                 shelves.append([library_track(track) for track in local])
     tracks = interleave(shelves)

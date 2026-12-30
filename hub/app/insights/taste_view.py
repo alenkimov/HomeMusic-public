@@ -9,6 +9,7 @@ from typing import Any, Literal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.catalog.models import CATALOGS
 from app.config import get_settings
 from app.insights import launches, names, projection
 from app.mixes import embedder
@@ -156,7 +157,7 @@ async def summary(s: AsyncSession, user: User, model: str | None, now: datetime)
     if v2 and not p.has_recent_positive:
         onboarding += [{"ref": st.ref, "name": (st.data or {}).get("name", "")}
                        for st in sorted(p.favorite_states.values(), key=lambda x: (x.target_type, x.key))
-                       if st.target_type == "artist" and st.liked and st.ref and st.ref.startswith("dz:")]
+                       if st.target_type == "artist" and st.liked and st.ref and st.ref.partition(":")[0] in CATALOGS]
     onboarding = list({a["ref"]: a for a in onboarding if a.get("ref")}.values())[:n]
     liked_a = liked_artists(p)
     artists = sorted(p.artists.items(), key=lambda x: (-x[1], x[0]))[:50]

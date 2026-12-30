@@ -50,6 +50,7 @@ from app.library import (
     track_names,
     upgrade,
     uploads,
+    verify,
     versions,
 )
 from app.library.artwork import cover_info
@@ -66,7 +67,6 @@ from app.permissions import has_perm
 from app.play_events import FavoriteTarget
 from app.playlists_mirror import into_playlists
 from app.schema import Schema
-from app.services import svc
 
 log = logging.getLogger(__name__)
 
@@ -285,14 +285,24 @@ class UrlOut(Schema):
 
 @router.get("/{upload_id}/preview")
 async def preview(upload_id: int, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> UrlOut:
-    """Half a minute of the catalog's record the file was told to be: where it is heard from."""
-
+    """Half a minute of the catalog's record the file was told to be: Apple Music first, then silent Deezer ISRC."""
     u = await _own(s, user, upload_id)
-    ident = (((u.probed_tags_json or {}).get("_match") or {}).get("meta") or {}).get("deezer_track_id")
-    url = await svc.deezer.preview_url(ident) if ident and svc.deezer else None
-    if not url:
+    tags = u.probed_tags_json or {}
+    meta = (tags.get("_match") or {}).get("meta") or {}
+    artist, title = recognize.names_of(tags, u.orig_name)
+    apple_id = meta.get("apple_track_id")
+    ref = meta.get("track_ref") or (f"am:{apple_id}" if apple_id else None)
+    resolved = await verify.resolve_preview_url(
+        ref=ref,
+        deezer_track_id=meta.get("deezer_track_id"),
+        preview_url=meta.get("preview_url"),
+        isrc=meta.get("isrc"),
+        artist=meta.get("artist") or artist,
+        title=meta.get("title") or title,
+    )
+    if resolved is None:
         raise HTTPException(404, "У каталога нет фрагмента этой записи")
-    return UrlOut(url=url)
+    return UrlOut(url=resolved[1])
 
 
 @router.get("/{upload_id}/catalog-cover")

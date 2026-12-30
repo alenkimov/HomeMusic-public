@@ -19,6 +19,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import stats
+from app.catalog.models import CATALOGS
 from app.config import get_settings
 from app.library.cards import tracks_out
 from app.library.schemas import NdSongOut
@@ -161,7 +162,7 @@ async def page(s: AsyncSession, user: Any, *, offset: int, limit: int, show: str
             title=lt.title if lt else p.title, artist=lt.artist if lt else p.artist,
             from_=name, from_to=to, origin=p.origin, track=track,
             # a catalog track the library has not got plays by its ref; a line of another service's history does not
-            ref=None if track is not None or not p.key.startswith(("dz:", "hm:")) else p.key,
+            ref=None if track is not None or p.key.partition(":")[0] not in CATALOGS else p.key,
         ))
     return HistoryOut(items=items, days=days, total=len(plays),
                       next_offset=offset + limit if offset + limit < len(plays) else None)

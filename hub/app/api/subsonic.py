@@ -505,9 +505,10 @@ async def _similar_songs(
     if of is not None and len(similar) < count and seed_track is not None and seed_track.artist_ref:
         extra: list[CatalogTrack] = []
         try:
-            if seed_track.artist_ref.startswith("dz:") and svc.deezer is not None:
-                extra = await svc.deezer.get_artist_radio(split_ref(seed_track.artist_ref)[1])
-            elif not seed_track.artist_ref.startswith("dz:"):
+            if seed_track.artist_ref.startswith("dz:"):
+                page = await lookup.artist_page([seed_track.artist_ref])
+                extra = page.top_tracks if page is not None else []
+            else:
                 extra = (await artist_page.get_artist_page(seed_track.artist_ref)).top_tracks
         except (HTTPException, CatalogNotFound, *EXTERNAL_ERRORS) as e:
             log.debug("subsonic: fallback similar lookup failed for %s: %r", seed_track.ref, e)

@@ -143,7 +143,7 @@ export function ArtistMenu({ artist, at, onClose, search }: {
         { icon: 'heart', label: followed ? 'Отписаться' : 'Подписаться', shortcut: 'L', active: followed, onSelect: () => void toggleLike(follow) },
         'sep',
         { icon: 'wave', label: 'Волна по исполнителю', shortcut: 'R', onSelect: () => void startWave({ artist_ref: artist.ref }, 'artist_menu') },
-        canMap && artist.ref.startsWith('dz:') && { icon: 'nodes', label: 'Карта похожих', onSelect: () => navigate(`/map/${enc(artist.ref)}`) },
+        canMap && /^(sp|am|ym|mb|dz):/.test(artist.ref) && { icon: 'nodes', label: 'Карта похожих', onSelect: () => navigate(`/map/${enc(artist.ref)}`) },
         'sep',
         (artist.picture_url || artist.picture_small_url) && { icon: 'image', priority: 'cover', label: 'Скопировать фото', onSelect: () => void copyCover(artist.picture_url || artist.picture_small_url) },
         { icon: 'copy', priority: 'title', label: 'Скопировать имя', onSelect: () => void copyText(artist.name).then((ok) => ok && toast('Имя скопировано', 'success')) },

@@ -9,14 +9,14 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from app.catalog.models import CatalogTrack, split_ref
+from app.catalog import lookup
+from app.catalog.models import CATALOGS, CatalogTrack
 from app.config import get_settings
 from app.mixes import build, context_seed, embedder, sources
 from app.mixes.resolve import resolve_hits
 from app.mixes.taste import Profile, TasteTrack
 from app.mixes.taste_math import V2Profile
 from app.mixes.wave_state import ARTIST_SONGS, REFILL_SEEDS, State
-from app.services import svc
 
 WAVE_HEAD_HITS = 40
 TailHook = Callable[[str, Callable[[], Awaitable[list[build.GenResult]]]], None]
@@ -56,10 +56,10 @@ async def two_stage_by_seeds(
     return [t for t in await resolve_hits(source, head) if t is not None]
 
 
-async def artist_radio(artist_ref: str) -> list[CatalogTrack]:
-    if svc.deezer is None:
-        raise build.Off("Deezer")
-    return await svc.deezer.get_artist_radio(split_ref(artist_ref)[1])
+async def artist_top(artist_ref: str) -> list[CatalogTrack]:
+    """Top tracks for any catalog artist ref (`sp:`, `am:`, `ym:`, `mb:`, `dz:`)."""
+    page = await lookup.artist_page([artist_ref])
+    return list(page.top_tracks[:10]) if page is not None else []
 
 
 async def radio_of(t: CatalogTrack) -> list[CatalogTrack]:
@@ -74,33 +74,56 @@ def generators(p: Profile, seed: CatalogTrack | None, seed_artist: dict[str, Any
     if seed is not None:
         gens = build.generators(p, [taste_of(seed)])
         out = {k: gens[k] for k in ("ytm_radio", "lastfm_similar", "yandex_similar")}
-        if seed.artist_ref and seed.artist_ref.startswith("dz:"):
-            out["deezer_radio"] = lambda: artist_radio(seed.artist_ref or "")
+        if seed.artist_ref and seed.artist_ref.partition(":")[0] in CATALOGS:
+            target_ref = seed.artist_ref
+            out["favorites"] = lambda: artist_top(target_ref)
         return out
     if seed_artist is not None:
         ref = seed_artist.get("ref")
         songs: list[CatalogTrack] = list(seed_artist.get("songs") or [])
-        deezer = bool(ref and ref.startswith("dz:") and svc.deezer is not None)
+        has_catalog = bool(ref and ref.partition(":")[0] in CATALOGS)
 
         async def top() -> list[CatalogTrack]:
-            if deezer:
-                return await svc.deezer.get_artist_top(split_ref(ref)[1], limit=10)
+            if has_catalog and isinstance(ref, str):
+                tracks = await artist_top(ref)
+                if tracks:
+                    return tracks
             return songs[:10]
 
         async def own() -> list[CatalogTrack]:
             return random.sample(songs, len(songs))
 
+        async def seed_tracks() -> list[CatalogTrack]:
+            if has_catalog:
+                tracks = (await top())[:2]
+                if tracks:
+                    return tracks
+            return random.sample(songs, min(2, len(songs)))
+
         async def radios() -> list[CatalogTrack]:
-            tracks = (await top())[:2] if deezer else random.sample(songs, min(2, len(songs)))
+            tracks = await seed_tracks()
             return await two_stage_by_seeds(
                 "ytm_radio", [taste_of(t) for t in tracks],
                 lambda x: sources.ytm_radio(x.artist, x.title), "ytm", on_tail=hook,
             )
 
-        out = {"deezer_radio": lambda: artist_radio(ref), "favorites": top} if deezer else {}
+        async def yandex_sim() -> list[CatalogTrack]:
+            tracks = await seed_tracks()
+            return await two_stage_by_seeds(
+                "yandex_similar", [taste_of(t) for t in tracks],
+                lambda x: sources.yandex_similar(x.artist, x.title, x.duration_s), "yandex", on_tail=hook,
+            )
+
+        async def lastfm_sim() -> list[CatalogTrack]:
+            tracks = await seed_tracks()
+            if not tracks:
+                return []
+            return await build.generators(p, [taste_of(t) for t in tracks])["lastfm_similar"]()
+
+        out = {"favorites": top} if has_catalog else {}
         if songs:
             out[ARTIST_SONGS] = own
-        return {**out, "ytm_radio": radios}
+        return {**out, "ytm_radio": radios, "yandex_similar": yandex_sim, "lastfm_similar": lastfm_sim}
     out = build.generators(p, seeds)
     if seeds and embedder.configured():
         seed_keys = [t.key for t in seeds if t.key]

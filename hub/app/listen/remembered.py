@@ -20,7 +20,8 @@ from app.library.files import main_of
 from app.library.owned import find_owned
 from app.listen.state import KEEP_S, SEARCH_LIMIT, Choice, _choices, _payload, _source_names, _spawn, _track_addresses
 from app.listen_picks import pick_key
-from app.matching.select import same_recording
+from app.matching.normalize import explicit_marker
+from app.matching.select import needs_uncensored, same_recording, trusted_original
 from app.providers.base import Candidate, TrackQuery
 from app.services import svc
 
@@ -98,6 +99,25 @@ async def _save(c: Choice) -> None:
     await cache_set(pick_key(c.ref), _payload(c), KEEP_S)
 
 
+def _recording_matches(query: TrackQuery, candidate: Candidate) -> bool:
+    """Require close duration (when both sides report one), matching credits/title/edition, and explicit parity."""
+    cfg = get_settings().cfg.matching
+    if not same_recording(query, candidate, duration_tolerance_s=cfg.duration_tolerance_s):
+        return False
+    explicit = candidate.explicit if candidate.explicit is not None else explicit_marker(candidate.title)
+    if query.explicit is not None and explicit is not None and query.explicit != explicit:
+        return False
+    return True
+
+
+def _same_recording(query: TrackQuery, candidate: Candidate) -> bool:
+    """Strict match additionally requiring a trusted uncensored source for explicit Russian tracks."""
+    if not _recording_matches(query, candidate):
+        return False
+    cfg = get_settings().cfg.matching
+    return not needs_uncensored(query) or trusted_original(candidate, cfg)
+
+
 def _outranked(provider: str, pquery: dict, sources: list[str]) -> bool:
     """The source order has changed since the pick: a source now ahead of the picked file's was not ahead of it
     then (the first source in order that has the track wins, those behind it were not asked)."""
@@ -132,11 +152,10 @@ async def _remembered(ref: str, *, library: bool = True) -> Choice | None:
                 updated = await corrections.query(s, ref, query)
             if updated != query:
                 return None
-        tolerance = get_settings().cfg.matching.duration_tolerance_s
-        if (not same_recording(query, c.candidate, duration_tolerance_s=tolerance)
+        if (not _recording_matches(query, c.candidate)
                 or _outranked(c.candidate.provider, c.pquery, d.get("sources") or [])):
             return None
-        c.alternates = [a for a in c.alternates if same_recording(query, a, duration_tolerance_s=tolerance)]
+        c.alternates = [a for a in c.alternates if _recording_matches(query, a)]
     if library and c.query:
         path, nd_song_id, bitrate_kbps = await _library_file(c.query)
         if path:

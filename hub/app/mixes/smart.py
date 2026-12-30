@@ -33,7 +33,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 
 from app import listen
-from app.catalog.models import CatalogTrack
+from app.catalog.models import CatalogTrack, Source
 from app.config import get_settings
 from app.db import session_scope
 from app.errors import EXTERNAL_ERRORS
@@ -259,9 +259,14 @@ async def offered_in(user_id: int, context: str, now: datetime) -> set[str]:
 
 
 def generators(p, seeds: list[TasteTrack]) -> dict[str, build.Gen]:
-    """The sources of the pool: the radios and similar tracks of the playlist's songs, the Deezer radio of its two
-    main artists, and the user's own forgotten ♥ (the sound term keeps those that fit)."""
+    """The sources of the pool: radios and similar tracks of the playlist's songs, top tracks of its main artists,
+    and the user's own forgotten ♥ (the sound term keeps those that fit)."""
     return context_seed.context_generators(p, seeds, include_stash=True)
+
+
+_CATALOG_SOURCE_MAP: dict[str, Source] = {
+    "dz": "dz", "ym": "ym", "sp": "sp", "am": "am", "hm": "hm", "mb": "mb",
+}
 
 
 def _seed_tracks(rt: SmartRuntime, ids: list[str], infos: dict[str, OwnInfo]) -> list[TasteTrack]:
@@ -269,9 +274,11 @@ def _seed_tracks(rt: SmartRuntime, ids: list[str], infos: dict[str, OwnInfo]) ->
     for i in ids:
         x = infos[i]
         if x.artist and x.title:
+            ref = x.ref or f"nd:{x.nd_song_id}"
+            prefix, _, ident = ref.partition(":")
+            source: Source = _CATALOG_SOURCE_MAP.get(prefix, "nd")
             out.append(wave_sources.taste_of(x.track or CatalogTrack(
-                ref=x.ref or f"nd:{x.nd_song_id}", source="dz" if (x.ref or "").startswith("dz:") else "nd",
-                id=(x.ref or f"nd:{x.nd_song_id}").split(":", 1)[1], title=x.title, artist=x.artist,
+                ref=ref, source=source, id=ident, title=x.title, artist=x.artist,
                 artists=[x.artist], duration_s=x.duration_s)))
     return out
 
@@ -295,9 +302,9 @@ async def _sound(rt: SmartRuntime) -> None:
     for k in keys:
         rt.asked[f"p:{k}"] = now
     by_key = {c.key: c for c in cands}
-    todo = sorted((by_key[k] for k in missing if k in by_key and by_key[k].track.source == "dz"
+    todo = sorted((by_key[k] for k in missing if k in by_key and by_key[k].track.source in build.PREVIEW_SOURCES
                    and f"e:{k}" not in rt.asked), key=lambda c: -c.score)[:wave_state.EMBED_NEW]
-    urls = await asyncio.gather(*(build._preview(c.track) for c in todo))
+    urls = await asyncio.gather(*(build.preview_for_embed(c.track) for c in todo))
     items = [{"key": c.key, "url": u} for c, u in zip(todo, urls, strict=True) if u]
     for c in todo:
         rt.asked[f"e:{c.key}"] = now

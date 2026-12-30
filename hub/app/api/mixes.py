@@ -161,12 +161,23 @@ async def onboarding(q: str | None = Query(None, max_length=100), user: User = D
             raise HTTPException(502, f"Каталог не ответил: {e}") from e
     else:
         suggestions = await server_artists(s)
-        if not suggestions and svc.deezer is not None:
-            try:
-                suggestions = await artist_cards.shown(s, await svc.deezer.chart_artists(30))
-                source = "chart"
-            except EXTERNAL_ERRORS as e:
-                log.debug("onboarding: deezer chart unavailable: %r", e)
+        if not suggestions:
+            chart_calls = []
+            if (sp := svc.spotify) is not None:
+                chart_calls.append(("spotify", lambda sp=sp: sp.search("hits", kinds=("artist",), limit=30)))
+            if (am := svc.apple) is not None:
+                chart_calls.append(("apple", lambda am=am: am.search("pop", kinds=("artist",), limit=30)))
+            if (ym := svc.yandex) is not None:
+                chart_calls.append(("yandex", lambda ym=ym: ym.search("хиты")))
+            for label, call in chart_calls:
+                try:
+                    found = await call()
+                    if found.artists:
+                        suggestions = await artist_cards.shown(s, found.artists)
+                        source = "chart"
+                        break
+                except (CatalogNotFound, *EXTERNAL_ERRORS) as e:
+                    log.debug("onboarding: %s popular artists unavailable: %r", label, e)
     suggestions = [a for a in suggestions if artist_cards.is_real_artist_name(a.name)]
     needed = not st.artists_json and not await core.has_history(s, user.id)
     # picks made before an artist's records were tied together come back at the artist's one address
@@ -178,20 +189,48 @@ async def onboarding(q: str | None = Query(None, max_length=100), user: User = D
 @router.get("/api/taste/similar", response_model=list[CatalogArtist])
 async def similar(ref: str = Query(max_length=64), user: User = Depends(current_user),
                   s: AsyncSession = Depends(get_session, scope="function")):
-    """The artists the catalogs hold to be like `ref` (an artist of Deezer or of Yandex Music), closest first: the
-    row «Похожие на …» that follows a pick, and «Похожие» of an artist's page."""
+    """The artists similar to `ref` from Yandex Music, Last.fm or ListenBrainz, closest first."""
     theirs, _ = await artists.whole(s, ref)
-    if not ref.startswith(("artist:", "sp:", "dz:", "ym:")):
+    if not ref.startswith(("artist:", "sp:", "am:", "dz:", "ym:")):
         raise HTTPException(400, f"Неверный исполнитель: {ref}")
     calls = []
     for record in lookup.preferred_refs(theirs):
         src, ident = split_ref(record)
-        if src == "dz" and svc.deezer is not None:
-            calls.append(svc.deezer.get_artist_related(ident))
         if src == "ym" and svc.yandex is not None:
             calls.append(svc.yandex.similar(ident))
-    lists = await asyncio.gather(*calls, return_exceptions=True)
-    found = interleave([x for x in lists if not isinstance(x, BaseException)])
+    lists = await asyncio.gather(*calls, return_exceptions=True) if calls else []
+    shelves = [x for x in lists if isinstance(x, list)]
+
+    artist_name: str | None = None
+    sample_title: str | None = None
+    if page := await lookup.artist_page(theirs):
+        artist_name = page.artist.name
+        if top_tracks := getattr(page, "top_tracks", None):
+            sample_title = top_tracks[0].title
+    elif (db_artist := await artists.by_ref(s, ref)) is not None:
+        artist_name = db_artist.name
+    if artist_name:
+        near: list[tuple[str, float]] = []
+        try:
+            near = (
+                await sources.lastfm_near_artists(artist_name, limit=20)
+                if await sources.lastfm_configured()
+                else await sources.listenbrainz_near_artists(artist_name, title=sample_title, limit=20)
+            )
+        except sources.SourceDown as e:
+            log.debug("similar: external artist graph unavailable for %s: %r", ref, e)
+        if near:
+            found_refs = await asyncio.gather(*(build.artist_by_name(name) for name, _ in near[:15]),
+                                              return_exceptions=True)
+            pages = await asyncio.gather(
+                *(lookup.artist_page([r]) for r in found_refs if isinstance(r, str)),
+                return_exceptions=True,
+            )
+            near_cards = [p.artist for p in pages if p is not None and not isinstance(p, BaseException)]
+            if near_cards:
+                shelves.append(near_cards)
+
+    found = interleave(shelves)
     seen: set[str] = set()  # whom several of the records are like, once — by the name: two catalogs, one artist
     found = [a for a in found if not (artists.key(a.name) in seen or seen.add(artists.key(a.name)))]
     return [
@@ -259,7 +298,7 @@ async def pick_artists(body: TasteArtistsIn, user: User = Depends(current_user),
     }
     picked: list[CatalogArtist] = []
     for ref in dict.fromkeys(body.artist_refs):
-        if not ref.startswith(("artist:", "sp:", "dz:", "ym:")):
+        if not ref.startswith(("artist:", "sp:", "am:", "dz:", "ym:")):
             raise HTTPException(400, f"Неверный исполнитель: {ref}")
         if db_artist := await artists.by_ref(s, ref):
             picked.append(CatalogArtist(
@@ -272,7 +311,7 @@ async def pick_artists(body: TasteArtistsIn, user: User = Depends(current_user),
             continue
         if prev_name := prev_names.get(ref):
             src, ident = split_ref(ref)
-            if src in ("sp", "dz", "ym"):
+            if src in ("sp", "am", "dz", "ym"):
                 picked.append(CatalogArtist(ref=ref, source=src, id=ident, name=prev_name))
                 continue
         a = await _artist(s, ref)

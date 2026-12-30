@@ -7,6 +7,7 @@ from typing import Any
 
 from sqlalchemy import any_, literal, or_, select
 
+from app.catalog.models import CATALOGS
 from app.favorites import AliasIndex, aliases, subjects_of
 from app.library import artists
 from app.library.owned import quiet
@@ -259,12 +260,15 @@ async def _load_metadata(
     filters = []
     if songs:
         filters.append(TrackFile.nd_song_id == any_(literal(list(songs))))
-    dz_refs = [r for r in refs if r.startswith("dz:")]
-    if dz_refs:
-        filters.append(Track.ref == any_(literal(dz_refs)))
+    cat_refs = [r for r in refs if r.partition(":")[0] in CATALOGS]
+    if cat_refs:
+        filters.append(Track.ref == any_(literal(cat_refs)))
     dz_albums = [r[3:] for r in album_refs if r.startswith("dz:")]
     if dz_albums:
         filters.append(Album.deezer_album_id == any_(literal(dz_albums)))
+    other_albums = [r for r in album_refs if not r.startswith("dz:") and r.partition(":")[0] in CATALOGS]
+    if other_albums:
+        filters.append(Track.catalog["album_ref"].as_string() == any_(literal(other_albums)))
     if not filters:
         return []
     id_query = select(Track.id)
@@ -291,7 +295,7 @@ async def _load_metadata(
     query = (
         select(
             Track.id, Track.ref, TrackFile.nd_song_id, Track.artist, Track.title, Track.duration_s,
-            Album.deezer_album_id, Track.year, Album.year,
+            Album.deezer_album_id, Track.catalog["album_ref"].as_string(), Track.year, Album.year,
         )
         .outerjoin(TrackFile, (TrackFile.track_id == Track.id) & TrackFile.main)
         .outerjoin(Album, Album.id == Track.album_id)
@@ -299,15 +303,19 @@ async def _load_metadata(
         .order_by(Track.id.desc())
     )
     metadata: list[TrackMetadata] = []
-    for tr_id, tr_ref, tr_nd, tr_artist, tr_title, tr_dur, dz_alb, tr_year, alb_year in (
+    for tr_id, tr_ref, tr_nd, tr_artist, tr_title, tr_dur, dz_alb, cat_alb, tr_year, alb_year in (
         await session.execute(query)
     ).all():
         if excl and excl.matches(track_id=tr_id, ref=tr_ref, nd_song_id=tr_nd):
             continue
+        album_ref = (
+            f"dz:{dz_alb}" if dz_alb
+            else (cat_alb if isinstance(cat_alb, str) and cat_alb.partition(":")[0] in CATALOGS else None)
+        )
         metadata.append(TrackMetadata(
-            tr_ref if tr_ref and tr_ref.startswith("dz:") else None,
+            tr_ref if tr_ref and tr_ref.partition(":")[0] in CATALOGS else None,
             tr_nd, tr_artist, tr_title, tr_dur,
-            f"dz:{dz_alb}" if dz_alb else None,
+            album_ref,
             None,  # Album.uid is a Hub id, not a verified Navidrome album id.
             tuple(sorted(set(tags_by_track.get(tr_id, ())))),
             tr_year or alb_year,

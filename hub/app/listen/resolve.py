@@ -26,7 +26,7 @@ from app.library.files import main_of
 from app.library.recognize import names_of
 from app.library.tracks import by_ref
 from app.listen.copies import _predownload, _same_file, _uses_local_copy
-from app.listen.remembered import _library_file, _remembered, _save
+from app.listen.remembered import _library_file, _recording_matches, _remembered, _same_recording, _save
 from app.listen.state import (
     FIRST_AUDIO_S,
     KEEP_S,
@@ -44,8 +44,7 @@ from app.listen.state import (
     open_stream,
 )
 from app.listen_picks import MISSING_RECORDING, pick_key
-from app.matching.normalize import explicit_marker, is_russian_query
-from app.matching.select import needs_uncensored, same_recording, trusted_original
+from app.matching.normalize import is_russian_query
 from app.models.downloads import Upload
 from app.models.library import Track, TrackFile
 from app.net import Priority, priority_context
@@ -256,7 +255,9 @@ async def _resolve_catalog(ref: str, probe: bool, *, prefer_original: bool = Fal
         for p in providers:
             cands = await _search(ref, p, pq, trouble, recording=recording)
             if prefer_original:
-                cands = [cand for cand in cands if _same_recording(pq, cand)]
+                trusted = [cand for cand in cands if _same_recording(pq, cand)]
+                if trusted:
+                    cands = trusted
             if cands:
                 for idx, cand in enumerate(cands[:3]):
                     choice = full([cand, *cands[:idx], *cands[idx + 1:]])
@@ -337,8 +338,7 @@ async def _search(ref: str, p, pq: TrackQuery, trouble: list[str], *, timeout_s:
     if err:
         log.info("listen %s: %s", ref, err)
         trouble.append(err)
-    tolerance = get_settings().cfg.matching.duration_tolerance_s
-    matching = [c for c in cands if same_recording(pq, c, duration_tolerance_s=tolerance)]
+    matching = [c for c in cands if _recording_matches(pq, c)]
     ready = [c for c in matching if not _deferred(recording, c)]
     if matching and not ready:
         trouble.append(f"{p.name}: найденные файлы временно недоступны")
@@ -490,17 +490,6 @@ async def _look_up_other_sources(choice: Choice, recording: str, primary: Candid
     await _remember_sources(recording, query, [primary, *choice.alternates, *(c for group in results for c in group)])
 
 
-def _same_recording(query: TrackQuery, candidate: Candidate) -> bool:
-    """Require close duration (when both sides report one) and matching normalized credits, title and edition."""
-    cfg = get_settings().cfg.matching
-    if not same_recording(query, candidate, duration_tolerance_s=cfg.duration_tolerance_s):
-        return False
-    explicit = candidate.explicit if candidate.explicit is not None else explicit_marker(candidate.title)
-    if query.explicit is not None and explicit is not None and query.explicit != explicit:
-        return False
-    return not needs_uncensored(query) or trusted_original(candidate, cfg)
-
-
 async def _finish_source_search(recording: str, query: TrackQuery, tasks: list[asyncio.Task[list[Candidate]]]) -> None:
     found = await asyncio.gather(*tasks, return_exceptions=True)
     candidates: list[Candidate] = []
@@ -544,7 +533,8 @@ async def _backup_choice(choice: Choice) -> Choice | None:
             current = _choices.get(choice.ref)
             if current is not None and current is not choice:
                 return current
-            next_choice = replace(choice, candidate=cand, alternates=[], source=None, local=None, heard=False,
+            remaining = [a for a in choice.alternates if not _same_file(a, cand) and not _same_file(a, choice.candidate)]
+            next_choice = replace(choice, candidate=cand, alternates=remaining, source=None, local=None, heard=False,
                                   verified=cand.enriched, checking=None, sources_checked=False, at=time.monotonic())
             _choices[choice.ref] = next_choice
             return next_choice

@@ -241,10 +241,21 @@ async def auto_song_counts(
         if prev is None or ts > prev:
             last[nd] = ts
 
-    def bump_spotify(spotify_id: str | None, key: str, n: int, ts: datetime) -> None:
-        tid = by_spotify.get(spotify_id) if spotify_id and spotify_id in by_spotify else (
-            by_fp.get(key[2:]) if key.startswith("t:") else None
-        )
+    def bump_spotify(
+        spotify_id: str | None,
+        key: str,
+        n: int,
+        ts: datetime,
+    ) -> None:
+        tid: int | None = None
+        if spotify_id:
+            tid = by_spotify.get(spotify_id)
+            if tid is None:
+                tid = by_ref.get(f"sp:{spotify_id}")
+        if tid is None and key.startswith("sp:"):
+            tid = by_ref.get(key)
+        if tid is None and key.startswith("t:"):
+            tid = by_fp.get(key[2:])
         resolved = track_nd.get(tid) if tid is not None else None
         sp_ref = f"sp:{spotify_id}" if spotify_id else (key if key.startswith("sp:") else None)
         if excluded and excluded.matches(track_id=tid, ref=sp_ref, nd_song_id=resolved):

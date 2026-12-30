@@ -11,7 +11,7 @@ import weakref
 from sqlalchemy.exc import IntegrityError
 
 from app.catalog import lookup, track_records
-from app.catalog.models import CatalogNotFound, CatalogTrack, split_ref
+from app.catalog.models import STREAMING_CATALOGS, CatalogNotFound, CatalogTrack, split_ref
 from app.catalog.track_records import remember_track
 from app.db import session_scope
 from app.errors import EXTERNAL_ERRORS
@@ -38,7 +38,7 @@ def _global_sem() -> asyncio.Semaphore:
 
 def library_track(t) -> CatalogTrack:
     """Represent a library song in a list of recommendations."""
-    if t.ref and t.ref.startswith(("dz:", "sp:", "ym:")):
+    if t.ref and t.ref.partition(":")[0] in STREAMING_CATALOGS:
         source, id_ = split_ref(t.ref)
         return CatalogTrack(ref=t.ref, source=source, id=id_, title=t.title,
                             artist=t.artist, artists=[t.artist], album_title=t.album, duration_s=t.duration_s,

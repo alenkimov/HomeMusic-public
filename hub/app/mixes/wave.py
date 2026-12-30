@@ -42,7 +42,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import auth, listen, playlists
 from app.catalog import artist_page, lookup, track_records
-from app.catalog.models import CatalogNotFound, CatalogTrack, numeric_id, split_ref
+from app.catalog.models import STREAMING_CATALOGS, CatalogNotFound, CatalogTrack, numeric_id, split_ref
 from app.catalog.registry import library_track as registered_track
 from app.config import get_settings
 from app.db import session_scope
@@ -217,7 +217,7 @@ async def _seed(seed: dict[str, Any], user: User | None = None) -> tuple[Catalog
                 await nd.aclose()
             if artist_id:
                 return await _seed({"nd_artist_id": artist_id}, user)
-        elif ref.startswith(("dz:", "sp:", "ym:")):
+        elif ref.partition(":")[0] in STREAMING_CATALOGS:
             track = await track_records.catalog_track(ref)
             if track and track.artist_ref:
                 return await _seed({"artist_ref": track.artist_ref}, user)
@@ -240,7 +240,7 @@ async def _seed(seed: dict[str, Any], user: User | None = None) -> tuple[Catalog
             lt = library_track(t) if t is not None else None
         if lt is None:
             raise WaveError(404, "Песни нет в библиотеке")
-        if lt.source == "dz" and (full := await track_records.catalog_track(lt.ref)) is not None:
+        if lt.source in STREAMING_CATALOGS and (full := await track_records.catalog_track(lt.ref)) is not None:
             lt = full  # the artist's ref for its radio
         return lt, None
     if ref := seed.get("ref"):
@@ -257,7 +257,7 @@ async def _seed(seed: dict[str, Any], user: User | None = None) -> tuple[Catalog
             async with session_scope() as s:
                 if track := await by_ref(s, ref):
                     return registered_track(track), None
-        if not ref.startswith(("dz:", "sp:", "ym:")) or (t := await track_records.catalog_track(ref)) is None:
+        if ref.partition(":")[0] not in STREAMING_CATALOGS or (t := await track_records.catalog_track(ref)) is None:
             raise WaveError(404, "Трек не найден в каталоге")
         return t, None
     if ref := seed.get("artist_ref"):
@@ -274,7 +274,7 @@ async def _seed(seed: dict[str, Any], user: User | None = None) -> tuple[Catalog
                 songs = list({t.ref: t for page in pages for t in page.top_tracks}.values())
                 if not songs:
                     tracks = (await s.scalars(select(Track).join(TrackArtist).where(
-                        TrackArtist.artist_id == a.hub_artist_id, Track.path.is_not(None),
+                        TrackArtist.artist_id == a.hub_artist_id, Track.path.is_not(None), Track.personal_only.is_(False),
                     ).order_by(Track.id.desc()).limit(10))).all()
                     songs = [registered_track(t) for t in tracks]
         except HTTPException as e:
@@ -349,9 +349,9 @@ async def _resolve_seed_ref(ref: str) -> tuple[CatalogTrack | None, str | None]:
                 select(TrackFile.nd_song_id).where(TrackFile.track_id == t.id, TrackFile.main).limit(1)
             )).scalar_one_or_none()
         ct = registered_track(t)
-        key = embedder.song_key(nd_id) if nd_id else (ct.ref if ct.source in ("dz", "sp", "ym") else None)
+        key = embedder.song_key(nd_id) if nd_id else (ct.ref if ct.source in STREAMING_CATALOGS else None)
         return ct, key
-    if ref.startswith(("dz:", "sp:", "ym:")):
+    if ref.partition(":")[0] in STREAMING_CATALOGS:
         ct = await track_records.catalog_track(ref)
         return ct, ref
     if ref.startswith("file:"):
@@ -404,11 +404,11 @@ async def _context_seed(seed: dict[str, object], user: User | None) -> _ContextS
                     if nd:
                         exclude_nds.add(nd)
                         context_keys.append(embedder.song_key(nd))
-                    elif t.ref and t.ref.startswith(("dz:", "sp:", "ym:")):
+                    elif t.ref and t.ref.partition(":")[0] in STREAMING_CATALOGS:
                         context_keys.append(t.ref)
                     if t.artist and t.title:
                         exclude_fps.add(fingerprint(t.artist, t.title))
-                        all_tracks.append(library_track(t) if nd or (t.ref and t.ref.startswith(("dz:", "sp:", "ym:")))
+                        all_tracks.append(library_track(t) if nd or (t.ref and t.ref.partition(":")[0] in STREAMING_CATALOGS)
                                           else registered_track(t))
 
     if raw_tracks:

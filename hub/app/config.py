@@ -118,7 +118,7 @@ class MixesCfg(BaseModel):
     yandex_wave_enabled: bool = True
     # generator weights in the score (`app.mixes.build`)
     weights: dict[str, float] = {
-        "favorites": 1.0, "stash": 0.8, "ytm_radio": 1.0, "lastfm_similar": 0.8, "deezer_radio": 0.7,
+        "favorites": 1.0, "stash": 0.8, "ytm_radio": 1.0, "lastfm_similar": 0.8,
         "yandex_similar": 0.8, "similar_artists": 0.6, "new_releases": 0.7, "yandex_wave": 0.35,
         "library_audio_nn": 1.0,
     }

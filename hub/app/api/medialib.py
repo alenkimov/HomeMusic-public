@@ -215,7 +215,7 @@ async def _in_catalog(name: str) -> str | None:
     if not name.strip():
         return None
     want = artist_names.key(name)
-    for catalog in (svc.deezer, svc.spotify, svc.apple):
+    for catalog in (svc.spotify, svc.apple):
         if catalog is None:
             continue
         try:
@@ -226,6 +226,15 @@ async def _in_catalog(name: str) -> str | None:
         matches = {x.ref for x in found.artists if artist_names.key(x.name) == want}
         if matches:
             return next(iter(matches)) if len(matches) == 1 else None
+    if svc.yandex is not None:
+        try:
+            found = await svc.yandex.search(name)
+        except (*EXTERNAL_ERRORS, TypeError, ValueError, KeyError) as e:
+            log.info("library artist %r not looked up in the catalog: %r", name, e)
+        else:
+            matches = {x.ref for x in found.artists if artist_names.key(x.name) == want}
+            if matches:
+                return next(iter(matches)) if len(matches) == 1 else None
     return None
 
 

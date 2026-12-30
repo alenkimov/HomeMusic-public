@@ -455,3 +455,20 @@ async def test_sql_stats_overview_auto_track_and_plays_since_parity(c):
         await s.flush()
         stale_out = await stats.track(s, uid, "nd-current-stale", now=naive_now)
         assert stale_out.plays == 2 and stale_out.ms == 380_000
+
+
+def test_history_track_falls_back_to_sp_ref_and_fingerprint() -> None:
+    from app import stats
+    from app.matching.normalize import fingerprint
+
+    lib = stats.Library(
+        tracks={},
+        by_song={},
+        by_ref={"sp:abc123": 10},
+        by_spotify={},
+        by_fingerprint={fingerprint("Кино", "Война"): 20},
+    )
+    assert stats._history_track(lib, "abc123", "sp:abc123") == 10
+    assert stats._history_track(lib, None, "sp:abc123") == 10
+    assert stats._history_track(lib, "missing", "sp:missing", artist="Кино", title="Война") == 20
+    assert stats._history_track(lib, "missing", "sp:missing") is None

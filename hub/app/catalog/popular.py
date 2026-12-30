@@ -1,4 +1,4 @@
-"""An artist's most listened tracks, in the order of the catalogs that rank them: Spotify, Deezer, Yandex, hitmoz."""
+"""An artist's most listened tracks, in the order of the catalogs that rank them: Spotify, Yandex, Apple Music, hitmoz."""
 
 from __future__ import annotations
 
@@ -49,7 +49,9 @@ def ranked(pages: list[ArtistPage]) -> list[tuple[CatalogTrack, str]]:
         return tracks
 
     add(from_catalog("sp"), "spotify")
-    add(from_catalog("dz"), "deezer")
     add(from_catalog("ym", own_only=bool(result)), "yandex")
+    add(from_catalog("am"), "applemusic")
+    if not result:
+        add(from_catalog("dz"), "deezer")
     add(from_catalog("hm"), "hitmoz")
     return result

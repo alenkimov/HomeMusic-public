@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Iterable
+from collections.abc import Awaitable, Iterable, Mapping
 from dataclasses import dataclass
 
 from app.catalog.identity import recording_evidence, same_recording
@@ -53,7 +53,7 @@ async def artist_page(refs: Iterable[str]) -> ArtistPage | None:
     return None
 
 
-async def _read[T](calls: dict[str, Awaitable[T]], *, timeout: float = 25) -> list[T]:
+async def _read[T](calls: Mapping[str, Awaitable[T]], *, timeout: float = 25) -> list[T]:
     async def one(source: str, call: Awaitable[T]) -> T:
         try:
             async with asyncio.timeout(timeout):
@@ -172,29 +172,38 @@ async def match_track(q: TrackQuery, *, credited: list[str] | None = None) -> Tr
     names = credited or [q.artist]
     artist = names[0]
     calls = {}
-    if svc.spotify is not None:
+    if (sp := svc.spotify) is not None:
         async def spotify_tracks() -> list[CatalogTrack]:
-            return (await svc.spotify.search(f"{artist} {q.title}", kinds=("track",), limit=10)).tracks
+            return (await sp.search(f"{artist} {q.title}", kinds=("track",), limit=10)).tracks
 
         calls["spotify"] = spotify_tracks()
-    if svc.deezer is not None:
-        async def deezer_tracks() -> list[CatalogTrack]:
-            catalog = svc.deezer
-            if code := clean_isrc(q.isrc):
-                try:
-                    track = await catalog.get_track_by_isrc(code)
-                except (CatalogNotFound, *EXTERNAL_ERRORS) as error:
-                    log.info("Deezer ISRC lookup failed: %r", error)
-                else:
-                    if track is not None and _same_code(q, track, names):
-                        return [track]
-            return await catalog.search_tracks(artist, q.title, limit=10)
-
-        calls["deezer"] = deezer_tracks()
+    if svc.apple is not None:
+        calls["applemusic"] = svc.apple.search_tracks(artist, q.title, limit=10)
     if svc.yandex is not None:
         calls["yandex"] = svc.yandex.search_tracks(artist, q.title, limit=10)
+    async def deezer_tracks() -> list[CatalogTrack]:
+        dz = svc.deezer
+        if dz is None:
+            return []
+        if code := clean_isrc(q.isrc):
+            try:
+                track = await dz.get_track_by_isrc(code)
+            except (CatalogNotFound, *EXTERNAL_ERRORS) as error:
+                log.info("Deezer ISRC lookup failed: %r", error)
+            else:
+                if track is not None and _same_code(q, track, names):
+                    return [track]
+        return await dz.search_tracks(artist, q.title, limit=10)
 
-    found = await _read(calls)
+    if not calls and svc.deezer is not None:
+        calls["deezer"] = deezer_tracks()
+
+    try:
+        found = await _read(calls)
+    except CatalogUnavailable:
+        if "deezer" in calls or svc.deezer is None:
+            raise
+        found = await _read({"deezer": deezer_tracks()})
     matches = [match for shelf in found if (match := best_track_match(q, shelf, names)) is not None]
     levels = {"auto": 2, "confirm": 1, "not_found": 0}
     best = max(matches, key=lambda m: (levels[m.verdict], m.score, -SOURCE_PRIORITY[m.track.source]), default=None)

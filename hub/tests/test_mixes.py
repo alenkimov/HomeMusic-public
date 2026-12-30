@@ -635,18 +635,59 @@ async def test_rebuild_is_for_the_admin_and_mixes_are_private(env, monkeypatch) 
     assert r.json() == {"queued": True}
 
 
-async def test_onboarding_picks_artists_and_starts_a_build(env) -> None:
+async def test_onboarding_picks_artists_and_starts_a_build(env, monkeypatch) -> None:
+    from app.catalog.models import ArtistPage, CatalogArtist, CatalogTrack, SearchResults
     from app.db import session_scope
+    from app.mixes import build, sources
     from app.models.system import Job
+    from app.services import svc
+
+    class FakeApple:
+        async def search(self, query, *, kinds=("artist",), limit=30):
+            return SearchResults(artists=[
+                CatalogArtist(ref="am:2", source="am", id="2", name="Земфира"),
+                CatalogArtist(ref="am:1", source="am", id="1", name="Кино"),
+            ])
+
+    async def no_lastfm():
+        return False
+
+    seen_titles: list[str | None] = []
+
+    async def lb_near(name, limit=20, *, title=None):
+        seen_titles.append(title)
+        return [("Земфира", 0.9)]
+
+    async def by_name(name):
+        return "am:2" if name == "Земфира" else None
+
+    async def fake_page(refs):
+        if refs == ["am:2"]:
+            return ArtistPage(artist=CatalogArtist(ref="am:2", source="am", id="2", name="Земфира"))
+        if refs == ["dz:1"]:
+            return ArtistPage(
+                artist=CatalogArtist(ref="dz:1", source="dz", id="1", name="Кино"),
+                top_tracks=[CatalogTrack(ref="dz:10", source="dz", id="10", title="Группа крови", artist="Кино")],
+            )
+        return None
+
+    monkeypatch.setattr(svc, "spotify", None)
+    monkeypatch.setattr(svc, "yandex", None)
+    monkeypatch.setattr(svc, "apple", FakeApple())
+    monkeypatch.setattr(sources, "lastfm_configured", no_lastfm)
+    monkeypatch.setattr(sources, "listenbrainz_near_artists", lb_near)
+    monkeypatch.setattr(build, "artist_by_name", by_name)
+    monkeypatch.setattr(build.lookup, "artist_page", fake_page)
 
     client = env["client"]
     r = await client.get("/api/taste/onboarding")
     assert r.status_code == 200, r.text
-    # a server with no music yet has nobody of its own to offer: the catalog's chart
+    # a server with no music yet offers clean catalog artists (never Deezer chart_artists)
     assert r.json()["needed"] is True and [a["name"] for a in r.json()["suggestions"]] == ["Земфира", "Кино"]
     assert r.json()["source"] == "chart"
     r = await client.get("/api/taste/similar", params={"ref": "dz:1"})
     assert r.status_code == 200 and [a["name"] for a in r.json()] == ["Земфира"]
+    assert seen_titles == ["Группа крови"]
     assert (await client.get("/api/taste/similar", params={"ref": "hm:1"})).status_code == 400
 
     r = await client.post("/api/taste/artists", json={"artist_refs": ["dz:1"]})

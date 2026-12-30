@@ -196,16 +196,38 @@ def test_the_pool_comes_from_the_seed_or_the_mix_generators(monkeypatch) -> None
     p = profile()
     seed = tr(1)
 
-    assert set(wave_sources.generators(p, seed, None, [])) == {"ytm_radio", "lastfm_similar", "yandex_similar", "deezer_radio"}
-    assert set(wave_sources.generators(p, None, {"ref": "dz:1", "name": "Кино"}, [])) == {"deezer_radio", "favorites",
-                                                                                   "ytm_radio"}
+    assert set(wave_sources.generators(p, seed.model_copy(update={"artist_ref": None}), None, [])) == {
+        "ytm_radio", "lastfm_similar", "yandex_similar",
+    }
+    seed_with_artist = seed.model_copy(update={"artist_ref": "sp:1"})
+    assert set(wave_sources.generators(p, seed_with_artist, None, [])) == {
+        "ytm_radio", "lastfm_similar", "yandex_similar", "favorites",
+    }
+    assert set(wave_sources.generators(p, None, {"ref": "dz:1", "name": "Кино"}, [])) == {
+        "favorites", "ytm_radio", "yandex_similar", "lastfm_similar",
+    }
     songs = [tr(5, "Кино")]
-    assert set(wave_sources.generators(p, None, {"ref": "dz:1", "name": "Кино", "songs": songs}, [])) == {
-        "deezer_radio", "favorites", "artist_songs", "ytm_radio"}
+    assert set(wave_sources.generators(p, None, {"ref": "am:1", "name": "Кино", "songs": songs}, [])) == {
+        "favorites", "artist_songs", "ytm_radio", "yandex_similar", "lastfm_similar",
+    }
     assert set(wave_sources.generators(p, None, {"ref": None, "name": "Кино", "songs": songs}, [])) == {
-        "artist_songs", "ytm_radio"}  # no Deezer artist: the library songs and their radios
+        "artist_songs", "ytm_radio", "yandex_similar", "lastfm_similar",
+    }
     own = wave_sources.generators(p, None, None, [])
-    assert own.keys() == build.generators(p, []).keys() and "yandex_wave" in own  # the user's own: as a mix
+    assert own.keys() == build.generators(p, []).keys() and "yandex_wave" in own and "deezer_radio" not in own
+
+
+def test_wave_dislike_filters_non_deezer_catalog_refs() -> None:
+    from app.catalog.models import CatalogTrack
+    from app.mixes import wave_pool
+
+    p = profile()
+    for ref, src, ident in (("sp:10", "sp", "10"), ("ym:20", "ym", "20"), ("am:30", "am", "30")):
+        p.disliked_ids.add(ref)
+        c = candidates.Cand(track=CatalogTrack(ref=ref, source=src, id=ident, title=f"T{ident}", artist=f"A{ident}"))
+        assert wave_picking._disliked(c, p)
+        st = wave_state.State(pool={ref: c})
+        assert wave_pool.eligible_for_reserve(st, p, set()) == 0
 
 
 def test_a_refill_takes_the_next_seeds_round_and_round() -> None:

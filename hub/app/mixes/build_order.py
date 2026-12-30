@@ -17,14 +17,18 @@ UNSCORED_SIM_PENALTY = -0.08
 ORDER_LOOKAHEAD = 4
 
 
-def popularity(rank: int | None) -> float:
-    return min(1.0, math.log10(rank + 1) / 6) if rank else 0.0
+def popularity(rank: int | None, spotify_plays: int | None = None) -> float:
+    if rank:
+        return min(1.0, math.log10(rank + 1) / 6)
+    if spotify_plays and spotify_plays > 0:
+        return min(1.0, math.log10(spotify_plays + 1) / 8.0)
+    return 0.0
 
 
 def score_parts(c: Cand, weights: dict[str, float], profile: Profile | None = None) -> dict[str, float | None]:
     """The score and what it is made of: generator positions, sonic closeness, popularity, and v2 negative penalties."""
     gens = sum(weights.get(g, 0.5) / math.log2(pos + 2) for g, pos in c.gens.items())
-    pop = POP_WEIGHT * popularity(c.track.rank)
+    pop = POP_WEIGHT * popularity(c.track.rank, c.track.spotify_plays)
     if isinstance(profile, V2Profile):
         t = profile.find(ref=c.track.ref, nd_song_id=c.nd_song_id, fp=fingerprint(c.track.artist, c.track.title))
         track_penalty = 0.5 * max(t.score, -4.0) if t and t.score < 0 else 0.0
@@ -122,7 +126,7 @@ def select_songs(
 ) -> tuple[list[Cand], list[Cand]]:
     """The mix's songs by the mode's shares (a pool that runs short is made up by the other) and the reserve."""
     def _pop(c: Cand) -> float:
-        return 0.0 if (geometry_active and c.sim is None) else 0.6 * popularity(c.track.rank)
+        return 0.0 if (geometry_active and c.sim is None) else 0.6 * popularity(c.track.rank, c.track.spotify_plays)
 
     score_fn = (lambda c: c.score + _pop(c)) if mode == "popular" else (lambda c: c.score)
     fam = sorted((c for c in cands if c.familiar), key=lambda c: -score_fn(c))

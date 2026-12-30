@@ -374,3 +374,112 @@ async def test_lastfm_similar_falls_back_to_near_artists_on_pro_required(monkeyp
     seed = known(1, "Кино")
     got = await b.generators(profile(seed), [seed])["lastfm_similar"]()
     assert [t.artist for t in got] == ["Похожий Артист", "Другой Артист"]
+
+
+async def test_deezer_radio_quarantined_and_merge_backfills_metadata() -> None:
+    from app.config import MixesCfg
+
+    assert "deezer_radio" not in MixesCfg().weights
+    assert "deezer_radio" not in b.generators(profile(), [])
+    assert b.PREVIEW_SOURCES == ("sp", "am", "ym", "dz")
+
+    first = tr(1, "Кино", "Война").model_copy(update={"preview_url": "https://cdns-preview.dzcdn.net/stale.mp3"})
+    second = CatalogTrack(
+        ref="sp:1", source="sp", id="1", title="Война", artist="КИНО", artists=["КИНО"],
+        isrc="RU1234567890", preview_url="https://audio-ssl.itunes.apple.com/clean.m4a",
+        spotify_plays=10_000_000, rank=500_000,
+    )
+    cands = b.merge([b.GenResult("ytm_radio", [first]), b.GenResult("lastfm_similar", [second])])
+    merged = cands["dz:1"].track
+    assert first.isrc is None
+    assert merged.isrc == "RU1234567890"
+    assert merged.preview_url == "https://audio-ssl.itunes.apple.com/clean.m4a"
+    assert merged.spotify_plays == 10_000_000 and merged.rank == 500_000
+
+
+def test_popularity_supports_spotify_plays() -> None:
+    assert b.popularity(None) == 0.0
+    assert b.popularity(None, 0) == 0.0
+    assert b.popularity(None, 100_000_000) == pytest.approx(1.0)
+    assert 0.5 < b.popularity(None, 1_000_000) < 0.9
+    assert b.popularity(1_000_000, 10) == pytest.approx(1.0)
+
+
+async def test_similar_artists_skips_disliked_before_cap(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from app.mixes import sources
+
+    p = profile()
+    p.artist_names["seed"] = "Seed"
+    p.artists["seed"] = 5.0
+    p.disliked_artists.update({artist_key(f"Bad {i}") for i in range(15)})
+
+    async def no_refs(_p, _n):
+        return []
+
+    async def configured():
+        return True
+
+    async def near(_artist):
+        return [(f"Bad {i}", 0.99 - i * 0.01) for i in range(15)] + [("Good Artist", 0.5)]
+
+    picked_names: list[str] = []
+
+    async def by_name(name):
+        picked_names.append(name)
+        return f"sp:a-{name}"
+
+    async def page(refs):
+        return SimpleNamespace(top_tracks=[tr("g1", "Good Artist")])
+
+    monkeypatch.setattr(b, "_artist_refs", no_refs)
+    monkeypatch.setattr(sources, "lastfm_configured", configured)
+    monkeypatch.setattr(sources, "lastfm_near_artists", near)
+    monkeypatch.setattr(b, "artist_by_name", by_name)
+    monkeypatch.setattr(b.lookup, "artist_page", page)
+
+    out = await b.similar_artists(p)
+    assert picked_names == ["Good Artist"]
+    assert [t.artist for t in out] == ["Good Artist"]
+
+
+async def test_preview_bridge_is_apple_first_then_deezer_isrc(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services import svc
+
+    calls: list[str] = []
+
+    class FakeApple:
+        async def search_tracks(self, artist, title, limit=5):
+            calls.append(f"apple:{artist}:{title}")
+            if title == "Hit":
+                return [CatalogTrack(ref="am:1", source="am", id="1", title="Hit", artist="Art",
+                                     preview_url="https://audio-ssl.itunes.apple.com/hit.m4a")]
+            return []
+
+    class FakeDz:
+        async def get_track_by_isrc(self, isrc):
+            calls.append(f"dz-isrc:{isrc}")
+            return CatalogTrack(ref="dz:9", source="dz", id="9", title="Miss", artist="Art",
+                                preview_url="https://cdns-preview.dzcdn.net/isrc.mp3")
+
+        async def preview_url(self, ident):
+            calls.append(f"dz-id:{ident}")
+            return "https://cdns-preview.dzcdn.net/id.mp3"
+
+    monkeypatch.setattr(svc, "apple", FakeApple())
+    monkeypatch.setattr(svc, "deezer", FakeDz())
+
+    hit = CatalogTrack(ref="sp:1", source="sp", id="1", title="Hit", artist="Art", isrc="US1234567890")
+    assert await b.preview_for_embed(hit) == "https://audio-ssl.itunes.apple.com/hit.m4a"
+    assert calls == ["apple:Art:Hit"]
+
+    calls.clear()
+    miss = CatalogTrack(ref="sp:2", source="sp", id="2", title="Miss", artist="Art", isrc="US0987654321")
+    assert await b.preview_for_embed(miss) == "https://cdns-preview.dzcdn.net/isrc.mp3"
+    assert calls == ["apple:Art:Miss", "dz-isrc:US0987654321"]
+
+    calls.clear()
+    legacy = CatalogTrack(ref="dz:3", source="dz", id="3", title="Old", artist="Art")
+    assert await b.preview_for_embed(legacy) == "https://cdns-preview.dzcdn.net/id.mp3"
+    assert calls == ["apple:Art:Old", "dz-id:3"]

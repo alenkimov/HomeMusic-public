@@ -2764,7 +2764,7 @@ export interface paths {
         };
         /**
          * Preview
-         * @description Half a minute of the catalog's record the file was told to be: where it is heard from.
+         * @description Half a minute of the catalog's record the file was told to be: Apple Music first, then silent Deezer ISRC.
          */
         get: operations["preview_api_uploads__upload_id__preview_get"];
         put?: never;
@@ -3858,8 +3858,7 @@ export interface paths {
         };
         /**
          * Similar
-         * @description The artists the catalogs hold to be like `ref` (an artist of Deezer or of Yandex Music), closest first: the
-         *     row «Похожие на …» that follows a pick, and «Похожие» of an artist's page.
+         * @description The artists similar to `ref` from Yandex Music, Last.fm or ListenBrainz, closest first.
          */
         get: operations["similar_api_taste_similar_get"];
         put?: never;

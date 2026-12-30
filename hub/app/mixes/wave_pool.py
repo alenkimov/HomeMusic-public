@@ -82,9 +82,9 @@ async def _sound(p: Profile, cands: list[candidates.Cand]) -> None:
             sim = await e.similarity([c.key for c in cands], p.vector_profile())
             for c in cands:
                 c.sim = sim.scores.get(c.key)
-            todo = sorted((c for c in cands if c.key in sim.missing and c.track.source == "dz"),
+            todo = sorted((c for c in cands if c.key in sim.missing and c.track.source in build.PREVIEW_SOURCES),
                           key=lambda c: -build.score(c, weights(), p))[:EMBED_NEW]
-            urls = await asyncio.gather(*(build._preview(c.track) for c in todo))
+            urls = await asyncio.gather(*(build.preview_for_embed(c.track) for c in todo))
             items = [{"key": c.key, "url": u} for c, u in zip(todo, urls, strict=True) if u]
             if items:
                 await e.embed(items)
@@ -188,7 +188,7 @@ def eligible_for_reserve(st: State, profile: Profile, exclude: set[str]) -> int:
             t = cand.track
             fp = fp_of(cand)
             if fp in st.heard or fp in st.offered or profile.disliked(
-                ref=t.ref if t.source in ("dz", "file") else None,
+                ref=t.ref if t.source in build.CATALOGS or t.source == "file" else None,
                 nd_song_id=cand.nd_song_id,
                 artist=t.artist,
                 artist_ref=t.artist_ref,

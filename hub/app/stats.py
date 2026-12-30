@@ -221,10 +221,26 @@ async def library(s: AsyncSession) -> Library:
     return lib
 
 
-def _history_track(lib: Library, spotify_id: str | None, key: str) -> int | None:
-    if spotify_id and spotify_id in lib.by_spotify:
-        return lib.by_spotify[spotify_id]
-    return lib.by_fingerprint.get(key[2:]) if key.startswith("t:") else None
+def _history_track(
+    lib: Library,
+    spotify_id: str | None,
+    key: str,
+    *,
+    artist: str | None = None,
+    title: str | None = None,
+) -> int | None:
+    if spotify_id:
+        if spotify_id in lib.by_spotify:
+            return lib.by_spotify[spotify_id]
+        if (ref_tid := lib.by_ref.get(f"sp:{spotify_id}")) is not None:
+            return ref_tid
+    if key.startswith("sp:") and (ref_tid := lib.by_ref.get(key)) is not None:
+        return ref_tid
+    if key.startswith("t:"):
+        return lib.by_fingerprint.get(key[2:])
+    if artist and title:
+        return lib.by_fingerprint.get(fingerprint(artist, title))
+    return None
 
 
 # the listens of each user, by what they were made of (`_version`): tens of thousands of events are seconds to make
@@ -431,7 +447,7 @@ def _plays(
     for ts, ms, key, spotify_id, title, artist, album, line, source in history:
         if ms < TOUCHED_MS:
             continue
-        htid = _history_track(lib, spotify_id, key)
+        htid = _history_track(lib, spotify_id, key, artist=artist, title=title)
         sp_ref = f"sp:{spotify_id}" if spotify_id else (key if key.startswith("sp:") else None)
         if excluded and excluded.matches(track_id=htid, ref=sp_ref):
             continue
