@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 
 import httpx
 import numpy as np
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request
 from pydantic import BaseModel, Field, model_validator
 
 from .audio import AudioError, decode, library_path
@@ -366,6 +366,453 @@ def model_name(settings: Settings) -> str:
     return "fake" if settings.model == "fake" else settings.model_repo
 
 
+def _require_auth(request: Request, authorization: Annotated[str | None, Header()] = None) -> None:
+    settings: Settings = request.app.state.settings
+    if settings.token and not hmac.compare_digest(authorization or "", f"Bearer {settings.token}"):
+        raise HTTPException(401, "bad token")
+
+
+def _app_state(request: Request):
+    return request.app.state
+
+
+def _app_settings(request: Request) -> Settings:
+    return request.app.state.settings
+
+
+@asynccontextmanager
+async def _lifespan(app: FastAPI):
+    settings: Settings = app.state.settings
+    factory: Callable[[Settings], Model] = app.state.factory
+    store = Store(settings.db_path)
+    if n := store.recover():
+        logging.getLogger("embedder").info("%d items back in the queue after a restart", n)
+    vocal = VocalEngine(settings)
+    beat = BeatEngine(settings)
+    engine = Engine(settings, factory, name=model_name(settings), before_load=vocal.unload)
+    client = httpx.AsyncClient(timeout=settings.download_timeout_s, follow_redirects=True)
+    # the sample rate is the model's; known without loading it
+    sr = 8000 if settings.model == "fake" else 24000
+
+    async def on_idle() -> None:
+        await vocal.maybe_unload()
+        await beat.maybe_unload()
+
+    worker = Worker(settings, store, engine, client, sr, on_idle=on_idle)
+    app.state.store, app.state.engine, app.state.worker, app.state.index = store, engine, worker, Index()
+    app.state.geometry = Geometry(rebuild_frac=settings.geometry_rebuild_frac)
+    app.state.text_cache = {}
+    app.state.vocal = vocal
+    app.state.beat = beat
+    task = None if settings.disable_worker else asyncio.create_task(worker.run())
+    try:
+        yield
+    finally:
+        if task:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+        await client.aclose()
+        app.state.vocal.close()
+        app.state.beat.close()
+        if engine.model:
+            engine.model.close()
+        app.state.geometry.clear()
+        store.close()
+
+
+public_router = APIRouter()
+authed_router = APIRouter(dependencies=[Depends(_require_auth)])
+
+
+@public_router.get("/healthz")
+async def healthz(st=Depends(_app_state), settings: Settings = Depends(_app_settings)):
+    e: Engine = st.engine
+    w: Worker = st.worker
+    v: VocalEngine = st.vocal
+    gpu = await asyncio.to_thread(gpu_status) if settings.model != "fake" else None
+    return {
+        "status": "ok",
+        "model": e.name,
+        # idle — not in memory (loaded on the next job), loading, ready, error
+        "state": e.state,
+        "loaded": e.model is not None,
+        "vocal_loaded": v.is_loaded,
+        "vocal_busy": v.lock.locked(),
+        "device": e.model.device if e.model else None,
+        "dim": e.model.dim if e.model else None,
+        "error": e.error,
+        "queue": st.store.counts(),
+        "songs_per_s": round(w.stats.last_rate, 2) if w.stats.last_rate else None,
+        "gpu": (
+            {"used_mb": gpu.used_mb, "free_mb": gpu.free_mb, "util_pct": gpu.util_pct}
+            if gpu is not None
+            else None
+        ),
+    }
+
+
+@authed_router.post("/embed", response_model=EmbedOut)
+async def embed(body: EmbedIn, st=Depends(_app_state), settings: Settings = Depends(_app_settings)):
+    ok, rejected = [], []
+    for it in body.items:
+        if it.path:
+            try:
+                library_path(settings.music_root, it.path)
+            except AudioError as e:
+                rejected.append(Rejected(key=it.key, error=str(e)))
+                continue
+            ok.append((it.key, "path", it.path))
+        elif urlparse(it.url).scheme not in ("http", "https"):
+            rejected.append(Rejected(key=it.key, error="url must be http(s)"))
+        else:
+            ok.append((it.key, "url", it.url))
+    queued, known = st.store.enqueue(ok, force=body.force, model=st.engine.name)
+    if queued:
+        st.worker.wake.set()
+    return EmbedOut(queued=queued, known=known, rejected=rejected)
+
+
+@authed_router.get("/embed/{key:path}", response_model=ItemOut)
+async def embed_status(key: str, st=Depends(_app_state)):
+    it = st.store.get(key)
+    if not it:
+        raise HTTPException(404, "unknown key")
+    return ItemOut(
+        key=it.key, status=it.status, error=it.error, attempts=it.attempts,
+        has_vector=it.status == "done" and it.model == st.engine.name, seconds=it.seconds,
+        updated_at=it.updated_at,
+    )
+
+
+@authed_router.post("/similarity", response_model=SimilarityOut)
+async def similarity(body: SimilarityIn, st=Depends(_app_state)):
+    name = st.engine.name
+    wanted = list(dict.fromkeys([*body.candidates, *(p.key for p in body.profile)]))
+    vecs = st.store.vectors(wanted, name)
+    weights: dict[str, float] = {}
+    for p in body.profile:  # a key given twice: weights add up
+        weights[p.key] = weights.get(p.key, 0.0) + p.weight
+    profile = {k: (vecs[k], w) for k, w in weights.items() if k in vecs and w != 0}
+    cands = {k: vecs[k] for k in dict.fromkeys(body.candidates) if k in vecs}
+    results = await asyncio.to_thread(score, cands, profile, top=body.top)
+    return SimilarityOut(
+        model=name,
+        results=[
+            ScoredOut(
+                key=r.key, pos=r.pos, neg=r.neg, score=r.score,
+                nearest=[NearOut(key=n.key, sim=n.sim) for n in r.nearest],
+                nearest_neg=NearOut(key=r.nearest_neg.key, sim=r.nearest_neg.sim) if r.nearest_neg else None,
+            )
+            for r in results
+        ],
+        missing=[k for k in wanted if k not in vecs],
+    )
+
+
+@authed_router.post("/text", response_model=TextOut)
+async def text(body: TextIn, st=Depends(_app_state)):
+    e: Engine = st.engine
+    try:
+        q = (await e.run(lambda m, t: m.embed_text(t), [body.text]))[0]
+    except (RuntimeError, ValueError, OSError) as ex:
+        raise HTTPException(503, f"model unavailable: {e.error or ex}") from ex
+    index: Index = st.index
+    await asyncio.to_thread(index.refresh, st.store, e.name)
+    found = index.nearest(
+        np.asarray(q, np.float32), limit=body.limit, prefix=body.prefix,
+        keys=set(body.keys) if body.keys is not None else None,
+    )
+    return TextOut(model=e.name, results=[NearOut(key=n.key, sim=n.sim) for n in found])
+
+
+@authed_router.post("/classify", response_model=ClassifyOut)
+async def classify(body: ClassifyIn, st=Depends(_app_state)):
+    e: Engine = st.engine
+    name = e.name
+    cache: dict[tuple[str, str], np.ndarray] = st.text_cache
+    needed: list[str] = []
+    for label in body.labels:
+        for prompt in label.prompts:
+            if (name, prompt) not in cache and prompt not in needed:
+                needed.append(prompt)
+    if needed:
+        try:
+            vecs = await e.run(lambda m, ts: m.embed_text(ts), needed)
+        except (RuntimeError, ValueError, OSError) as ex:
+            raise HTTPException(503, f"model unavailable: {e.error or ex}") from ex
+        for prompt, vec in zip(needed, vecs, strict=True):
+            cache[(name, prompt)] = np.asarray(vec, dtype=np.float32)
+
+    label_ids: list[str] = []
+    centers: list[np.ndarray] = []
+    for label in body.labels:
+        stacked = np.stack([cache[(name, p)] for p in label.prompts])
+        mean = stacked.mean(axis=0)
+        norm = float(np.linalg.norm(mean))
+        centers.append((mean / max(norm, 1e-12)).astype(np.float32))
+        label_ids.append(label.id)
+    L = np.stack(centers)  # (K, D)
+
+    wanted = list(dict.fromkeys(body.keys))
+    stored = st.store.vectors(wanted, name)
+    present_keys = [k for k in wanted if k in stored]
+    missing = [k for k in wanted if k not in stored]
+    if not present_keys:
+        return ClassifyOut(model=name, scores={}, zscores={}, missing=missing)
+
+    index: Index = st.index
+    await asyncio.to_thread(index.refresh, st.store, name)
+
+    def compute():
+        V = np.stack([stored[k] for k in present_keys]).astype(np.float32)  # (M, D)
+        raw = V @ L.T  # (M, K)
+        ref = index.matrix @ L.T if index.matrix is not None and len(index.matrix) >= 20 else raw
+        mu = ref.mean(axis=0)
+        sigma = np.maximum(ref.std(axis=0), 1e-6)
+        zs = (raw - mu) / sigma
+        scores_out = {
+            k: {lid: round(float(raw[i, j]), 4) for j, lid in enumerate(label_ids)}
+            for i, k in enumerate(present_keys)
+        }
+        z_out = {
+            k: {lid: round(float(zs[i, j]), 4) for j, lid in enumerate(label_ids)}
+            for i, k in enumerate(present_keys)
+        }
+        return scores_out, z_out
+
+    scores_out, z_out = await asyncio.to_thread(compute)
+    return ClassifyOut(model=name, scores=scores_out, zscores=z_out, missing=missing)
+
+
+@authed_router.post("/features", response_model=FeaturesOut)
+async def features(body: FeaturesIn, st=Depends(_app_state), settings: Settings = Depends(_app_settings)):
+    results: dict[str, FeatureOut] = {}
+    failed: list[str] = []
+    beat: BeatEngine = st.beat
+    sem = asyncio.Semaphore(4)
+
+    async def process(item: FeatureItem) -> tuple[str, FeatureOut | None]:
+        # Bound concurrent in-flight clips to <= 4 while overlapping CPU ffmpeg decode with GPU beat.extract.
+        async with sem:
+            try:
+                full = library_path(settings.music_root, item.path)
+                wav = await decode(full, sr=22050, clip_s=60.0)
+                bpm, key = await beat.extract(wav, sr=22050)
+                return item.key, FeatureOut(bpm=bpm, musical_key=key)
+            except (AudioError, OSError, ValueError):
+                return item.key, None
+
+    for key, feat in await asyncio.gather(*(process(item) for item in body.items)):
+        if feat is None:
+            failed.append(key)
+        else:
+            results[key] = feat
+    return FeaturesOut(results=results, failed=failed)
+
+
+@authed_router.post("/vocal/analyze", response_model=VocalAnalyzeOut)
+async def vocal_analyze(body: VocalAnalyzeIn, st=Depends(_app_state), settings: Settings = Depends(_app_settings)):
+    try:
+        full = library_path(settings.music_root, body.path)
+    except AudioError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if not await asyncio.to_thread(full.is_file):
+        raise HTTPException(404, "audio file not found")
+    vocal: VocalEngine = st.vocal
+    # Keep MuQ-MuLan and HDEMUCS+Whisper mutually exclusive in host RAM/VRAM to stay well inside mem_limit.
+    if settings.model != "fake":
+        await st.engine.unload()
+    try:
+        res = await vocal.analyze(
+            full,
+            lyrics_lines=body.lyrics_lines,
+            line_starts_ms=body.line_starts_ms,
+            language=body.language,
+            watch_words=body.watch_words,
+            expected_duration_ms=body.expected_duration_ms,
+            censor_windows=body.censor_windows,
+        )
+    except (AudioError, RuntimeError, ValueError, OSError) as exc:
+        raise HTTPException(503, f"vocal analysis unavailable: {exc}") from exc
+    return _vocal_out(res)
+
+
+@authed_router.post("/vocal/analyze-bytes", response_model=VocalAnalyzeOut)
+async def vocal_analyze_bytes(
+    request: Request,
+    x_vocal_meta: str = Header(default=""),
+    st=Depends(_app_state),
+    settings: Settings = Depends(_app_settings),
+):
+    if settings.model != "fake":
+        await st.engine.unload()
+    try:
+        res = await analyze_bytes(st.vocal, await request.body(), x_vocal_meta)
+    except (AudioError, RuntimeError, ValueError, OSError) as exc:
+        raise HTTPException(503, f"vocal analysis unavailable: {exc}") from exc
+    return _vocal_out(res)
+
+
+@authed_router.post("/vectors", response_model=VectorsOut)
+async def vectors(body: VectorsIn, st=Depends(_app_state)):
+    vecs = st.store.vectors(list(dict.fromkeys(body.keys)), st.engine.name)
+    dim = len(next(iter(vecs.values()))) if vecs else None
+    return VectorsOut(
+        model=st.engine.name, dim=dim, vectors={k: v.tolist() for k, v in vecs.items()},
+        missing=[k for k in dict.fromkeys(body.keys) if k not in vecs],
+    )
+
+
+async def _space_v2(st, space_id=None):
+    space = await asyncio.to_thread(st.geometry.current, st.store, st.engine.name)
+    if space_id is not None and space_id != space.space_id:
+        raise HTTPException(409, {"code": "stale_space", "space_id": space.space_id, "model": space.model})
+    return space
+
+
+def _diagnostics_v2(space, wanted):
+    return DiagnosticsV2(available=len(space.vectors), zero_residual=[k for k in wanted if k in space.zero],
+                         invalid=[k for k in wanted if k in space.invalid])
+
+
+def _metadata_v2(space, wanted):
+    return {"model": space.model, "space_id": space.space_id, "dim": space.dim,
+            "missing": [k for k in wanted if k not in space.vectors],
+            "diagnostics": _diagnostics_v2(space, wanted)}
+
+
+@authed_router.post("/v2/profile", response_model=ProfileOutV2)
+async def profile_v2(body: ProfileInV2, st=Depends(_app_state)):
+    space = await _space_v2(st)
+    weights: dict[str, float] = {}
+    for p in body.positives:
+        weights[p.key] = weights.get(p.key, 0.0) + p.weight
+    wanted = list(dict.fromkeys([*weights, *body.negatives]))
+    found = await asyncio.to_thread(facets, space.vectors, weights)
+    return ProfileOutV2(**_metadata_v2(space, wanted),
+                        facets=[FacetV2(**vars(f)) for f in found],
+                        negatives=list(dict.fromkeys(k for k in body.negatives if k in space.vectors)))
+
+
+@authed_router.post("/v2/similarity", response_model=SimilarityOutV2)
+async def compare_v2(body: SimilarityInV2, st=Depends(_app_state)):
+    space = await _space_v2(st, body.space_id)
+    if any(len(f.center) != space.dim or np.linalg.norm(f.center) < 1e-12 for f in body.facets):
+        raise HTTPException(422, "facet center must be nonzero and match space dimension")
+    wanted = list(dict.fromkeys([*body.candidates, *body.negatives]))
+    cands = {k: space.vectors[k] for k in dict.fromkeys(body.candidates) if k in space.vectors}
+    negs = {k: space.vectors[k] for k in body.negatives if k in space.vectors}
+    results = await asyncio.to_thread(lambda: list(similarity_v2(cands, [f.center for f in body.facets], negs)))
+    return SimilarityOutV2(**_metadata_v2(space, wanted), results=results)
+
+
+@authed_router.post("/v2/nearest", response_model=NearestOutV2)
+async def nearest_v2(body: NearestInV2, st=Depends(_app_state)):
+    space = await _space_v2(st, body.space_id)
+    if any(len(f.center) != space.dim or np.linalg.norm(f.center) < 1e-12 for f in body.facets):
+        raise HTTPException(422, "facet center must be nonzero and match space dimension")
+    negs = {k: space.vectors[k] for k in body.negatives if k in space.vectors}
+    exclude = set(body.exclude)
+    results = await asyncio.to_thread(
+        nearest,
+        space.vectors,
+        [f.center for f in body.facets],
+        negs,
+        limit=body.limit,
+        prefix=body.prefix,
+        exclude=exclude,
+    )
+    return NearestOutV2(
+        model=space.model,
+        space_id=space.space_id,
+        dim=space.dim,
+        results=results,
+        diagnostics=_diagnostics_v2(space, list(dict.fromkeys(body.negatives))),
+    )
+
+
+@authed_router.post("/v2/shadow", response_model=ShadowOutV2)
+async def shadow_v2(body: ShadowInV2, st=Depends(_app_state)):
+    # Read the raw rows and construct centered geometry from the very same immutable copy.
+    def calculate():
+        revision, rows = st.store.geometry_snapshot(st.engine.name)
+
+        class FrozenStore:
+            version = revision
+
+            def geometry_snapshot(self, model: str):
+                return revision, rows
+
+        space = Geometry().current(FrozenStore(), st.engine.name)
+        raw = {k: v for k, v in rows if k not in space.invalid}
+        weights = {}
+        for item in body.baseline:
+            weights[item.key] = weights.get(item.key, 0.0) + item.weight
+        base = {k: (raw[k], w) for k, w in weights.items() if k in raw and w != 0}
+        candidates = list(dict.fromkeys(body.candidates))
+        valid_raw = {k: raw[k] for k in candidates if k in raw}
+        positive_raw = [(v, w) for v, w in base.values() if w > 0]
+        negative_raw = [(v, -w) for v, w in base.values() if w < 0]
+
+        def center(group):
+            return _center(np.stack([v for v, _ in group]), np.array([w for _, w in group])) if group else None
+
+        pos_center, neg_center = center(positive_raw), center(negative_raw)
+        v1 = {k: (float(v @ pos_center) if pos_center is not None else 0.0) -
+                 .5 * (float(v @ neg_center) if neg_center is not None else 0.0)
+              for k, v in valid_raw.items()} if body.baseline else {}
+        positive = {}
+        for item in body.positives:
+            positive[item.key] = positive.get(item.key, 0.0) + item.weight
+        found = facets(space.vectors, positive)
+        centered = {k: space.vectors[k] for k in candidates if k in space.vectors}
+        negative = {k: space.vectors[k] for k in body.negatives if k in space.vectors}
+        v2 = {r["key"]: r["score"] for r in similarity_v2(centered, [f.center for f in found], negative)}
+        # Bound the temporary response; refuse vectors rather than returning a partial coordinate set.
+        include_vectors = body.include_vectors and (space.dim or 0) * len(candidates) <= 512000
+        return ShadowOutV2(model=space.model, space_id=space.space_id, dim=space.dim, v1=v1, v2=v2,
+                           missing_v1=[k for k in candidates if k not in v1],
+                           missing_v2=[k for k in candidates if k not in v2],
+                           missing_baseline=[k for k in weights if k not in raw],
+                           missing_positive=[k for k in positive if k not in space.vectors],
+                           missing_negative=[k for k in body.negatives if k not in space.vectors],
+                           raw_vectors={k: v.tolist() for k, v in valid_raw.items()} if include_vectors else None,
+                           centered_vectors={k: v.tolist() for k, v in centered.items()} if include_vectors else None)
+
+    return await asyncio.to_thread(calculate)
+
+
+@authed_router.post("/v2/vectors", response_model=VectorsOutV2)
+async def vectors_v2(body: VectorsInV2, st=Depends(_app_state)):
+    space = await _space_v2(st, body.space_id)
+    wanted = list(dict.fromkeys(body.keys))
+    return VectorsOutV2(**_metadata_v2(space, wanted),
+                        vectors={k: space.vectors[k].tolist() for k in wanted if k in space.vectors})
+
+
+@authed_router.post("/v2/project", response_model=ProjectOutV2)
+async def project_v2(body: ProjectInV2, st=Depends(_app_state)):
+    space = await _space_v2(st, body.space_id)
+    if any(len(f.center) != space.dim or np.linalg.norm(f.center) < 1e-12 for f in body.facets):
+        raise HTTPException(422, "facet center must be nonzero and match space dimension")
+    wanted = list(dict.fromkeys(body.keys))
+
+    def calculate():
+        if body.basis == "global":
+            axes = st.geometry.global_axes(space)
+        else:
+            axes = fit_axes({k: space.vectors[k] for k in dict.fromkeys(body.fit_keys) if k in space.vectors})
+        found = {k: space.vectors[k] for k in wanted if k in space.vectors}
+        centers = {f.id: np.asarray(f.center, dtype=np.float32) for f in body.facets}
+        return ProjectOutV2(
+            **_metadata_v2(space, wanted), basis=body.basis, explained=list(axes.explained),
+            points=project(axes, found), facets=project(axes, centers),
+            facet_cos=facet_cosines(found, [f.center for f in body.facets]))
+
+    return await asyncio.to_thread(calculate)
+
+
 def create_app(settings: Settings | None = None, factory: Callable[[Settings], Model] = load_model) -> FastAPI:
     settings = settings or Settings()
     threads = str(max(1, settings.cpu_threads))
@@ -373,415 +820,9 @@ def create_app(settings: Settings | None = None, factory: Callable[[Settings], M
         os.environ.setdefault(var, threads)
     os.environ.setdefault("MALLOC_ARENA_MAX", str(max(1, settings.malloc_arena_max)))
 
-    @asynccontextmanager
-    async def lifespan(app: FastAPI):
-        store = Store(settings.db_path)
-        if n := store.recover():
-            logging.getLogger("embedder").info("%d items back in the queue after a restart", n)
-        vocal = VocalEngine(settings)
-        beat = BeatEngine(settings)
-        engine = Engine(settings, factory, name=model_name(settings), before_load=vocal.unload)
-        client = httpx.AsyncClient(timeout=settings.download_timeout_s, follow_redirects=True)
-        # the sample rate is the model's; known without loading it
-        sr = 8000 if settings.model == "fake" else 24000
-
-        async def on_idle() -> None:
-            await vocal.maybe_unload()
-            await beat.maybe_unload()
-
-        worker = Worker(settings, store, engine, client, sr, on_idle=on_idle)
-        app.state.store, app.state.engine, app.state.worker, app.state.index = store, engine, worker, Index()
-        app.state.geometry = Geometry(rebuild_frac=settings.geometry_rebuild_frac)
-        app.state.text_cache = {}
-        app.state.vocal = vocal
-        app.state.beat = beat
-        task = None if settings.disable_worker else asyncio.create_task(worker.run())
-        try:
-            yield
-        finally:
-            if task:
-                task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await task
-            await client.aclose()
-            app.state.vocal.close()
-            app.state.beat.close()
-            if engine.model:
-                engine.model.close()
-            app.state.geometry.clear()
-            store.close()
-
-    app = FastAPI(title="HomeMusic embedder", lifespan=lifespan)
-
-    def auth(authorization: Annotated[str | None, Header()] = None) -> None:
-        if settings.token and not hmac.compare_digest(authorization or "", f"Bearer {settings.token}"):
-            raise HTTPException(401, "bad token")
-
-    def state():
-        return app.state
-
-    @app.get("/healthz")
-    async def healthz(st=Depends(state)):
-        e: Engine = st.engine
-        w: Worker = st.worker
-        v: VocalEngine = st.vocal
-        gpu = await asyncio.to_thread(gpu_status) if settings.model != "fake" else None
-        return {
-            "status": "ok",
-            "model": e.name,
-            # idle — not in memory (loaded on the next job), loading, ready, error
-            "state": e.state,
-            "loaded": e.model is not None,
-            "vocal_loaded": v.is_loaded,
-            "vocal_busy": v.lock.locked(),
-            "device": e.model.device if e.model else None,
-            "dim": e.model.dim if e.model else None,
-            "error": e.error,
-            "queue": st.store.counts(),
-            "songs_per_s": round(w.stats.last_rate, 2) if w.stats.last_rate else None,
-            "gpu": (
-                {"used_mb": gpu.used_mb, "free_mb": gpu.free_mb, "util_pct": gpu.util_pct}
-                if gpu is not None
-                else None
-            ),
-        }
-
-    @app.post("/embed", response_model=EmbedOut, dependencies=[Depends(auth)])
-    async def embed(body: EmbedIn, st=Depends(state)):
-        ok, rejected = [], []
-        for it in body.items:
-            if it.path:
-                try:
-                    library_path(settings.music_root, it.path)
-                except AudioError as e:
-                    rejected.append(Rejected(key=it.key, error=str(e)))
-                    continue
-                ok.append((it.key, "path", it.path))
-            elif urlparse(it.url).scheme not in ("http", "https"):
-                rejected.append(Rejected(key=it.key, error="url must be http(s)"))
-            else:
-                ok.append((it.key, "url", it.url))
-        queued, known = st.store.enqueue(ok, force=body.force, model=st.engine.name)
-        if queued:
-            st.worker.wake.set()
-        return EmbedOut(queued=queued, known=known, rejected=rejected)
-
-    @app.get("/embed/{key:path}", response_model=ItemOut, dependencies=[Depends(auth)])
-    async def embed_status(key: str, st=Depends(state)):
-        it = st.store.get(key)
-        if not it:
-            raise HTTPException(404, "unknown key")
-        return ItemOut(
-            key=it.key, status=it.status, error=it.error, attempts=it.attempts,
-            has_vector=it.status == "done" and it.model == st.engine.name, seconds=it.seconds,
-            updated_at=it.updated_at,
-        )
-
-    @app.post("/similarity", response_model=SimilarityOut, dependencies=[Depends(auth)])
-    async def similarity(body: SimilarityIn, st=Depends(state)):
-        name = st.engine.name
-        wanted = list(dict.fromkeys([*body.candidates, *(p.key for p in body.profile)]))
-        vecs = st.store.vectors(wanted, name)
-        weights: dict[str, float] = {}
-        for p in body.profile:  # a key given twice: weights add up
-            weights[p.key] = weights.get(p.key, 0.0) + p.weight
-        profile = {k: (vecs[k], w) for k, w in weights.items() if k in vecs and w != 0}
-        cands = {k: vecs[k] for k in dict.fromkeys(body.candidates) if k in vecs}
-        results = await asyncio.to_thread(score, cands, profile, top=body.top)
-        return SimilarityOut(
-            model=name,
-            results=[
-                ScoredOut(
-                    key=r.key, pos=r.pos, neg=r.neg, score=r.score,
-                    nearest=[NearOut(key=n.key, sim=n.sim) for n in r.nearest],
-                    nearest_neg=NearOut(key=r.nearest_neg.key, sim=r.nearest_neg.sim) if r.nearest_neg else None,
-                )
-                for r in results
-            ],
-            missing=[k for k in wanted if k not in vecs],
-        )
-
-    @app.post("/text", response_model=TextOut, dependencies=[Depends(auth)])
-    async def text(body: TextIn, st=Depends(state)):
-        e: Engine = st.engine
-        try:
-            q = (await e.run(lambda m, t: m.embed_text(t), [body.text]))[0]
-        except Exception as ex:
-            raise HTTPException(503, f"model unavailable: {e.error or ex}") from ex
-        index: Index = st.index
-        await asyncio.to_thread(index.refresh, st.store, e.name)
-        found = index.nearest(
-            np.asarray(q, np.float32), limit=body.limit, prefix=body.prefix,
-            keys=set(body.keys) if body.keys is not None else None,
-        )
-        return TextOut(model=e.name, results=[NearOut(key=n.key, sim=n.sim) for n in found])
-
-    @app.post("/classify", response_model=ClassifyOut, dependencies=[Depends(auth)])
-    async def classify(body: ClassifyIn, st=Depends(state)):
-        e: Engine = st.engine
-        name = e.name
-        cache: dict[tuple[str, str], np.ndarray] = st.text_cache
-        needed: list[str] = []
-        for label in body.labels:
-            for prompt in label.prompts:
-                if (name, prompt) not in cache and prompt not in needed:
-                    needed.append(prompt)
-        if needed:
-            try:
-                vecs = await e.run(lambda m, ts: m.embed_text(ts), needed)
-            except (RuntimeError, ValueError, OSError) as ex:
-                raise HTTPException(503, f"model unavailable: {e.error or ex}") from ex
-            for prompt, vec in zip(needed, vecs, strict=True):
-                cache[(name, prompt)] = np.asarray(vec, dtype=np.float32)
-
-        label_ids: list[str] = []
-        centers: list[np.ndarray] = []
-        for label in body.labels:
-            stacked = np.stack([cache[(name, p)] for p in label.prompts])
-            mean = stacked.mean(axis=0)
-            norm = float(np.linalg.norm(mean))
-            centers.append((mean / max(norm, 1e-12)).astype(np.float32))
-            label_ids.append(label.id)
-        L = np.stack(centers)  # (K, D)
-
-        wanted = list(dict.fromkeys(body.keys))
-        stored = st.store.vectors(wanted, name)
-        present_keys = [k for k in wanted if k in stored]
-        missing = [k for k in wanted if k not in stored]
-        if not present_keys:
-            return ClassifyOut(model=name, scores={}, zscores={}, missing=missing)
-
-        index: Index = st.index
-        await asyncio.to_thread(index.refresh, st.store, name)
-
-        def compute():
-            V = np.stack([stored[k] for k in present_keys]).astype(np.float32)  # (M, D)
-            raw = V @ L.T  # (M, K)
-            ref = index.matrix @ L.T if index.matrix is not None and len(index.matrix) >= 20 else raw
-            mu = ref.mean(axis=0)
-            sigma = np.maximum(ref.std(axis=0), 1e-6)
-            zs = (raw - mu) / sigma
-            scores_out = {
-                k: {lid: round(float(raw[i, j]), 4) for j, lid in enumerate(label_ids)}
-                for i, k in enumerate(present_keys)
-            }
-            z_out = {
-                k: {lid: round(float(zs[i, j]), 4) for j, lid in enumerate(label_ids)}
-                for i, k in enumerate(present_keys)
-            }
-            return scores_out, z_out
-
-        scores_out, z_out = await asyncio.to_thread(compute)
-        return ClassifyOut(model=name, scores=scores_out, zscores=z_out, missing=missing)
-
-    @app.post("/features", response_model=FeaturesOut, dependencies=[Depends(auth)])
-    async def features(body: FeaturesIn, st=Depends(state)):
-        results: dict[str, FeatureOut] = {}
-        failed: list[str] = []
-        beat: BeatEngine = st.beat
-        sem = asyncio.Semaphore(4)
-
-        async def process(item: FeatureItem) -> tuple[str, FeatureOut | None]:
-            # Bound concurrent in-flight clips to <= 4 while overlapping CPU ffmpeg decode with GPU beat.extract.
-            async with sem:
-                try:
-                    full = library_path(settings.music_root, item.path)
-                    wav = await decode(full, sr=22050, clip_s=60.0)
-                    bpm, key = await beat.extract(wav, sr=22050)
-                    return item.key, FeatureOut(bpm=bpm, musical_key=key)
-                except (AudioError, OSError, ValueError):
-                    return item.key, None
-
-        for key, feat in await asyncio.gather(*(process(item) for item in body.items)):
-            if feat is None:
-                failed.append(key)
-            else:
-                results[key] = feat
-        return FeaturesOut(results=results, failed=failed)
-
-    @app.post("/vocal/analyze", response_model=VocalAnalyzeOut, dependencies=[Depends(auth)])
-    async def vocal_analyze(body: VocalAnalyzeIn, st=Depends(state)):
-        try:
-            full = library_path(settings.music_root, body.path)
-        except AudioError as exc:
-            raise HTTPException(400, str(exc)) from exc
-        if not await asyncio.to_thread(full.is_file):
-            raise HTTPException(404, "audio file not found")
-        vocal: VocalEngine = st.vocal
-        # Keep MuQ-MuLan and HDEMUCS+Whisper mutually exclusive in host RAM/VRAM to stay well inside mem_limit.
-        if settings.model != "fake":
-            await st.engine.unload()
-        try:
-            res = await vocal.analyze(
-                full,
-                lyrics_lines=body.lyrics_lines,
-                line_starts_ms=body.line_starts_ms,
-                language=body.language,
-                watch_words=body.watch_words,
-                expected_duration_ms=body.expected_duration_ms,
-                censor_windows=body.censor_windows,
-            )
-        except (AudioError, RuntimeError, ValueError, OSError) as exc:
-            raise HTTPException(503, f"vocal analysis unavailable: {exc}") from exc
-        return _vocal_out(res)
-
-    @app.post("/vocal/analyze-bytes", response_model=VocalAnalyzeOut, dependencies=[Depends(auth)])
-    async def vocal_analyze_bytes(request: Request, x_vocal_meta: str = Header(default=""), st=Depends(state)):
-        if settings.model != "fake":
-            await st.engine.unload()
-        try:
-            res = await analyze_bytes(st.vocal, await request.body(), x_vocal_meta)
-        except (AudioError, RuntimeError, ValueError, OSError) as exc:
-            raise HTTPException(503, f"vocal analysis unavailable: {exc}") from exc
-        return _vocal_out(res)
-
-    @app.post("/vectors", response_model=VectorsOut, dependencies=[Depends(auth)])
-    async def vectors(body: VectorsIn, st=Depends(state)):
-        vecs = st.store.vectors(list(dict.fromkeys(body.keys)), st.engine.name)
-        dim = len(next(iter(vecs.values()))) if vecs else None
-        return VectorsOut(
-            model=st.engine.name, dim=dim, vectors={k: v.tolist() for k, v in vecs.items()},
-            missing=[k for k in dict.fromkeys(body.keys) if k not in vecs],
-        )
-
-    async def space_v2(st, space_id=None):
-        space = await asyncio.to_thread(st.geometry.current, st.store, st.engine.name)
-        if space_id is not None and space_id != space.space_id:
-            raise HTTPException(409, {"code": "stale_space", "space_id": space.space_id, "model": space.model})
-        return space
-
-    def diagnostics_v2(space, wanted):
-        return DiagnosticsV2(available=len(space.vectors), zero_residual=[k for k in wanted if k in space.zero],
-                             invalid=[k for k in wanted if k in space.invalid])
-
-    def metadata_v2(space, wanted):
-        return {"model": space.model, "space_id": space.space_id, "dim": space.dim,
-                "missing": [k for k in wanted if k not in space.vectors],
-                "diagnostics": diagnostics_v2(space, wanted)}
-
-    @app.post("/v2/profile", response_model=ProfileOutV2, dependencies=[Depends(auth)])
-    async def profile_v2(body: ProfileInV2, st=Depends(state)):
-        space = await space_v2(st)
-        weights: dict[str, float] = {}
-        for p in body.positives:
-            weights[p.key] = weights.get(p.key, 0.0) + p.weight
-        wanted = list(dict.fromkeys([*weights, *body.negatives]))
-        found = await asyncio.to_thread(facets, space.vectors, weights)
-        return ProfileOutV2(**metadata_v2(space, wanted),
-                            facets=[FacetV2(**vars(f)) for f in found],
-                            negatives=list(dict.fromkeys(k for k in body.negatives if k in space.vectors)))
-
-    @app.post("/v2/similarity", response_model=SimilarityOutV2, dependencies=[Depends(auth)])
-    async def compare_v2(body: SimilarityInV2, st=Depends(state)):
-        space = await space_v2(st, body.space_id)
-        if any(len(f.center) != space.dim or np.linalg.norm(f.center) < 1e-12 for f in body.facets):
-            raise HTTPException(422, "facet center must be nonzero and match space dimension")
-        wanted = list(dict.fromkeys([*body.candidates, *body.negatives]))
-        cands = {k: space.vectors[k] for k in dict.fromkeys(body.candidates) if k in space.vectors}
-        negs = {k: space.vectors[k] for k in body.negatives if k in space.vectors}
-        results = await asyncio.to_thread(lambda: list(similarity_v2(cands, [f.center for f in body.facets], negs)))
-        return SimilarityOutV2(**metadata_v2(space, wanted), results=results)
-
-    @app.post("/v2/nearest", response_model=NearestOutV2, dependencies=[Depends(auth)])
-    async def nearest_v2(body: NearestInV2, st=Depends(state)):
-        space = await space_v2(st, body.space_id)
-        if any(len(f.center) != space.dim or np.linalg.norm(f.center) < 1e-12 for f in body.facets):
-            raise HTTPException(422, "facet center must be nonzero and match space dimension")
-        negs = {k: space.vectors[k] for k in body.negatives if k in space.vectors}
-        exclude = set(body.exclude)
-        results = await asyncio.to_thread(
-            nearest,
-            space.vectors,
-            [f.center for f in body.facets],
-            negs,
-            limit=body.limit,
-            prefix=body.prefix,
-            exclude=exclude,
-        )
-        return NearestOutV2(
-            model=space.model,
-            space_id=space.space_id,
-            dim=space.dim,
-            results=results,
-            diagnostics=diagnostics_v2(space, list(dict.fromkeys(body.negatives))),
-        )
-
-    @app.post("/v2/shadow", response_model=ShadowOutV2, dependencies=[Depends(auth)])
-    async def shadow_v2(body: ShadowInV2, st=Depends(state)):
-        # Read the raw rows and construct centered geometry from the very same immutable copy.
-        def calculate():
-            revision, rows = st.store.geometry_snapshot(st.engine.name)
-
-            class FrozenStore:
-                version = revision
-
-                def geometry_snapshot(self, model):
-                    return revision, rows
-
-            space = Geometry().current(FrozenStore(), st.engine.name)
-            raw = {k: v for k, v in rows if k not in space.invalid}
-            weights = {}
-            for item in body.baseline:
-                weights[item.key] = weights.get(item.key, 0.0) + item.weight
-            base = {k: (raw[k], w) for k, w in weights.items() if k in raw and w != 0}
-            candidates = list(dict.fromkeys(body.candidates))
-            valid_raw = {k: raw[k] for k in candidates if k in raw}
-            positive_raw = [(v, w) for v, w in base.values() if w > 0]
-            negative_raw = [(v, -w) for v, w in base.values() if w < 0]
-
-            def center(group):
-                return _center(np.stack([v for v, _ in group]), np.array([w for _, w in group])) if group else None
-
-            pos_center, neg_center = center(positive_raw), center(negative_raw)
-            v1 = {k: (float(v @ pos_center) if pos_center is not None else 0.0) -
-                     .5 * (float(v @ neg_center) if neg_center is not None else 0.0)
-                  for k, v in valid_raw.items()} if body.baseline else {}
-            positive = {}
-            for item in body.positives:
-                positive[item.key] = positive.get(item.key, 0.0) + item.weight
-            found = facets(space.vectors, positive)
-            centered = {k: space.vectors[k] for k in candidates if k in space.vectors}
-            negative = {k: space.vectors[k] for k in body.negatives if k in space.vectors}
-            v2 = {r["key"]: r["score"] for r in similarity_v2(centered, [f.center for f in found], negative)}
-            # Bound the temporary response; refuse vectors rather than returning a partial coordinate set.
-            include_vectors = body.include_vectors and (space.dim or 0) * len(candidates) <= 512000
-            return ShadowOutV2(model=space.model, space_id=space.space_id, dim=space.dim, v1=v1, v2=v2,
-                               missing_v1=[k for k in candidates if k not in v1],
-                               missing_v2=[k for k in candidates if k not in v2],
-                               missing_baseline=[k for k in weights if k not in raw],
-                               missing_positive=[k for k in positive if k not in space.vectors],
-                               missing_negative=[k for k in body.negatives if k not in space.vectors],
-                               raw_vectors={k: v.tolist() for k, v in valid_raw.items()} if include_vectors else None,
-                               centered_vectors={k: v.tolist() for k, v in centered.items()} if include_vectors else None)
-
-        return await asyncio.to_thread(calculate)
-
-    @app.post("/v2/vectors", response_model=VectorsOutV2, dependencies=[Depends(auth)])
-    async def vectors_v2(body: VectorsInV2, st=Depends(state)):
-        space = await space_v2(st, body.space_id)
-        wanted = list(dict.fromkeys(body.keys))
-        return VectorsOutV2(**metadata_v2(space, wanted),
-                            vectors={k: space.vectors[k].tolist() for k in wanted if k in space.vectors})
-
-    @app.post("/v2/project", response_model=ProjectOutV2, dependencies=[Depends(auth)])
-    async def project_v2(body: ProjectInV2, st=Depends(state)):
-        space = await space_v2(st, body.space_id)
-        if any(len(f.center) != space.dim or np.linalg.norm(f.center) < 1e-12 for f in body.facets):
-            raise HTTPException(422, "facet center must be nonzero and match space dimension")
-        wanted = list(dict.fromkeys(body.keys))
-
-        def calculate():
-            if body.basis == "global":
-                axes = st.geometry.global_axes(space)
-            else:
-                axes = fit_axes({k: space.vectors[k] for k in dict.fromkeys(body.fit_keys) if k in space.vectors})
-            found = {k: space.vectors[k] for k in wanted if k in space.vectors}
-            centers = {f.id: np.asarray(f.center, dtype=np.float32) for f in body.facets}
-            return ProjectOutV2(
-                **metadata_v2(space, wanted), basis=body.basis, explained=list(axes.explained),
-                points=project(axes, found), facets=project(axes, centers),
-                facet_cos=facet_cosines(found, [f.center for f in body.facets]))
-
-        return await asyncio.to_thread(calculate)
-
+    app = FastAPI(title="HomeMusic embedder", lifespan=_lifespan)
+    app.state.settings = settings
+    app.state.factory = factory
+    app.include_router(public_router)
+    app.include_router(authed_router)
     return app

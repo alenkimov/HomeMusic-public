@@ -26,8 +26,6 @@ from app.net import RateLimiter, make_client
 
 log = logging.getLogger(__name__)
 
-HUMAN_PROVIDERS: tuple[str, ...] = ("amalgama", "genius", "llm_human")
-
 _AMALGAMA_LIMITER = RateLimiter(1.0)
 _GENIUS_LIMITER = RateLimiter(1.0)
 _AMALGAMA_SEM = asyncio.Semaphore(1)

@@ -1,5 +1,3 @@
-import type { TrackOut } from '../api/types';
-
 /** Client-side search engine for track lists (playlists, Liked, For You, Files).
  *
  * Features:
@@ -200,8 +198,17 @@ function combineTokens(a: string[], b: string[]): string[] {
   return [...a, ...b];
 }
 
+export type SearchableTrack = {
+  ref: string;
+  title: string;
+  artist: string;
+  artists?: readonly string[];
+  album_title?: string | null;
+  nd_song_id?: string | null;
+};
+
 /** Pre-normalizes all tracks once when the list changes so every keystroke searches in milliseconds. */
-export function buildTrackIndex(tracks: readonly TrackOut[]): IndexedTrack[] {
+export function buildTrackIndex(tracks: readonly SearchableTrack[]): IndexedTrack[] {
   return tracks.map((t, index) => {
     const titleNorm = normalizeSearchText(t.title);
     const artistRaw = t.artists?.length ? `${t.artists.join(' ')} ${t.artist}` : t.artist;
@@ -244,10 +251,10 @@ export function buildTrackIndex(tracks: readonly TrackOut[]): IndexedTrack[] {
   });
 }
 
-const indexCache = new WeakMap<readonly TrackOut[], IndexedTrack[]>();
+const indexCache = new WeakMap<readonly SearchableTrack[], IndexedTrack[]>();
 
 /** Returns a cached index for `tracks`, building it on first access. */
-export function getTrackIndex(tracks: readonly TrackOut[]): IndexedTrack[] {
+export function getTrackIndex(tracks: readonly SearchableTrack[]): IndexedTrack[] {
   let cached = indexCache.get(tracks);
   if (!cached) {
     cached = buildTrackIndex(tracks);

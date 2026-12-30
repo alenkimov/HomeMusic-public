@@ -109,6 +109,21 @@ def _finalize_words(raw_words: list[tuple[int, int | None, str, bool]]) -> tuple
     return words, text
 
 
+def _build_bg_entry(bg_raw: list[tuple[int, int | None, str, bool]]) -> Line | None:
+    if not bg_raw:
+        return None
+    bg_words, bg_text = _finalize_words(bg_raw)
+    if not bg_text:
+        return None
+    bg_entry: Line = {"t": bg_words[0]["t"], "text": bg_text}
+    bg_ends = [e for w in bg_words if isinstance(e := w.get("end"), int)]
+    if bg_ends:
+        bg_entry["end"] = max(bg_ends)
+    if len(bg_words) > 1 or any(w.get("end") for w in bg_words):
+        bg_entry["words"] = bg_words
+    return bg_entry
+
+
 def _extract_ttml_spans(parent: ET.Element) -> tuple[list[tuple[int, int | None, str, bool]], list[Line]]:
     """Extract timed lead spans and nested `<span ttm:role='x-bg'>` background groups from a TTML `<p>`."""
     lead_raw: list[tuple[int, int | None, str, bool]] = []
@@ -129,16 +144,8 @@ def _extract_ttml_spans(parent: ET.Element) -> tuple[list[tuple[int, int | None,
                 if st is not None and txt.strip():
                     has_space = bool(sub.tail and sub.tail.strip() == "" and len(sub.tail) > 0) or txt.endswith((" ", "\t"))
                     bg_raw.append((st, en, txt, has_space))
-            if bg_raw:
-                bg_words, bg_text = _finalize_words(bg_raw)
-                if bg_text:
-                    bg_entry: Line = {"t": bg_words[0]["t"], "text": bg_text}
-                    bg_ends = [e for w in bg_words if isinstance(e := w.get("end"), int)]
-                    if bg_ends:
-                        bg_entry["end"] = max(bg_ends)
-                    if len(bg_words) > 1 or any(w.get("end") for w in bg_words):
-                        bg_entry["words"] = bg_words
-                    bg_groups.append(bg_entry)
+            if (bg_entry := _build_bg_entry(bg_raw)) is not None:
+                bg_groups.append(bg_entry)
             else:
                 st = parse_ttml_time(_attr(child, "begin"))
                 en = parse_ttml_time(_attr(child, "end"))

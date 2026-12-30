@@ -517,6 +517,17 @@ async def _with_album_links(s: AsyncSession, pairs: Iterable[tuple[NdSongOut, Tr
             )
 
 
+def _artist_address(
+    name: str, refs: dict[str, str], reader: artist_names.Reader, owned: bool,
+) -> tuple[int | None, str | None]:
+    ref = refs.get(artist_names.key(name))
+    local = reader.artist(name)
+    linked = reader.artist(name, ref)
+    if owned and local and linked != local:
+        return local[0], None
+    return linked[0] if linked else None, ref
+
+
 async def with_artist_links(s: AsyncSession, pairs: Iterable[tuple[NdSongOut, Track | None]]) -> None:
     """Resolve each displayed credit using its own spelling and any catalog record for that spelling; a track
     without a file is named by the artists' names here."""
@@ -526,16 +537,8 @@ async def with_artist_links(s: AsyncSession, pairs: Iterable[tuple[NdSongOut, Tr
                                       (ref for _, _, refs in entries for ref in refs.values()))
 
     for out, track, refs in entries:
-        def address(name: str) -> tuple[int | None, str | None]:
-            ref = refs.get(artist_names.key(name))
-            local = reader.artist(name)
-            linked = reader.artist(name, ref)
-            if out.owned and local and linked != local:
-                return local[0], None
-            return linked[0] if linked else None, ref
-
-        out.hub_artist_id, out.artist_ref = address(out.artist)
-        links = [address(name) for name in out.artists]
+        out.hub_artist_id, out.artist_ref = _artist_address(out.artist, refs, reader, out.owned)
+        links = [_artist_address(name, refs, reader, out.owned) for name in out.artists]
         out.hub_artist_ids = [ident for ident, _ in links]
         out.artist_refs = [ref for _, ref in links]
         if not out.owned:

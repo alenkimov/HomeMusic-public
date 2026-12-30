@@ -5,7 +5,7 @@ import { ApiTokensCard } from '../components/ApiTokensCard';
 import { BrandIcon } from '../components/BrandIcon';
 import { Icon } from '../components/Icon';
 import { PasskeysCard } from '../components/PasskeysCard';
-import { Badge, Button, ErrorState, Field, Notice, PageHeader, SkeletonRows, buttonClass } from '../components/ui';
+import { Badge, Button, ErrorState, Field, Notice, PageHeader, PasswordInput, SkeletonRows, buttonClass } from '../components/ui';
 import { useInterval } from '../lib/hooks';
 import { useHubQuery } from '../lib/query';
 import { invalidateTelegramLink, queryClient } from '../lib/queryClient';
@@ -30,55 +30,6 @@ function useResendCountdown() {
     setResendAt(t + seconds * 1000);
   }, []);
   return { wait: Math.max(0, Math.ceil((resendAt - now) / 1000)), arm };
-}
-
-function PasswordInput({
-  id,
-  name,
-  value,
-  onChange,
-  autoComplete,
-  minLength,
-  placeholder,
-  enterKeyHint,
-}: {
-  id: string;
-  name: string;
-  value: string;
-  onChange: (value: string) => void;
-  autoComplete: 'current-password' | 'new-password';
-  minLength?: number;
-  placeholder?: string;
-  enterKeyHint?: 'next' | 'done';
-}) {
-  const [shown, setShown] = useState(false);
-  return (
-    <div className="relative">
-      <input
-        id={id}
-        name={name}
-        className="input min-h-12 pr-12"
-        type={shown ? 'text' : 'password'}
-        autoComplete={autoComplete}
-        minLength={minLength}
-        placeholder={placeholder}
-        enterKeyHint={enterKeyHint}
-        {...(shown ? PLAIN_INPUT : {})}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        required
-      />
-      <button
-        type="button"
-        aria-label={shown ? 'Скрыть пароль' : 'Показать пароль'}
-        aria-pressed={shown}
-        onClick={() => setShown((v) => !v)}
-        className="absolute inset-y-0 right-1 grid w-11 place-items-center rounded-lg text-muted transition-colors hover:text-fg"
-      >
-        <Icon name={shown ? 'eyeOff' : 'eye'} size={18} />
-      </button>
-    </div>
-  );
 }
 
 function TelegramLinkingPanel({
@@ -359,7 +310,7 @@ function EmailBindForm({
         </Field>
         {hasEmail && (
           <Field label="Текущий пароль" htmlFor={`${formId}-bind-pass`}>
-            <PasswordInput id={`${formId}-bind-pass`} name="current_password" autoComplete="current-password" value={currentPassword} onChange={setCurrentPassword} enterKeyHint="done" />
+            <PasswordInput id={`${formId}-bind-pass`} name="current_password" autoComplete="current-password" className="min-h-12" value={currentPassword} onChange={setCurrentPassword} enterKeyHint="done" />
           </Field>
         )}
         <div className="flex flex-wrap gap-2">
@@ -432,7 +383,7 @@ function EmailUnbindForm({
   return (
     <form onSubmit={submit} aria-labelledby="sec-email-heading" className="space-y-3 border-t border-line/50 pt-3">
       <Field label="Текущий пароль для отвязки почты" htmlFor={`${formId}-unbind-pass`}>
-        <PasswordInput id={`${formId}-unbind-pass`} name="current_password" autoComplete="current-password" value={password} onChange={setPassword} enterKeyHint="done" />
+        <PasswordInput id={`${formId}-unbind-pass`} name="current_password" autoComplete="current-password" className="min-h-12" value={password} onChange={setPassword} enterKeyHint="done" />
       </Field>
       <div className="flex flex-wrap gap-2">
         <Button type="submit" variant="danger" small className="min-h-11" busy={busy}>Подтвердить отвязку</Button>
@@ -609,7 +560,7 @@ function PasswordRecoveryFallback({
         />
       </Field>
       <Field label="Новый пароль" htmlFor={`${formId}-new-password`}>
-        <PasswordInput id={`${formId}-new-password`} name="new_password" autoComplete="new-password" minLength={6} placeholder="Не короче 6 символов" value={newPassword} onChange={setNewPassword} enterKeyHint="done" />
+        <PasswordInput id={`${formId}-new-password`} name="new_password" autoComplete="new-password" className="min-h-12" minLength={6} placeholder="Не короче 6 символов" value={newPassword} onChange={setNewPassword} enterKeyHint="done" />
       </Field>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <button type="button" disabled={busy || wait > 0} onClick={() => void sendRecoveryCode(channel)} className="min-h-11 text-sm font-semibold text-accent disabled:text-dim">
@@ -709,7 +660,7 @@ function PasswordSecuritySection({
           <form onSubmit={submitChange} aria-labelledby="sec-password-heading" className="space-y-3.5">
             <div>
               <Field label="Текущий пароль" htmlFor={`${formId}-current`}>
-                <PasswordInput id={`${formId}-current`} name="current_password" autoComplete="current-password" value={currentPassword} onChange={setCurrentPassword} enterKeyHint="next" />
+                <PasswordInput id={`${formId}-current`} name="current_password" autoComplete="current-password" className="min-h-12" value={currentPassword} onChange={setCurrentPassword} enterKeyHint="next" />
               </Field>
               {canRecover && (
                 <div className="mt-1 flex justify-end">
@@ -720,7 +671,7 @@ function PasswordSecuritySection({
               )}
             </div>
             <Field label="Новый пароль" htmlFor={`${formId}-new`}>
-              <PasswordInput id={`${formId}-new`} name="new_password" autoComplete="new-password" minLength={6} placeholder="Не короче 6 символов" value={newPassword} onChange={setNewPassword} enterKeyHint="done" />
+              <PasswordInput id={`${formId}-new`} name="new_password" autoComplete="new-password" className="min-h-12" minLength={6} placeholder="Не короче 6 символов" value={newPassword} onChange={setNewPassword} enterKeyHint="done" />
             </Field>
             <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-xl px-1 text-sm text-fg">
               <input type="checkbox" name="revoke_others" checked={revokeOthers} onChange={(e) => setRevokeOthers(e.target.checked)} className="size-5 shrink-0 accent-accent" />

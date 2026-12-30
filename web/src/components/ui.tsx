@@ -593,3 +593,62 @@ export function Marquee({ children, className }: { children: ReactNode; classNam
     </span>
   );
 }
+
+const PLAIN_PASSWORD_INPUT = { autoCapitalize: 'none', autoCorrect: 'off', spellCheck: false } as const;
+
+export function PasswordInput({
+  id,
+  name,
+  value,
+  onChange,
+  autoComplete,
+  minLength,
+  placeholder,
+  enterKeyHint,
+  className,
+  shown: controlledShown,
+  onShownChange,
+}: {
+  id: string;
+  name: string;
+  value: string;
+  onChange: (value: string) => void;
+  autoComplete: 'current-password' | 'new-password';
+  minLength?: number;
+  placeholder?: string;
+  enterKeyHint?: 'next' | 'done';
+  className?: string;
+  shown?: boolean;
+  onShownChange?: (shown: boolean) => void;
+}) {
+  const [localShown, setLocalShown] = useState(false);
+  const shown = controlledShown ?? localShown;
+  const toggleShown = () => (onShownChange ? onShownChange(!shown) : setLocalShown((v) => !v));
+  return (
+    <div className="relative">
+      <input
+        id={id}
+        name={name}
+        className={cx('input pr-12', className)}
+        type={shown ? 'text' : 'password'}
+        autoComplete={autoComplete}
+        minLength={minLength}
+        placeholder={placeholder}
+        enterKeyHint={enterKeyHint}
+        {...(shown ? PLAIN_PASSWORD_INPUT : {})}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        required
+      />
+      <button
+        type="button"
+        aria-label={shown ? 'Скрыть пароль' : 'Показать пароль'}
+        aria-pressed={shown}
+        onClick={toggleShown}
+        className="absolute inset-y-0 right-1 grid w-11 place-items-center rounded-lg text-muted transition-colors hover:text-fg"
+      >
+        <Icon name={shown ? 'eyeOff' : 'eye'} size={18} />
+      </button>
+    </div>
+  );
+}

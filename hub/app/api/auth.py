@@ -5,6 +5,7 @@ from PIL import Image
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import (
+    account_recovery,
     account_security,
     accounts,
     api_tokens,
@@ -170,7 +171,7 @@ async def password_change(
 @router.post("/password/forgot", response_model=PasswordForgotOut)
 async def password_forgot(body: PasswordForgotIn, request: Request) -> PasswordForgotOut:
     address = request.client.host if request.client else None
-    res = await account_security.forgot_password(body.identifier, body.channel, address)
+    res = await account_recovery.forgot_password(body.identifier, body.channel, address)
     return PasswordForgotOut(
         sent_to=res.sent_to,
         masked_target=res.masked_target,
@@ -187,7 +188,7 @@ async def password_reset(
     s: AsyncSession = Depends(get_session, scope="function"),
 ) -> MeOut:
     address = request.client.host if request.client else None
-    user, token = await account_security.reset_password(
+    user, token = await account_recovery.reset_password(
         s,
         body.identifier,
         body.channel,

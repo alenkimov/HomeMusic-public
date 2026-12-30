@@ -1,0 +1,337 @@
+import type { AdminUserOut, InviteOut, UserCardOut } from '../api/types';
+import { ContextMenu, menuPressProps, useContextMenu, type MenuEntry } from './ContextMenu';
+import { Icon } from './Icon';
+import { MobileSearchDock } from './MobileSearchDock';
+import { SearchPill } from './SearchPill';
+import { Badge, Button, Empty, ErrorState, IconButton, SkeletonRows, cx } from './ui';
+import { fmtDate, fmtUsd, fmtWhen } from '../lib/format';
+import { imageUrl } from '../lib/img';
+import { ROLE_LABELS, type UserRole } from '../lib/permissions';
+import { navigate, Link } from '../lib/router';
+
+export type UsersTab = 'all' | 'online' | 'taste' | 'invites';
+export type RoleFilter = 'all' | UserRole;
+
+export function UsersFilterBar({
+  desktop,
+  isAdmin,
+  tab,
+  query,
+  roleFilter,
+  mobileSearchOpen,
+  mobileSearchSeq,
+  adminSummary,
+  onQueryChange,
+  onRoleFilterChange,
+  onMobileClose,
+}: {
+  desktop: boolean;
+  isAdmin: boolean;
+  tab: UsersTab;
+  query: string;
+  roleFilter: RoleFilter;
+  mobileSearchOpen: boolean;
+  mobileSearchSeq: number;
+  adminSummary?: { library_tracks: number; ai_cost_30d_usd: number; ai_cost_usd: number } | null;
+  onQueryChange: (q: string) => void;
+  onRoleFilterChange: (r: RoleFilter) => void;
+  onMobileClose: () => void;
+}) {
+  return (
+    <>
+      {(desktop || (isAdmin && tab !== 'invites')) && (
+        <div className="flex flex-wrap items-center gap-2.5">
+          {desktop && (
+            <SearchPill
+              size="md"
+              className="min-w-[220px] max-w-md flex-1"
+              value={query}
+              onChange={onQueryChange}
+              placeholder={tab === 'invites' ? 'Код или имя…' : 'Что ищем?'}
+              ariaLabel={tab === 'invites' ? 'Поиск приглашений' : 'Поиск людей'}
+            />
+          )}
+
+          {isAdmin && tab !== 'invites' && (
+            <div className="no-scrollbar flex max-w-full items-center gap-1 overflow-x-auto rounded-xl bg-surface p-1 text-xs" role="group" aria-label="Фильтр по роли">
+              {([['all', 'Все роли'], ['admin', 'Админы'], ['moderator', 'Модеры'], ['user', 'Участники']] as const).map(([val, lbl]) => (
+                <button
+                  key={val}
+                  type="button"
+                  aria-pressed={roleFilter === val}
+                  onClick={() => onRoleFilterChange(val)}
+                  className={cx('shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1.5 font-medium transition', roleFilter === val ? 'bg-raised text-fg' : 'text-muted hover:text-fg')}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {!desktop && (
+        <MobileSearchDock
+          open={mobileSearchOpen || Boolean(query.trim())}
+          value={query}
+          onChange={onQueryChange}
+          focusSeq={mobileSearchSeq}
+          autoFocus
+          placeholder={tab === 'invites' ? 'Поиск по коду или имени…' : 'Поиск по имени, жанру…'}
+          onClose={onMobileClose}
+        />
+      )}
+
+      {isAdmin && adminSummary && tab !== 'invites' && (
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-2xl border border-line/50 bg-surface/50 px-4 py-2.5 text-xs">
+          <span className="text-muted">
+            Библиотека: <strong className="font-semibold tabular-nums text-fg">{adminSummary.library_tracks.toLocaleString('ru-RU')}</strong> треков
+          </span>
+          <span className="text-muted">
+            ИИ 30 дн: <strong className="font-semibold tabular-nums text-fg">{fmtUsd(adminSummary.ai_cost_30d_usd)}</strong>
+            <span className="text-dim"> (всего {fmtUsd(adminSummary.ai_cost_usd)})</span>
+          </span>
+        </div>
+      )}
+    </>
+  );
+}
+
+export function InvitesSection({
+  loading,
+  error,
+  hasData,
+  normalizedQ,
+  activeInvites,
+  pastInvites,
+  onRetry,
+  onCreate,
+  onShow,
+  onCopy,
+  onRevoke,
+}: {
+  loading: boolean;
+  error?: string | null;
+  hasData: boolean;
+  normalizedQ: string;
+  activeInvites: InviteOut[];
+  pastInvites: InviteOut[];
+  onRetry: () => void;
+  onCreate: () => void;
+  onShow: (inv: InviteOut) => void;
+  onCopy: (inv: InviteOut) => void;
+  onRevoke: (inv: InviteOut) => void;
+}) {
+  if (loading && !hasData) return <SkeletonRows n={3} />;
+  if (error && !hasData) return <ErrorState text={error} onRetry={onRetry} />;
+  if (!activeInvites.length && !pastInvites.length) {
+    return (
+      <Empty
+        icon="link"
+        title={normalizedQ ? 'Приглашения не найдены' : 'Приглашений пока нет'}
+        text={normalizedQ ? 'Попробуйте другой запрос.' : 'Создайте одноразовую ссылку-приглашение, чтобы добавить нового участника.'}
+      >
+        {!normalizedQ && (
+          <Button small variant="primary" icon="plus" onClick={onCreate}>Создать приглашение</Button>
+        )}
+      </Empty>
+    );
+  }
+  return (
+    <div className="space-y-5">
+      {activeInvites.length > 0 && (
+        <section>
+          <h2 className="mb-2 px-1 text-xs font-semibold uppercase tracking-wider text-muted">Активные — {activeInvites.length}</h2>
+          <ul className="divide-y divide-line/50 overflow-hidden rounded-2xl border border-line/50 bg-surface/75">
+            {activeInvites.map((inv) => (
+              <li key={inv.id} className="flex min-h-16 items-center gap-3 px-4 py-2.5 transition hover:bg-fg/[0.03]">
+                <button type="button" className="min-w-0 flex-1 text-left" onClick={() => onShow(inv)}>
+                  <span className="flex items-center gap-2">
+                    <span className="font-mono text-base font-bold tracking-wider">{inv.code}</span>
+                    <Badge tone="accent">активен</Badge>
+                  </span>
+                  <span className="mt-0.5 block truncate text-xs text-muted">{[inv.note, `до ${fmtDate(inv.expires_at)}`].filter(Boolean).join(' · ')}</span>
+                </button>
+                <IconButton icon="copy" size={18} label="Скопировать ссылку" onClick={() => onCopy(inv)} className="text-muted hover:text-fg" />
+                <IconButton icon="link" size={18} label="Показать код и ссылку" onClick={() => onShow(inv)} className="text-muted hover:text-fg" />
+                <IconButton icon="trash" size={18} label="Отозвать приглашение" onClick={() => onRevoke(inv)} className="text-muted hover:text-danger" />
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {pastInvites.length > 0 && (
+        <section>
+          <h2 className="mb-2 px-1 text-xs font-semibold uppercase tracking-wider text-muted">История — {pastInvites.length}</h2>
+          <ul className="divide-y divide-line/40 overflow-hidden rounded-2xl border border-line/40 bg-surface/45">
+            {pastInvites.map((inv) => (
+              <li key={inv.id} className="flex min-h-14 items-center gap-3 px-4 py-2.5 text-muted">
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-2">
+                    <span className="font-mono text-sm line-through">{inv.code}</span>
+                    <Badge tone="muted">{inv.status === 'used' ? 'использован' : 'истёк'}</Badge>
+                  </span>
+                  <span className="mt-0.5 block truncate text-xs">
+                    {inv.status === 'used'
+                      ? `${inv.note ? `${inv.note} · ` : ''}аккаунт ${inv.used_by ?? '—'} создан ${fmtWhen(inv.used_at)}`
+                      : `${inv.note ? `${inv.note} · ` : ''}истёк ${fmtDate(inv.expires_at)}`}
+                  </span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
+  );
+}
+
+export function MembersSection({
+  loading,
+  error,
+  hasAny,
+  tab,
+  normalizedQ,
+  roleFilter,
+  isAdmin,
+  meId,
+  splitByStatus,
+  onlineRows,
+  offlineRows,
+  filteredUsers,
+  playerOnlyUsers,
+  adminById,
+  onRetry,
+  onOpenAccess,
+}: {
+  loading: boolean;
+  error?: string | null;
+  hasAny: boolean;
+  tab: UsersTab;
+  normalizedQ: string;
+  roleFilter: RoleFilter;
+  isAdmin: boolean;
+  meId: number;
+  splitByStatus: boolean;
+  onlineRows: UserCardOut[];
+  offlineRows: UserCardOut[];
+  filteredUsers: UserCardOut[];
+  playerOnlyUsers: AdminUserOut[];
+  adminById: Map<number, AdminUserOut>;
+  onRetry: () => void;
+  onOpenAccess: (target: { id: number; username: string }) => void;
+}) {
+  if (loading && !hasAny) return <SkeletonRows n={6} />;
+  if (error && !hasAny) return <ErrorState text={error} onRetry={onRetry} />;
+  if (!filteredUsers.length && !(isAdmin && tab === 'all' && playerOnlyUsers.length > 0)) {
+    return (
+      <Empty
+        icon="user"
+        title={tab === 'online' ? 'Сейчас никого нет в сети' : normalizedQ || roleFilter !== 'all' ? 'Участники не найдены' : 'Пользователей пока нет'}
+        text={normalizedQ || roleFilter !== 'all' ? 'Попробуйте изменить запрос или сбросить фильтр.' : undefined}
+      />
+    );
+  }
+  const renderRows = (list: UserCardOut[]) => (
+    <ul className="divide-y divide-line/45 overflow-hidden rounded-2xl border border-line/50 bg-surface/75">
+      {list.map((u) => (
+        <MemberRow key={u.id} u={u} adminInfo={adminById.get(u.id)} isMe={u.id === meId} viewerIsAdmin={isAdmin} onOpenAccess={() => onOpenAccess({ id: u.id, username: u.username })} />
+      ))}
+    </ul>
+  );
+
+  return (
+    <>
+      {filteredUsers.length === 0 ? null : splitByStatus ? (
+        <div className="space-y-5">
+          {onlineRows.length > 0 && (
+            <section>
+              <h2 className="mb-2 flex items-center gap-2 px-1 text-xs font-semibold uppercase tracking-wider text-muted">
+                <span className="h-2 w-2 rounded-full bg-accent" aria-hidden="true" />В сети — {onlineRows.length}
+              </h2>
+              {renderRows(onlineRows)}
+            </section>
+          )}
+          {offlineRows.length > 0 && (
+            <section>
+              <h2 className="mb-2 px-1 text-xs font-semibold uppercase tracking-wider text-muted">Не в сети — {offlineRows.length}</h2>
+              {renderRows(offlineRows)}
+            </section>
+          )}
+        </div>
+      ) : renderRows(filteredUsers)}
+
+      {isAdmin && playerOnlyUsers.length > 0 && tab === 'all' && (
+        <details open={Boolean(normalizedQ)} className="rounded-2xl border border-line/40 bg-surface/40 px-4 py-3 text-sm">
+          <summary className="cursor-pointer select-none font-medium text-muted hover:text-fg">
+            Только в плеере Navidrome — {playerOnlyUsers.length} (ещё не заходили в Хаб)
+          </summary>
+          <ul className="mt-3 divide-y divide-line/40 border-t border-line/40 pt-1">
+            {playerOnlyUsers.map((pu) => (
+              <li key={pu.username} className="flex items-center gap-3 py-2.5 text-xs">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-raised font-bold uppercase text-muted">{pu.username.slice(0, 1)}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-medium text-fg">{pu.username}</span>
+                  <span className="block truncate text-muted">{pu.player_seen_at ? `в плеере ${fmtWhen(pu.player_seen_at)}` : 'ещё не заходил(а)'}</span>
+                </span>
+                <Badge tone="muted">только плеер</Badge>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </>
+  );
+}
+
+function MemberRow({ u, adminInfo, isMe, viewerIsAdmin, onOpenAccess }: { u: UserCardOut; adminInfo?: AdminUserOut; isMe: boolean; viewerIsAdmin: boolean; onOpenAccess: () => void }) {
+  const menu = useContextMenu();
+  const to = isMe ? '/user/me' : `/user/${u.id}`;
+  const menuEntries: MenuEntry[] = viewerIsAdmin ? [
+    { icon: 'sliders', label: 'Роль и права…', onSelect: onOpenAccess },
+    { icon: 'chart', label: 'Управление и аналитика', onSelect: () => navigate(`/user/${u.id}?tab=manage`) },
+    'sep',
+    { icon: 'user', label: 'Открыть профиль', onSelect: () => navigate(to) },
+  ] : [];
+
+  return (
+    <li className="group relative flex items-center transition-colors hover:bg-fg/[0.04]" {...(viewerIsAdmin ? menuPressProps(menu.openAt) : undefined)}>
+      <Link to={to} className="flex min-w-0 flex-1 items-center gap-3.5 px-4 py-3 active:opacity-90">
+        <div className="relative shrink-0">
+          {u.avatar_url ? (
+            <img src={imageUrl(u.avatar_url)} alt="" className="h-11 w-11 rounded-full bg-raised object-cover ring-1 ring-fg/10" />
+          ) : (
+            <span className="flex h-11 w-11 items-center justify-center rounded-full bg-accent/15 text-base font-bold uppercase text-accent">{u.username.slice(0, 1)}</span>
+          )}
+          {u.online && <span className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-surface bg-accent" aria-label="в сети" />}
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="truncate text-[15px] font-semibold text-fg">{u.username}</span>
+            {isMe && <span className="text-xs text-dim">(вы)</span>}
+            {u.role === 'admin' && <Badge solid tone="accent">{ROLE_LABELS.admin}</Badge>}
+            {u.role === 'moderator' && <span className="inline-flex shrink-0 items-center rounded-full bg-[#818cf8]/15 px-2 py-0.5 text-[11px] font-semibold text-[#a5b4fc]">{ROLE_LABELS.moderator}</span>}
+          </div>
+          <div className="mt-0.5 flex items-center gap-x-1.5 overflow-hidden text-xs text-muted">
+            <span className={cx('shrink-0', u.online && 'font-medium text-accent')}>{u.last_seen_label}</span>
+            {u.public_playlists_count > 0 && <span className="shrink-0">· {u.public_playlists_count} плейл.</span>}
+            {u.top_genres.length > 0 && <span className="hidden min-w-0 truncate sm:inline">· {u.top_genres.slice(0, 2).join(', ')}</span>}
+            {viewerIsAdmin && adminInfo && adminInfo.downloads_done > 0 && <span className="hidden shrink-0 text-dim md:inline">· {adminInfo.downloads_done} скач.</span>}
+          </div>
+        </div>
+        {u.match_pct != null && !isMe && (
+          <div className={cx('shrink-0 rounded-full px-2.5 py-1 text-xs font-bold tabular-nums', u.match_pct >= 65 ? 'bg-accent/15 text-accent' : u.match_pct >= 35 ? 'bg-[#818cf8]/15 text-[#a5b4fc]' : 'bg-fg/[0.06] text-muted')} title="Совпадение вкусов с вами">
+            {u.match_pct}%
+          </div>
+        )}
+        {!viewerIsAdmin && <Icon name="chevron" size={16} className="shrink-0 text-dim" />}
+      </Link>
+      {viewerIsAdmin && (
+        <div className="flex shrink-0 items-center pr-2">
+          <IconButton icon="more" size={18} label={`Управление: ${u.username}`} onClick={(e) => { e.stopPropagation(); menu.fromButton(e); }} className="!h-9 !w-9 text-muted hover:text-fg" />
+        </div>
+      )}
+      {menu.shown && viewerIsAdmin && <ContextMenu at={menu.at} head={{ title: u.username, sub: ROLE_LABELS[u.role] }} onClose={menu.close} entries={menuEntries} />}
+    </li>
+  );
+}

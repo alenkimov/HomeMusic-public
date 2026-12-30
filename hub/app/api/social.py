@@ -3,16 +3,16 @@
 from __future__ import annotations
 
 import asyncio
-import math
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
 from PIL import Image
 from pydantic import Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import avatars, quotas, social
+from app import avatars, quotas, social, social_map
 from app.api.playlists import _outs as playlist_outs
 from app.api.schemas.admin import QuotaSummaryOut
 from app.api.schemas.common import OkOut
@@ -341,24 +341,53 @@ async def update_my_profile(
     return await _build_profile(s, viewer, viewer)
 
 
+async def _upload_profile_image(
+    file: UploadFile,
+    viewer: User,
+    s: AsyncSession,
+    *,
+    kind: Literal["avatar", "banner"],
+) -> UserProfileOut:
+    data = await file.read(social.IMAGE_MAX_BYTES + 1)
+    if len(data) > social.IMAGE_MAX_BYTES:
+        raise HTTPException(413, "Картинка слишком большая (максимум 10 МБ)")
+    prep = social.prepare_avatar if kind == "avatar" else social.prepare_banner
+    try:
+        image = await asyncio.to_thread(prep, data)
+    except (OSError, ValueError, Image.DecompressionBombError) as e:
+        raise HTTPException(400, "Не удалось прочитать картинку — нужен JPEG, PNG или WebP") from e
+    key = uuid.uuid4().hex[:12]
+    if kind == "avatar":
+        viewer.avatar_image, viewer.avatar_key = image, key
+    else:
+        viewer.banner_image, viewer.banner_key = image, key
+    await s.commit()
+    invalidate_auth_cache(user_id=viewer.id)
+    return await _build_profile(s, viewer, viewer)
+
+
+async def _delete_profile_image(
+    viewer: User,
+    s: AsyncSession,
+    *,
+    kind: Literal["avatar", "banner"],
+) -> OkOut:
+    if kind == "avatar":
+        viewer.avatar_image = viewer.avatar_key = None
+    else:
+        viewer.banner_image = viewer.banner_key = None
+    await s.commit()
+    invalidate_auth_cache(user_id=viewer.id)
+    return OkOut()
+
+
 @router.put("/api/profile/avatar", response_model=UserProfileOut)
 async def upload_avatar(
     file: UploadFile = File(...),
     viewer: User = Depends(current_user),
     s: AsyncSession = Depends(get_session, scope="function"),
 ) -> UserProfileOut:
-    data = await file.read(social.IMAGE_MAX_BYTES + 1)
-    if len(data) > social.IMAGE_MAX_BYTES:
-        raise HTTPException(413, "Картинка слишком большая (максимум 10 МБ)")
-    try:
-        image = await asyncio.to_thread(social.prepare_avatar, data)
-    except (OSError, ValueError, Image.DecompressionBombError) as e:
-        raise HTTPException(400, "Не удалось прочитать картинку — нужен JPEG, PNG или WebP") from e
-    viewer.avatar_image = image
-    viewer.avatar_key = uuid.uuid4().hex[:12]
-    await s.commit()
-    invalidate_auth_cache(user_id=viewer.id)
-    return await _build_profile(s, viewer, viewer)
+    return await _upload_profile_image(file, viewer, s, kind="avatar")
 
 
 @router.delete("/api/profile/avatar", response_model=OkOut)
@@ -366,11 +395,7 @@ async def delete_avatar(
     viewer: User = Depends(current_user),
     s: AsyncSession = Depends(get_session, scope="function"),
 ) -> OkOut:
-    viewer.avatar_image = None
-    viewer.avatar_key = None
-    await s.commit()
-    invalidate_auth_cache(user_id=viewer.id)
-    return OkOut()
+    return await _delete_profile_image(viewer, s, kind="avatar")
 
 
 @router.put("/api/profile/banner", response_model=UserProfileOut)
@@ -379,18 +404,7 @@ async def upload_banner(
     viewer: User = Depends(current_user),
     s: AsyncSession = Depends(get_session, scope="function"),
 ) -> UserProfileOut:
-    data = await file.read(social.IMAGE_MAX_BYTES + 1)
-    if len(data) > social.IMAGE_MAX_BYTES:
-        raise HTTPException(413, "Картинка слишком большая (максимум 10 МБ)")
-    try:
-        image = await asyncio.to_thread(social.prepare_banner, data)
-    except (OSError, ValueError, Image.DecompressionBombError) as e:
-        raise HTTPException(400, "Не удалось прочитать картинку — нужен JPEG, PNG или WebP") from e
-    viewer.banner_image = image
-    viewer.banner_key = uuid.uuid4().hex[:12]
-    await s.commit()
-    invalidate_auth_cache(user_id=viewer.id)
-    return await _build_profile(s, viewer, viewer)
+    return await _upload_profile_image(file, viewer, s, kind="banner")
 
 
 @router.delete("/api/profile/banner", response_model=OkOut)
@@ -398,11 +412,7 @@ async def delete_banner(
     viewer: User = Depends(current_user),
     s: AsyncSession = Depends(get_session, scope="function"),
 ) -> OkOut:
-    viewer.banner_image = None
-    viewer.banner_key = None
-    await s.commit()
-    invalidate_auth_cache(user_id=viewer.id)
-    return OkOut()
+    return await _delete_profile_image(viewer, s, kind="banner")
 
 
 @router.get("/api/users/{user_id:int}/avatar", response_class=Response)
@@ -435,103 +445,20 @@ async def community_map(
     s: AsyncSession = Depends(get_session, scope="function"),
 ) -> CommunityMapOut:
     """2D taste map placing listeners closer when their musical taste matches."""
-    users = await social.all_users(s)
-    tg_keys = await avatars.load_tg_photo_keys(s, [u.id for u in users])
-    snap = await social.load_all_tastes(s)
-    active = online_user_ids()
-    my_taste = snap.users.get(viewer.id)
-
-    with_taste = [u for u in users if (ut := snap.users.get(u.id)) is not None and len(ut.track_weights) >= 3]
-    without_taste = [u for u in users if u not in with_taste]
-
-    n = len(with_taste)
-    sim_matrix = [[1.0 if i == j else 0.0 for j in range(n)] for i in range(n)]
-    pair_pct: dict[tuple[int, int], int] = {}
-    for i in range(n):
-        for j in range(i + 1, n):
-            ui, uj = with_taste[i], with_taste[j]
-            raw, _, _, _ = social.raw_similarity(snap.users.get(ui.id), snap.users.get(uj.id))
-            val = raw or 0.0
-            sim_matrix[i][j] = sim_matrix[j][i] = val
-            pct = social.score_pct_from_raw(raw) or 0
-            pair_pct[(ui.id, uj.id)] = pct
-
-    pts = social.mds_2d(sim_matrix)
-    coords: dict[int, tuple[float, float]] = {with_taste[i].id: pts[i] for i in range(n)}
-
-    # Place users with little/no taste data neatly on an outer arc so everyone is visible
-    for idx, u in enumerate(without_taste):
-        ang = -math.pi * 0.85 + (2.0 * math.pi * (idx + 0.5) / max(len(without_taste), 1))
-        coords[u.id] = (round(0.82 * math.cos(ang), 4), round(0.82 * math.sin(ang), 4))
-
-    nodes: list[MapNodeOut] = []
-    for u in users:
-        is_on, _, _ = social.online_status(u, viewer, active_ids=active)
-        ut = snap.users.get(u.id)
-        has_taste = ut is not None and len(ut.track_weights) >= 3
-        match_me: int | None = None
-        if u.id != viewer.id:
-            raw_m, _, _, _ = social.raw_similarity(my_taste, ut)
-            match_me = social.score_pct_from_raw(raw_m)
-        x, y = coords[u.id]
-        top_genres = [
-            g for g, _ in sorted((ut.genre_weights if ut else {}).items(), key=lambda kv: (-kv[1], kv[0]))[:3]
-        ]
-        top_artists = [
-            snap.artist_names[aid]
-            for aid, _ in sorted((ut.artist_weights if ut else {}).items(), key=lambda kv: (-kv[1], kv[0]))[:3]
-            if aid in snap.artist_names
-        ]
-        nodes.append(MapNodeOut(
-            id=u.id,
-            username=u.nd_username,
-            role=effective_role(u),
-            avatar_url=social.avatar_url(u, tg_keys.get(u.id)),
-            online=is_on,
-            x=x,
-            y=y,
-            has_taste=has_taste,
-            match_with_me=match_me,
-            top_genres=top_genres,
-            top_artists=top_artists,
-        ))
-
-    # Build top edges (keep pairs >= 25%, cap to top 3 strongest edges per user so the map stays crisp)
-    per_user_edges: dict[int, list[tuple[int, int, int]]] = {}
-    for (a_id, b_id), pct in pair_pct.items():
-        if pct < 25:
-            continue
-        per_user_edges.setdefault(a_id, []).append((pct, a_id, b_id))
-        per_user_edges.setdefault(b_id, []).append((pct, a_id, b_id))
-
-    selected_pairs: set[tuple[int, int]] = set()
-    for uid_edges in per_user_edges.values():
-        uid_edges.sort(key=lambda x: -x[0])
-        for _pct, a_id, b_id in uid_edges[:3]:
-            selected_pairs.add((a_id, b_id))
-
-    edges: list[MapEdgeOut] = []
-    for a_id, b_id in sorted(selected_pairs):
-        ta, tb = snap.users.get(a_id), snap.users.get(b_id)
-        shared_a: list[str] = []
-        if ta and tb:
-            common = [
-                (aid, (ta.artist_weights[aid] * tb.artist_weights[aid]))
-                for aid in ta.artist_weights.keys() & tb.artist_weights.keys()
-            ]
-            common.sort(key=lambda x: -x[1])
-            shared_a = [snap.artist_names[aid] for aid, _ in common[:3] if aid in snap.artist_names]
-        edges.append(MapEdgeOut(
-            source=a_id,
-            target=b_id,
-            match_pct=pair_pct[(a_id, b_id)],
-            shared_artists=shared_a,
-        ))
-
-    active_coords = {u.id: coords[u.id] for u in with_taste}
-    anchors = [
-        MapAnchorOut(label=label, x=ax, y=ay)
-        for label, ax, ay in social.genre_anchors_for_map(active_coords, snap.users)
-    ]
-
-    return CommunityMapOut(me_id=viewer.id, nodes=nodes, edges=edges, anchors=anchors)
+    data = await social_map.build_community_map(s, viewer)
+    return CommunityMapOut(
+        me_id=data.me_id,
+        nodes=[
+            MapNodeOut(
+                id=n.id, username=n.username, role=n.role, avatar_url=n.avatar_url, online=n.online,
+                x=n.x, y=n.y, has_taste=n.has_taste, match_with_me=n.match_with_me,
+                top_genres=n.top_genres, top_artists=n.top_artists,
+            )
+            for n in data.nodes
+        ],
+        edges=[
+            MapEdgeOut(source=e.source, target=e.target, match_pct=e.match_pct, shared_artists=e.shared_artists)
+            for e in data.edges
+        ],
+        anchors=[MapAnchorOut(label=a.label, x=a.x, y=a.y) for a in data.anchors],
+    )

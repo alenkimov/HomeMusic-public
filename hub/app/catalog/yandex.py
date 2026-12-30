@@ -23,8 +23,6 @@ from app.providers.base import TrackQuery
 
 log = logging.getLogger(__name__)
 
-YANDEX_API_HOST = "api.music.yandex.net"
-YANDEX_TIMEOUT_S = 20
 SEARCH_LIMIT = 5
 TTL_S = 7 * 86400
 

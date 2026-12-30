@@ -27,14 +27,12 @@ from app.db import session_scope
 from app.errors import EXTERNAL_ERRORS
 from app.library.navidrome import NavidromeAdmin
 from app.models.accounts import (
-    ND_USERNAME_KEY,
     AuthChallenge,
     EmailCode,
     EmailCodePurpose,
     Session,
     User,
     UserPasskey,
-    nd_username_key,
 )
 from app.models.base import utcnow
 from app.models.integrations import TelegramAccount
@@ -42,13 +40,9 @@ from app.security import decrypt, encrypt, hash_token
 
 log = logging.getLogger(__name__)
 
-RecoveryChannel = Literal["email", "telegram"]
-ForgotChannel = Literal["auto", "email", "telegram"]
-ForgotSentTo = Literal["email", "telegram", "none"]
 TelegramLoginStatus = Literal["pending", "approved", "rejected", "expired"]
 
 TG_LOGIN_TTL_S = 300
-TG_RESET_TTL = timedelta(minutes=15)
 _TEMP_PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
 
 # Keyed by sha256(bot_token) -> (bot_id, bot_username) so raw tokens are never stored as dict keys.
@@ -68,14 +62,6 @@ class SecurityStatus:
 
 
 @dataclass(frozen=True, slots=True)
-class ForgotResult:
-    sent_to: ForgotSentTo
-    masked_target: str | None
-    available_channels: list[RecoveryChannel]
-    resend_in: int
-
-
-@dataclass(frozen=True, slots=True)
 class TelegramLoginStartResult:
     poll_token: str
     start_url: str
@@ -87,13 +73,13 @@ def clear_telegram_bot_cache() -> None:
     _bot_info_cache.clear()
 
 
-def _bot_token() -> str:
+def bot_token() -> str:
     return get_settings().telegram_bot_token.strip()
 
 
 async def get_telegram_bot_info() -> tuple[str, str] | None:
     """Resolve and cache `(bot_id, bot_username)` via Telegram Bot HTTP API without importing `aiogram`."""
-    token = _bot_token()
+    token = bot_token()
     if not token:
         return None
     cache_key = hashlib.sha256(token.encode("utf-8")).hexdigest()
@@ -122,7 +108,7 @@ async def get_telegram_bot_info() -> tuple[str, str] | None:
 
 async def send_telegram_security_dm(telegram_id: str, text: str) -> bool:
     """Send a plain security DM to a linked Telegram user via Bot HTTP API (never logs the token URL)."""
-    token = _bot_token()
+    token = bot_token()
     if not token or not telegram_id:
         return False
     try:
@@ -143,13 +129,6 @@ async def send_telegram_security_dm(telegram_id: str, text: str) -> bool:
     except (httpx.HTTPError, ValueError, OSError) as exc:
         log.warning("telegram security DM failed: %s", type(exc).__name__)
         return False
-
-
-def mask_email(email: str) -> str:
-    local, _, domain = email.partition("@")
-    if not domain:
-        return "***"
-    return f"{local[:1]}***@{domain}"
 
 
 def device_label_from_ua(user_agent: str) -> str:
@@ -187,11 +166,6 @@ def device_label_from_ua(user_agent: str) -> str:
     return f"{platform} · {browser}" if browser else platform
 
 
-def _reset_code_hash(user_id: int, code: str) -> str:
-    key = get_settings().hub_secret_key.encode()
-    return hmac.new(key, f"tg_reset:{user_id}:{code}".encode(), hashlib.sha256).hexdigest()
-
-
 def tg_auth_button_data(challenge_id: str, approve: bool) -> str:
     """Build HMAC-signed callback_data (<= 64 bytes) for anti-phishing Telegram login confirmation."""
     prefix = "tg_auth_ok" if approve else "tg_auth_no"
@@ -219,7 +193,7 @@ async def _active_sessions_count(s: AsyncSession, user_id: int) -> int:
     return int(count or 0)
 
 
-async def _linked_tg(s: AsyncSession, user_id: int) -> TelegramAccount | None:
+async def linked_tg(s: AsyncSession, user_id: int) -> TelegramAccount | None:
     return await s.scalar(
         select(TelegramAccount).where(
             TelegramAccount.user_id == user_id,
@@ -230,8 +204,8 @@ async def _linked_tg(s: AsyncSession, user_id: int) -> TelegramAccount | None:
 
 async def security_status(s: AsyncSession, user: User) -> SecurityStatus:
     db_user = await s.get(User, user.id) or user
-    tg_configured = bool(_bot_token())
-    tg_acct = await _linked_tg(s, db_user.id)
+    tg_configured = bool(bot_token())
+    tg_acct = await linked_tg(s, db_user.id)
     bot_info = await get_telegram_bot_info() if tg_configured else None
     passkeys_count = int(
         await s.scalar(select(func.count(UserPasskey.id)).where(UserPasskey.user_id == db_user.id)) or 0
@@ -265,7 +239,7 @@ def _verify_current_password(
     guard.right(user.nd_username)
 
 
-async def _check_email_limits(s: AsyncSession, email: str, now: datetime) -> None:
+async def check_email_limits(s: AsyncSession, email: str, now: datetime) -> None:
     settings = get_settings()
     recent = list(
         (
@@ -298,7 +272,7 @@ async def _send_email_notice(to: str, subject: str, text: str) -> None:
         log.warning("security email notice failed: %s", type(exc).__name__)
 
 
-async def _notify_password_changed(username: str, email: str | None, telegram_id: str | None) -> None:
+async def notify_password_changed(username: str, email: str | None, telegram_id: str | None) -> None:
     if email:
         await _send_email_notice(
             email,
@@ -306,7 +280,7 @@ async def _notify_password_changed(username: str, email: str | None, telegram_id
             f"Пароль вашего аккаунта HomeMusic ({username}) был изменён.\n\n"
             "Если это были не вы, срочно обратитесь к администратору сервера.\n",
         )
-    if telegram_id and _bot_token():
+    if telegram_id and bot_token():
         await send_telegram_security_dm(
             telegram_id,
             f"Пароль вашего аккаунта HomeMusic ({username}) был изменён. "
@@ -342,7 +316,7 @@ async def send_bind_email_code(
         taken = await s.scalar(select(User.id).where(User.email == norm_email, User.id != user.id))
         if taken is not None:
             raise HTTPException(409, "Эта почта уже привязана к другому аккаунту")
-        await _check_email_limits(s, norm_email, now)
+        await check_email_limits(s, norm_email, now)
         await s.execute(
             update(EmailCode)
             .where(
@@ -378,7 +352,7 @@ async def send_bind_email_code(
     return accounts.EMAIL_RESEND_S
 
 
-async def _consume_user_email_code(
+async def consume_user_email_code(
     s: AsyncSession,
     *,
     user_id: int,
@@ -427,7 +401,7 @@ async def verify_bind_email_code(
     guard.check(address, guard_key)
     norm_email = accounts.normalize_email(email)
     try:
-        await _consume_user_email_code(s, user_id=user.id, email=norm_email, purpose="bind", code=code)
+        await consume_user_email_code(s, user_id=user.id, email=norm_email, purpose="bind", code=code)
     except HTTPException:
         guard.wrong(address, guard_key)
         raise
@@ -493,7 +467,7 @@ async def _rollback_navidrome_password(username: str, old_password: str) -> None
         log.error("failed to roll back Navidrome password for %s after DB commit error: %r", username, exc)
 
 
-async def _commit_password_update(
+async def commit_password_update(
     s: AsyncSession,
     user: User,
     new_password: str,
@@ -512,7 +486,7 @@ async def _commit_password_update(
             if keep_token_hash is not None:
                 conds.append(Session.id != keep_token_hash)
             await s.execute(delete(Session).where(*conds))
-        tg_acct = await _linked_tg(s, user.id)
+        tg_acct = await linked_tg(s, user.id)
         email = user.email
         tg_id = tg_acct.telegram_id if tg_acct is not None else None
         if create_new_session:
@@ -548,7 +522,7 @@ async def change_password(
     if db_user is None:
         raise HTTPException(404, "Аккаунт не найден")
     keep_hash = hash_token(current_token) if (revoke_others and current_token) else None
-    email, tg_id, _ = await _commit_password_update(
+    email, tg_id, _ = await commit_password_update(
         s,
         db_user,
         new_password,
@@ -557,268 +531,8 @@ async def change_password(
     )
     auth.invalidate_auth_cache(user_id=user.id)
     guard.right(db_user.nd_username)
-    await _notify_password_changed(db_user.nd_username, email, tg_id)
+    await notify_password_changed(db_user.nd_username, email, tg_id)
     return await security_status(s, db_user)
-
-
-async def _issue_email_reset(s: AsyncSession, user: User, now: datetime) -> tuple[int, str, str]:
-    assert user.email is not None
-    settings = get_settings()
-    await _check_email_limits(s, user.email, now)
-    await s.execute(
-        update(EmailCode)
-        .where(
-            EmailCode.email == user.email,
-            EmailCode.purpose == "reset",
-            EmailCode.user_id == user.id,
-            EmailCode.used_at.is_(None),
-        )
-        .values(used_at=now)
-    )
-    code = f"{secrets.randbelow(10**6):06d}"
-    row = EmailCode(
-        email=user.email,
-        purpose="reset",
-        user_id=user.id,
-        code_hash=accounts._code_hash(user.email, code, "reset"),
-        expires_at=now + timedelta(minutes=settings.email_code_minutes),
-    )
-    s.add(row)
-    await s.flush()
-    return row.id, user.email, code
-
-
-async def _issue_tg_reset(s: AsyncSession, user: User, now: datetime) -> tuple[str, str]:
-    await s.execute(
-        delete(AuthChallenge).where(
-            AuthChallenge.kind == "tg_reset",
-            AuthChallenge.created_at < now - timedelta(hours=1),
-        )
-    )
-    recent = list(
-        (
-            await s.scalars(
-                select(AuthChallenge)
-                .where(
-                    AuthChallenge.kind == "tg_reset",
-                    AuthChallenge.user_id == user.id,
-                    AuthChallenge.created_at >= now - timedelta(hours=1),
-                )
-            )
-        ).all()
-    )
-    if recent:
-        latest = max(r.created_at for r in recent)
-        if (wait := accounts.EMAIL_RESEND_S - int((now - latest).total_seconds())) > 0:
-            raise HTTPException(429, f"Код уже отправлен. Новый можно запросить через {wait} с")
-    if len(recent) >= accounts.EMAIL_HOURLY:
-        raise HTTPException(429, "Слишком много кодов за час. Попробуйте позже")
-    for prior in recent:
-        if not prior.payload.get("used"):
-            prior.payload = {**prior.payload, "used": True}
-    code = f"{secrets.randbelow(10**6):06d}"
-    challenge_id = hashlib.sha256(secrets.token_bytes(32)).hexdigest()
-    s.add(
-        AuthChallenge(
-            id=challenge_id,
-            kind="tg_reset",
-            user_id=user.id,
-            created_at=now,
-            expires_at=now + TG_RESET_TTL,
-            payload={
-                "code_hash": _reset_code_hash(user.id, code),
-                "attempts": 0,
-                "used": False,
-                "created_ts": now.timestamp(),
-            },
-        )
-    )
-    await s.flush()
-    return challenge_id, code
-
-
-async def forgot_password(identifier: str, channel: ForgotChannel, address: str | None) -> ForgotResult:
-    ident = identifier.strip()
-    if not ident:
-        raise HTTPException(400, "Введите логин или почту")
-    guard.check_address(address, "forgot_password")
-    guard.wrong_address(address, "forgot_password")
-    is_email = "@" in ident
-    now = utcnow()
-    email_row_id: int | None = None
-    tg_challenge_id: str | None = None
-    target_email: str | None = None
-    target_tg_id: str | None = None
-    username = ""
-    code = ""
-    available: list[RecoveryChannel] = []
-    chosen: RecoveryChannel = "email"
-
-    async with session_scope() as s:
-        if is_email:
-            norm_email = accounts.normalize_email(ident)
-            user = await s.scalar(select(User).where(User.email == norm_email))
-            if user is None:
-                if not mailer.configured():
-                    raise HTTPException(400, "Отправка писем на сервере ещё не настроена администратором")
-                return ForgotResult(
-                    sent_to="email",
-                    masked_target=mask_email(norm_email),
-                    available_channels=["email"],
-                    resend_in=accounts.EMAIL_RESEND_S,
-                )
-        else:
-            user = await s.scalar(select(User).where(ND_USERNAME_KEY == nd_username_key(ident)))
-            if user is None:
-                raise HTTPException(
-                    400,
-                    "К этому аккаунту не привязаны ни Telegram, ни почта. Попросите администратора сбросить пароль.",
-                )
-
-        tg_acct = await _linked_tg(s, user.id)
-        if tg_acct is not None and tg_acct.telegram_id and _bot_token():
-            available.append("telegram")
-        if user.email and mailer.configured():
-            available.append("email")
-        if not available:
-            raise HTTPException(
-                400,
-                "К этому аккаунту не привязаны ни Telegram, ни почта. Попросите администратора сбросить пароль.",
-            )
-
-        if channel == "auto":
-            chosen = "telegram" if "telegram" in available else "email"
-        elif channel in available:
-            chosen = channel
-        else:
-            raise HTTPException(400, "Выбранный способ восстановления недоступен для этого аккаунта")
-
-        username = user.nd_username
-        if chosen == "email":
-            email_row_id, target_email, code = await _issue_email_reset(s, user, now)
-        else:
-            assert tg_acct is not None and tg_acct.telegram_id is not None
-            target_tg_id = tg_acct.telegram_id
-            tg_challenge_id, code = await _issue_tg_reset(s, user, now)
-
-    if chosen == "email":
-        assert target_email is not None and email_row_id is not None
-        minutes = get_settings().email_code_minutes
-        text = (
-            f"Код для сброса пароля HomeMusic ({username}): {code}\n\n"
-            f"Код действует {minutes} минут. Никому его не сообщайте.\n"
-            "Если вы не запрашивали сброс пароля, просто проигнорируйте это письмо.\n"
-        )
-        try:
-            await mailer.send(target_email, f"Сброс пароля HomeMusic: {code}", text)
-        except mailer.MailError as exc:
-            async with session_scope() as s:
-                await s.execute(delete(EmailCode).where(EmailCode.id == email_row_id))
-            raise HTTPException(502, "Не удалось отправить письмо. Попробуйте позже") from exc
-        return ForgotResult(
-            sent_to="email",
-            masked_target=mask_email(target_email),
-            available_channels=available,
-            resend_in=accounts.EMAIL_RESEND_S,
-        )
-
-    assert target_tg_id is not None and tg_challenge_id is not None
-    ok = await send_telegram_security_dm(
-        target_tg_id,
-        f"Код для сброса пароля HomeMusic ({username}): {code}\n\n"
-        "Код действует 15 минут. Никому его не сообщайте.",
-    )
-    if not ok:
-        async with session_scope() as s:
-            await s.execute(delete(AuthChallenge).where(AuthChallenge.id == tg_challenge_id))
-        raise HTTPException(502, "Не удалось отправить код в Telegram. Проверьте, что бот не заблокирован.")
-    return ForgotResult(
-        sent_to="telegram",
-        masked_target="привязанный чат Telegram",
-        available_channels=available,
-        resend_in=accounts.EMAIL_RESEND_S,
-    )
-
-
-async def _consume_tg_reset_code(s: AsyncSession, user_id: int, code: str) -> bool:
-    row = await s.scalar(
-        select(AuthChallenge)
-        .where(
-            AuthChallenge.kind == "tg_reset",
-            AuthChallenge.user_id == user_id,
-            func.coalesce(AuthChallenge.payload["used"].astext, "false") != "true",
-        )
-        .order_by(AuthChallenge.created_at.desc())
-        .limit(1)
-        .with_for_update()
-    )
-    if row is None or row.expires_at < utcnow():
-        return False
-    digits = re.sub(r"\D", "", code)
-    expected_hash = str(row.payload.get("code_hash") or "")
-    if not hmac.compare_digest(expected_hash, _reset_code_hash(user_id, digits)):
-        raw_attempts = row.payload.get("attempts", 0)
-        attempts = raw_attempts if isinstance(raw_attempts, int) and not isinstance(raw_attempts, bool) else 0
-        left = accounts.EMAIL_ATTEMPTS - attempts - 1
-        # Update on the same session that holds the FOR UPDATE lock to avoid self-deadlock.
-        row.payload = {**row.payload, "attempts": attempts + 1, "used": left <= 0}
-        await s.commit()
-        detail = f"Неверный код: осталось попыток — {left}" if left > 0 else "Неверный код. Запросите новый код"
-        raise HTTPException(400, detail)
-    row.payload = {**row.payload, "used": True}
-    await s.flush()
-    return True
-
-
-async def reset_password(
-    s: AsyncSession,
-    identifier: str,
-    channel: RecoveryChannel,
-    code: str,
-    new_password: str,
-    address: str | None,
-) -> tuple[User, str]:
-    if len(new_password) < accounts.MIN_PASSWORD:
-        raise HTTPException(400, f"Пароль — не короче {accounts.MIN_PASSWORD} символов")
-    ident = identifier.strip()
-    guard.check_address(address, "reset_password")
-    if "@" in ident:
-        user = await s.scalar(select(User).where(User.email == accounts.normalize_email(ident)))
-    else:
-        user = await s.scalar(select(User).where(ND_USERNAME_KEY == nd_username_key(ident)))
-    if user is None:
-        guard.wrong_address(address, "reset_password")
-        raise HTTPException(400, "Код устарел или неверный: запросите новый")
-
-    user_guard_key = f"reset_user:{user.id}"
-    guard.check(address, user_guard_key)
-    try:
-        if channel == "email":
-            if not user.email:
-                raise HTTPException(400, "Код устарел или неверный: запросите новый")
-            await _consume_user_email_code(s, user_id=user.id, email=user.email, purpose="reset", code=code)
-        else:
-            if not await _consume_tg_reset_code(s, user.id, code):
-                raise HTTPException(400, "Код устарел или неверный: запросите новый")
-    except HTTPException:
-        guard.wrong_address(address, "reset_password")
-        guard.wrong(address, user_guard_key)
-        raise
-
-    email, tg_id, token = await _commit_password_update(
-        s,
-        user,
-        new_password,
-        revoke_sessions=True,
-        keep_token_hash=None,
-        create_new_session=True,
-    )
-    assert token is not None
-    auth.invalidate_auth_cache(user_id=user.id)
-    guard.right(user.nd_username)
-    guard.right(user_guard_key)
-    await _notify_password_changed(user.nd_username, email, tg_id)
-    return user, token
 
 
 async def start_telegram_login(
@@ -925,7 +639,7 @@ async def admin_reset_password(
     password = new_password if new_password is not None else generate_temp_password(10)
     if len(password) < accounts.MIN_PASSWORD:
         raise HTTPException(400, f"Пароль — не короче {accounts.MIN_PASSWORD} символов")
-    email, tg_id, _ = await _commit_password_update(
+    email, tg_id, _ = await commit_password_update(
         s,
         user,
         password,
@@ -934,5 +648,5 @@ async def admin_reset_password(
     )
     auth.invalidate_auth_cache(user_id=user.id)
     guard.right(user.nd_username)
-    await _notify_password_changed(user.nd_username, email, tg_id)
+    await notify_password_changed(user.nd_username, email, tg_id)
     return password

@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { audioGraphLatencyMs } from './audioGraph';
 import { rt } from './listenState';
 import { extrapolatedMs } from './lyrics';
@@ -34,4 +35,57 @@ export function retryStreamSource(a: Pick<HTMLAudioElement, 'src' | 'getAttribut
   } else {
     a.load();
   }
+}
+
+export function useKaraokeClock({
+  position,
+  playing,
+  active,
+  stepMs = 0,
+  liveAudio = false,
+  maxDriftMs,
+  syncKey,
+}: {
+  position: number;
+  playing: boolean;
+  active: boolean;
+  stepMs?: number;
+  liveAudio?: boolean;
+  maxDriftMs?: number;
+  syncKey?: string | number | null;
+}): number {
+  const [ms, setMs] = useState(() => position * 1000);
+  const clock = useRef({ pos: position, at: 0 });
+  const [prevPosition, setPrevPosition] = useState(position);
+
+  if (prevPosition !== position) {
+    setPrevPosition(position);
+    setMs(position * 1000);
+  }
+
+  useEffect(() => {
+    clock.current = { pos: position, at: performance.now() };
+  }, [position, playing, syncKey]);
+
+  useEffect(() => {
+    if (!active) return;
+    let raf = 0;
+    let last = 0;
+    const tick = (now: number) => {
+      if (stepMs <= 0 || now - last >= stepMs) {
+        last = now;
+        const { pos, at } = clock.current;
+        setMs(liveAudio ? livePlaybackMs({ pos, at }, now) : extrapolatedMs(pos, at, now));
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [active, liveAudio, stepMs]);
+
+  const baseMs = position * 1000;
+  if (maxDriftMs !== undefined) {
+    return active && Math.abs(ms - baseMs) < maxDriftMs ? ms : baseMs;
+  }
+  return ms;
 }

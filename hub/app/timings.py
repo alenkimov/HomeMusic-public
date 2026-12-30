@@ -16,6 +16,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.base import utcnow
@@ -184,5 +185,6 @@ def timed_session():
 def _said(statement) -> str:
     try:
         return str(statement)
-    except Exception:
+    except (SQLAlchemyError, TypeError, ValueError):
+        # Best-effort timing label: never fail a query just because SQL stringification broke.
         return type(statement).__name__

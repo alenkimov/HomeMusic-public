@@ -1,4 +1,8 @@
-import type { CoverInfo, UploadOut } from '../api/types';
+import { uploadCoverUrl } from '../api/client';
+import type { CoverInfo, UploadAlbumIn, UploadOut, UploadTrackIn } from '../api/types';
+import { toIntOrNull } from '../lib/format';
+import { imageUrl } from '../lib/img';
+import type { ListenTrack } from '../lib/listenTrack';
 import { titleWithVersion } from '../lib/versionLabels';
 
 export const AUDIO_ACCEPT = 'audio/*,.mp3,.m4a,.flac,.ogg,.opus,.wav';
@@ -189,4 +193,185 @@ export async function filesFromDrop(dt: DataTransfer): Promise<File[]> {
   };
   for (const e of entries) await walk(e);
   return out.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+}
+
+const ROW_BOOL_KEYS = ['include', 'replace', 'catalog', 'also', 'version', 'skip'] as const;
+const ROW_STR_KEYS = ['cover', 'title', 'artist', 'album', 'year', 'group'] as const;
+
+export function rowDiffForStorage(u: UploadOut, r: RowState): Partial<RowState> {
+  const own = rowFromUpload(u);
+  const diff: Partial<RowState> = {};
+  for (const k of ROW_BOOL_KEYS) {
+    if (r[k] !== own[k]) diff[k] = r[k];
+  }
+  for (const k of ROW_STR_KEYS) {
+    if (r[k] !== own[k]) {
+      if (k === 'cover') diff.cover = r.cover;
+      else diff[k] = r[k];
+    }
+  }
+  return diff;
+}
+
+export function buildUploadGroups(
+  uploads: UploadOut[],
+  rows: Record<number, RowState>,
+): { keys: Map<number, string | null>; groups: Map<string, Group> } {
+  const row = (u: UploadOut) => rows[u.id] ?? rowFromUpload(u);
+  const releases = new Map<string, string>();
+  const keys = new Map<number, string | null>();
+  const ownAlbum = (u: UploadOut) =>
+    u.single || !str(u.tags.album).trim() ? null : `${low(str(u.tags.album))}|${low(str(u.tags.album_artist) || u.artists?.[0])}`;
+
+  for (const u of uploads) {
+    const a = usesCatalog(u, row(u)) ? catAlbum(u) : null;
+    if (!a) continue;
+    const k = `c|${low(a)}|${low(u.match?.album_artist ?? u.match?.artist)}`;
+    keys.set(u.id, k);
+    releases.set(`${low(a)}|${low(u.match?.album_artist ?? u.match?.artist)}`, k);
+    const own = ownAlbum(u);
+    if (own && same(str(u.tags.album), a) && !releases.has(own)) releases.set(own, k);
+  }
+  for (const u of uploads) {
+    if (keys.has(u.id)) continue;
+    const r = row(u);
+    const a = r.album.trim();
+    if (!a || same(a, r.title) || usesCatalog(u, r)) {
+      keys.set(u.id, `s|${u.id}`);
+      continue;
+    }
+    const by = str(u.tags.album_artist) || u.artists?.[0] || r.artist;
+    keys.set(u.id, releases.get(`${low(a)}|${low(by)}`) ?? (same(a, str(u.tags.album)) ? releases.get(ownAlbum(u) ?? '') : undefined) ?? `o|${low(a)}|${low(by)}`);
+  }
+  const natural = new Map(keys);
+  for (const u of uploads) {
+    const said = row(u).group;
+    if (said !== undefined) keys.set(u.id, said);
+  }
+  const groups = new Map<string, Group>();
+  for (const u of uploads) {
+    const k = keys.get(u.id);
+    if (!k) continue;
+    const g = groups.get(k) ?? groups.set(k, {
+      key: k, single: k.startsWith('s|'), files: [], release: null, titles: [], artists: [], years: [],
+      cat: { title: null, artist: null, year: null }, agree: { title: false, artist: false, year: false },
+      pictures: [], title: '', artist: '', year: '', cover: null,
+    }).get(k)!;
+    g.files.push(u);
+  }
+  for (const g of groups.values()) {
+    const taken = g.files.filter((u) => usesCatalog(u, row(u)) && (g.single || !!catAlbum(u)) && natural.get(u.id) === g.key);
+    g.release = taken[0] ?? null;
+    const m = g.release?.match;
+    const own = g.single ? g.files : g.files.filter((u) => !u.single);
+    g.titles = byCount([m ? catAlbum(g.release!) : null, ...own.map((u) => str(u.tags.album))]);
+    g.artists = byCount([
+      m?.album_artist ?? (g.single ? m?.artist : null) ?? null,
+      (m?.album_artists?.length ?? 0) > 1 ? m!.album_artists!.join(', ') : null,
+      ...own.map((u) => str(u.tags.album_artist) || u.artists?.[0]),
+    ]);
+    g.years = byCount([m?.year ? String(m.year) : null, ...own.map((u) => str(u.tags.year).slice(0, 4))]);
+    g.title = (m ? catAlbum(g.release!) : null) ?? g.titles[0] ?? '';
+    g.artist = m?.album_artist ?? (g.single ? m?.artist : null) ?? g.artists[0] ?? '';
+    g.year = m?.year ? String(m.year) : (g.years[0] ?? '');
+    g.cat = {
+      title: m ? catAlbum(g.release!) : null,
+      artist: m ? (m.album_artist ?? (g.single ? (m.artist ?? null) : null)) : null,
+      year: m?.year ? String(m.year) : null,
+    };
+    g.agree = {
+      title: own.some((u) => same(str(u.tags.album), g.cat.title)),
+      artist: own.some((u) => same(str(u.tags.album_artist) || u.artists?.[0], g.cat.artist)),
+      year: own.some((u) => str(u.tags.year).slice(0, 4) === g.cat.year),
+    };
+    const pics = new Map<string, Picture>();
+    const withCat = taken.find((u) => u.match?.cover_url);
+    if (withCat) pics.set('catalog', { key: 'catalog', url: imageUrl(withCat.match!.cover_url!) as string, from: 'catalog', upload: withCat.id, count: 0 });
+    for (const u of g.files) {
+      const info = u.tags.cover_info;
+      if (!u.tags.has_cover) continue;
+      const key = `f:${info?.hash ?? u.id}`;
+      const p = pics.get(key);
+      if (p) p.count++;
+      else pics.set(key, { key, url: uploadCoverUrl(u.id), from: 'file', upload: u.id, count: 1, info });
+    }
+    g.pictures = [...pics.values()].sort((a, b) => Number(b.from === 'catalog') - Number(a.from === 'catalog') || b.count - a.count);
+    g.cover = g.pictures[0]?.key ?? null;
+  }
+  return { keys, groups };
+}
+
+export function albumOfGroup(g: Group, chosen: Record<string, AlbumChoice>) {
+  const c = chosen[g.key] ?? {};
+  const cover = g.pictures.find((p) => p.key === (c.cover ?? g.cover)) ?? null;
+  if (g.release) return { title: g.title, artist: g.artist, year: g.year, cover };
+  return { title: c.title ?? g.title, artist: c.artist ?? g.artist, year: c.year ?? g.year, cover };
+}
+
+export function placeOfUpload(u: UploadOut, r: RowState): number | null {
+  const disc = toIntOrNull(str(u.tags.disc_no)) ?? 1;
+  const no = (usesCatalog(u, r) && u.match?.track_no) || toIntOrNull(str(u.tags.track_no));
+  return no ? disc * 1000 + no : null;
+}
+
+export function pictureOfUpload(u: UploadOut, r: RowState, g: Group | null, chosen: Record<string, AlbumChoice>): string | null {
+  if (g) return albumOfGroup(g, chosen).cover?.url ?? null;
+  const theirs = usesCatalog(u, r) && u.match?.cover_url ? (imageUrl(u.match.cover_url) as string) : null;
+  const mine = u.tags.has_cover ? uploadCoverUrl(u.id) : null;
+  return r.cover === 'catalog' ? (theirs ?? mine) : (mine ?? theirs);
+}
+
+export function titleOfUpload(u: UploadOut, r: RowState): string {
+  return (usesCatalog(u, r) ? (same(u.title, u.match?.title) ? u.title : (u.match?.title ?? u.title)) : r.title.trim() || u.title) || u.orig_name;
+}
+
+export function trackInOfUpload(u: UploadOut, r: RowState, g: Group | null, confirmed: boolean): UploadTrackIn {
+  const by = usesCatalog(u, r);
+  return {
+    upload_id: u.id,
+    catalog: by,
+    also_title: r.also && by && !same(u.title, u.match?.title) ? u.title : null,
+    version_of_match: isVersion(u, r),
+    no_check: !!r.skip && !by,
+    title: r.title.trim(),
+    artist: r.artist.trim(),
+    year: toIntOrNull(r.year),
+    album_key: g && confirmed ? g.key : null,
+    cover: r.cover,
+    replace_track_id: r.replace && u.twin ? u.twin.track_id : null,
+  };
+}
+
+export function albumInOfGroup(g: Group, chosen: Record<string, AlbumChoice>, rowOf: (u: UploadOut) => RowState): UploadAlbumIn {
+  const a = albumOfGroup(g, chosen);
+  return {
+    key: g.key,
+    single: g.single,
+    title: g.single ? titleOfUpload(g.files[0], rowOf(g.files[0])) : a.title.trim() || g.title,
+    album_artist: a.artist.trim() || g.artist || 'Various Artists',
+    year: toIntOrNull(a.year),
+    release_of: g.release?.id ?? null,
+    cover_of_match: a.cover?.from === 'catalog' ? a.cover.upload : null,
+    cover_of_file: a.cover?.from === 'file' ? a.cover.upload : null,
+  };
+}
+
+export function asListenTrack(
+  u: UploadOut,
+  r: RowState,
+  g: Group | null,
+  chosen: Record<string, AlbumChoice>,
+  confirmed: boolean,
+): ListenTrack {
+  const by = usesCatalog(u, r);
+  const pic = pictureOfUpload(u, r, g, chosen);
+  return {
+    ref: `up:${u.id}`,
+    title: by ? (same(u.title, u.match?.title) ? u.title : (u.match?.title ?? u.title)) : r.title || u.title,
+    artist: by ? (u.match?.artists?.length ? u.match.artists.join(', ') : (u.match?.artist ?? '')) : r.artist,
+    cover_url: pic,
+    cover_small_url: pic,
+    album: g && confirmed ? albumOfGroup(g, chosen).title : undefined,
+    duration_s: u.duration_s ? Math.round(u.duration_s) : null,
+  };
 }

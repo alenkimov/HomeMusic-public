@@ -93,14 +93,6 @@ def gpu_status() -> GpuStatus | None:
         return None
 
 
-def gpu_free_mb() -> int | None:
-    """Free memory of GPU 0 as the driver sees it (NVML via nvidia-smi). Under WSL2 torch.cuda.mem_get_info()
-    counts only this process and reports a card filled by Windows programs as free; WDDM then spills into shared
-    system memory and both jobs crawl."""
-    st = gpu_status()
-    return st.free_mb if st is not None else None
-
-
 def own_gpu_mb() -> int:
     """VRAM reserved by this Python process on CUDA (MB), or 0 if CUDA is unused."""
     try:

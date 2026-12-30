@@ -39,9 +39,6 @@ _BY_CREDIT_PAT = (
 _COLON_CREDIT_RE = re.compile(rf"^{_COLON_CREDIT_PAT}$", re.I)
 _PHRASE_CREDIT_RE = re.compile(rf"^{_PHRASE_CREDIT_PAT}$", re.I)
 _BY_CREDIT_RE = re.compile(rf"^{_BY_CREDIT_PAT}$")
-CREDIT_LINE_RE = re.compile(
-    rf"^(?:(?i:{_COLON_CREDIT_PAT})|(?i:{_PHRASE_CREDIT_PAT})|{_BY_CREDIT_PAT})$"
-)
 
 _SECTION_WORD = (
     r"(?:verse|chorus|hook|bridge|intro|outro|pre-?chorus|post-?chorus|refrain|interlude|skit|solo|instrumental|part|strophe"

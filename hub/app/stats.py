@@ -25,7 +25,7 @@ from typing import BinaryIO, Literal, Protocol, TypedDict
 from zoneinfo import ZoneInfo
 
 from pydantic import Field
-from sqlalchemy import case, delete, func, or_, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -686,102 +686,11 @@ async def counts(s: AsyncSession, user_id: int) -> dict[str, int]:
     """Navidrome song id -> how many times the user listened to it, in all the time (the «Прослушивания» column)."""
     now = utcnow()
     excl = await load_excluded_set(s, user_id)
-    track_nd: dict[int, str | None] = {}
-    by_song: dict[str, int] = {}
-    by_ref: dict[str, int] = {}
-    by_fp: dict[str, int] = {}
-    for tid, nd, ref, fp in (await s.execute(
-        select(Track.id, TrackFile.nd_song_id, Track.ref, Track.fingerprint)
-        .outerjoin(TrackFile, (TrackFile.track_id == Track.id) & TrackFile.main)
-        .order_by(Track.id)
-    )).all():
-        track_nd[tid] = nd
-        if nd:
-            by_song[nd] = tid
-        if ref:
-            by_ref[ref] = tid
-        if fp and nd:
-            by_fp.setdefault(fp, tid)
-    by_spotify: dict[str, int] = dict((await s.execute(
-        select(TrackLink.external_id, TrackLink.track_id).where(TrackLink.service == "spotify")
-    )).all())
-
-    def resolve_nd(track_id: int | None, nd: str | None, ref: str | None) -> str | None:
-        tid = track_id if track_id in track_nd else None
-        if tid is None and nd:
-            tid = by_song.get(nd)
-        if tid is None and ref:
-            tid = by_ref.get(ref)
-        return track_nd.get(tid) if tid is not None else None
-
-    out: dict[str, int] = defaultdict(int)
-
-    # Hub playbacks aggregated per (device_id, playback_id) directly in PostgreSQL
-    meta_dur_text = PlayEvent.track_metadata["duration_s"].as_string()
-    meta_dur = case(
-        (meta_dur_text.op("~")(r"^[0-9]+(\.[0-9]+)?$"), PlayEvent.track_metadata["duration_s"].as_float()),
-        else_=None,
+    history_rows = await _grouped_history_counts(s, user_id, now)
+    out, _ = await stats_sql.auto_song_counts(
+        s, user_id, now, since=None, excluded=excl, history_counts=history_rows,
     )
-    playbacks = (await s.execute(
-        select(
-            func.min(PlayEvent.track_id),
-            func.min(PlayEvent.nd_song_id),
-            func.min(PlayEvent.ref),
-            func.max(PlayEvent.listened_ms),
-            func.coalesce(func.max(PlayEvent.duration_s).filter(PlayEvent.duration_s > 0), func.max(meta_dur)),
-        )
-        .where(
-            PlayEvent.user_id == user_id,
-            PlayEvent.ts <= now,
-            PlayEvent.kind.in_(LISTEN_KINDS),
-            PlayEvent.superseded_scrobble.is_(False),
-            PlayEvent.playback_id.is_not(None),
-            PlayEvent.device_id.is_not(None),
-        )
-        .group_by(PlayEvent.device_id, PlayEvent.playback_id)
-        .having(func.max(PlayEvent.listened_ms) >= TOUCHED_MS)
-    )).all()
-    for track_id, nd, ref, max_ms, duration in playbacks:
-        if max_ms is not None and max_ms >= listened_threshold_ms(duration):
-            resolved = resolve_nd(track_id, nd, ref)
-            if excl and excl.matches(track_id=track_id, ref=ref, nd_song_id=resolved or nd):
-                continue
-            if resolved:
-                out[resolved] += 1
-
-    # Navidrome scrobbles without playback_id/device_id
-    scrobbles = (await s.execute(
-        select(PlayEvent.track_id, PlayEvent.nd_song_id, PlayEvent.ref, func.count(PlayEvent.id))
-        .where(
-            PlayEvent.user_id == user_id,
-            PlayEvent.ts <= now,
-            PlayEvent.kind == "finish",
-            PlayEvent.client == "navidrome",
-            PlayEvent.superseded_scrobble.is_(False),
-            or_(PlayEvent.playback_id.is_(None), PlayEvent.device_id.is_(None)),
-        )
-        .group_by(PlayEvent.track_id, PlayEvent.nd_song_id, PlayEvent.ref)
-    )).all()
-    for track_id, nd, ref, n in scrobbles:
-        resolved = resolve_nd(track_id, nd, ref)
-        if excl and excl.matches(track_id=track_id, ref=ref, nd_song_id=resolved or nd):
-            continue
-        if resolved:
-            out[resolved] += int(n)
-
-    # Imported Spotify history (grouped in SQL and cached apart from PlayEvent)
-    for spotify_id, key, n in await _grouped_history_counts(s, user_id, now):
-        tid = by_spotify.get(spotify_id) if spotify_id and spotify_id in by_spotify else (
-            by_fp.get(key[2:]) if key.startswith("t:") else None
-        )
-        resolved = track_nd.get(tid) if tid is not None else None
-        sp_ref = f"sp:{spotify_id}" if spotify_id else (key if key.startswith("sp:") else None)
-        if excl and excl.matches(track_id=tid, ref=sp_ref, nd_song_id=resolved):
-            continue
-        if resolved:
-            out[resolved] += n
-
-    return dict(out)
+    return out
 
 
 async def auto(s: AsyncSession, user_id: int, kind: str, now: datetime | None = None) -> list[AutoSong]:

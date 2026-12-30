@@ -110,11 +110,6 @@ class Store:
                 self._db.executemany("UPDATE items SET status='running' WHERE key=?", [(k,) for k in keys])
         return [it for k in keys if (it := self.get(k))]
 
-    def release(self, keys: list[str]) -> None:
-        """Back to the queue without spending an attempt (the model could not be loaded)."""
-        with self._lock:
-            self._db.executemany("UPDATE items SET status='queued' WHERE key=? AND status='running'", [(k,) for k in keys])
-
     def finish(self, key: str, vector: np.ndarray, model: str, seconds: float) -> None:
         with self._lock:
             self._db.execute(

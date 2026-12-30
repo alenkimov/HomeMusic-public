@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Literal
 
 from sqlalchemy import func, or_, select
@@ -353,27 +354,7 @@ async def process_lab_track(track_id: int, *, probe_missing: bool = True) -> Non
             replacements = await select_lab_candidates(s, per_bucket=12, exclude_ids=have_now)
             rep_tid = next((tid for tid, b in replacements if b == target_bucket and tid not in have_now), None)
             if rep_tid is not None:
-                rep_lyr = await s.get(Lyrics, rep_tid)
-                rep_mf = await main_of(s, rep_tid)
-                rep_ana = await s.get(TrackAudioAnalysis, rep_mf.uid) if rep_mf else None
-                rep_vm, rep_iqr = _compute_before_metrics(rep_lyr, rep_ana)
-                s.add(LyricLabItem(
-                    track_id=rep_tid,
-                    bucket=target_bucket,
-                    status="queued",
-                    before_kind=rep_lyr.kind if rep_lyr else "none",
-                    before_source=rep_lyr.source if rep_lyr else None,
-                    before_offset_ms=rep_lyr.offset_ms if rep_lyr else 0,
-                    before_vocal_match=rep_vm,
-                    before_drift_iqr_ms=rep_iqr,
-                    before_lines_json=(
-                        [x for x in rep_lyr.lines_json if isinstance(x, dict)]
-                        if rep_lyr and isinstance(rep_lyr.lines_json, list)
-                        else None
-                    ),
-                    before_plain=rep_lyr.plain if rep_lyr else None,
-                    updated_at=utcnow(),
-                ))
+                s.add(await _build_lab_item(s, rep_tid, target_bucket, utcnow()))
                 await s.flush()
 
 
@@ -418,6 +399,30 @@ def ensure_runner_awake() -> bool:
     return True
 
 
+async def _build_lab_item(s: AsyncSession, track_id: int, bucket: str, now: datetime) -> LyricLabItem:
+    lyr = await s.get(Lyrics, track_id)
+    main_file = await main_of(s, track_id)
+    analysis = await s.get(TrackAudioAnalysis, main_file.uid) if main_file else None
+    vmatch, diqr = _compute_before_metrics(lyr, analysis)
+    return LyricLabItem(
+        track_id=track_id,
+        bucket=bucket,
+        status="queued",
+        before_kind=lyr.kind if lyr else "none",
+        before_source=lyr.source if lyr else None,
+        before_offset_ms=lyr.offset_ms if lyr else 0,
+        before_vocal_match=vmatch,
+        before_drift_iqr_ms=diqr,
+        before_lines_json=(
+            [x for x in lyr.lines_json if isinstance(x, dict)]
+            if lyr and isinstance(lyr.lines_json, list)
+            else None
+        ),
+        before_plain=lyr.plain if lyr else None,
+        updated_at=now,
+    )
+
+
 async def seed_and_start(s: AsyncSession, *, per_bucket: int = 10, reset: bool = False) -> int:
     """Populate the 40-track Stand across the 4 buckets and start the background audition runner."""
     if reset:
@@ -433,27 +438,7 @@ async def seed_and_start(s: AsyncSession, *, per_bucket: int = 10, reset: bool =
     for tid, bucket in picked:
         if tid in have_ids:
             continue
-        lyr = await s.get(Lyrics, tid)
-        main_file = await main_of(s, tid)
-        analysis = await s.get(TrackAudioAnalysis, main_file.uid) if main_file else None
-        vmatch, diqr = _compute_before_metrics(lyr, analysis)
-        s.add(LyricLabItem(
-            track_id=tid,
-            bucket=bucket,
-            status="queued",
-            before_kind=lyr.kind if lyr else "none",
-            before_source=lyr.source if lyr else None,
-            before_offset_ms=lyr.offset_ms if lyr else 0,
-            before_vocal_match=vmatch,
-            before_drift_iqr_ms=diqr,
-            before_lines_json=(
-                [x for x in lyr.lines_json if isinstance(x, dict)]
-                if lyr and isinstance(lyr.lines_json, list)
-                else None
-            ),
-            before_plain=lyr.plain if lyr else None,
-            updated_at=now,
-        ))
+        s.add(await _build_lab_item(s, tid, bucket, now))
         added += 1
     if not added:
         ready_items = list((await s.scalars(select(LyricLabItem).where(LyricLabItem.status == "error"))).all())
@@ -472,27 +457,7 @@ async def enqueue_custom_track(s: AsyncSession, track_id: int) -> LyricLabItem:
     item = await s.get(LyricLabItem, track_id)
     now = utcnow()
     if item is None:
-        lyr = await s.get(Lyrics, track_id)
-        main_file = await main_of(s, track_id)
-        analysis = await s.get(TrackAudioAnalysis, main_file.uid) if main_file else None
-        vmatch, diqr = _compute_before_metrics(lyr, analysis)
-        item = LyricLabItem(
-            track_id=track_id,
-            bucket="custom",
-            status="queued",
-            before_kind=lyr.kind if lyr else "none",
-            before_source=lyr.source if lyr else None,
-            before_offset_ms=lyr.offset_ms if lyr else 0,
-            before_vocal_match=vmatch,
-            before_drift_iqr_ms=diqr,
-            before_lines_json=(
-                [x for x in lyr.lines_json if isinstance(x, dict)]
-                if lyr and isinstance(lyr.lines_json, list)
-                else None
-            ),
-            before_plain=lyr.plain if lyr else None,
-            updated_at=now,
-        )
+        item = await _build_lab_item(s, track_id, "custom", now)
         s.add(item)
     else:
         item.status = "queued"

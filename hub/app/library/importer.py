@@ -30,6 +30,7 @@ from app.library import (
     files,
     importer,
     loudness,
+    probe,
     tagger,
     titles,
     track_names,
@@ -453,7 +454,8 @@ async def import_file(s: AsyncSession, src: Path, spec: ImportSpec, *, require_m
         file.music_start_ms = lm.music_start_ms
         file.music_end_ms = lm.music_end_ms
         file.loudness_checked_at = utcnow()
-    except Exception:
+    except (probe.ProbeError, TimeoutError, OSError, ValueError):
+        # Loudness metadata is optional on import; broken/unreadable audio falls back to background backfill.
         log.debug("importer: loudness analysis skipped for %s", dest.name, exc_info=True)
     s.add(track)
     await s.flush()

@@ -33,7 +33,6 @@ from app.library.navidrome import admin_client
 log = logging.getLogger(__name__)
 
 _HERE = Path(__file__).resolve().parent
-UNRELEASED = "Не выпущено"
 _RELEASE = re.compile(r"^(\d{4}\.\d{1,2}\.\d+)(?:\s+[—-]\s+(\d{4}-\d{2}-\d{2}))?\s*$")
 
 

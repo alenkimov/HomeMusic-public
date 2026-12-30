@@ -189,10 +189,6 @@ async def save_state(s: AsyncSession, st: BackupState) -> BackupState:
     return st
 
 
-def is_connected() -> bool:
-    return drive.vault_refresh_token() is not None
-
-
 async def connect_start(s: AsyncSession) -> ConnectInfo:
     """Request a Google Device OAuth code (`google.com/device`) and store it encrypted in the local vault."""
     _ = await load_state(s)

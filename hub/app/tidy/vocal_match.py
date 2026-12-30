@@ -104,16 +104,6 @@ def _is_troll_placeholder_lyrics(l_lines: list[str], w_lines: list[str], *, voca
     return len(unique_lines) <= 2 and len(l_words) <= 10 and len(w_words) >= 24
 
 
-async def _corroborated_external_lyric_sources(
-    s: AsyncSession, track_id: int, l_lines: list[str], primary_source: str | None, *, text_id: int | None = None,
-) -> int:
-    """Count distinct external human/catalog lyric providers corroborating `l_lines`."""
-    ext_count, _is_manual_lt = await vocal_candidates.corroborated_external_sources(
-        s, track_id, l_lines, primary_source=primary_source, text_id=text_id,
-    )
-    return ext_count
-
-
 async def _audit_open_wrong_lyrics(
     s: AsyncSession,
 ) -> tuple[

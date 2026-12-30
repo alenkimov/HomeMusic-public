@@ -124,7 +124,6 @@ class Prepared:
 @dataclass
 class Stats:
     songs: int = 0
-    seconds_gpu: float = 0.0
     last_rate: float | None = None  # songs per second of model time, last batch
 
 
@@ -189,7 +188,6 @@ class Worker:
         for it, w, v in zip(p.items, p.wavs, vecs, strict=True):
             self.store.finish(it.key, v, self.engine.name, len(w) / self.sr)
         self.stats.songs += len(p.items)
-        self.stats.seconds_gpu += dt
         self.stats.last_rate = len(p.items) / dt if dt > 0 else None
         log.info(
             "embedded %d in %.2f s on %s (%.1f songs/s; fetch+decode %.2f s)",
@@ -207,7 +205,9 @@ class Worker:
         try:
             await self.engine.ensure()
             return True
-        except Exception:
+        except (GpuBusy, RuntimeError, ValueError, OSError) as exc:
+            # Wait for GPU VRAM or transient model init errors to clear before claiming the next batch.
+            log.warning("model load deferred: %s: %s", type(exc).__name__, exc)
             await asyncio.sleep(self.s.retry_s)
             return False
 

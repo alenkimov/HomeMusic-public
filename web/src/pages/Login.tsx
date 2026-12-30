@@ -4,7 +4,7 @@ import type { MeOut, TelegramLoginStartOut } from '../api/types';
 import { BrandIcon } from '../components/BrandIcon';
 import { Icon } from '../components/Icon';
 import { AppLogoTile } from '../components/AppLogo';
-import { Button, Field, Notice, buttonClass } from '../components/ui';
+import { Button, Field, Notice, PasswordInput, buttonClass } from '../components/ui';
 import { useInterval } from '../lib/hooks';
 import { cancelIosWebAuth, isNativeIos, startIosWebAuth, supportsIosWebAuth } from '../lib/nativeIos';
 import { humanizePasskeyError, isPasskeySupported, loginWithPasskey, startConditionalPasskeyLogin } from '../lib/passkeys';
@@ -305,7 +305,6 @@ function PasswordResetFields({
   onSwitchChannel?: () => void;
   onResetAccount: () => void;
 }) {
-  const [showPassword, setShowPassword] = useState(false);
   return (
     <>
       <p className="text-sm text-muted">
@@ -328,31 +327,16 @@ function PasswordResetFields({
         />
       </Field>
       <Field label="Новый пароль" htmlFor="reset-new-password">
-        <div className="relative">
-          <input
-            id="reset-new-password"
-            name="new_password"
-            className="input pr-12"
-            type={showPassword ? 'text' : 'password'}
-            autoComplete="new-password"
-            minLength={6}
-            placeholder="Не короче 6 символов"
-            enterKeyHint="done"
-            {...(showPassword ? PLAIN_INPUT : {})}
-            value={newPassword}
-            onChange={(e) => onNewPasswordChange(e.target.value)}
-            required
-          />
-          <button
-            type="button"
-            aria-label={showPassword ? 'Скрыть пароль' : 'Показать пароль'}
-            aria-pressed={showPassword}
-            onClick={() => setShowPassword((v) => !v)}
-            className="absolute inset-y-0 right-1 grid w-11 place-items-center rounded-lg text-muted transition-colors hover:text-fg"
-          >
-            <Icon name={showPassword ? 'eyeOff' : 'eye'} size={18} />
-          </button>
-        </div>
+        <PasswordInput
+          id="reset-new-password"
+          name="new_password"
+          autoComplete="new-password"
+          minLength={6}
+          placeholder="Не короче 6 символов"
+          enterKeyHint="done"
+          value={newPassword}
+          onChange={onNewPasswordChange}
+        />
       </Field>
       <div className="flex flex-wrap gap-x-4">
         <button type="button" className="min-h-11 text-sm font-semibold text-accent disabled:text-dim" disabled={busy || wait > 0} onClick={onResend}>
@@ -700,29 +684,16 @@ export function LoginPage({ onLogin }: { onLogin: (me: MeOut) => void }) {
                 />
               </Field>
               <Field label="Пароль" htmlFor={passwordId}>
-                <div className="relative">
-                  <input
-                    id={passwordId}
-                    name="password"
-                    className="input pr-12"
-                    type={showPassword ? 'text' : 'password'}
-                    autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-                    enterKeyHint={newAccount ? 'next' : 'done'}
-                    {...(showPassword ? PLAIN_INPUT : {})}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    required
-                  />
-                  <button
-                    type="button"
-                    aria-label={showPassword ? 'Скрыть пароль' : 'Показать пароль'}
-                    aria-pressed={showPassword}
-                    onClick={() => setShowPassword((v) => !v)}
-                    className="absolute inset-y-0 right-1 grid w-11 place-items-center rounded-lg text-muted transition-colors hover:text-fg"
-                  >
-                    <Icon name={showPassword ? 'eyeOff' : 'eye'} size={18} />
-                  </button>
-                </div>
+                <PasswordInput
+                  id={passwordId}
+                  name="password"
+                  autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                  enterKeyHint={newAccount ? 'next' : 'done'}
+                  value={password}
+                  onChange={setPassword}
+                  shown={showPassword}
+                  onShownChange={setShowPassword}
+                />
                 {mode === 'login' && (emailSignup || telegramLogin) && (
                   <div className="mt-1 flex justify-end">
                     <button type="button" className="min-h-11 text-sm font-semibold text-accent" onClick={() => switchTo('reset')}>

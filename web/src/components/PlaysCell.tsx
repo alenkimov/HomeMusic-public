@@ -1,5 +1,6 @@
 import { TrackTitle } from './TrackTitle';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
+import { usePopoverDismiss } from '../lib/hooks';
 import { api } from '../api/client';
 import { fmtListened, fmtWhen, plural } from '../lib/format';
 import { useHubQuery } from '../lib/query';
@@ -32,18 +33,7 @@ export function PlaysCell({ songId, count, title, artist }: { songId?: string | 
   const [up, setUp] = useState(false);
   const [left, setLeft] = useState(false); // no room to the right: the window opens to the left of the number
   const ref = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: Event) => {
-      if (e instanceof KeyboardEvent ? e.key === 'Escape' : !ref.current?.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener('pointerdown', close);
-    document.addEventListener('keydown', close);
-    return () => {
-      document.removeEventListener('pointerdown', close);
-      document.removeEventListener('keydown', close);
-    };
-  }, [open]);
+  usePopoverDismiss(open, ref, () => setOpen(false));
   if (!songId || !count) return <span className="text-sm text-dim">—</span>;
   return (
     <span ref={ref} className="relative">

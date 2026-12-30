@@ -19,10 +19,12 @@ from app.quotas import limits_for
 from app.social import (
     UserTaste,
     compute_compatibility,
-    genre_anchors_for_map,
-    mds_2d,
     online_status,
     verdict_for,
+)
+from app.social_map import (
+    genre_anchors_for_map,
+    mds_2d,
 )
 
 

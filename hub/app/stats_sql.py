@@ -6,6 +6,7 @@ so worker loops (`for_you`, `listenbrainz`) and API requests never load the full
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
@@ -198,8 +199,9 @@ async def auto_song_counts(
     *,
     since: datetime | None,
     excluded: ExcludedTasteSet | None = None,
+    history_counts: Sequence[tuple[str | None, str, int]] | None = None,
 ) -> tuple[dict[str, int], dict[str, datetime]]:
-    """SQL-aggregated counted plays and latest timestamp per `nd_song_id` for `stats.auto()`."""
+    """SQL-aggregated counted plays and latest timestamp per `nd_song_id` for `stats.auto()` and `stats.counts()`."""
     track_nd: dict[int, str | None] = {}
     by_song: dict[str, int] = {}
     by_ref: dict[str, int] = {}
@@ -238,6 +240,16 @@ async def auto_song_counts(
         prev = last.get(nd)
         if prev is None or ts > prev:
             last[nd] = ts
+
+    def bump_spotify(spotify_id: str | None, key: str, n: int, ts: datetime) -> None:
+        tid = by_spotify.get(spotify_id) if spotify_id and spotify_id in by_spotify else (
+            by_fp.get(key[2:]) if key.startswith("t:") else None
+        )
+        resolved = track_nd.get(tid) if tid is not None else None
+        sp_ref = f"sp:{spotify_id}" if spotify_id else (key if key.startswith("sp:") else None)
+        if excluded and excluded.matches(track_id=tid, ref=sp_ref, nd_song_id=resolved):
+            return
+        bump(resolved, n, ts)
 
     meta_dur = meta_duration_expr()
     pb_q = (
@@ -295,31 +307,28 @@ async def auto_song_counts(
             continue
         bump(resolved_nd, int(n), max_ts)
 
-    lh_q = (
-        select(
-            ListenHistory.spotify_id,
-            ListenHistory.key,
-            func.count(ListenHistory.id),
-            func.max(ListenHistory.ts),
+    if history_counts is not None:
+        for spotify_id, key, n in history_counts:
+            bump_spotify(spotify_id, key, n, now)
+    else:
+        lh_q = (
+            select(
+                ListenHistory.spotify_id,
+                ListenHistory.key,
+                func.count(ListenHistory.id),
+                func.max(ListenHistory.ts),
+            )
+            .where(
+                ListenHistory.user_id == user_id,
+                ListenHistory.ts <= now,
+                ListenHistory.ms >= COUNTED_MS,
+            )
+            .group_by(ListenHistory.spotify_id, ListenHistory.key)
         )
-        .where(
-            ListenHistory.user_id == user_id,
-            ListenHistory.ts <= now,
-            ListenHistory.ms >= COUNTED_MS,
-        )
-        .group_by(ListenHistory.spotify_id, ListenHistory.key)
-    )
-    if since is not None:
-        lh_q = lh_q.where(ListenHistory.ts >= since)
-    for spotify_id, key, n, max_ts in (await s.execute(lh_q)).all():
-        tid = by_spotify.get(spotify_id) if spotify_id and spotify_id in by_spotify else (
-            by_fp.get(key[2:]) if key.startswith("t:") else None
-        )
-        resolved = track_nd.get(tid) if tid is not None else None
-        sp_ref = f"sp:{spotify_id}" if spotify_id else (key if key.startswith("sp:") else None)
-        if excluded and excluded.matches(track_id=tid, ref=sp_ref, nd_song_id=resolved):
-            continue
-        bump(resolved, int(n), max_ts)
+        if since is not None:
+            lh_q = lh_q.where(ListenHistory.ts >= since)
+        for spotify_id, key, n, max_ts in (await s.execute(lh_q)).all():
+            bump_spotify(spotify_id, key, int(n), max_ts)
 
     return counts, last
 

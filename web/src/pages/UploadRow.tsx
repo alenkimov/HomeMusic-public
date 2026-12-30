@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { usePopoverDismiss } from '../lib/hooks';
 import type { UploadOut } from '../api/types';
 import { Icon } from '../components/Icon';
 import { TrackTitle } from '../components/TrackTitle';
@@ -50,18 +51,7 @@ function TwinNote({ u, r, onChange }: { u: UploadOut; r: RowState; onChange: (pa
 export function TableHead({ cols, onCols }: { cols: Columns; onCols: (next: Columns) => void }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: Event) => {
-      if (e instanceof KeyboardEvent ? e.key === 'Escape' : !ref.current?.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener('pointerdown', close);
-    document.addEventListener('keydown', close);
-    return () => {
-      document.removeEventListener('pointerdown', close);
-      document.removeEventListener('keydown', close);
-    };
-  }, [open]);
+  usePopoverDismiss(open, ref, () => setOpen(false));
   return (
     <div ref={ref} className="relative mx-4 mt-3 grid h-8 items-center gap-2.5 pr-1 text-xs text-dim lg:mx-6" style={grid(cols)}>
       <span className="text-center">#</span>
@@ -265,10 +255,6 @@ export function FileRow({ u, r, desktop, cols, inAlbum, number, picture, picked,
     </span>
   );
   const ref = useRef<HTMLDivElement>(null);
-  const onMenuRef = useRef(onMenu);
-  useEffect(() => {
-    onMenuRef.current = onMenu;
-  }, [onMenu]);
   // the menu hangs under its ⋯ — or over it, where the foot of the window (the player's bar) would cut it
   const [up, setUp] = useState(false);
   const menuOpen = menu && desktop;
@@ -287,18 +273,7 @@ export function FileRow({ u, r, desktop, cols, inAlbum, number, picture, picked,
     const cut = rect.bottom > window.innerHeight - 8 || (!!over && !el.contains(over));
     if (cut && rect.top - rect.height - 48 > 0) setUp(true);
   }, [menuOpen]);
-  useEffect(() => {
-    if (!menu || !desktop) return;
-    const close = (e: Event) => {
-      if (e instanceof KeyboardEvent ? e.key === 'Escape' : !ref.current?.contains(e.target as Node)) onMenuRef.current(false);
-    };
-    document.addEventListener('pointerdown', close);
-    document.addEventListener('keydown', close);
-    return () => {
-      document.removeEventListener('pointerdown', close);
-      document.removeEventListener('keydown', close);
-    };
-  }, [menu, desktop]);
+  usePopoverDismiss(menuOpen, ref, () => onMenu(false));
   return (
     <div
       role="row"

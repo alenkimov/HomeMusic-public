@@ -1,11 +1,10 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { api } from '../api/client';
-import type { TrackOut } from '../api/types';
 import { useDesktop } from '../lib/desktop';
 import { getSavedListSearch, setSavedListSearch } from '../lib/listSearchStore';
 import { primeMobileSearchFocus } from '../lib/mobileSearch';
 import { useRoute } from '../lib/router';
-import { getTrackIndex, normalizeSearchText, searchTrackIndex } from '../lib/trackSearch';
+import { getTrackIndex, normalizeSearchText, searchTrackIndex, type SearchableTrack } from '../lib/trackSearch';
 import { useRegisterPullSearch } from '../lib/topPull';
 import { MobileSearchDock } from './MobileSearchDock';
 import { SearchPill } from './SearchPill';
@@ -217,7 +216,7 @@ export function useSearchField(
  * over title/artist/album ranked by relevance, plus lyrics matches (`/api/lyrics/search`) appended below so metadata
  * results never jump. */
 export function useListSearch(
-  tracks: readonly TrackOut[],
+  tracks: readonly SearchableTrack[],
   placeholder = 'Что ищем?',
   persistKey?: string,
   options?: SearchFieldOptions,

@@ -1,5 +1,6 @@
 import { TrackTitle } from '../components/TrackTitle';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { usePopoverDismiss } from '../lib/hooks';
 import { useSession } from '../lib/session';
 import { hasAnyPerm, hasPerm } from '../lib/permissions';
 import { api } from '../api/client';
@@ -65,18 +66,7 @@ function dayOf(iso?: string | null): string {
 function BarMenu({ icon, label, active, children }: { icon: IconName; label: string; active?: boolean; children: (close: () => void) => ReactNode }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: Event) => {
-      if (e instanceof KeyboardEvent ? e.key === 'Escape' : !ref.current?.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener('pointerdown', close);
-    document.addEventListener('keydown', close);
-    return () => {
-      document.removeEventListener('pointerdown', close);
-      document.removeEventListener('keydown', close);
-    };
-  }, [open]);
+  usePopoverDismiss(open, ref, () => setOpen(false));
   return (
     <div ref={ref} className="relative">
       <IconButton icon={icon} label={label} aria-expanded={open} onClick={() => setOpen((v) => !v)} className={active ? '!text-accent' : undefined} />
@@ -178,7 +168,7 @@ export function FilesPage({ trash = false }: { trash?: boolean }) {
   // the trash is searched by the same field: its rows stand in for the list's (a name, an artist, an album)
   const deleted = useMemo(() => gone.data ?? [], [gone.data]);
   const inTrash = only === 'trash';
-  const deletedRows = useMemo(() => deleted.map((d) => ({ ref: `trash:${d.id}`, title: d.title, artist: d.artist, album_title: d.album }) as unknown as FileRowOut), [deleted]);
+  const deletedRows = useMemo(() => deleted.map((d) => ({ ref: `trash:${d.id}`, title: d.title, artist: d.artist, album_title: d.album })), [deleted]);
   const search = useListSearch(inTrash ? deletedRows : listed, inTrash ? 'Название, исполнитель или альбом' : 'Название, исполнитель, альбом или строчка');
   const deletedShown = useMemo(() => (inTrash && search.found ? search.found.map((f) => deleted[f.index]).filter(Boolean) : deleted), [inTrash, search.found, deleted]);
   const shown = useMemo(() => (search.found ? search.found.map((f) => listed[f.index]) : listed), [search.found, listed]);

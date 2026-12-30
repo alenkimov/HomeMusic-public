@@ -244,14 +244,6 @@ def _tracklist_veto(a: CatalogAlbum, b: CatalogAlbum, people: artists.Reader | N
     return None
 
 
-def _all_codes(a: CatalogAlbum, b: CatalogAlbum, people: artists.Reader | None) -> bool:
-    """Every track of the one has the recording code of its pair in the other, of the same artist."""
-    pairs = list(zip(_ordered(a), _ordered(b), strict=False))
-    return bool(pairs) and all(
-        (e := recording_evidence(x, y, tolerance=TOLERANCE, people=people or artists.NOBODY_KNOWN)).same_code
-        and e.artist_similarity == 1 for x, y in pairs)
-
-
 def compatible(a: CatalogAlbum, b: CatalogAlbum, *, linked_profiles: bool = False,
                people: artists.Reader | None = None) -> bool:
     """Nothing rules out that the two are one release (`_veto`)."""

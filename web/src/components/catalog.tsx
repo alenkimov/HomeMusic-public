@@ -2,6 +2,7 @@ import { TrackTitle } from './TrackTitle';
 import { CatalogCorrectionMark } from './CatalogCorrectionMark';
 import { titleWithVersion, useVersionLabel } from '../lib/versionLabels';
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { usePopoverDismiss } from '../lib/hooks';
 import { useOfHiddenArtist } from '../lib/dislikes';
 import { KeptMark, useUnreachable } from './Offline';
 import { FileInfo } from './FileInfo';
@@ -663,18 +664,12 @@ export function TrackTableHeader({ numbered = false, album = false, added = fals
   const ref = useRef<HTMLDivElement>(null);
   const showTable = desktop && !table?.compact;
   const menuOpen = open && showTable;
+  usePopoverDismiss(menuOpen, ref, () => setOpen(false));
   useEffect(() => {
     if (!menuOpen) return;
-    const close = (e: Event) => {
-      if (e instanceof KeyboardEvent ? e.key === 'Escape' : !ref.current?.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener('pointerdown', close);
-    document.addEventListener('keydown', close);
     document.body.dataset.colsMenu = '1'; // the list's floating search button steps aside (ListSearch.tsx)
     return () => {
       delete document.body.dataset.colsMenu;
-      document.removeEventListener('pointerdown', close);
-      document.removeEventListener('keydown', close);
     };
   }, [menuOpen]);
   if (!showTable) return null;

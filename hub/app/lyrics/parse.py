@@ -12,6 +12,7 @@ from typing import Any
 import yaml
 
 from app.lyrics.parse_rich import (
+    _build_bg_entry,
     _finalize_words,
     _is_opposite_agent,
     _normalize_opposite,
@@ -243,16 +244,8 @@ def parse_lyricsplus(rows: Any) -> list[Line]:
         if _is_opposite_agent(str(singer) if singer else None):
             line["opposite"] = True
 
-        if bg_raw:
-            bg_words, bg_text = _finalize_words(bg_raw)
-            if bg_text:
-                bg_entry: Line = {"t": bg_words[0]["t"], "text": bg_text}
-                bg_ends = [e for w in bg_words if isinstance(e := w.get("end"), int)]
-                if bg_ends:
-                    bg_entry["end"] = max(bg_ends)
-                if len(bg_words) > 1 or any(w.get("end") for w in bg_words):
-                    bg_entry["words"] = bg_words
-                line["bg"] = [bg_entry]
+        if (bg_entry := _build_bg_entry(bg_raw)) is not None:
+            line["bg"] = [bg_entry]
         out.append(line)
     out.sort(key=lambda x: x["t"])
     return _normalize_opposite(out)
