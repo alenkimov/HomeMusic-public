@@ -4,8 +4,23 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Resp
 from PIL import Image
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import account_security, accounts, appearance, auth, avatars, events, guard, links, mailer, passkeys
+from app import (
+    account_security,
+    accounts,
+    api_tokens,
+    appearance,
+    auth,
+    avatars,
+    events,
+    guard,
+    links,
+    mailer,
+    passkeys,
+)
 from app.api.schemas.auth import (
+    ApiTokenCreatedOut,
+    ApiTokenCreateIn,
+    ApiTokenOut,
     AppearanceOut,
     AppearanceUpdateIn,
     AuthOptionsOut,
@@ -40,7 +55,7 @@ from app.api.schemas.auth import (
 from app.api.schemas.common import OkOut
 from app.config import get_settings
 from app.db import get_session
-from app.models.accounts import User, UserPasskey
+from app.models.accounts import ApiToken, User, UserPasskey
 from app.permissions import effective_permissions, effective_role
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -221,6 +236,54 @@ async def revoke_other_sessions(
 ) -> RevokeSessionsOut:
     revoked, count = await account_security.revoke_other_sessions(s, user.id, request.cookies.get(auth.COOKIE))
     return RevokeSessionsOut(revoked=revoked, sessions_count=count)
+
+
+def _api_token_out(row: ApiToken) -> ApiTokenOut:
+    return ApiTokenOut(
+        id=row.id,
+        name=row.name,
+        token_prefix=row.token_prefix,
+        scopes=list(row.scopes or ()),
+        created_at=row.created_at,
+        last_used_at=row.last_used_at,
+        expires_at=row.expires_at,
+    )
+
+
+@router.get("/tokens", response_model=list[ApiTokenOut])
+async def list_api_tokens(
+    user: User = Depends(auth.session_user),
+    s: AsyncSession = Depends(get_session, scope="function"),
+) -> list[ApiTokenOut]:
+    rows = await api_tokens.list_tokens(s, user.id)
+    return [_api_token_out(r) for r in rows]
+
+
+@router.post("/tokens", response_model=ApiTokenCreatedOut, status_code=201)
+async def create_api_token(
+    body: ApiTokenCreateIn,
+    user: User = Depends(auth.session_user),
+    s: AsyncSession = Depends(get_session, scope="function"),
+) -> ApiTokenCreatedOut:
+    row, plaintext = await api_tokens.create_token(
+        s,
+        user,
+        name=body.name,
+        expires_in_days=body.expires_in_days,
+        scopes=body.scopes,
+    )
+    return ApiTokenCreatedOut(**_api_token_out(row).model_dump(), token=plaintext)
+
+
+@router.delete("/tokens/{token_id}", response_model=OkOut)
+async def revoke_api_token(
+    token_id: int,
+    user: User = Depends(auth.session_user),
+    s: AsyncSession = Depends(get_session, scope="function"),
+) -> OkOut:
+    token_hash = await api_tokens.revoke_token(s, user.id, token_id)
+    auth.invalidate_auth_cache(user_id=user.id, token_hash=token_hash)
+    return OkOut()
 
 
 @router.post("/login", response_model=MeOut)

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -14,7 +13,7 @@ from mutagen import MutagenError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import light, links, playlists, quotas, telegram, telegram_chats
+from app import external_api, light, links, playlists, quotas, telegram, telegram_chats
 from app.auth import user_navidrome
 from app.catalog import release_records
 from app.config import get_settings
@@ -35,7 +34,7 @@ MEDIA_GROUP_MAX_ITEMS = 10
 MEDIA_GROUP_MAX_BYTES = 45 * 1024 * 1024
 COLLECTION_COVER_PX = playlists.COLLAGE_MAX_PX
 COLLECTION_COVER_MAX_BYTES = 20 * 1024 * 1024
-TELEGRAM_AUDIO_SUFFIXES = frozenset({".mp3", ".m4a"})
+TELEGRAM_AUDIO_SUFFIXES = external_api.TELEGRAM_AUDIO_SUFFIXES
 
 
 @dataclass(frozen=True)
@@ -67,31 +66,13 @@ async def prepare_audio(src: Path, track_id: int) -> tuple[Path, bool]:
     """Return `(path, is_light)` guaranteed to be `.mp3` or AAC `.m4a` within Telegram's 50 MB bot limit."""
     stat = await asyncio.to_thread(src.stat)
     ident = f"lib:{track_id}:{stat.st_size}:{stat.st_mtime_ns}"
-    oversize = stat.st_size > telegram.MAX_FILE_BYTES
-    suffix = src.suffix.lower()
-    needs_transcode = oversize or suffix not in TELEGRAM_AUDIO_SUFFIXES
-    if not needs_transcode and suffix == ".m4a":
-        codec = await light.codec(src, ident)
-        if codec not in (None, "aac", "mp3"):
-            needs_transcode = True
-    if not needs_transcode:
-        return src, False
-
-    encodings = (light.AAC,) if oversize else (light.PLAYABLE, light.AAC)
-    last_err: Exception | None = None
-    for enc in encodings:
-        try:
-            copy = await asyncio.wait_for(light.convert(src, ident, enc), timeout=LIGHT_WAIT_S)
-        except (RuntimeError, OSError, TimeoutError) as e:
-            last_err = e
-            log.warning("telegram: %s conversion of %s failed: %r", enc.name, src.name, e)
-            continue
-        if (await asyncio.to_thread(copy.stat)).st_size <= telegram.MAX_FILE_BYTES:
-            return copy, oversize
-
-    if oversize:
-        raise HTTPException(413, "Файл больше 50 МБ — Telegram не принимает такие от ботов")
-    raise HTTPException(502, "Не удалось подготовить аудиофайл для Telegram") from last_err
+    prepared = await external_api.prepare_telegram_audio_path(
+        src,
+        ident,
+        max_bytes=telegram.MAX_FILE_BYTES,
+        wait_s=LIGHT_WAIT_S,
+    )
+    return prepared.path, prepared.is_light
 
 
 async def _force_aac(src: Path, track_id: int) -> Path | None:
@@ -179,10 +160,10 @@ async def _prepare_track_batches(
                 cov = None
             version_label = await label_of(s, entry.track.id)
             display_title = f"{entry.track.title} ({version_label})" if version_label else entry.track.title
-            fname = re.sub(r'[\\/:*?"<>|\x00-\x1f]', " ", f"{entry.track.artist} - {entry.track.title}").strip()[:120] or "track"
+            fname = external_api.safe_filename(entry.track.artist, entry.track.title, entry.path.suffix.lower())
             out_items.append(telegram.PlaylistAudioItem(
                 path=entry.path,
-                filename=f"{fname}{entry.path.suffix.lower()}",
+                filename=fname,
                 title=display_title,
                 performer=entry.track.artist,
                 duration_s=entry.track.duration_s,

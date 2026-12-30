@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import shutil
+from collections.abc import Sequence
 from datetime import timedelta
 from typing import Any
 
@@ -129,7 +130,7 @@ async def stats(s: AsyncSession, imp: Import, colls: list[ImportCollection]) -> 
     return out
 
 
-async def _destinations(s: AsyncSession, imp: Import, colls: list[ImportCollection]) -> list[ImportDestinationOut]:
+async def _destinations(s: AsyncSession, imp: Import, colls: Sequence[ImportCollection]) -> list[ImportDestinationOut]:
     if imp.started_at is None:
         return []
     extra = (imp.options_json or {}).get("extra") or {}

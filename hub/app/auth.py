@@ -14,11 +14,12 @@ from sqlalchemy import case, delete
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import relay
+from app import api_tokens, relay
+from app.api_tokens import UserSnapshot, snapshot_user, user_from_snapshot
 from app.config import get_settings
 from app.db import get_session
 from app.library.navidrome import AuthError, NavidromeClient
-from app.models.accounts import ND_USERNAME_KEY, Session, User, UserRole
+from app.models.accounts import ND_USERNAME_KEY, Session, User
 from app.models.base import utcnow
 from app.permissions import PermKey, effective_role, has_any_perm, has_perm
 from app.security import decrypt, encrypt, hash_token, new_token
@@ -29,31 +30,7 @@ SEEN_EVERY = timedelta(minutes=2)  # how often a request refreshes User.last_see
 RENEW_EVERY = timedelta(days=1)  # sliding 365-day renewal cadence (keeps active devices signed in without write churn)
 SESSION_CACHE_TTL_S = 60.0
 SESSION_CACHE_MAX = 2048
-
-
-@dataclass(frozen=True, slots=True)
-class _UserSnapshot:
-    id: int
-    nd_username: str
-    nd_password_enc: str
-    is_admin: bool
-    role: UserRole
-    permissions: tuple[str, ...]
-    quota_tracks: int | None
-    quota_download_gb: float | None
-    quota_upload_gb: float | None
-    quota_upload_files: int | None
-    quota_tg_share_tracks: int | None
-    created_at: datetime
-    email: str | None
-    last_seen_at: datetime | None
-    tg_with_lyrics: bool
-    bio: str | None
-    avatar_key: str | None
-    banner_key: str | None
-    show_stats: bool
-    show_playlists: bool
-    show_online: bool
+_PAT_FORBIDDEN_PREFIXES = ("/api/admin", "/api/auth", "/api/telegram", "/api/backup")
 
 
 @dataclass(slots=True)
@@ -61,62 +38,10 @@ class _CachedSession:
     user_id: int
     session_expires_at: datetime
     cached_at_mono: float
-    user: _UserSnapshot
+    user: UserSnapshot
 
 
 _session_cache: OrderedDict[str, _CachedSession] = OrderedDict()
-
-
-def _snapshot_user(user: User) -> _UserSnapshot:
-    return _UserSnapshot(
-        id=user.id,
-        nd_username=user.nd_username,
-        nd_password_enc=user.nd_password_enc,
-        is_admin=user.is_admin,
-        role=user.role,
-        permissions=tuple(user.permissions or ()),
-        quota_tracks=user.quota_tracks,
-        quota_download_gb=user.quota_download_gb,
-        quota_upload_gb=user.quota_upload_gb,
-        quota_upload_files=user.quota_upload_files,
-        quota_tg_share_tracks=user.quota_tg_share_tracks,
-        created_at=user.created_at,
-        email=user.email,
-        last_seen_at=user.last_seen_at,
-        tg_with_lyrics=user.tg_with_lyrics,
-        bio=user.bio,
-        avatar_key=user.avatar_key,
-        banner_key=user.banner_key,
-        show_stats=user.show_stats,
-        show_playlists=user.show_playlists,
-        show_online=user.show_online,
-    )
-
-
-def _user_from_snapshot(snap: _UserSnapshot) -> User:
-    return User(
-        id=snap.id,
-        nd_username=snap.nd_username,
-        nd_password_enc=snap.nd_password_enc,
-        is_admin=snap.is_admin,
-        role=snap.role,
-        permissions=list(snap.permissions),
-        quota_tracks=snap.quota_tracks,
-        quota_download_gb=snap.quota_download_gb,
-        quota_upload_gb=snap.quota_upload_gb,
-        quota_upload_files=snap.quota_upload_files,
-        quota_tg_share_tracks=snap.quota_tg_share_tracks,
-        created_at=snap.created_at,
-        email=snap.email,
-        last_seen_at=snap.last_seen_at,
-        tg_with_lyrics=snap.tg_with_lyrics,
-        bio=snap.bio,
-        avatar_key=snap.avatar_key,
-        banner_key=snap.banner_key,
-        show_stats=snap.show_stats,
-        show_playlists=snap.show_playlists,
-        show_online=snap.show_online,
-    )
 
 
 def _store_cached_session(token_hash: str, sess_expires_at: datetime, user: User, now_mono: float) -> None:
@@ -130,13 +55,14 @@ def _store_cached_session(token_hash: str, sess_expires_at: datetime, user: User
         user_id=user.id,
         session_expires_at=sess_expires_at,
         cached_at_mono=now_mono,
-        user=_snapshot_user(user),
+        user=snapshot_user(user),
     )
     _session_cache.move_to_end(token_hash)
 
 
 def clear_auth_cache() -> None:
     _session_cache.clear()
+    api_tokens.clear_cache()
 
 
 def invalidate_auth_cache(
@@ -152,6 +78,7 @@ def invalidate_auth_cache(
             _session_cache.pop(k, None)
     if user_id is None and token_hash is None:
         _session_cache.clear()
+    api_tokens.invalidate_cache(user_id=user_id, token_hash=token_hash)
     if broadcast:
         relay.send("auth_invalidate", user_id=user_id, token_hash=token_hash)
 
@@ -257,7 +184,40 @@ async def logout(s: AsyncSession, request: Request, response: Response) -> None:
     response.delete_cookie(COOKIE, path="/")
 
 
-async def current_user(request: Request, s: AsyncSession = Depends(get_session, scope="function")) -> User:
+def _extract_bearer_pat(request: Request) -> str | None:
+    raw = request.headers.get("authorization")
+    if not raw:
+        return None
+    scheme, _, value = raw.partition(" ")
+    token = value.strip()
+    if scheme.lower() == "bearer" and token.startswith(api_tokens.PAT_PREFIX):
+        return token
+    return None
+
+
+def _has_bearer_header(request: Request) -> bool:
+    raw = request.headers.get("authorization") or ""
+    return raw.partition(" ")[0].lower() == "bearer"
+
+
+def _path_forbidden_for_pat(path: str) -> bool:
+    return any(path == prefix or path.startswith(f"{prefix}/") for prefix in _PAT_FORBIDDEN_PREFIXES)
+
+
+async def _authenticate_pat(request: Request, s: AsyncSession, token: str) -> tuple[User, tuple[str, ...]]:
+    hit = await api_tokens.authenticate_bearer(s, token)
+    if hit is None:
+        raise HTTPException(401, "Неверный или отозванный ключ доступа")
+    user, scopes, token_id = hit
+    if (expected := request.headers.get(ACCOUNT_HEADER)) and expected != str(user.id):
+        raise HTTPException(401, "Аккаунт изменился")
+    request.state.is_pat = True
+    request.state.pat_scopes = scopes
+    request.state.pat_id = token_id
+    return user, scopes
+
+
+async def _cookie_user(request: Request, s: AsyncSession) -> User:
     token = request.cookies.get(COOKIE)
     if not token:
         raise HTTPException(401, "Требуется вход")
@@ -280,7 +240,8 @@ async def current_user(request: Request, s: AsyncSession = Depends(get_session, 
                 if expected is not None and expected != str(entry.user_id):
                     raise HTTPException(401, "Аккаунт изменился")
                 _session_cache.move_to_end(token_hash)
-                return _user_from_snapshot(entry.user)
+                request.state.is_pat = False
+                return user_from_snapshot(entry.user)
             _session_cache.pop(token_hash, None)
 
     sess = await s.get(Session, token_hash)
@@ -308,7 +269,42 @@ async def current_user(request: Request, s: AsyncSession = Depends(get_session, 
     else:
         # Mutating endpoints may edit the attached User row directly; clear stale GET snapshots locally.
         invalidate_auth_cache(user_id=user.id, broadcast=False)
+    request.state.is_pat = False
     return user
+
+
+async def current_user(request: Request, s: AsyncSession = Depends(get_session, scope="function")) -> User:
+    if bearer := _extract_bearer_pat(request):
+        user, scopes = await _authenticate_pat(request, s, bearer)
+        if request.method not in ("GET", "HEAD"):
+            raise HTTPException(403, "Ключ доступа разрешает только чтение")
+        if _path_forbidden_for_pat(request.url.path):
+            raise HTTPException(403, "Ключ доступа не подходит для этого раздела")
+        if "ext:audio" not in scopes:
+            raise HTTPException(403, "Ключ доступа не имеет нужных прав")
+        return user
+    if _has_bearer_header(request):
+        raise HTTPException(401, "Неверный ключ доступа")
+    return await _cookie_user(request, s)
+
+
+async def session_user(request: Request, s: AsyncSession = Depends(get_session, scope="function")) -> User:
+    """Require an interactive cookie session — rejects Bearer PATs even when a cookie is also attached."""
+    if _extract_bearer_pat(request) or _has_bearer_header(request):
+        raise HTTPException(403, "Это действие доступно только в браузерной сессии")
+    return await _cookie_user(request, s)
+
+
+async def ext_audio_user(request: Request, s: AsyncSession = Depends(get_session, scope="function")) -> User:
+    """Allow a scoped `ext:audio` Bearer PAT or an interactive cookie session."""
+    if bearer := _extract_bearer_pat(request):
+        user, scopes = await _authenticate_pat(request, s, bearer)
+        if "ext:audio" not in scopes:
+            raise HTTPException(403, "Ключ доступа не имеет права ext:audio")
+        return user
+    if _has_bearer_header(request):
+        raise HTTPException(401, "Неверный ключ доступа")
+    return await _cookie_user(request, s)
 
 
 async def _fresh_rbac_user(user: User, s: AsyncSession) -> User:
@@ -376,6 +372,7 @@ __all__ = [
     "create_session",
     "current_user",
     "ensure_perm",
+    "ext_audio_user",
     "has_perm",
     "invalidate_auth_cache",
     "is_https",
@@ -383,6 +380,7 @@ __all__ = [
     "logout",
     "require_perm",
     "require_staff",
+    "session_user",
     "set_session_cookie",
     "user_navidrome",
 ]

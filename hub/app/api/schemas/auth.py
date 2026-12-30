@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, StringConstraints, model_validator
 
-from app.models.accounts import RecentKind, UserRole
+from app.models.accounts import ApiTokenScope, RecentKind, UserRole
 from app.schema import Schema
 
 
@@ -146,6 +146,30 @@ class TelegramLoginPollOut(Schema):
 class RevokeSessionsOut(Schema):
     revoked: int
     sessions_count: int
+
+
+def _default_ext_scopes() -> list[ApiTokenScope]:
+    return ["ext:audio"]
+
+
+class ApiTokenCreateIn(Schema):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+    expires_in_days: int | None = Field(default=None, ge=1, le=3650)
+    scopes: list[ApiTokenScope] = Field(default_factory=_default_ext_scopes, min_length=1, max_length=4)
+
+
+class ApiTokenOut(Schema):
+    id: int
+    name: str
+    token_prefix: str
+    scopes: list[str]
+    created_at: datetime
+    last_used_at: datetime | None = None
+    expires_at: datetime | None = None
+
+
+class ApiTokenCreatedOut(ApiTokenOut):
+    token: str
 
 
 class RegisterIn(Schema):

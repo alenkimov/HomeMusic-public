@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import html
-import io
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -26,17 +25,16 @@ from aiogram.exceptions import (
 )
 from aiogram.types import BufferedInputFile, FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup, InputMediaAudio
 from aiogram.utils.token import TokenValidationError, validate_token
-from PIL import Image
 
-from app import outbound
+from app import external_api, outbound
 from app.config import get_settings
 from app.errors import ExternalError
 
 log = logging.getLogger(__name__)
 
 HOST = "api.telegram.org"
-MAX_FILE_BYTES = 50 * 1024 * 1024  # what a bot may upload
-THUMB_PX = 320  # Telegram's limit for a thumbnail: a JPEG of at most 320 px and 200 kB
+MAX_FILE_BYTES = external_api.TELEGRAM_MAX_FILE_BYTES  # what a bot may upload
+THUMB_PX = external_api.TELEGRAM_THUMB_PX  # Telegram's limit for a thumbnail: a JPEG of at most 320 px and 200 kB
 SEND_WAIT_S = 300
 CAPTION_MAX = 1024  # of an audio's caption
 MESSAGE_MAX = 4096
@@ -135,17 +133,7 @@ def chat_name(chat: Any) -> str:
 
 
 def thumbnail(cover: bytes | None) -> bytes | None:
-    if not cover:
-        return None
-    try:
-        im = Image.open(io.BytesIO(cover)).convert("RGB")
-        im.thumbnail((THUMB_PX, THUMB_PX))
-        out = io.BytesIO()
-        im.save(out, "JPEG", quality=85)
-        return out.getvalue()
-    except (OSError, ValueError, Image.DecompressionBombError) as e:
-        log.info("telegram: no thumbnail: %r", e)
-        return None
+    return external_api.telegram_thumbnail(cover)
 
 
 def _tg_len(text: str) -> int:

@@ -55,6 +55,9 @@ export type PasskeyLoginVerifyIn = Schemas['PasskeyLoginVerifyIn'];
 export type PasskeyOut = Schemas['PasskeyOut'];
 export type PasskeyListOut = Schemas['PasskeyListOut'];
 export type IosHandoffOut = Schemas['IosHandoffOut'];
+export type ApiTokenCreateIn = Schemas['ApiTokenCreateIn'];
+export type ApiTokenOut = Schemas['ApiTokenOut'];
+export type ApiTokenCreatedOut = Schemas['ApiTokenCreatedOut'];
 
 // --- admin ---------------------------------------------------------------------------------
 

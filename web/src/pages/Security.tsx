@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { api, errorMessage } from '../api/client';
 import type { SecurityStatusOut } from '../api/types';
+import { ApiTokensCard } from '../components/ApiTokensCard';
 import { BrandIcon } from '../components/BrandIcon';
 import { Icon } from '../components/Icon';
 import { PasskeysCard } from '../components/PasskeysCard';
@@ -809,6 +810,7 @@ export function SecurityPage() {
             <EmailSecuritySection sec={sec} onUpdated={applyUpdated} onRefreshSession={refresh} />
             <PasswordSecuritySection username={me.username} sec={sec} onUpdated={applyUpdated} onReload={() => query.reload()} onRefreshSession={refresh} />
             <PasskeysCard />
+            <ApiTokensCard />
             <SessionsSecuritySection sec={sec} onUpdated={applyUpdated} />
           </>
         )}

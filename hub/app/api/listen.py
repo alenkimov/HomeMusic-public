@@ -34,19 +34,21 @@ router = APIRouter(prefix="/api/listen", tags=["listen"])
 
 
 @router.get("", response_model=ListenOut)
-async def resolve(ref: str, ahead: Literal["whole", "head"] | None = None, cant: str | None = None,
-                  can: str | None = None, user: User = Depends(current_user)):
+async def resolve(ref: str, request: Request, ahead: Literal["whole", "head"] | None = None, cant: str | None = None,
+                  can: str | None = None, side_effects: bool = True, user: User = Depends(current_user)):
     """Picks the file (may take a while: providers are searched), then the client plays `stream_url`. `ahead`: the
     client's queue plays the track soon — the Hub opens the file and copies it to its disk now (`listen.load_ahead`):
     "whole" for the track that plays next, "head" for the ones after it (their start only). `cant`, `can`: as of the
     stream — the next track in a format the player cannot play gets its copy now."""
+    effective_side_effects = side_effects and not bool(getattr(request.state, "is_pat", False))
     try:
         c = await listen_resolve.choose(ref, background=ahead == "head")
     except state.ListenError as e:
-        if isinstance(e, state.RecordingUnavailable):
+        if effective_side_effects and isinstance(e, state.RecordingUnavailable):
             bus.publish(user.id, "recording", {"ref": ref, "unavailable": True})
         raise HTTPException(e.status, str(e)) from e
-    bus.publish(user.id, "recording", {"ref": ref, "unavailable": False})
+    if effective_side_effects:
+        bus.publish(user.id, "recording", {"ref": ref, "unavailable": False})
     cand = c.candidate
     async with session_scope() as s:
         track_id = None
@@ -60,6 +62,9 @@ async def resolve(ref: str, ahead: Literal["whole", "head"] | None = None, cant:
         listen_ahead.load_ahead(c, whole=ahead == "whole", cant=listen.parse_cant(cant), can=listen.parse_can(can),
                                 bitrate_kbps=own.bitrate_kbps if own else c.bitrate_kbps)
     file = file_out(own) if own else None
+    stream_url = f"/api/listen/stream?ref={quote(c.ref, safe='')}"
+    if not side_effects:
+        stream_url += "&side_effects=0"
     return ListenOut(
         ref=c.ref,
         kind=c.kind,
@@ -82,7 +87,7 @@ async def resolve(ref: str, ahead: Literal["whole", "head"] | None = None, cant:
         music_end_ms=file.music_end_ms if file else None,
         bpm=file.bpm if file else None,
         musical_key=file.musical_key if file else None,
-        stream_url=f"/api/listen/stream?ref={quote(c.ref, safe='')}",
+        stream_url=stream_url,
     )
 
 
@@ -161,7 +166,7 @@ def accel_path(request: Request, path: Path) -> str | None:
     return _resolve_accel(path, s.music_root, s.data_dir)
 
 
-async def _accel_path_async(request: Request, path: Path) -> str | None:
+async def accel_path_async(request: Request, path: Path) -> str | None:
     if not _can_accel(request):
         return None
     s = get_settings()
@@ -170,14 +175,17 @@ async def _accel_path_async(request: Request, path: Path) -> str | None:
 
 @router.get("/stream", response_class=Response)
 async def stream(ref: str, request: Request, q: str | None = None, cant: str | None = None, can: str | None = None,
-                 fresh: bool = False, v: str | None = None, user: User = Depends(current_user)):
+                 fresh: bool = False, v: str | None = None, side_effects: bool = True, user: User = Depends(current_user)):
     """Audio of the chosen file (Range → 206): the library file, the server copy of the picked file (read while
     it downloads), or the copy of a file of a source without plain HTTP audio.
     `q=mobile`: the light variant for a metered network (Opus copy of a heavy file, `app.light`); the answer says
     which variant it is in `X-HomeMusic-Variant`.
     `cant=ogg,webm,flac`: the formats the player cannot play — a file in one of them comes as its copy (m4a): Opus put
-    into MP4 as it is if the player says `can=opus-mp4`, else AAC."""
-    activity.note()  # played, or fetched to a device: background work gives way (`app.activity`)
+    into MP4 as it is if the player says `can=opus-mp4`, else AAC.
+    `side_effects=0` (always forced for Bearer PAT requests): skip `activity.note()` and `core.listened()`."""
+    effective_side_effects = side_effects and not bool(getattr(request.state, "is_pat", False))
+    if effective_side_effects:
+        activity.note()  # played, or fetched to a device: background work gives way (`app.activity`)
     rng = request.headers.get("range") or ""
     # the app loads the next tracks of its queue ahead (`X-HomeMusic-Prefetch`): that is no listen yet, its
     # `start` event is (app/api/plays.py), and its server copy waits for those of played tracks
@@ -186,12 +194,12 @@ async def stream(ref: str, request: Request, q: str | None = None, cant: str | N
         await listen.forget(ref)
     try:
         m = await listen.open_media(ref, rng or None, ahead=ahead, quality=q, cant=listen.parse_cant(cant),
-                                    can=listen.parse_can(can))
+                                    can=listen.parse_can(can), record_heard=effective_side_effects)
     except state.ListenError as e:
-        if isinstance(e, state.RecordingUnavailable):
+        if effective_side_effects and isinstance(e, state.RecordingUnavailable):
             bus.publish(user.id, "recording", {"ref": ref, "unavailable": True})
         raise HTTPException(e.status, str(e)) from e
-    if m.choice.kind == "full" and not ahead and (not rng or rng.startswith("bytes=0-")):
+    if effective_side_effects and m.choice.kind == "full" and not ahead and (not rng or rng.startswith("bytes=0-")):
         # Run off the response path so Range: bytes=0-1 headers return without waiting on DB writes.
         state._spawn(core.listened(user.id, ref))
     variant = {"X-HomeMusic-Listen-Kind": m.choice.kind}
@@ -203,7 +211,7 @@ async def stream(ref: str, request: Request, q: str | None = None, cant: str | N
         variant["X-HomeMusic-Variant"] = m.variant
     if m.path is not None:
         media_type = m.media_type or listen_ahead.local_media_type(m.path)
-        if (inner := await _accel_path_async(request, m.path)) is not None:
+        if (inner := await accel_path_async(request, m.path)) is not None:
             # the gateway (Caddy) sends the file itself: the Hub has only said which one (`accel_path`)
             return Response(status_code=200, headers={
                 "Cache-Control": "no-store", **variant, "X-Accel-Redirect": inner,

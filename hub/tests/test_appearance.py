@@ -536,16 +536,16 @@ async def test_ui_prefs_sync_lifecycle_and_validation(db_env) -> None:
 
             # Direct domain validation raises Russian ValueError on invalid enums
             async with db.session_scope() as s:
-                for bad_kwargs in (
-                    {"player_card_style": "bad"},
-                    {"for_you_style": "bad"},
-                    {"seek_preview_style": "bad"},
-                    {"filter_bar_style": "bad"},
-                    {"queue_swipe_style": "bad"},
-                    {"list_rail_style": "bad"},
+                for call in (
+                    lambda: appearance.update_appearance(s, alice_id, player_card_style="bad"),
+                    lambda: appearance.update_appearance(s, alice_id, for_you_style="bad"),
+                    lambda: appearance.update_appearance(s, alice_id, seek_preview_style="bad"),
+                    lambda: appearance.update_appearance(s, alice_id, filter_bar_style="bad"),
+                    lambda: appearance.update_appearance(s, alice_id, queue_swipe_style="bad"),
+                    lambda: appearance.update_appearance(s, alice_id, list_rail_style="bad"),
                 ):
                     with pytest.raises(ValueError):
-                        await appearance.update_appearance(s, alice_id, **bad_kwargs)
+                        await call()
 
             # Schema rejects invalid enum strings on PUT with 422
             for field in (
