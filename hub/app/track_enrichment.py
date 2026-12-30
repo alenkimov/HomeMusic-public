@@ -630,12 +630,14 @@ async def _candidates(*, exclude_ids: set[int] | None = None) -> list[int]:
         return [int(tid) for tid in (await s.scalars(stmt)).all()]
 
 
-async def _idle(seconds: float) -> None:
-    if _hot:
+async def _idle(seconds: float, *, wake_on_hot: bool = True) -> None:
+    if wake_on_hot and _hot:
+        await asyncio.sleep(0)
         return
+    wait_s = max(0.05, seconds)
     _asked.clear()
     with contextlib.suppress(TimeoutError):
-        await asyncio.wait_for(_asked.wait(), seconds)
+        await asyncio.wait_for(_asked.wait(), wait_s)
 
 
 async def enrichment_warmer_loop() -> None:
@@ -647,15 +649,14 @@ async def enrichment_warmer_loop() -> None:
     background_policy.register_wake(_asked.set)
     await asyncio.sleep(STARTUP_GRACE_S)
     while True:
-        pol = await background_policy.current()
-        if not background_policy.is_active_now(pol):
-            await _idle(min(300.0, background_policy.seconds_until_window(pol)))
-            continue
-
         is_hot = bool(_hot)
         if is_hot:
             tid = _hot.popleft()
         else:
+            pol = await background_policy.current()
+            if not background_policy.is_active_now(pol):
+                await _idle(min(300.0, background_policy.seconds_until_window(pol)))
+                continue
             if not backlog:
                 if len(attempted_in_pass) > MAX_ATTEMPTED_IN_PASS:
                     attempted_in_pass.clear()

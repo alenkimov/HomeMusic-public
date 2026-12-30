@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import time
 import uuid
 from datetime import timedelta
 from types import SimpleNamespace
@@ -11,7 +13,7 @@ import httpx
 import pytest
 from sqlalchemy import select
 
-from app import music_videos, song_facts, track_enrichment
+from app import background_policy, music_videos, song_facts, track_enrichment
 from app.catalog.models import CatalogTrack
 from app.db import session_scope
 from app.errors import ServiceError
@@ -738,3 +740,104 @@ async def test_candidates_orders_priority_skips_uploads_and_respects_exclude_ids
     assert expected[0] not in filtered
     assert expected[2] not in filtered
     assert filtered[:2] == [expected[1], expected[3]]
+
+
+async def test_enrichment_warmer_drains_hot_outside_window_and_idle_never_spins(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    local_now = background_policy._local_now()
+    closed_policy = background_policy.BackgroundPolicy(
+        mode="scheduled",
+        start_hour=(local_now.hour + 2) % 24,
+        end_hour=(local_now.hour + 4) % 24,
+    )
+    assert not background_policy.is_active_now(closed_policy)
+
+    warmed: list[int] = []
+    candidates_calls = 0
+    idle_calls: list[tuple[float, bool, list[int]]] = []
+    idle_event = asyncio.Event()
+    orig_idle = track_enrichment._idle
+
+    async def fake_warm(tid: int, *, errors: list[ServiceError] | None = None) -> tuple[bool, bool]:
+        del errors
+        warmed.append(tid)
+        return (False, False)
+
+    async def fake_candidates(*, exclude_ids: set[int] | None = None) -> list[int]:
+        nonlocal candidates_calls
+        del exclude_ids
+        candidates_calls += 1
+        return []
+
+    async def spy_idle(seconds: float, *, wake_on_hot: bool = True) -> None:
+        idle_calls.append((seconds, wake_on_hot, list(track_enrichment._hot)))
+        idle_event.set()
+        await orig_idle(seconds, wake_on_hot=wake_on_hot)
+
+    monkeypatch.setattr(track_enrichment, "STARTUP_GRACE_S", 0.0)
+    monkeypatch.setattr(track_enrichment, "NOOP_GAP_S", 0.0)
+    monkeypatch.setattr(track_enrichment, "HOT_IDLE_GAP_S", 0.0)
+    monkeypatch.setattr(track_enrichment, "LISTENING_GAP_S", 0.0)
+    monkeypatch.setattr(track_enrichment, "warm_single_track", fake_warm)
+    monkeypatch.setattr(track_enrichment, "_candidates", fake_candidates)
+    monkeypatch.setattr(track_enrichment, "_idle", spy_idle)
+
+    track_enrichment._hot.clear()
+    track_enrichment._asked.clear()
+    track_enrichment._hot.extend([101, 202])
+    background_policy._cached = closed_policy
+    background_policy._cached_at = time.monotonic()
+
+    task = asyncio.create_task(track_enrichment.enrichment_warmer_loop())
+    try:
+        await asyncio.wait_for(idle_event.wait(), timeout=1.0)
+        await asyncio.sleep(0.02)
+        assert not task.done()
+        assert warmed == [101, 202]
+        assert list(track_enrichment._hot) == []
+        assert candidates_calls == 0
+        assert len(idle_calls) == 1
+        assert 0.0 < idle_calls[0][0] <= 300.0
+        assert idle_calls[0][2] == []
+
+        idle_event.clear()
+        track_enrichment._enqueue([303])
+        await asyncio.wait_for(idle_event.wait(), timeout=1.0)
+        await asyncio.sleep(0.02)
+        assert warmed == [101, 202, 303]
+        assert list(track_enrichment._hot) == []
+        assert candidates_calls == 0
+        assert len(idle_calls) == 2
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        track_enrichment._hot.clear()
+        track_enrichment._asked.clear()
+        background_policy.reset_cache()
+
+    track_enrichment._hot.append(999)
+    track_enrichment._asked.set()
+    try:
+        t0 = time.monotonic()
+        await orig_idle(0.08, wake_on_hot=False)
+        assert time.monotonic() - t0 >= 0.05
+
+        t1 = time.monotonic()
+        await orig_idle(0.0, wake_on_hot=False)
+        assert time.monotonic() - t1 >= 0.03
+
+        yielded = False
+
+        async def marker() -> None:
+            nonlocal yielded
+            yielded = True
+
+        mark_task = asyncio.create_task(marker())
+        await orig_idle(60.0, wake_on_hot=True)
+        assert yielded is True
+        await mark_task
+    finally:
+        track_enrichment._hot.clear()
+        track_enrichment._asked.clear()
