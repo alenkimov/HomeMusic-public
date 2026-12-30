@@ -3,7 +3,8 @@ import { api } from '../api/client';
 import type { CheckState, ServiceCheckOut, ServiceStateOut } from '../api/types';
 import { Icon } from '../components/Icon';
 import { ServiceIcon } from '../components/ServiceBadge';
-import { Button, ErrorState, PageHeader, SkeletonRows, cx } from '../components/ui';
+import { Button, ErrorState, PageHeader, cx } from '../components/ui';
+import { SettingsCardsSkeleton, cascadeProps, useCascadeOnce } from '../components/Skeletons';
 import { fmtWhen } from '../lib/format';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
@@ -21,6 +22,7 @@ export function ServiceChecksPage() {
   });
   const d = res.data;
   const [busy, setBusy] = useState(false);
+  const cascade = useCascadeOnce(Boolean(d?.services.length));
   const running = !!d?.running || busy;
   // a run goes in the worker: asked again until it is over
   useEffect(() => {
@@ -39,13 +41,13 @@ export function ServiceChecksPage() {
     <div className="pb-10">
       <PageHeader
         title="Проверка сервисов"
-        back="/more?section=admin"
+        back="/admin"
         sub={d ? `Каждую ночь в 4:00${d.checked_at ? ` · последняя ${fmtWhen(d.checked_at)}${d.took_s != null ? `, шла ${fmtTook(d.took_s)}` : ''}` : ''}` : undefined}
         right={<Button small icon="refresh" busy={running} onClick={() => void run()}>{running ? 'Проверяю…' : 'Проверить сейчас'}</Button>}
       />
       <div className="max-w-4xl px-4 lg:px-6">
         {!d ? (
-          res.error ? <ErrorState text={res.error} onRetry={() => res.reload()} /> : <SkeletonRows n={8} />
+          res.error ? <ErrorState text={res.error} onRetry={() => res.reload()} /> : <SettingsCardsSkeleton cards={5} />
         ) : (
           <>
             <div className="flex flex-wrap gap-2 pb-4">
@@ -56,7 +58,14 @@ export function ServiceChecksPage() {
               {count(['none']) > 0 && <Chip state="none" n={count(['none'])} word="ещё без данных" />}
             </div>
             <div className="space-y-3">
-              {d.services.map((x) => <Service key={x.key} s={x} />)}
+              {d.services.map((x, i) => {
+                const cp = cascadeProps(i, cascade);
+                return (
+                  <div key={x.key} className={cp.className} style={cp.style}>
+                    <Service s={x} />
+                  </div>
+                );
+              })}
             </div>
             <p className="pt-4 text-xs text-dim">
               Сервис считается рабочим по реальной работе Хаба: скачанным трекам, открытым страницам, найденным текстам. Ночью проверяется только то,

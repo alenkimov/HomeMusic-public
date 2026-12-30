@@ -3,12 +3,12 @@ import { resolveIconSelection } from '../lib/appIcon';
 import { useAppearance } from '../lib/appearance';
 import { buildAnimatedBuiltinPath, setBeatIconEnabled, useBeatIconEnabled, useBeatLevels } from '../lib/beatIcon';
 import { setPillWaveEnabled, usePillWaveEnabled } from '../lib/pillWave';
+import { Link } from '../lib/router';
 import { AccentPicker } from './Accent';
 import { AppIconPicker, AppLogoMark } from './AppLogo';
 import { FilterBarStyleSection } from './AppearanceFilterBarCard';
 import { ListRailStyleSection } from './AppearanceListRailCard';
 import { QueueSwipeStyleSection } from './AppearanceQueueSwipeCard';
-import { SeekPreviewStyleSection } from './DockSeekPreview';
 import { setForYouStyle, useForYouStyle, type ForYouStyle } from './ForYouTiles';
 import { Icon, type IconName } from './Icon';
 import {
@@ -18,7 +18,6 @@ import {
   usePlayerCardUnified,
   type PlayerCardStyle,
 } from './PlayerDetails';
-import { setDockLyricEnabled, useDockLyricEnabled } from './SeekLine';
 import { cx } from './ui';
 
 const DEMO_BPM_HZ = 118 / 60;
@@ -323,60 +322,6 @@ function ForYouStyleSection() {
   );
 }
 
-function DockLyricCard() {
-  const enabled = useDockLyricEnabled();
-  return (
-    <div className="space-y-3 rounded-2xl border border-line/70 bg-surface p-3.5">
-      <SwitchHeader
-        icon="lyrics"
-        title="Караоке вместо кнопок плеера"
-        subtitle="Полная строка караоке на месте кнопок управления на ПК (когда текст не открыт на экране)"
-        checked={enabled}
-        onToggle={() => setDockLyricEnabled(!enabled)}
-      />
-      <div className="group rounded-xl border border-line/50 bg-[#0e0e11] px-3.5 py-2.5">
-        <div className="relative flex h-8 items-center justify-center">
-          <div
-            aria-hidden={enabled}
-            className={cx(
-              'flex items-center gap-3 transition-opacity duration-150',
-              enabled ? 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100' : 'opacity-100',
-            )}
-          >
-            <Icon name="shuffle" size={13} className="text-muted" />
-            <Icon name="prev" size={13} className="text-fg" />
-            <span className="grid size-6 place-items-center rounded-full bg-fg text-bg">
-              <Icon name="pause" size={11} stroke={2.8} />
-            </span>
-            <Icon name="next" size={13} className="text-fg" />
-            <Icon name="repeat" size={13} className="text-muted" />
-          </div>
-          <span
-            aria-hidden={!enabled}
-            className={cx(
-              'pointer-events-none absolute inset-0 flex items-center justify-center px-2 text-[13.5px] font-bold tracking-tight transition-opacity duration-150',
-              enabled ? 'opacity-100 group-hover:opacity-0 group-focus-within:opacity-0' : 'opacity-0',
-            )}
-          >
-            <span className="truncate">
-              <span className="text-fg">Только я гулял в ней, </span>
-              <span className="text-fg/35">будто бы в Нью-Йорке</span>
-            </span>
-          </span>
-        </div>
-        <div className="mt-1 flex items-center gap-2.5">
-          <span className="text-[11px] tabular-nums text-muted">1:24</span>
-          <div className="relative h-1.5 flex-1 rounded-full bg-fg/15">
-            <div className="h-full w-[42%] rounded-full bg-accent" />
-            <span className="absolute left-[42%] top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-fg shadow" />
-          </div>
-          <span className="text-[11px] tabular-nums text-muted">3:18</span>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function PillWaveCard() {
   const enabled = usePillWaveEnabled();
   const pills = ['Поиск', 'Теги', 'Рок', 'Инди'];
@@ -422,14 +367,22 @@ export function AppearanceShowcase({ meId }: { meId: number }) {
       </section>
       <PlayerCardStyleSection />
       <ForYouStyleSection />
-      <SeekPreviewStyleSection />
       <section className="space-y-3">
         <h2 className="font-semibold">Детали интерфейса</h2>
-        <DockLyricCard />
         <FilterBarStyleSection />
         <ListRailStyleSection />
         <QueueSwipeStyleSection />
         <PillWaveCard />
+        <Link
+          to="/settings?tab=lyrics"
+          className="flex min-h-11 items-center justify-between gap-3 rounded-2xl border border-line/70 bg-surface px-3.5 py-2.5 text-sm transition-colors hover:bg-fg/[0.04]"
+        >
+          <span className="flex min-w-0 items-center gap-2.5">
+            <Icon name="lyrics" size={17} className="shrink-0 text-muted" />
+            <span className="truncate text-muted">Караоке в панели и лента при перемотке</span>
+          </span>
+          <span className="shrink-0 text-xs font-semibold text-accent">Тексты и караоке →</span>
+        </Link>
       </section>
     </div>
   );

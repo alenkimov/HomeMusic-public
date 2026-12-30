@@ -1,4 +1,5 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useReducer, useRef, useState, type ReactNode, type Ref } from 'react';
+import { cascadeProps, useCascadeOnce } from './Skeletons';
 import {
   Virtualizer,
   elementScroll,
@@ -130,6 +131,7 @@ function VirtualList<T, TScroll extends Element | Window>({
   items,
   rowHeight,
   render,
+  cascade,
 }: {
   ref: Ref<HTMLUListElement>;
   className?: string;
@@ -139,6 +141,7 @@ function VirtualList<T, TScroll extends Element | Window>({
   items: readonly T[];
   rowHeight?: (item: T) => number;
   render: (item: T, index: number) => ReactNode;
+  cascade: boolean;
 }) {
   const total = virtualizer.getTotalSize();
   const paddingTop = vItems.length ? Math.max(0, vItems[0].start - scrollMargin) : 0;
@@ -150,6 +153,8 @@ function VirtualList<T, TScroll extends Element | Window>({
       {vItems.map((v) => {
         const i = v.index;
         const key = String(v.key);
+        const cp = cascade ? cascadeProps(i) : {};
+        const heightStyle = rowHeight ? { height: rowHeight(items[i]) } : undefined;
         return (
           <li
             key={key}
@@ -158,7 +163,8 @@ function VirtualList<T, TScroll extends Element | Window>({
             ref={rowHeight ? undefined : virtualizer.measureElement}
             aria-posinset={i + 1}
             aria-setsize={n}
-            style={rowHeight ? { height: rowHeight(items[i]) } : undefined}
+            className={cp.className}
+            style={heightStyle || cp.style ? { ...heightStyle, ...cp.style } : undefined}
           >
             {render(items[i], i)}
           </li>
@@ -206,6 +212,7 @@ function WindowVirtualRows<T>({
 
   const vItems = virtualizer.getVirtualItems();
   useVirtualRowsBridge(virtualizer, vItems, handleRef, onTopIndexChange);
+  const cascade = useCascadeOnce(items.length > 0);
 
   return (
     <VirtualList
@@ -217,6 +224,7 @@ function WindowVirtualRows<T>({
       items={items}
       rowHeight={rowHeight}
       render={render}
+      cascade={cascade}
     />
   );
 }
@@ -261,6 +269,7 @@ function NestedVirtualRows<T>({
 
   const vItems = virtualizer.getVirtualItems();
   useVirtualRowsBridge(virtualizer, vItems, handleRef, onTopIndexChange);
+  const cascade = useCascadeOnce(items.length > 0);
 
   return (
     <VirtualList
@@ -272,6 +281,7 @@ function NestedVirtualRows<T>({
       items={items}
       rowHeight={rowHeight}
       render={render}
+      cascade={cascade}
     />
   );
 }

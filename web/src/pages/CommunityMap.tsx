@@ -2,7 +2,8 @@ import { useCallback, useMemo, useState } from 'react';
 import { api } from '../api/client';
 import type { MapNodeOut } from '../api/types';
 import { NodeInspectorSidebar, TasteGalaxyCanvas } from '../components/CommunityMapGalaxy';
-import { Button, Empty, ErrorState, PageHeader, SkeletonRows } from '../components/ui';
+import { Button, Empty, ErrorState, PageHeader } from '../components/ui';
+import { CanvasStageSkeleton } from '../components/Skeletons';
 import { UserAccessSheet } from '../components/UserAccessPanel';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
@@ -77,7 +78,7 @@ export function CommunityMapPage() {
       />
 
       {res.loading && !data ? (
-        <SkeletonRows n={5} />
+        <CanvasStageSkeleton />
       ) : res.error || !data ? (
         <ErrorState text={res.error ?? 'Не удалось построить карту'} onRetry={() => res.reload()} />
       ) : data.nodes.length === 0 ? (

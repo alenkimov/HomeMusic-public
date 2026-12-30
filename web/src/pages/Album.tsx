@@ -16,7 +16,9 @@ import { TrackTable } from '../components/TrackTable';
 import { ListBar } from '../components/ListBar';
 import { externalAlbumMenuEntries } from '../components/EntityMenus';
 import { useMenuDestination } from '../components/MenuDestination';
-import { Cover, ErrorState, HeroSkeleton, IconButton, PageHeader } from '../components/ui';
+import { Cover, ErrorState, HeroSkeleton, IconButton, PageHeader, SkeletonRows } from '../components/ui';
+import { cascadeProps, useCascadeOnce } from '../components/Skeletons';
+import { findCachedAlbum, type CachedAlbumPreview } from '../lib/cachedPreview';
 import { startDownload } from '../lib/actions';
 import { openAlbumArtwork } from '../lib/coverPicker';
 import { useHubEvent } from '../lib/events';
@@ -39,6 +41,47 @@ import { attempt, confirmDialog, toast } from '../lib/ui';
  * (at the top of the page: ⋯ — the link, the release in its catalog, the artist — and «Скачать
  * альбом»), the tracks by their numbers and,
  * under them, the day it came out. */
+
+function AlbumLoadingHero({
+  cached,
+  status,
+}: {
+  cached: CachedAlbumPreview;
+  status: React.ReactNode;
+}) {
+  const artistTo =
+    cached.artist_ref || cached.hub_artist_id
+      ? artistPath({ ref: cached.artist_ref ?? '', hub_artist_id: cached.hub_artist_id })
+      : cached.artist
+        ? `/artist-named/${enc(cached.artist)}`
+        : null;
+  const back = cached.artist_ref || cached.hub_artist_id
+    ? artistPath({ hub_artist_id: cached.hub_artist_id, ref: cached.artist_ref ?? '' })
+    : '/search';
+  return (
+    <div>
+      <ListBar
+        title={cached.title}
+        kind={recordTypeLabel(cached.record_type) || 'Альбом'}
+        back={back}
+        before={status || undefined}
+      />
+      <AlbumHero
+        album={{
+          title: cached.title,
+          cover: cached.cover_url,
+          type: cached.record_type,
+          artist: cached.artist,
+          artistTo,
+          year: cached.year,
+        }}
+        artists={cached.artist ? [{ name: cached.artist, to: artistTo, id: cached.hub_artist_id }] : []}
+        facts={[cached.year]}
+      />
+      <SkeletonRows n={8} />
+    </div>
+  );
+}
 
 export function AlbumPage({ refId }: { refId: string }) {
   const { me } = useSession();
@@ -85,8 +128,22 @@ export function AlbumPage({ refId }: { refId: string }) {
     return [...m.entries()].sort((a, b) => a[0] - b[0]);
   }, [mainTracks]);
 
+  const discOffsets = useMemo(
+    () =>
+      discs.reduce<number[]>(
+        (acc, _, idx) => [...acc, idx === 0 ? 0 : acc[idx - 1] + discs[idx - 1][1].length],
+        [],
+      ),
+    [discs],
+  );
+
+  const cached = useMemo(() => findCachedAlbum(refId, 'catalog'), [refId]);
+  const cascade = useCascadeOnce(mainTracks.length > 0, refId);
+
   if (res.loading && !res.data)
-    return (
+    return cached ? (
+      <AlbumLoadingHero cached={cached} status={status} />
+    ) : (
       <>
         <PageHeader hero title="Альбом" back="/search" right={status} />
         <HeroSkeleton />
@@ -196,12 +253,17 @@ export function AlbumPage({ refId }: { refId: string }) {
       <section aria-label="Треки" className="pt-2">
         <TrackTable tracks={mainTracks} numbered kind="album">
           {mainTracks.length > 0 && <TrackTableHeader numbered />}
-          {discs.map(([disc, list]) => (
+          {discs.map(([disc, list], di) => (
             <div key={disc}>
               {discs.length > 1 && <div className="px-4 pb-1 pt-3 text-sm font-semibold text-muted">Диск {disc}</div>}
-              {list.map((t, i) => (
-                <TrackRow key={t.ref} track={t} number={t.track_no ?? i + 1} queue={playableTracks} rows={mainTracks} />
-              ))}
+              {list.map((t, i) => {
+                const cp = cascadeProps(discOffsets[di] + i, cascade);
+                return (
+                  <div key={t.ref} className={cp.className} style={cp.style}>
+                    <TrackRow track={t} number={t.track_no ?? i + 1} queue={playableTracks} rows={mainTracks} />
+                  </div>
+                );
+              })}
             </div>
           ))}
         </TrackTable>

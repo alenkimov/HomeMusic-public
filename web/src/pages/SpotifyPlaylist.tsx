@@ -1,12 +1,13 @@
 import { mediaMenuProps } from '../lib/mediaMenu';
 import { MarkButtons } from '../components/LibraryMarks';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { api, withQuery } from '../api/client';
 import { TrackRow, TrackTableHeader } from '../components/catalog';
 import { TrackTable } from '../components/TrackTable';
 import { ListBar } from '../components/ListBar';
 import { PlaylistHero } from '../components/Playlist';
-import { ErrorState, IconButton, Loading } from '../components/ui';
+import { ErrorState, HeroSkeleton, IconButton, SkeletonRows } from '../components/ui';
+import { findCachedSpotifyPlaylist } from '../lib/cachedPreview';
 import { tracksWord } from '../lib/format';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
@@ -28,11 +29,13 @@ export function SpotifyPlaylistPage({ id, query }: { id: string; query: string |
     setBusy(false);
     if (imp) navigate(`/import/${imp.id}`);
   };
+  const cached = useMemo(() => findCachedSpotifyPlaylist(id), [id]);
   const path = '/spotify/playlist/' + encodeURIComponent(id);
+  const title = data?.playlist.title || cached?.title || 'Плейлист Spotify';
   return (
     <div>
       <ListBar
-        title={data?.playlist.title || 'Плейлист Spotify'}
+        title={title}
         kind="Плейлист Spotify"
         back={back}
         tracks={data?.tracks}
@@ -41,7 +44,24 @@ export function SpotifyPlaylistPage({ id, query }: { id: string; query: string |
         like={data ? <MarkButtons target={{ kind: 'playlist', path, title: data.playlist.title, cover: data.playlist.cover_url, artist: data.playlist.owner ?? 'Spotify' }} /> : undefined}
       />
       {res.error && <ErrorState text={res.error} onRetry={() => res.reload()} />}
-      {!data && !res.error && <Loading text="Читаю плейлист Spotify…" />}
+      {!data && !res.error && (
+        cached ? (
+          <>
+            <PlaylistHero
+              playlist={{
+                title: cached.title,
+                kind: 'Плейлист Spotify',
+                cover: cached.cover_url,
+                owners: cached.owner ? [cached.owner] : ['Spotify'],
+              }}
+              facts={[cached.total_tracks != null ? tracksWord(cached.total_tracks) : null]}
+            />
+            <SkeletonRows n={8} />
+          </>
+        ) : (
+          <HeroSkeleton />
+        )
+      )}
       {data && (
         <>
           <div {...mediaMenuProps({ path, title: data.playlist.title, cover: data.playlist.cover_url, artist: data.playlist.owner })}><PlaylistHero

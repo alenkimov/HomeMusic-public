@@ -190,17 +190,17 @@ describe('resolveTopBarUpdate', () => {
   });
 });
 
-describe('resolveMoreTabAppearance (HM-080 / HM-081)', () => {
-  it('shows clean wifiOff when offline even if an update is available', () => {
-    expect(resolveMoreTabAppearance(true, true)).toEqual({ icon: 'wifiOff', toneClass: 'text-info' });
-    expect(resolveMoreTabAppearance(true, false)).toEqual({ icon: 'wifiOff', toneClass: 'text-info' });
+describe('resolveMoreTabAppearance (stable settings icon + dot)', () => {
+  it('keeps settings icon and returns info dotTone when offline even if an update is available', () => {
+    expect(resolveMoreTabAppearance(true, true)).toEqual({ icon: 'settings', dotTone: 'info' });
+    expect(resolveMoreTabAppearance(true, false)).toEqual({ icon: 'settings', dotTone: 'info' });
   });
 
-  it('replaces menu icon with accent install icon when online with any update', () => {
-    expect(resolveMoreTabAppearance(false, true)).toEqual({ icon: 'install', toneClass: 'text-accent' });
+  it('keeps settings icon and returns accent dotTone when online with any update', () => {
+    expect(resolveMoreTabAppearance(false, true)).toEqual({ icon: 'settings', dotTone: 'accent' });
   });
 
-  it('shows default menu icon when online with no updates', () => {
-    expect(resolveMoreTabAppearance(false, false)).toEqual({ icon: 'menu' });
+  it('shows default settings icon with no dotTone when online with no updates', () => {
+    expect(resolveMoreTabAppearance(false, false)).toEqual({ icon: 'settings' });
   });
 });

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api/client';
-import { Button, ErrorState, PageHeader, SectionTitle, SkeletonRows } from '../components/ui';
+import { Button, ErrorState, PageHeader, SectionTitle } from '../components/ui';
+import { ProseSkeleton } from '../components/Skeletons';
 import { Icon } from '../components/Icon';
 import { toast } from '../lib/ui';
 import { fmtWhen } from '../lib/format';
@@ -22,10 +23,10 @@ export function WhatsNewPage() {
   }, [data?.version]);
   return (
     <div className="pb-10">
-      <PageHeader title="Что нового" back="/more" sub={data ? `Версия ${data.version}` : undefined} />
+      <PageHeader title="Что нового" back="/settings?tab=device" sub={data ? `Версия ${data.version}` : undefined} />
       <div className="max-w-3xl select-text">
         {!data ? (
-          <SkeletonRows n={6} />
+          <ProseSkeleton variant="prose" rows={6} />
         ) : !data.releases.length ? (
           <p className="px-4 text-sm text-muted lg:px-6">История изменений пока пуста.</p>
         ) : (
@@ -49,7 +50,7 @@ export function WhatsNewPage() {
         {data && WEB_VERSION !== 'dev' && WEB_VERSION !== data.version && (
           <p className="px-4 text-xs text-dim lg:px-6">Приложение на этом устройстве — версии {WEB_VERSION}; оно обновится само.</p>
         )}
-        {me.is_admin && <p className="px-4 pt-2 text-xs text-dim lg:px-6">Версии сервера и его компонентов — в «Меню» → «О сервере».</p>}
+        {me.is_admin && <p className="px-4 pt-2 text-xs text-dim lg:px-6">Версии сервера и его компонентов — в «Управление сервером» → «О сервере».</p>}
       </div>
     </div>
   );
@@ -70,10 +71,10 @@ export function AboutPage() {
   ] : [];
   return (
     <div className="pb-10">
-      <PageHeader title="О сервере" back="/more?section=admin" />
+      <PageHeader title="О сервере" back="/admin" />
       <div className="max-w-2xl">
         {!a ? (
-          res.error ? <ErrorState text={res.error} onRetry={() => res.reload()} /> : <SkeletonRows n={8} />
+          res.error ? <ErrorState text={res.error} onRetry={() => res.reload()} /> : <ProseSkeleton variant="kv" rows={8} />
         ) : (
           <>
           <Updates />

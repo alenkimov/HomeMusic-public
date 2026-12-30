@@ -4,7 +4,8 @@ import { ArtistFollowButton, ArtistMap, ArtistMapPanel, useArtistMap } from '../
 import { MobileSearchDock } from '../components/MobileSearchDock';
 import { SearchPill } from '../components/SearchPill';
 import { ServiceText } from '../components/ServiceBadge';
-import { Cover, Empty, ErrorState, IconButton, PageHeader, SkeletonRows } from '../components/ui';
+import { Cover, Empty, ErrorState, IconButton, PageHeader } from '../components/ui';
+import { ArtistGridSkeleton, cascadeProps, useCascadeOnce } from '../components/Skeletons';
 import { useDesktop } from '../lib/desktop';
 import { useDebounced } from '../lib/hooks';
 import { primeMobileSearchFocus } from '../lib/mobileSearch';
@@ -32,6 +33,7 @@ export function ArtistMapPage({ refId }: { refId?: string }) {
     enabled: can && choosing,
   });
   const map = useArtistMap(refId, can && !!refId);
+  const cascade = useCascadeOnce(Boolean(found.data?.suggestions.length), dq);
   // an artist has one address, whichever of the catalog's records of them the link named
   const own = map.data?.center.ref;
   useEffect(() => {
@@ -46,7 +48,7 @@ export function ArtistMapPage({ refId }: { refId?: string }) {
   if (!can)
     return (
       <div>
-        <PageHeader title="Карта похожих" back="/more" />
+        <PageHeader title="Карта похожих" back="/settings" />
         <Empty icon="nodes" title="Карты здесь нет" text={<ServiceText text="Кто на кого похож, карта узнаёт у Last.fm, а на этом сервере ключ Last.fm не задан. Похожих по каталогу можно посмотреть на странице исполнителя." />} />
       </div>
     );
@@ -54,7 +56,7 @@ export function ArtistMapPage({ refId }: { refId?: string }) {
     <div>
       <PageHeader
         title="Карта похожих"
-        back="/more"
+        back="/settings"
         right={
           refId ? (
             <IconButton
@@ -107,7 +109,7 @@ export function ArtistMapPage({ refId }: { refId?: string }) {
       {choosing ? (
         <>
           {found.loading && !found.data ? (
-            <SkeletonRows n={6} />
+            <ArtistGridSkeleton />
           ) : found.error ? (
             <ErrorState text={found.error} onRetry={() => found.reload()} />
           ) : !found.data?.suggestions.length ? (
@@ -116,14 +118,17 @@ export function ArtistMapPage({ refId }: { refId?: string }) {
             <section className="pt-5">
               {!dq && <h2 className="px-4 text-sm font-semibold text-muted">{found.data.source === 'server' ? 'Слушают на этом сервере' : 'Популярное'}</h2>}
               <ul className="grid grid-cols-3 gap-x-2 gap-y-4 px-4 pb-6 pt-3 min-[560px]:grid-cols-4 min-[800px]:grid-cols-5 min-[1100px]:grid-cols-7">
-                {found.data.suggestions.map((a) => (
-                  <li key={a.ref}>
-                    <button type="button" onClick={() => go(a.ref)} className="flex w-full flex-col items-center gap-2 text-center">
-                      <Cover src={a.picture_small_url || a.picture_url} size={88} round icon="user" alt="" />
-                      <span className="line-clamp-2 w-full text-sm leading-tight">{a.name}</span>
-                    </button>
-                  </li>
-                ))}
+                {found.data.suggestions.map((a, i) => {
+                  const cp = cascadeProps(i, cascade);
+                  return (
+                    <li key={a.ref} className={cp.className} style={cp.style}>
+                      <button type="button" onClick={() => go(a.ref)} className="flex w-full flex-col items-center gap-2 text-center">
+                        <Cover src={a.picture_small_url || a.picture_url} size={88} round icon="user" alt="" />
+                        <span className="line-clamp-2 w-full text-sm leading-tight">{a.name}</span>
+                      </button>
+                    </li>
+                  );
+                })}
               </ul>
             </section>
           )}

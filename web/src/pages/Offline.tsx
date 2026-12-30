@@ -36,7 +36,7 @@ import { isDesktop } from '../lib/desktop';
  * and its limit; «Любимое» kept by itself; the lists kept on this device and the room they take — a list is let go
  * here, or all of them at once (a list is kept from its own page — the mark in its bar); the Hub's copies of what was
  * listened to. */
-export function OfflinePage() {
+export function OfflineContent({ className = 'space-y-3' }: { className?: string }) {
   const kept = useKeptLists();
   const device = useDeviceRoom();
   const offlineLimitGb = useOfflineLimitGb();
@@ -129,9 +129,7 @@ export function OfflinePage() {
   };
 
   return (
-    <div>
-      <PageHeader title="Офлайн" back="/more" sub={kept.tracks ? `${tracksWord(kept.tracks)} · ${fmtSize(kept.bytes)}` : undefined} />
-      <div className="space-y-3 px-4 pb-4">
+    <div className={className}>
         {offlineSupported() && (
           <section aria-label="Кеш прослушанного" className="space-y-3 rounded-2xl bg-surface px-4 py-4">
             <div className="flex items-center gap-2">
@@ -363,7 +361,16 @@ export function OfflinePage() {
         <p className="px-1 text-xs text-dim">
           Загрузка идёт, пока приложение открыто. Свёрнутое приложение телефон может остановить — тогда она продолжится, когда вы вернётесь и откроете список.
         </p>
-      </div>
+    </div>
+  );
+}
+
+export function OfflinePage() {
+  const kept = useKeptLists();
+  return (
+    <div>
+      <PageHeader title="Офлайн" back="/settings" sub={kept.tracks ? `${tracksWord(kept.tracks)} · ${fmtSize(kept.bytes)}` : undefined} />
+      <OfflineContent className="space-y-3 px-4 pb-4" />
     </div>
   );
 }

@@ -7,24 +7,27 @@ import { TrackItem } from '../components/Track';
 import { Button, Cover, Empty, PageHeader } from '../components/ui';
 import { ServiceIcon } from '../components/ServiceBadge';
 import { refreshDislikes, setDisliked, useDislikes } from '../lib/dislikes';
+import { hasPerm } from '../lib/permissions';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
 import { Link, enc } from '../lib/router';
+import { useSession } from '../lib/session';
 import { attempt } from '../lib/ui';
 
-/** «Скрытое» (from «Меню»): the artists the user does not listen to, the tracks marked «Не нравится», and the
- * releases said to be a namesake's (those are the whole server's, `catalog/namesakes.py` of the Hub) — each can
- * be brought back here. An artist is hidden from their page or a track's menu; nothing of theirs plays by itself
- * after that (`lib/dislikes.ts`). */
+/** «Скрытое» (from «Настройки»): the artists the user does not listen to, the tracks marked «Не нравится», and the
+ * releases said to be a namesake's (those are the whole server's, `catalog/namesakes.py` of the Hub, gated on
+ * `edit_metadata`) — each can be brought back here. */
 const CATALOG: Record<string, string> = { sp: 'spotify', dz: 'deezer', ym: 'yandex', hm: 'hitmoz' };
 
 export function HiddenPage() {
+  const { me } = useSession();
+  const canEditMeta = hasPerm(me, 'edit_metadata');
   const rows = useDislikes();
   useEffect(() => {
     void refreshDislikes(true);
   }, []);
-  // releases said to be a namesake's, by the artist they were taken from
-  const others = useHubQuery({ queryKey: qk.system.hidden('namesakes'), queryFn: (s) => api.namesakes(s) });
+  // releases said to be a namesake's, by the artist they were taken from (edit_metadata only)
+  const others = useHubQuery({ queryKey: qk.system.hidden('namesakes'), queryFn: (s) => api.namesakes(s), enabled: canEditMeta });
   const byArtist = useMemo(() => {
     const m = new Map<string, NamesakeOut[]>();
     for (const n of others.data ?? []) m.set(n.artist_ref, [...(m.get(n.artist_ref) ?? []), n]);
@@ -33,8 +36,8 @@ export function HiddenPage() {
   const bringBack = async (artistRef: string, albumRefs?: string[]) => {
     if (await attempt(() => api.namesakesRestore(artistRef, albumRefs), albumRefs ? 'Релиз возвращён исполнителю' : 'Релизы возвращены исполнителю')) others.reload(true);
   };
-  // artist profiles hidden from the search by hand
-  const profiles = useHubQuery({ queryKey: qk.system.hidden('artists'), queryFn: (s) => api.hiddenArtists(s) });
+  // artist profiles hidden from the search by hand (edit_metadata only)
+  const profiles = useHubQuery({ queryKey: qk.system.hidden('artists'), queryFn: (s) => api.hiddenArtists(s), enabled: canEditMeta });
   const unhide = async (ref: string) => {
     if (await attempt(() => api.showArtist(ref).then(() => true), 'Исполнитель снова в поиске')) profiles.reload(true);
   };
@@ -42,9 +45,11 @@ export function HiddenPage() {
   const tracks = rows.filter((d) => !d.artist_ref);
   return (
     <div>
-      <PageHeader title="Скрытое" back="/more" />
+      <PageHeader title="Скрытое" back="/settings" />
       <div className="space-y-5 px-4 pb-6">
-        {!rows.length && !byArtist.length && !profiles.data?.length && <Empty icon="ban" title="Ничего не скрыто" text="Исполнителя можно скрыть на его странице, за тремя точками: его треки перестанут включаться сами." />}
+        {!rows.length && (!canEditMeta || (!byArtist.length && !profiles.data?.length)) && (
+          <Empty icon="ban" title="Ничего не скрыто" text="Исполнителя можно скрыть на его странице, за тремя точками: его треки перестанут включаться сами." />
+        )}
         {artists.length > 0 && (
           <section aria-label="Исполнители">
             <h2 className="px-1 pb-2 text-[13px] font-semibold uppercase tracking-wide text-muted">Исполнители · {artists.length}</h2>
@@ -68,7 +73,7 @@ export function HiddenPage() {
             <p className="px-1 pt-2 text-xs text-dim">Треков этих исполнителей нет в волне, миксах и открытиях, а в плейлистах они пропускаются. Нажатый вручную трек играет.</p>
           </section>
         )}
-        {!!profiles.data?.length && (
+        {canEditMeta && !!profiles.data?.length && (
           <section aria-label="Скрыто из поиска">
             <h2 className="px-1 pb-2 text-[13px] font-semibold uppercase tracking-wide text-muted">Скрыто из поиска · {profiles.data.length}</h2>
             <ul className="overflow-hidden rounded-2xl bg-surface">
@@ -84,7 +89,7 @@ export function HiddenPage() {
             <p className="px-1 pt-2 text-xs text-dim">Эти страницы исполнителей не показываются в поиске — у всех на этом сервере. Их видно по кнопке «Скрытые». Пустые страницы без музыки поиск убирает сам, их здесь нет.</p>
           </section>
         )}
-        {byArtist.map(([artistRef, list]) => (
+        {canEditMeta && byArtist.map(([artistRef, list]) => (
           <section key={artistRef} aria-label={`Чужие релизы: ${list[0].artist}`}>
             <div className="flex items-baseline justify-between px-1 pb-2">
               <h2 className="text-[13px] font-semibold uppercase tracking-wide text-muted">

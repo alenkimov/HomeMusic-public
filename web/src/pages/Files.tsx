@@ -221,7 +221,7 @@ export function FilesPage({ trash = false }: { trash?: boolean }) {
       <ListBar
         plain
         title={title}
-        back="/more"
+        back="/library"
         search={search}
         toolbar={filters}
         extra={

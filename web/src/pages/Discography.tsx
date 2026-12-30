@@ -9,7 +9,9 @@ import { partitionNamesakeClutter } from '../lib/namesakeClutter';
 import { SourceStatuses } from '../components/SourceStatuses';
 import { ListBar } from '../components/ListBar';
 import { SearchDockContext, useSearchField } from '../components/ListSearch';
-import { Button, Checkbox, Empty, ErrorState, Loading, PageHeader, Segmented, Spinner, cx } from '../components/ui';
+import { Button, Checkbox, Empty, ErrorState, PageHeader, Segmented, SkeletonRows, Spinner, cx } from '../components/ui';
+import { AlbumGridSkeleton } from '../components/Skeletons';
+import { findCachedArtist } from '../lib/cachedPreview';
 import { useHubEvent } from '../lib/events';
 import { fmtWhen, plural, tracksWord } from '../lib/format';
 import { useHubQuery } from '../lib/query';
@@ -183,11 +185,12 @@ export function DiscographyPage({ refId }: { refId: string }) {
     return () => io.disconnect();
   }, [albums.length, tracks.length, view, hasNeedle]);
 
+  const cachedArtist = useMemo(() => findCachedArtist(refId, 'catalog'), [refId]);
   if (!d) return (
     <>
-      <PageHeader title="Дискография" back={back} right={sourceMarks} />
+      <PageHeader title={cachedArtist?.name ?? 'Дискография'} back={back} right={sourceMarks} />
       {res.loading
-        ? <Loading text="Собираю дискографию…" />
+        ? (view === 'tracks' ? <SkeletonRows n={8} /> : <AlbumGridSkeleton />)
         : <ErrorState text={res.error ?? 'Не удалось получить дискографию'} onRetry={() => res.reload()} />}
       {sf.alone && <SearchDockContext.Provider value={true}>{sf.field(null)}</SearchDockContext.Provider>}
     </>

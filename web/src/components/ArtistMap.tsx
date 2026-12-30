@@ -10,7 +10,8 @@ import { attempt, toast } from '../lib/ui';
 import { playAll } from './catalog';
 import { Icon } from './Icon';
 import { ServiceText } from './ServiceBadge';
-import { Button, Cover, ErrorState, Spinner, cx } from './ui';
+import { Button, Cover, ErrorState, cx } from './ui';
+import { CanvasStageSkeleton } from './Skeletons';
 
 /** «Карта похожих»: an artist in the middle and those Last.fm holds to be near them around — the nearer the closer
  * and the bigger, each with how near in percent (the share of common listeners, as Last.fm counts it). Up to fifty
@@ -283,9 +284,7 @@ export function ArtistMap({
           <ErrorState text={error} onRetry={onRetry} />
         </div>
       ) : !data || !size ? (
-        <div className="flex h-full items-center justify-center">
-          <Spinner size={28} />
-        </div>
+        <CanvasStageSkeleton className="h-full !px-0 !pt-0" />
       ) : (
         <>
           <div className={cx('absolute left-0 top-0 transition-opacity', loading && 'opacity-50')} style={{ transform: `translate(${size.w / 2 + view.x}px, ${size.h / 2 + view.y}px) scale(${view.k})`, transformOrigin: '0 0' }}>

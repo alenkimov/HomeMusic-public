@@ -8,7 +8,8 @@ import { qk } from '../lib/queryKeys';
 import { useSession } from '../lib/session';
 import { attempt, confirmDialog, toast } from '../lib/ui';
 import { QuotaMetersList } from './QuotaMeters';
-import { Button, ErrorState, Notice, Segmented, Sheet, SkeletonRows, cx } from './ui';
+import { Button, ErrorState, Notice, Segmented, Sheet, cx } from './ui';
+import { SettingsCardsSkeleton } from './Skeletons';
 
 export type ParsedQuota = { ok: true; value: number | null } | { ok: false };
 
@@ -402,7 +403,7 @@ export function UserAccessSheet({
       title={username ? `Права и квоты — ${username}` : 'Права и квоты'}
     >
       {res.loading && !res.data ? (
-        <SkeletonRows n={4} />
+        <SettingsCardsSkeleton cards={3} />
       ) : res.error || !res.data ? (
         <ErrorState text={res.error ?? 'Не удалось загрузить пользователя'} onRetry={() => res.reload()} />
       ) : (

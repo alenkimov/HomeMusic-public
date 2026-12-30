@@ -15,7 +15,8 @@ import {
 import { DataTable, type DataColumn } from '../components/DataTable';
 import { Icon } from '../components/Icon';
 import { ServiceIcon } from '../components/ServiceBadge';
-import { Badge, Button, Empty, ErrorState, Notice, PageHeader, ProgressBar, SkeletonRows, cx } from '../components/ui';
+import { Badge, Button, Empty, ErrorState, Notice, PageHeader, ProgressBar, cx } from '../components/ui';
+import { SettingsCardsSkeleton, cascadeStyle } from '../components/Skeletons';
 import { fmtNum, fmtWhen, parseTime } from '../lib/format';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
@@ -190,7 +191,7 @@ export function BackupPage() {
     <div className="pb-12">
       <PageHeader
         title="Резервные копии"
-        back="/more?section=admin"
+        back="/admin?tab=infra"
         right={
           b && (
             <button
@@ -214,10 +215,10 @@ export function BackupPage() {
 
       <div className="w-full space-y-4 px-4 lg:px-6">
         {!b ? (
-          res.error ? <ErrorState text={res.error} onRetry={() => res.reload()} /> : <SkeletonRows n={4} />
+          res.error ? <ErrorState text={res.error} onRetry={() => res.reload()} /> : <SettingsCardsSkeleton cards={3} />
         ) : (
           <>
-            <div className="space-y-3 rounded-2xl border border-line/70 bg-surface p-4">
+            <div style={cascadeStyle(0)} className="hm-cascade-item space-y-3 rounded-2xl border border-line/70 bg-surface p-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2.5">
                   {health && <Badge tone={health.tone} size="md">{health.label}</Badge>}

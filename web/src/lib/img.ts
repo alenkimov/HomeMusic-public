@@ -58,3 +58,10 @@ export function directImageFallback(rawSrc: string | null | undefined): string |
 export function imageUrl<T extends string | null | undefined>(src: T): T | string {
   return src && proxied(src) ? `/api/covers?url=${encodeURIComponent(src)}` : src;
 }
+
+/** Sets or replaces the `?size=` query parameter on a Hub cover URL without duplicating it. */
+export function withCoverSize(url: string | null | undefined, size: number): string | undefined {
+  if (!url) return undefined;
+  if (/([?&])size=\d+/.test(url)) return url.replace(/([?&])size=\d+/, `$1size=${size}`);
+  return `${url}${url.includes('?') ? '&' : '?'}size=${size}`;
+}

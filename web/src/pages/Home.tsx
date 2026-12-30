@@ -7,7 +7,8 @@ import { TrackRow } from '../components/catalog';
 import { ForYouTiles } from '../components/ForYouTiles';
 import { Icon, type IconName } from '../components/Icon';
 import { WaveHero } from '../components/WaveHero';
-import { Cover, PageBar, iconButtonClass } from '../components/ui';
+import { Cover, PageBar, cx, iconButtonClass } from '../components/ui';
+import { cascadeProps, useCascadeOnce } from '../components/Skeletons';
 import { withAlbumCover } from '../lib/albumTracks';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
@@ -24,6 +25,7 @@ export function HomePage() {
   });
   const items = recent.data ?? [];
   const hasRecent = !!items.length || recent.loading;
+  const cascadeRecent = useCascadeOnce(items.length > 0);
   return (
     <div className="hm-collection pt-safe pb-6">
       <WaveHero />
@@ -41,9 +43,9 @@ export function HomePage() {
       </PageBar>
       <div className="flex flex-col gap-(--section-gap)">
         {hasRecent && (
-          <section aria-label="Продолжить" className="hm-recent grid grid-cols-2 gap-2 @[42rem]:grid-cols-4 @[104rem]:grid-cols-8">
-            {items.length ? items.map((p) => <Place key={p.to} p={p} />)
-              : Array.from({ length: 8 }, (_, i) => <div key={i} aria-hidden className="h-(--place-size) rounded-lg bg-surface" />)}
+          <section aria-label="Продолжить" aria-busy={!items.length || undefined} className="hm-recent grid grid-cols-2 gap-2 @[42rem]:grid-cols-4 @[104rem]:grid-cols-8">
+            {items.length ? items.map((p, i) => <Place key={p.to} p={p} index={i} cascade={cascadeRecent} />)
+              : Array.from({ length: 8 }, (_, i) => <div key={i} aria-hidden className="skeleton h-(--place-size) rounded-lg" />)}
           </section>
         )}
         <NewReleases res={releases} />
@@ -56,9 +58,10 @@ export function HomePage() {
   );
 }
 
-function Place({ p }: { p: RecentPlaceOut }) {
+function Place({ p, index, cascade }: { p: RecentPlaceOut; index: number; cascade: boolean }) {
+  const cp = cascadeProps(index, cascade);
   return (
-    <Link {...mediaMenuProps({ path: p.to, title: p.title, cover: p.cover_url })} to={p.to} title={p.title} className="flex h-(--place-size) min-w-0 items-center gap-2 overflow-hidden rounded-lg bg-surface pr-2 transition-[background-color,transform] duration-150 hover:bg-raised active:scale-[0.985] @[44rem]:gap-3">
+    <Link {...mediaMenuProps({ path: p.to, title: p.title, cover: p.cover_url })} to={p.to} title={p.title} style={cp.style} className={cx('flex h-(--place-size) min-w-0 items-center gap-2 overflow-hidden rounded-lg bg-surface pr-2 transition-[background-color,transform] duration-150 hover:bg-raised active:scale-[0.985] @[44rem]:gap-3', cp.className)}>
       {p.cover_url ? (
         <Cover src={p.cover_url} round={p.round} icon={p.icon as IconName} alt="" className={p.round ? 'ml-1 size-[calc(var(--place-size)-.5rem)]' : 'size-(--place-size) !rounded-none'} />
       ) : (
@@ -87,6 +90,7 @@ function NewReleases({ res }: { res: ReturnType<typeof useReleases> }) {
     return out;
   }, [res.data]);
   const queue = useMemo(() => rows.map((x) => x.t), [rows]);
+  const cascadeAlbums = useCascadeOnce(Boolean(res.data?.items.length));
   if (!res.data?.items.length && !res.loading) return null;
   const showList = tracks && rows.length > 0;
   return (
@@ -112,19 +116,29 @@ function NewReleases({ res }: { res: ReturnType<typeof useReleases> }) {
             </div>
           </div>
         ) : undefined}>
-        {res.data?.items.slice(0, 16).map((r) => (
-          <ShelfAlbum
-            key={r.album_ref}
-            to={'/album/' + enc(r.album_ref)}
-            refId={r.album_ref}
-            title={r.title}
-            artist={r.artist}
-            artistTo={r.artist_ref ? artistPath({ ref: r.artist_ref }) : (r.artist ? `/artist-named/${enc(r.artist)}` : null)}
-            cover={r.cover_url}
-            date={r.release_date}
-            fresh={r.new}
-          />
-        )) ?? Array.from({ length: 8 }, (_, i) => <div key={i} aria-hidden className="pb-12"><div className="aspect-square rounded-md bg-surface" /></div>)}
+        {res.data?.items.slice(0, 16).map((r, i) => {
+          const cp = cascadeProps(i, cascadeAlbums);
+          return (
+            <div key={r.album_ref} className={cp.className} style={cp.style}>
+              <ShelfAlbum
+                to={'/album/' + enc(r.album_ref)}
+                refId={r.album_ref}
+                title={r.title}
+                artist={r.artist}
+                artistTo={r.artist_ref ? artistPath({ ref: r.artist_ref }) : (r.artist ? `/artist-named/${enc(r.artist)}` : null)}
+                cover={r.cover_url}
+                date={r.release_date}
+                fresh={r.new}
+              />
+            </div>
+          );
+        }) ?? Array.from({ length: 8 }, (_, i) => (
+          <div key={i} aria-hidden="true" className="pb-12">
+            <div className="skeleton aspect-square rounded-md" />
+            <div className="skeleton mt-2 h-3.5 w-4/5 rounded" />
+            <div className="skeleton mt-1.5 h-3 w-3/5 rounded" />
+          </div>
+        ))}
       </MusicShelf>
     </section>
   );

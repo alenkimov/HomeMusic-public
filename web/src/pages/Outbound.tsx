@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
 import { api } from '../api/client';
 import type { OutboundFilter, OutboundRequestOut, OutboundSummaryRow, ProxiesOut, ProxyOut } from '../api/types';
-import { Badge, Button, Empty, ErrorState, Field, PageHeader, SectionTitle, Segmented, SkeletonRows, cx } from '../components/ui';
+import { Badge, Button, Empty, ErrorState, Field, PageHeader, SectionTitle, Segmented, cx } from '../components/ui';
+import { SettingsCardsSkeleton, cascadeStyle } from '../components/Skeletons';
 import { fmtSize, fmtWhen } from '../lib/format';
 import { useHubQuery, type HubQueryState } from '../lib/query';
 import { qk } from '../lib/queryKeys';
@@ -19,7 +20,7 @@ export function OutboundPage() {
   });
   return (
     <div className="pb-10">
-      <PageHeader title="Прокси и запросы" back="/more?section=admin" />
+      <PageHeader title="Прокси и запросы" back="/admin?tab=infra" />
       <div className="px-4 pb-3 lg:px-6">
         <Segmented
           label="Раздел"
@@ -45,7 +46,7 @@ function Proxies({ res }: { res: HubQueryState<ProxiesOut> }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [editing, setEditing] = useState<number | null>(null);
 
-  if (!d) return res.error ? <ErrorState text={res.error} onRetry={() => res.reload()} /> : <SkeletonRows n={4} />;
+  if (!d) return res.error ? <ErrorState text={res.error} onRetry={() => res.reload()} /> : <SettingsCardsSkeleton cards={3} className="max-w-4xl px-4 lg:px-6" />;
 
   const add = async () => {
     setBusy('add');
@@ -187,14 +188,18 @@ function Requests({ proxies }: { proxies: ProxiesOut | undefined }) {
         <Button small icon="refresh" onClick={() => summary.reload(true)}>Обновить</Button>
       </div>
       {!summary.data ? (
-        summary.error ? <ErrorState text={summary.error} onRetry={() => summary.reload()} /> : <SkeletonRows n={5} />
+        summary.error ? <ErrorState text={summary.error} onRetry={() => summary.reload()} /> : <SettingsCardsSkeleton cards={3} cols={2} className="px-4 lg:px-6" />
       ) : !summary.data.services.length ? (
         <Empty icon="chart" title="Запросов не было" text="За этот период Хаб не обращался к сторонним сервисам." />
       ) : (
         <div className="grid gap-x-4 xl:grid-cols-2">
-          <Summary title="По сервисам" rows={summary.data.services} name={(k) => serviceName.get(k) ?? k} chosen={filter.service} onPick={(k) => pick({ service: k })} />
-          <Summary title="По прокси" rows={summary.data.proxies} name={(k) => (k ? proxyName.get(k) ?? `#${k}` : 'Напрямую')} chosen={filter.proxy_id != null ? String(filter.proxy_id || '') : undefined} onPick={(k) => pick({ proxy_id: k ? Number(k) : 0 })} />
-          <div className="xl:col-span-2">
+          <div style={cascadeStyle(0)} className="hm-cascade-item">
+            <Summary title="По сервисам" rows={summary.data.services} name={(k) => serviceName.get(k) ?? k} chosen={filter.service} onPick={(k) => pick({ service: k })} />
+          </div>
+          <div style={cascadeStyle(1)} className="hm-cascade-item">
+            <Summary title="По прокси" rows={summary.data.proxies} name={(k) => (k ? proxyName.get(k) ?? `#${k}` : 'Напрямую')} chosen={filter.proxy_id != null ? String(filter.proxy_id || '') : undefined} onPick={(k) => pick({ proxy_id: k ? Number(k) : 0 })} />
+          </div>
+          <div style={cascadeStyle(2)} className="hm-cascade-item xl:col-span-2">
             <Summary title="Для чего" rows={summary.data.purposes} name={(k) => k || 'Без пометки'} chosen={filter.purpose} onPick={(k) => k && pick({ purpose: k })} />
           </div>
         </div>
@@ -285,7 +290,7 @@ function Journal({ filter, pick, serviceName, proxyName, accountName }: {
         </div>
       )}
       {!page.data ? (
-        page.error ? <ErrorState text={page.error} onRetry={() => page.reload()} /> : <SkeletonRows n={6} />
+        page.error ? <ErrorState text={page.error} onRetry={() => page.reload()} /> : <SettingsCardsSkeleton cards={2} className="px-4 lg:px-6" />
       ) : !items.length ? (
         <p className="px-4 text-sm text-muted lg:px-6">Ничего не подходит.</p>
       ) : (

@@ -18,6 +18,7 @@ import { trackMenuProps } from '../lib/trackMenu';
 import { type MenuTrack } from './TrackMenu';
 import { Icon } from './Icon';
 import { Cover, ErrorState, Sheet, Spinner, cx } from './ui';
+import { cascadeProps, cascadeStyle } from './Skeletons';
 
 function versionListen(v: VersionOut, ref: string) {
   return {
@@ -75,20 +76,24 @@ export function OtherVersions({
   return (
     <section
       aria-label="Другие версии"
-      className={embedded ? 'px-4 pb-1.5 pt-3' : cx('mx-4 mt-3 px-4 pb-1.5 pt-3', cardClass ?? 'rounded-2xl bg-surface')}
+      style={cascadeStyle(2)}
+      className={cx('hm-cascade-item', embedded ? 'px-4 pb-1.5 pt-3' : cx('mx-4 mt-3 px-4 pb-1.5 pt-3', cardClass ?? 'rounded-2xl bg-surface'))}
     >
       <h2 className="pb-1 text-base font-bold">Другие версии</h2>
       <ul>
-        {versions.map((v) => {
+        {versions.map((v, i) => {
           // Play the linked recording directly when it has a file indexed by Navidrome.
           const ref = v.nd_song_id ? `nd:${v.nd_song_id}` : v.ref ?? (v.has_file ? `lib:${v.track_id}` : null);
+          const cp = cascadeProps(i);
           return (
             <li
               key={v.track_id}
               {...trackMenuProps(versionMenuTrack(v, ref), undefined, true)}
+              style={cp.style}
               className={cx(
                 '-mx-2.5 flex min-h-14 select-none items-center gap-3 rounded-xl px-2.5 transition-colors duration-150 [-webkit-touch-callout:none]',
                 ref && 'hover:bg-fg/[0.06] active:bg-fg/[0.11]',
+                cp.className,
               )}
             >
               <button

@@ -5,7 +5,8 @@ import { ArtistMap, ArtistMapPanel, ArtistsViewSwitch, useArtistMap, useArtistsV
 import { Icon } from '../components/Icon';
 import { ArtistCard } from '../components/Artist';
 import { SearchPill } from '../components/SearchPill';
-import { Button, ErrorState, PageHeader, SkeletonRows } from '../components/ui';
+import { Button, ErrorState, PageHeader } from '../components/ui';
+import { ArtistGridSkeleton, cascadeProps, useCascadeOnce } from '../components/Skeletons';
 import { useDebounced } from '../lib/hooks';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
@@ -139,10 +140,11 @@ export function TastePage() {
   const deduped = dedupeOnboardingArtists(dq || mapped ? [] : alike, res.data?.suggestions ?? [], ROWS);
   const rows = deduped.rows;
   const visibleSuggestions = deduped.suggestions;
+  const cascade = useCascadeOnce(visibleSuggestions.length > 0, dq);
   const title = res.data?.source === 'server' ? 'Слушают на этом сервере' : res.data?.source === 'chart' ? 'Популярное' : null;
   return (
     <div>
-      <PageHeader title="Кого вы слушаете?" back="/more" />
+      <PageHeader title="Кого вы слушаете?" back="/settings" />
       <p className="px-4 text-sm text-muted">
         Отметьте хотя бы {PICK_MIN} исполнителей — с них начнутся «Моя волна» и «Микс дня», а об их новых релизах вы узнаете первыми. Дальше всё подстроится под то, что
         вы слушаете.
@@ -220,7 +222,7 @@ export function TastePage() {
       ))}
 
       {mapped ? null : res.loading && !res.data ? (
-        <SkeletonRows n={6} />
+        <ArtistGridSkeleton />
       ) : res.error ? (
         <ErrorState text={res.error} onRetry={() => res.reload()} />
       ) : !visibleSuggestions.length ? (
@@ -229,11 +231,14 @@ export function TastePage() {
         <section aria-label={title ?? 'Найденные исполнители'} className="pt-5">
           {title && <h2 className="px-4 text-sm font-semibold text-muted">{title}</h2>}
           <ul className="grid grid-cols-3 gap-x-2 gap-y-4 px-4 pb-4 pt-3 min-[560px]:grid-cols-4 min-[800px]:grid-cols-5 min-[1100px]:grid-cols-7">
-            {visibleSuggestions.map((a) => (
-              <li key={a.ref}>
-                <ArtistTile a={a} on={findPickedArtistRef(picked, a) !== undefined} onToggle={() => toggle(a)} className="w-full" />
-              </li>
-            ))}
+            {visibleSuggestions.map((a, i) => {
+              const cp = cascadeProps(i, cascade);
+              return (
+                <li key={a.ref} className={cp.className} style={cp.style}>
+                  <ArtistTile a={a} on={findPickedArtistRef(picked, a) !== undefined} onToggle={() => toggle(a)} className="w-full" />
+                </li>
+              );
+            })}
           </ul>
         </section>
       )}

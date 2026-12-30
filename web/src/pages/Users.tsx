@@ -104,7 +104,7 @@ export function UsersPage({ defaultTab = 'all' }: { defaultTab?: UsersTab }) {
       <PageHeader
         title="Люди"
         sub={all.length > 0 ? `${all.length} ${plural(all.length, ['участник', 'участника', 'участников'])} · ${onlineCount} в сети` : undefined}
-        back="/more"
+        back="/home"
         right={
           <div className="mr-2 flex items-center gap-1.5">
             {!desktop && (

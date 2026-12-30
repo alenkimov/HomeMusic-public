@@ -20,12 +20,14 @@ export { NdAlbumPage } from './NdAlbumPage';
 export { NdAlbumsPage } from './NdAlbumsPage';
 export { ArtistsPage, NdArtistPage } from './NdArtistsPage';
 import { LIKED_MARK, PlaylistHero, playlistLook } from '../components/Playlist';
+import { withCoverSize } from '../lib/img';
 import { useSession } from '../lib/session';
 import { listChanged, patch, useCardUpdates } from '../lib/cards';
 import { useFilterBarStyle, useListRailStyle } from '../lib/appearance';
 import { MixHeaderButton, PlaylistFilterBar, FilterSearchHeaderButton } from '../components/PlaylistControls';
 import { SaveSelection } from '../components/Tags';
-import { Button, Empty, ErrorState, HeroSkeleton, IconButton, PageHeader } from '../components/ui';
+import { Button, Empty, ErrorState, HeroSkeleton, IconButton, PageHeader, SkeletonRows } from '../components/ui';
+import { findCachedPlaylist, findCachedSelection } from '../lib/cachedPreview';
 import { fmtLength, tracksWord } from '../lib/format';
 import { usePlayCounts } from '../lib/stats';
 import { useHubEvent } from '../lib/events';
@@ -304,6 +306,30 @@ export function LikedPage({ artistId }: { artistId?: number }) {
   );
 }
 
+function PlaylistHeroLoading({
+  title,
+  kind,
+  back,
+  overBanner,
+  playlist,
+  facts,
+}: {
+  title: string;
+  kind: string;
+  back: string;
+  overBanner?: boolean;
+  playlist: Parameters<typeof PlaylistHero>[0]['playlist'];
+  facts: (string | null | undefined)[];
+}) {
+  return (
+    <div>
+      <ListBar title={title} kind={kind} back={back} overBanner={overBanner} />
+      <PlaylistHero playlist={playlist} facts={facts} />
+      <SkeletonRows n={8} />
+    </div>
+  );
+}
+
 /** «Подборка по тегам» (`/selection/<id>`): a saved filter over «Любимое», a playlist or the whole library — its
  * tracks are found anew each time. `/selection/library?yes=…&no=…` is the same over the whole library, not saved
  * yet (the page of tags opens it). The filter can be changed here and saved again. */
@@ -318,8 +344,10 @@ export function SelectionPage({ id }: { id: string }) {
     enabled: !unsaved,
     keep: 'selections',
   });
-  const sel = { ...selections, data: selections.data?.find((x) => String(x.id) === id) };
-  const scope = unsaved ? 'library' : sel.data?.scope;
+  const cachedSel = useMemo(() => (unsaved ? null : findCachedSelection(id)), [id, unsaved]);
+  const selData = selections.data?.find((x) => String(x.id) === id) ?? cachedSel ?? undefined;
+  const sel = { ...selections, data: selData };
+  const scope = unsaved ? 'library' : selData?.scope;
   const src = useHubQuery({
     queryKey: qk.library.selectionScope(scope ?? ''),
     queryFn: async (s) => {
@@ -400,7 +428,20 @@ export function SelectionPage({ id }: { id: string }) {
     }
   };
 
-  if ((sel.loading && !sel.data && !unsaved) || (src.loading && !src.data)) return (<><PageHeader hero title="Подборка" back="/tags" /><HeroSkeleton /></>);
+  if (sel.loading && !sel.data && !unsaved) return (<><PageHeader hero title="Подборка" back="/tags" /><HeroSkeleton /></>);
+  if (src.loading && !src.data && (unsaved || sel.data)) {
+    const kind = unsaved ? 'Подборка по тегам' : 'Сохранённая подборка';
+    return (
+      <PlaylistHeroLoading
+        title={name}
+        kind={kind}
+        back="/tags"
+        playlist={{ title: name, kind, owners: [me.username], mark: { icon: 'filter' } }}
+        facts={[unsaved ? activeWords || null : hasTags ? activeWords : null]}
+      />
+    );
+  }
+  if (src.loading && !src.data) return (<><PageHeader hero title="Подборка" back="/tags" /><HeroSkeleton /></>);
   if (!unsaved && !sel.data) return (<><PageHeader hero title="Подборка" back="/tags" /><ErrorState text={sel.error ?? 'Подборка не найдена'} onRetry={() => sel.reload()} /></>);
   if (!src.data) return (<><PageHeader hero title={name} back="/tags" /><ErrorState text={src.error ?? 'Не удалось получить треки'} onRetry={() => src.reload()} /></>);
   const displayedFound = shown ?? (hasTags ? [] : null);
@@ -562,9 +603,24 @@ export function PlaylistPage({ id }: { id: string }) {
       mutate({ playlistId: id, trackId, title: titleWithVersion(t.title, t) });
   };
 
-  if (res.loading && !p) return (<><PageHeader hero title="Плейлист" back={parent} /><HeroSkeleton /></>);
+  const cachedPlaylist = useMemo(() => findCachedPlaylist(id), [id]);
+  if (res.loading && !p) {
+    if (!cachedPlaylist) return (<><PageHeader hero title="Плейлист" back={parent} /><HeroSkeleton /></>);
+    const isForeign = cachedPlaylist.editable === false && cachedPlaylist.kind === 'user';
+    const count = cachedPlaylist.song_count + (cachedPlaylist.pending_count ?? 0);
+    return (
+      <PlaylistHeroLoading
+        title={cachedPlaylist.name}
+        overBanner={Boolean(cachedPlaylist.banner_url)}
+        kind={isForeign && cachedPlaylist.owner_name ? `Плейлист · ${cachedPlaylist.owner_name}` : 'Плейлист'}
+        back={parent}
+        playlist={{ ...playlistLook(cachedPlaylist, 600), cover: withCoverSize(cachedPlaylist.cover_url, 600) }}
+        facts={[count > 0 ? tracksWord(count) : null]}
+      />
+    );
+  }
   if (!p) return (<><PageHeader hero title="Плейлист" back={parent} /><ErrorState text={res.error ?? 'Плейлист не найден'} onRetry={() => res.reload()} /></>);
-  const cover = p.cover_url ? `${p.cover_url}&size=600` : p.tracks[0]?.cover_url;
+  const cover = withCoverSize(p.cover_url, 600) ?? p.tracks[0]?.cover_url;
   const playing = plays(orderedDisplayedTracks(all, shown, sort, sortCounts));
   const listId = playlistListId(id);
   const effectiveListId = shown ? filteredListId(listId) : listId;

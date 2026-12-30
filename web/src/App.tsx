@@ -30,7 +30,8 @@ import { Sidebar } from './components/Sidebar';
 import { closeAccountOverlays, Overlays } from './components/Overlays';
 import { SelectionBar } from './components/SelectionBar';
 import { TabBar, type Tab } from './components/TabBar';
-import { ErrorState, PageSkeleton, Spinner, cx } from './components/ui';
+import { ErrorState, Spinner, cx } from './components/ui';
+import { MobilePlayerSheetSkeleton, PlayerStageSkeleton, RoutePageSkeleton } from './components/Skeletons';
 import { Icon } from './components/Icon';
 import { useDesktop } from './lib/desktop';
 import { installHorizontalWheel } from './lib/horizontalWheel';
@@ -98,6 +99,7 @@ const NdArtistPage = lazyNamed(() => import('./pages/MediaLibrary'), 'NdArtistPa
 const PlaylistPage = lazyNamed(() => import('./pages/MediaLibrary'), 'PlaylistPage');
 const SelectionPage = lazyNamed(() => import('./pages/MediaLibrary'), 'SelectionPage');
 const MorePage = lazyNamed(() => import('./pages/More'), 'MorePage');
+const SettingsPage = lazyNamed(() => import('./pages/Settings'), 'SettingsPage');
 const SecurityPage = lazyNamed(() => import('./pages/Security'), 'SecurityPage');
 const OfflinePage = lazyNamed(() => import('./pages/Offline'), 'OfflinePage');
 const MobilePlayerSheet = lazyNamed(() => import('./pages/Player'), 'MobilePlayerSheet');
@@ -215,13 +217,14 @@ const ROUTES: RouteDef[] = [
   }, 'text'],
   ['/import', 'more', (_, r) => <ImportsPage key={r.query.get('from') ?? ''} from={(['yandex', 'spotify', 'vk'] as const).find((x) => x === r.query.get('from')) ?? null} token={r.query.get('token') === '1'} />, 'text'],
   ['/import/:id', 'more', (p) => <ImportPage key={p.id} id={Number(p.id)} />, 'text'],
-  ['/more', 'more', () => <MorePage />, 'text'],
+  ['/more', 'more', () => <MorePage />, 'wide'],
+  ['/settings', 'more', () => <SettingsPage />, 'wide'],
   ['/settings/security', 'more', () => <SecurityPage />, 'text'],
   ['/users', 'more', () => <UsersPage />],
   ['/user/me', 'more', () => <UserProfilePage key="me" id="me" />],
   ['/user/:id', 'more', (p) => <UserProfilePage key={p.id} id={Number(p.id)} />],
   ['/community/map', 'more', () => <CommunityMapPage />],
-  ['/admin', 'more', () => <AdminPage />],
+  ['/admin', 'more', () => <AdminPage />, 'wide'],
   ['/admin/backup', 'more', () => <BackupPage />, 'text'],
   ['/admin/outbound', 'more', () => <OutboundPage />, 'wide'],
   ['/admin/about', 'more', () => <AboutPage />, 'text'],
@@ -244,7 +247,7 @@ const TAB_ROOT: Record<Tab, string> = {
   search: '/search',
   downloads: '/downloads',
   library: '/library',
-  more: '/more',
+  more: '/settings',
 };
 const lastByTab: Partial<Record<Tab, string>> = {};
 const prevByTab: Partial<Record<Tab, string>> = {};
@@ -668,8 +671,8 @@ export function App() {
           <div className={cx(panel && 'pl-[calc(var(--side-w)+8px)] pr-2 pt-(--page-top)')}>
             <div className={cx(playerPage ? 'h-dvh overflow-hidden' : 'min-h-dvh overflow-x-clip', panel && 'hm-page')}>
               <main ref={page} className={cx('mx-auto', width, playerPage ? 'h-full pb-(--tabbar-h)' : 'pb-[calc(var(--tabbar-h)+var(--hm-kb-pad,0px)+16px+env(safe-area-inset-bottom))]')}>
-                <Suspense fallback={<PageSkeleton />}>
-                  <div key={viewKey} className={playerPage ? 'h-full' : 'hm-view-enter'}>
+                <Suspense fallback={playerPage ? <PlayerStageSkeleton track={getListenState().track} /> : <RoutePageSkeleton path={route.path} track={getListenState().track} />}>
+                  <div key={viewKey} className={playerPage ? 'h-full hm-view-enter' : 'hm-view-enter'}>
                     {resolved?.node}
                   </div>
                 </Suspense>
@@ -717,7 +720,7 @@ export function App() {
         <AppHandoffBanner variant={desktop ? 'desktop' : 'mobile'} hideDock={hideMobileDock} />
       )}
       {mobilePlayer && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<MobilePlayerSheetSkeleton track={getListenState().track} />}>
           <MobilePlayerSheet />
         </Suspense>
       )}

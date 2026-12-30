@@ -9,7 +9,10 @@ import { PinButton } from '../components/LibraryMarks';
 import { LikeButton } from '../components/LikeButton';
 import { ListBar } from '../components/ListBar';
 import { TrackTable } from '../components/TrackTable';
-import { ErrorState, HeroSkeleton, IconButton, PageHeader } from '../components/ui';
+import { ErrorState, HeroSkeleton, IconButton, PageHeader, SkeletonRows } from '../components/ui';
+import { cascadeProps, useCascadeOnce } from '../components/Skeletons';
+import { findCachedAlbum } from '../lib/cachedPreview';
+import { withCoverSize } from '../lib/img';
 import { withAlbumCover } from '../lib/albumTracks';
 import { openAlbumArtwork } from '../lib/coverPicker';
 import { fmtLength, tracksWord } from '../lib/format';
@@ -39,14 +42,33 @@ export function NdAlbumPage({ id }: { id: string }) {
       ? `/album/${enc(`lib:${libraryAlbumId}`)}`
       : undefined;
   useCanonicalPath(`/lib/album/${enc(id)}`, canonicalPath);
-  if (res.loading && !res.data) return (<><PageHeader hero title="Альбом" back="/lib/albums" /><HeroSkeleton /></>);
+  const cached = useMemo(() => findCachedAlbum(id, 'nd'), [id]);
+  const cascade = useCascadeOnce(tracks.length > 0, id);
+  if (res.loading && !res.data) {
+    return cached ? (
+      <div>
+        <ListBar title={cached.title} kind="Альбом" back="/lib/albums" />
+        <AlbumHero
+          album={{ title: cached.title, cover: withCoverSize(cached.cover_url, 600) }}
+          artists={cached.artist ? [{ name: cached.artist }] : []}
+          facts={[cached.year]}
+        />
+        <SkeletonRows n={8} />
+      </div>
+    ) : (
+      <>
+        <PageHeader hero title="Альбом" back="/lib/albums" />
+        <HeroSkeleton />
+      </>
+    );
+  }
   if (!res.data) return (<><PageHeader hero title="Альбом" back="/lib/albums" /><ErrorState text={res.error ?? 'Альбом не найден'} onRetry={() => res.reload()} /></>);
   const a = res.data;
   const artwork = {
     albumId: a.library_album_id,
     title: a.title,
     artist: a.artist,
-    src: a.cover_url?.replace(/size=\d+/, 'size=1000'),
+    src: withCoverSize(a.cover_url, 1000),
     tracks,
   };
   const albumRoutePath = a.release_id ? '/album/' + a.release_id : '/lib/album/' + enc(id);
@@ -103,7 +125,7 @@ export function NdAlbumPage({ id }: { id: string }) {
       />
       <div {...menuPressProps(menu.openAt)}>
         <AlbumHero
-          album={{ title: a.title, cover: a.cover_url?.replace(/size=\d+/, 'size=600') }}
+          album={{ title: a.title, cover: withCoverSize(a.cover_url, 600) }}
           mark={a.library_album_id ? { album: a.library_album_id } : null}
           artists={[{ name: a.artist, to: a.artist_id ? `/lib/artist/${enc(a.artist_id)}` : null }]}
           facts={[a.year, tracksWord(a.song_count), a.duration_s ? fmtLength(a.duration_s) : null]}
@@ -116,11 +138,14 @@ export function NdAlbumPage({ id }: { id: string }) {
       <TrackTable tracks={tracks} numbered kind="album">
         <ul>
           {tracks.length > 0 && <li><TrackTableHeader numbered /></li>}
-          {tracks.map((t, i) => (
-            <li key={`${t.nd_song_id}:${i}`}>
-              <TrackRow track={t} number={t.track_no ?? i + 1} queue={tracks} />
-            </li>
-          ))}
+          {tracks.map((t, i) => {
+            const cp = cascadeProps(i, cascade);
+            return (
+              <li key={`${t.nd_song_id}:${i}`} className={cp.className} style={cp.style}>
+                <TrackRow track={t} number={t.track_no ?? i + 1} queue={tracks} />
+              </li>
+            );
+          })}
         </ul>
       </TrackTable>
     </div>

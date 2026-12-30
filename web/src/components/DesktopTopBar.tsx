@@ -13,12 +13,12 @@ import { commitGlobalSearch, setGlobalSearchQuery, setGlobalSearchTab, useGlobal
 import { imageUrl } from '../lib/img';
 import { getNativeWindows, isFramelessWindows, isNativeWindows, postWindowsCommand, windowsNativeVersionCode } from '../lib/nativeWindows';
 import { useOfflineBannerState } from '../lib/netNotice';
-import { effectiveRole, hasPerm, ROLE_FULL_LABELS } from '../lib/permissions';
+import { effectiveRole, hasAnyPerm, hasPerm, isStaff, ROLE_FULL_LABELS } from '../lib/permissions';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
 import { useHubReachable } from '../lib/reach';
 import { useUnseenReleases } from '../lib/releases';
-import { enc, Link, navigate, useHistoryNav, useRoute } from '../lib/router';
+import { enc, Link, navigate, parseHash, useHistoryNav, useRoute } from '../lib/router';
 import { useSession } from '../lib/session';
 import { spotifyURL } from '../lib/spotify';
 import { confirmDialog } from '../lib/ui';
@@ -141,16 +141,14 @@ function TopBarLeft({ nativeWin }: { nativeWin: boolean }) {
   return (
     <div className="flex items-center gap-1.5 justify-self-start">
       <LogoAppearanceMenu nativeWin={nativeWin} />
-      {nativeWin && (
-        <div className="flex items-center gap-1">
-          <button type="button" aria-label="Назад" title="Назад" disabled={!nav.canBack} onClick={nav.back} className={navBtn}>
-            <Icon name="back" size={17} />
-          </button>
-          <button type="button" aria-label="Вперёд" title="Вперёд" disabled={!nav.canForward} onClick={nav.forward} className={navBtn}>
-            <Icon name="chevron" size={17} />
-          </button>
-        </div>
-      )}
+      <div className="flex items-center gap-1">
+        <button type="button" aria-label="Назад" title="Назад" disabled={!nav.canBack} onClick={nav.back} className={navBtn}>
+          <Icon name="back" size={17} />
+        </button>
+        <button type="button" aria-label="Вперёд" title="Вперёд" disabled={!nav.canForward} onClick={nav.forward} className={navBtn}>
+          <Icon name="chevron" size={17} />
+        </button>
+      </div>
     </div>
   );
 }
@@ -281,8 +279,13 @@ function TopBarAccountMenu({ nativeWin, routeFull }: { nativeWin: boolean; route
   const { me, logout } = useSession();
   const online = useHubReachable();
   const version = useVersion();
+  const staff = isStaff(me);
+  const isAdmin = effectiveRole(me) === 'admin';
   const canTidy = hasPerm(me, 'manage_tidy');
   const canQuality = hasPerm(me, 'manage_files');
+  const canFiles = hasAnyPerm(me, 'manage_files', 'delete_files');
+  const showCurator = staff && (canTidy || canQuality || canFiles);
+  const showInviteOnly = !showCurator && hasPerm(me, 'invite_users') && !isAdmin;
   const tidyWaiting = useHubQuery({ queryKey: qk.tidy.overview(), queryFn: (s) => api.tidy(s), enabled: online && canTidy, keep: 'menu:tidy' }).data?.total ?? 0;
   const windowsLatest = useHubQuery({ queryKey: qk.system.windowsLatest(), queryFn: (s) => api.windowsLatest(s), enabled: online && nativeWin, keep: 'menu:windows' }).data;
   const winHasUpdate = Boolean(nativeWin && windowsLatest?.available && (windowsLatest.version_code ?? 0) > windowsNativeVersionCode());
@@ -342,39 +345,41 @@ function TopBarAccountMenu({ nativeWin, routeFull }: { nativeWin: boolean; route
             <UserAvatar name={me.username} avatarUrl={me.avatar_url} size={32} />
             <span className="min-w-0 flex-1">
               <span className="block truncate text-sm font-semibold text-fg">{me.username}</span>
-              <span className="block truncate text-xs text-muted">{roleLabel}</span>
+              <span className="block truncate text-xs text-muted">{roleLabel} · Профиль, статистика и история</span>
             </span>
           </Link>
           <hr aria-hidden="true" className="my-1 border-line/70" />
-          <MenuLinkItem to="/user/me?tab=stats" icon="chart" label="Статистика" onSelect={closeMenu} />
-          <MenuLinkItem to="/history" icon="history" label="История прослушиваний" onSelect={closeMenu} />
-          <MenuLinkItem to="/upload" icon="upload" label="Загрузить файлы" onSelect={closeMenu} />
-          <hr aria-hidden="true" className="my-1 border-line/70" />
-          {canTidy && (
+          <MenuLinkItem
+            to="/settings"
+            icon="settings"
+            label="Настройки"
+            onSelect={closeMenu}
+            trailing={
+              winHasUpdate ? (
+                <span className="rounded-full bg-accent/15 px-1.5 py-0.5 text-[11px] font-semibold leading-none text-accent">Обновление</span>
+              ) : version.fresh ? (
+                <span className="size-2 rounded-full bg-accent" aria-hidden="true" />
+              ) : (
+                <span className="text-[11px] text-dim">Ctrl+,</span>
+              )
+            }
+          />
+          <MenuLinkItem to="/settings?tab=appearance" icon="palette" label="Оформление" onSelect={closeMenu} />
+          <MenuLinkItem to="/settings?tab=services" icon="transfer" label="Перенос и загрузка музыки" onSelect={closeMenu} />
+          {(showCurator || showInviteOnly || isAdmin) && <hr aria-hidden="true" className="my-1 border-line/70" />}
+          {showCurator && (
             <MenuLinkItem
-              to="/tidy"
-              icon="sparkle"
-              label="Наведение порядка"
+              to="/admin?tab=curator"
+              icon="wand"
+              label="Куратор медиатеки"
               onSelect={closeMenu}
               trailing={tidyWaiting > 0 ? <span className="rounded-full bg-accent px-1.5 py-0.5 text-[11px] font-bold leading-none tabular-nums text-on-accent">{tidyWaiting > 99 ? '99+' : tidyWaiting}</span> : undefined}
             />
           )}
-          {canQuality && <MenuLinkItem to="/quality" icon="wave" label="Качество звука" onSelect={closeMenu} />}
-          <MenuLinkItem to="/settings/security" icon="key" label="Безопасность" onSelect={closeMenu} />
-          <MenuLinkItem
-            to="/more?section=settings"
-            icon="sliders"
-            label="Настройки"
-            onSelect={closeMenu}
-            trailing={winHasUpdate ? <span className="rounded-full bg-accent/15 px-1.5 py-0.5 text-[11px] font-semibold leading-none text-accent">Обновление</span> : undefined}
-          />
-          <MenuLinkItem
-            to="/more"
-            icon="menu"
-            label="Все разделы"
-            onSelect={closeMenu}
-            trailing={version.fresh ? <span className="size-2 rounded-full bg-accent" aria-hidden="true" /> : undefined}
-          />
+          {showInviteOnly && (
+            <MenuLinkItem to="/admin?tab=users" icon="users" label="Приглашения и участники" onSelect={closeMenu} />
+          )}
+          {isAdmin && <MenuLinkItem to="/admin" icon="server" label="Управление сервером" onSelect={closeMenu} />}
           <hr aria-hidden="true" className="my-1 border-line/70" />
           <button type="button" role="menuitem" onClick={() => void handleLogout()} className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm text-danger transition-colors hover:bg-danger/12">
             <Icon name="logout" size={17} className="shrink-0" />
@@ -582,10 +587,37 @@ function TopBarRight({ nativeWin, frameless, maximized, routePath, routeFull }: 
   );
 }
 
+export function handleSettingsShortcut(
+  e: Pick<KeyboardEvent, 'defaultPrevented' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey' | 'key' | 'code' | 'preventDefault'>,
+  currentHash = typeof window !== 'undefined' ? window.location.hash : '',
+): boolean {
+  if (e.defaultPrevented || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return false;
+  if (e.key !== ',' && e.code !== 'Comma') return false;
+  e.preventDefault();
+  if (parseHash(currentHash).path === '/settings') {
+    const input = typeof document !== 'undefined' ? document.getElementById('settings-search-input') : null;
+    if (input && 'focus' in input && typeof input.focus === 'function') {
+      input.focus();
+      if ('select' in input && typeof input.select === 'function') input.select();
+    }
+    return true;
+  }
+  navigate('/settings');
+  return true;
+}
+
 export function DesktopTopBar() {
   const route = useRoute();
   const nativeWin = isNativeWindows();
   const { frameless, maximized, onMouseDown, onDoubleClick } = useFramelessWindow();
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      handleSettingsShortcut(e);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   return (
     <header

@@ -10,6 +10,7 @@ import { SaveButton } from '../components/PlaylistsButton';
 import { ListBar } from '../components/ListBar';
 import { useSearchField } from '../components/ListSearch';
 import { Empty, ErrorState, IconButton, Segmented, SkeletonRows, Spinner, cx } from '../components/ui';
+import { cascadeProps, useCascadeOnce } from '../components/Skeletons';
 import { useWideTable } from '../lib/desktop';
 import { fmtDuration, fmtLength, tracksWord } from '../lib/format';
 import { useDebounced } from '../lib/hooks';
@@ -109,6 +110,7 @@ export function HistoryPage() {
   };
 
   const items = data?.items ?? [];
+  const cascade = useCascadeOnce(items.length > 0, `${show}:${dq}`);
   const tracks = items.map(playable).filter((t): t is ListenTrack => !!t);
   const play = (x: HistoryItem) => {
     const t = playable(x);
@@ -118,7 +120,7 @@ export function HistoryPage() {
 
   return (
     <div>
-      <ListBar plain title="История" back="/more" search={{ found: null, open: sf.open, alone: sf.alone, show: sf.show, close: sf.close, field: sf.field(data?.total) }} />
+      <ListBar plain title="История" back="/settings" search={{ found: null, open: sf.open, alone: sf.alone, show: sf.show, close: sf.close, field: sf.field(data?.total) }} />
       <div className="flex flex-wrap items-center gap-3 px-4 pb-2 lg:px-6">
         <Segmented<Show> label="Что показывать" value={show} onChange={setShow} options={SHOWS} />
         {data && data.total > 0 && <span className="ml-auto text-xs tabular-nums text-dim">{data.total.toLocaleString('ru-RU')}</span>}
@@ -165,8 +167,9 @@ export function HistoryPage() {
                 {menu && <TrackMenuButton track={menu} extra={extra} className="!w-9" />}
               </span>
             );
+            const cp = cascadeProps(i, cascade);
             return (
-              <div key={x.uid}>
+              <div key={x.uid} className={cp.className} style={cp.style}>
                 {head && (
                   <>
                     <div className="flex items-baseline justify-between px-4 pb-1.5 pt-5 lg:px-6">

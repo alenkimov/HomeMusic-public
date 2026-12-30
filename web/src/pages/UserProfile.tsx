@@ -16,9 +16,10 @@ import {
   IconButton,
   PageHeader,
   Segmented,
-  SkeletonRows,
   cx,
 } from '../components/ui';
+import { ProfileSkeleton, SettingsCardsSkeleton } from '../components/Skeletons';
+import { findCachedUser, type CachedUserPreview } from '../lib/cachedPreview';
 import { UserAccessEditor, UserAccessSheet } from '../components/UserAccessPanel';
 import { downloadStatusLabel, fmtDate, fmtUsd, fmtWhen, inputKindLabel, plural, tracksWord } from '../lib/format';
 import { imageUrl } from '../lib/img';
@@ -79,6 +80,75 @@ function parseManageSub(raw: string | null): ManageSub {
   return MANAGE_SUBS.find((s) => s.value === raw)?.value ?? 'access';
 }
 
+function CachedProfileLoading({
+  user,
+  tabs,
+  activeTab,
+  onTabChange,
+}: {
+  user: CachedUserPreview;
+  tabs: UnderlineTabOption<ProfileTab>[];
+  activeTab: ProfileTab;
+  onTabChange: (t: ProfileTab) => void;
+}) {
+  return (
+    <>
+      <section data-hero-bleed="" className="relative -mt-(--hm-page-bar-height) isolate overflow-hidden">
+        <div className="relative min-h-[calc(12rem+var(--hm-bar-top)+var(--hm-page-pull,0px))] w-full overflow-hidden sm:min-h-[calc(15rem+var(--hm-bar-top)+var(--hm-page-pull,0px))]">
+          <div
+            data-hero-art=""
+            className="absolute inset-0 bg-cover bg-center"
+            style={user.banner_url ? { backgroundImage: `url(${imageUrl(user.banner_url)})` } : { background: ambientBannerStyle(user.username) }}
+          />
+          <div
+            aria-hidden="true"
+            className="absolute inset-0"
+            style={{ background: 'linear-gradient(0deg, var(--color-bg) 0%, rgb(11 11 12 / 0.52) 45%, rgb(11 11 12 / 0.18) 100%)' }}
+          />
+        </div>
+        <div className="mx-auto max-w-5xl px-4 sm:px-6">
+          <div className="relative -mt-14 flex flex-wrap items-end justify-between gap-4 pb-4 sm:-mt-16">
+            <div className="flex min-w-0 items-end gap-4 sm:gap-5">
+              <div className="relative shrink-0">
+                {user.avatar_url ? (
+                  <img
+                    src={imageUrl(user.avatar_url)}
+                    alt={user.username}
+                    className="h-24 w-24 rounded-full bg-raised object-cover shadow-xl ring-4 ring-bg sm:h-28 sm:w-28"
+                  />
+                ) : (
+                  <span className="flex h-24 w-24 items-center justify-center rounded-full bg-accent text-4xl font-bold uppercase text-on-accent shadow-xl ring-4 ring-bg sm:h-28 sm:w-28">
+                    {user.username.slice(0, 1)}
+                  </span>
+                )}
+                {user.online && (
+                  <span className="absolute bottom-1.5 right-1.5 h-4 w-4 rounded-full border-[3px] border-bg bg-accent" aria-label="в сети" />
+                )}
+              </div>
+              <div className="min-w-0 pb-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h1 className="hm-page-title truncate">{user.username}</h1>
+                  {user.role === 'admin' && <Badge solid tone="accent">{ROLE_LABELS.admin}</Badge>}
+                  {user.role === 'moderator' && (
+                    <span className="inline-flex shrink-0 items-center rounded-full bg-[#818cf8]/15 px-2.5 py-0.5 text-xs font-semibold text-[#a5b4fc]">
+                      {ROLE_LABELS.moderator}
+                    </span>
+                  )}
+                </div>
+                {user.bio && <p className="mt-1 line-clamp-2 max-w-2xl text-sm text-fg/80">{user.bio}</p>}
+              </div>
+            </div>
+          </div>
+          <UnderlineTabs label="Разделы профиля" value={activeTab} options={tabs} onChange={onTabChange} />
+        </div>
+      </section>
+      <div className="mx-auto max-w-5xl px-4 pt-5 sm:px-6">
+        <SettingsCardsSkeleton cards={3} />
+      </div>
+    </>
+  );
+}
+
 export function UserProfilePage({ id }: { id: number | 'me' }) {
   const { me, refresh: refreshSession } = useSession();
   const route = useRoute();
@@ -90,6 +160,7 @@ export function UserProfilePage({ id }: { id: number | 'me' }) {
   const [quickAccessOpen, setQuickAccessOpen] = useState(false);
   const [savingPl, setSavingPl] = useState<string | null>(null);
   const u = res.data;
+  const cachedUser = useMemo(() => findCachedUser(id, me), [id, me]);
 
   const isMe = u ? u.is_me : id === 'me' || id === me.id;
   const canManage = me.is_admin;
@@ -153,7 +224,7 @@ export function UserProfilePage({ id }: { id: number | 'me' }) {
     <div className="pb-12">
       <PageHeader
         hero
-        title={u?.username ?? 'Профиль'}
+        title={u?.username ?? cachedUser?.username ?? 'Профиль'}
         back="/users"
         right={
           u?.is_me ? (
@@ -188,9 +259,11 @@ export function UserProfilePage({ id }: { id: number | 'me' }) {
       />
 
       {res.loading && !u ? (
-        <div className="mx-auto max-w-5xl px-4 pt-6 sm:px-6">
-          <SkeletonRows n={6} />
-        </div>
+        cachedUser ? (
+          <CachedProfileLoading user={cachedUser} tabs={tabs} activeTab={tab} onTabChange={(next) => setProfileTab(next)} />
+        ) : (
+          <ProfileSkeleton />
+        )
       ) : res.error || !u ? (
         <ErrorState text={res.error ?? 'Профиль не найден'} onRetry={() => res.reload()} />
       ) : (
@@ -579,7 +652,7 @@ function AdminManagePanel({
       ) : sub === 'waves' ? (
         <WavesTab userId={userId} />
       ) : detail.loading && !detail.data ? (
-        <SkeletonRows n={5} />
+        <SettingsCardsSkeleton cards={3} />
       ) : detail.error || !detail.data ? (
         <ErrorState text={detail.error ?? 'Не удалось загрузить данные пользователя'} onRetry={() => detail.reload()} />
       ) : sub === 'access' ? (

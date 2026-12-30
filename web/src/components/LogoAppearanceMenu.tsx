@@ -65,9 +65,9 @@ export function LogoAppearanceMenu({ nativeWin }: { nativeWin: boolean }) {
     <>
       <span ref={anchorRef} className="inline-flex">
         <Link
-          to="/more?section=appearance"
-          aria-label="Оформление HomeMusic"
-          title="Оформление · ПКМ — быстрое меню"
+          to="/home"
+          aria-label="На главную HomeMusic"
+          title="На главную · ПКМ — быстрая палитра"
           onClick={closeMenu}
           onContextMenu={openContextMenu}
           className="flex h-9 items-center gap-2 rounded-full px-1.5 text-fg transition-opacity hover:opacity-90"
@@ -217,11 +217,11 @@ export function LogoAppearanceMenu({ nativeWin }: { nativeWin: boolean }) {
           <hr aria-hidden="true" className="my-2.5 border-line/70" />
 
           <Link
-            to="/more?section=appearance"
+            to="/settings?tab=appearance"
             onClick={closeMenu}
             className="flex min-h-11 items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-medium text-muted transition-colors hover:bg-fg/[0.08] hover:text-fg"
           >
-            <Icon name="sparkle" size={15} className="shrink-0" />
+            <Icon name="palette" size={15} className="shrink-0" />
             <span>Все настройки оформления →</span>
           </Link>
         </div>

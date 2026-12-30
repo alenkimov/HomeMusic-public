@@ -5,6 +5,8 @@ import { tagKey } from '../lib/tags';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { fmtDuration } from '../lib/format';
 import { cycleRepeat, cycleShuffle, getListenState, hasNext, hasPrev, next, prev, previewStep, restartsFirst, setVolume, toggle, useListen } from '../lib/listen';
+import { openEqualizer, useEqualizer } from '../lib/equalizer';
+import { IOS } from '../lib/listenState';
 import { listPolicy } from '../lib/playbackModes';
 import { isUpload, type ListenTrack } from '../lib/listenTrack';
 import { useSeek } from '../lib/seek';
@@ -105,6 +107,7 @@ export function DesktopPlayer() {
 
   // what the menu of the track gets: the same whether it is opened here or from a row (`components/TrackMenu.tsx`)
   const menuTrack: MenuTrack | null = track && !isUpload(track) ? menuTrackOf(track, info) : null;
+  const eq = useEqualizer();
   const volumeIcon = volume === 0 ? 'volumeOff' : volume < 0.5 ? 'volumeLow' : 'volume';
   return (
     <div data-empty={!track || undefined} className="hm-dock pb-safe fixed inset-x-0 bottom-0 z-40 bg-black" role="region" aria-label="Плеер">
@@ -188,6 +191,15 @@ export function DesktopPlayer() {
 
         <div className="hm-dock-tools flex min-w-0 items-center justify-end gap-0.5">
           {track && !isUpload(track) && <TrackMenuButton track={menuTrack!} className="!h-8 !w-8 text-muted hover:text-fg" inPlayer />}
+          {!IOS && (
+            <IconButton
+              icon="equalizer"
+              size={16}
+              label="Эквалайзер"
+              onClick={openEqualizer}
+              className={cx('!h-8 !w-8', eq.enabled ? 'text-accent hover:text-accent' : 'text-muted hover:text-fg')}
+            />
+          )}
           {track && (
             <Link
               to="/player"

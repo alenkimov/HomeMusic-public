@@ -11,7 +11,7 @@
   "py.domain_imports_api": 0,
   "py.router_queries": 0,
   "sloc.files_over_1200": 0,
-  "sloc.fns_over_150": 87,
+  "sloc.fns_over_150": 86,
   "ts.suppressions": 8,
   "ts.any": 1,
   "ts.empty_catch": 0,

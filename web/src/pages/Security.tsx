@@ -5,7 +5,8 @@ import { ApiTokensCard } from '../components/ApiTokensCard';
 import { BrandIcon } from '../components/BrandIcon';
 import { Icon } from '../components/Icon';
 import { PasskeysCard } from '../components/PasskeysCard';
-import { Badge, Button, ErrorState, Field, Notice, PageHeader, PasswordInput, SkeletonRows, buttonClass } from '../components/ui';
+import { Badge, Button, ErrorState, Field, Notice, PageHeader, PasswordInput, buttonClass } from '../components/ui';
+import { CascadeItem, SettingsCardsSkeleton } from '../components/Skeletons';
 import { useInterval } from '../lib/hooks';
 import { useHubQuery } from '../lib/query';
 import { invalidateTelegramLink, queryClient } from '../lib/queryClient';
@@ -727,7 +728,7 @@ function SessionsSecuritySection({ sec, onUpdated }: { sec: SecurityStatusOut; o
   );
 }
 
-export function SecurityPage() {
+export function SecurityContent() {
   const { me, refresh } = useSession();
   const tgModalOpen = useTelegramSetup().open;
   const wasTgModalOpen = useRef(tgModalOpen);
@@ -745,26 +746,36 @@ export function SecurityPage() {
   };
 
   return (
-    <div className="mx-auto max-w-2xl pb-6">
-      <PageHeader title="Безопасность" back="/more?section=settings" />
-      <div className="space-y-6 px-3 sm:px-5">
-        {query.loading && !sec ? (
-          <SkeletonRows n={5} />
-        ) : query.error || !sec ? (
-          <ErrorState text={query.error ?? 'Не удалось загрузить настройки безопасности'} onRetry={() => query.reload()} />
-        ) : (
-          <>
-            {!sec.email && !sec.telegram_linked && (
+    <div className="space-y-6">
+      {query.loading && !sec ? (
+        <SettingsCardsSkeleton cards={4} />
+      ) : query.error || !sec ? (
+        <ErrorState text={query.error ?? 'Не удалось загрузить настройки безопасности'} onRetry={() => query.reload()} />
+      ) : (
+        <>
+          {!sec.email && !sec.telegram_linked && (
+            <CascadeItem index={0}>
               <Notice kind="warn">Привяжите Telegram или почту, чтобы вы всегда могли восстановить доступ, если забудете пароль.</Notice>
-            )}
-            <TelegramSecuritySection sec={sec} onReload={() => query.reload()} onRefreshSession={refresh} />
-            <EmailSecuritySection sec={sec} onUpdated={applyUpdated} onRefreshSession={refresh} />
-            <PasswordSecuritySection username={me.username} sec={sec} onUpdated={applyUpdated} onReload={() => query.reload()} onRefreshSession={refresh} />
-            <PasskeysCard />
-            <ApiTokensCard />
-            <SessionsSecuritySection sec={sec} onUpdated={applyUpdated} />
-          </>
-        )}
+            </CascadeItem>
+          )}
+          <CascadeItem index={1}><TelegramSecuritySection sec={sec} onReload={() => query.reload()} onRefreshSession={refresh} /></CascadeItem>
+          <CascadeItem index={2}><EmailSecuritySection sec={sec} onUpdated={applyUpdated} onRefreshSession={refresh} /></CascadeItem>
+          <CascadeItem index={3}><PasswordSecuritySection username={me.username} sec={sec} onUpdated={applyUpdated} onReload={() => query.reload()} onRefreshSession={refresh} /></CascadeItem>
+          <CascadeItem index={4}><PasskeysCard /></CascadeItem>
+          <CascadeItem index={5}><ApiTokensCard /></CascadeItem>
+          <CascadeItem index={6}><SessionsSecuritySection sec={sec} onUpdated={applyUpdated} /></CascadeItem>
+        </>
+      )}
+    </div>
+  );
+}
+
+export function SecurityPage() {
+  return (
+    <div className="mx-auto max-w-2xl pb-6">
+      <PageHeader title="Безопасность" back="/settings" />
+      <div className="px-3 sm:px-5">
+        <SecurityContent />
       </div>
     </div>
   );

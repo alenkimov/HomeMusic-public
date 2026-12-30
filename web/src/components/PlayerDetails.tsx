@@ -43,6 +43,7 @@ import { GeniusSongFactsCard } from './GeniusSongFactsCard';
 import { LikeButton } from './LikeButton';
 import { ServiceBadge } from './ServiceBadge';
 import { Cover, cx } from './ui';
+import { cascadeStyle } from './Skeletons';
 import { OtherVersions } from './Versions';
 
 export { PLAYER_CARD_STYLES, type PlayerCardStyle };
@@ -216,12 +217,13 @@ function PlayerTags({
       type="button"
       onClick={() => openTagsSheet([tagsKey], title)}
       aria-label="Теги трека"
-      className={cx('flex items-start gap-3 text-left', unified ? 'w-full' : 'w-[calc(100%-2rem)]', shell, interactive)}
+      style={cascadeStyle(1)}
+      className={cx('hm-cascade-item flex items-start gap-3 text-left', unified ? 'w-full' : 'w-[calc(100%-2rem)]', shell, interactive)}
     >
       {body}
     </button>
   ) : (
-    <section aria-label="Теги трека" className={cx('flex items-start gap-3', shell)}>{body}</section>
+    <section aria-label="Теги трека" style={cascadeStyle(1)} className={cx('hm-cascade-item flex items-start gap-3', shell)}>{body}</section>
   );
 }
 

@@ -4,7 +4,8 @@ import type { TidyOverviewOut, TidyProgressOut, TidyProposalOut, TidyTab } from 
 import { EditionDetails, EditionPreview, EditionSources } from '../components/AlbumEditions';
 import { Icon } from '../components/Icon';
 import { KIND_TITLE } from '../components/TidyMark';
-import { Button, Empty, ErrorState, IconButton, PageHeader, ProgressBar, SkeletonRows, Segmented, Spinner, cx } from '../components/ui';
+import { Button, Empty, ErrorState, IconButton, PageHeader, ProgressBar, Segmented, Spinner, cx } from '../components/ui';
+import { SettingsCardsSkeleton, cascadeProps, useCascadeOnce } from '../components/Skeletons';
 import { useHubEvent } from '../lib/events';
 import { fmtWhen, parseTime, plural } from '../lib/format';
 import { useInterval } from '../lib/hooks';
@@ -162,7 +163,7 @@ export function TidyPage() {
     <div className="pb-10">
       <PageHeader
         title="Наведение порядка"
-        back="/more"
+        back="/admin?tab=curator"
         right={
           // a phone has the room for the title only: the buttons are their icons there
           <>
@@ -180,7 +181,7 @@ export function TidyPage() {
         }
       />
       {!o ? (
-        overview.error ? <ErrorState text={overview.error} onRetry={() => overview.reload()} /> : <SkeletonRows n={6} />
+        overview.error ? <ErrorState text={overview.error} onRetry={() => overview.reload()} /> : <SettingsCardsSkeleton cards={4} className="max-w-4xl px-4 pt-3 lg:px-6" />
       ) : (
         <>
           <div className="px-4 pt-4 lg:px-6">
@@ -419,6 +420,7 @@ function Proposals({ tab, fix, sure, focus, checked, onChange }: { tab: TidyTab 
 
   const shown = rows ?? res.data;
   const tracks = useTrackCards(shown);
+  const cascade = useCascadeOnce(Boolean(shown?.length), `${tab}:${fix ?? ''}`);
   const waiting = (shown ?? []).filter((p) => p.state === 'open' && p.sure).length;
   if (tab === 'albums' && !fix && shown?.length === 0) return null;
   return (
@@ -432,7 +434,7 @@ function Proposals({ tab, fix, sure, focus, checked, onChange }: { tab: TidyTab 
         )}
       </div>
       {!shown ? (
-        res.error ? <ErrorState text={res.error} onRetry={() => res.reload()} /> : <SkeletonRows n={5} />
+        res.error ? <ErrorState text={res.error} onRetry={() => res.reload()} /> : <SettingsCardsSkeleton cards={4} className="px-2 pt-3 lg:px-4" />
       ) : shown.length === 0 ? (
         <Empty icon="check" title={tab ? 'Здесь всё в порядке' : 'Вопросов нет'}
           text={checked ? `Последняя проверка ${fmtWhen(checked)}` : undefined} />
@@ -440,10 +442,11 @@ function Proposals({ tab, fix, sure, focus, checked, onChange }: { tab: TidyTab 
         <>
           <CardsFailed cards={tracks} />
           <ul className="mt-3 space-y-2 px-2 lg:px-4">
-            {proposalCards(shown).map((group) => {
+            {proposalCards(shown).map((group, i) => {
               const proposal = group[0];
               const active = group.some((p) => p.id === focus);
-              return <li key={proposal.id} ref={active ? lit : undefined}>
+              const cp = cascadeProps(i, cascade);
+              return <li key={proposal.id} ref={active ? lit : undefined} className={cp.className} style={cp.style}>
                 {proposal.kind === 'album_edition' && proposal.show.target_edition && proposal.show.source_edition
                   ? <EditionProposalCard proposals={group} lit={active} busy={busy} onDecide={decide} />
                   : <ProposalCard p={proposal} lit={active} busy={busy === proposal.id}
@@ -570,7 +573,7 @@ function TidyHistory({ applied = false }: { applied?: boolean }) {
     <div className="max-w-4xl">
       {applied && <AlbumEvidencePanel />}
       {!rows ? (
-        first.error ? <ErrorState text={first.error} onRetry={() => first.reload()} /> : <SkeletonRows n={6} />
+        first.error ? <ErrorState text={first.error} onRetry={() => first.reload()} /> : <SettingsCardsSkeleton cards={4} className="px-2 pt-3 lg:px-4" />
       ) : rows.length === 0 ? (
         <Empty icon="history" title={applied ? 'В журнале пока нет применённых правок' : 'Пока ничего не решено'} />
       ) : (

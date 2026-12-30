@@ -196,7 +196,7 @@ export function ImportsPage({ from = null, token = false }: { from?: ImportSourc
 
   return (
     <div>
-      <PageHeader title={from ? <ServiceBadge service={from} label={SOURCES[from].page} size={18} /> : 'Перенести музыку'} back="/more?section=import" />
+      <PageHeader title={from ? <ServiceBadge service={from} label={SOURCES[from].page} size={18} /> : 'Перенести музыку'} back="/settings?tab=services" />
       {res.loading ? (
         <SkeletonRows n={2} />
       ) : res.error ? (

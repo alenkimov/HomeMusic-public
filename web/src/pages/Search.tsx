@@ -16,6 +16,7 @@ import { ServiceText } from '../components/ServiceBadge';
 import { Icon } from '../components/Icon';
 import { MobileSearchDock } from '../components/MobileSearchDock';
 import { Button, Cover, Empty, ErrorState, IconButton, Notice, PageBar, SectionTitle, Segmented, SkeletonRows, Spinner, cx } from '../components/ui';
+import { cascadeProps, useCascadeOnce } from '../components/Skeletons';
 import { startDownload } from '../lib/actions';
 import { useDesktop } from '../lib/desktop';
 import { setGlobalSearchQuery, setGlobalSearchTab, syncGlobalSearchFromRoute, useGlobalSearch } from '../lib/globalSearchStore';
@@ -355,6 +356,7 @@ const CatalogResults = memo(function CatalogResults({ q, search, onSearchFiles }
   const data = search.data && 'library' in search.data ? search.data : undefined;
   const more = useMoreTracks(q, data);
   const playlists = data?.playlists ?? [];
+  const cascade = useCascadeOnce(Boolean(data && (data.artists.length || data.albums.length || playlists.length)), q);
   const empty = !!data && !data.library.length && !data.artists.length && !data.albums.length && !data.tracks.length && !playlists.length;
   if (search.loading && (!data || empty)) return <LocalMatches query={q} />;
   if (search.error && !data) return <ErrorState text={search.error} onRetry={search.reload} />;
@@ -384,11 +386,16 @@ const CatalogResults = memo(function CatalogResults({ q, search, onSearchFiles }
           {data.albums.length > 0 && (
             <section aria-label="Альбомы">
               <MusicShelf title="Альбомы" layout="releases" storageKey={`search:${q}:albums`}>
-                {data.albums.map((a) => (
-                  <Opened key={a.ref} item={{ kind: 'album', ref: a.ref, title: a.title, subtitle: a.artist, cover_url: a.cover_small_url ?? a.cover_url, link: albumPath(a) }}>
-                    <ReleaseCard album={a} showArtist showSources />
-                  </Opened>
-                ))}
+                {data.albums.map((a, i) => {
+                  const cp = cascadeProps(i, cascade);
+                  return (
+                    <Opened key={a.ref} item={{ kind: 'album', ref: a.ref, title: a.title, subtitle: a.artist, cover_url: a.cover_small_url ?? a.cover_url, link: albumPath(a) }}>
+                      <div className={cp.className} style={cp.style}>
+                        <ReleaseCard album={a} showArtist showSources />
+                      </div>
+                    </Opened>
+                  );
+                })}
               </MusicShelf>
             </section>
           )}
@@ -428,11 +435,14 @@ const CatalogResults = memo(function CatalogResults({ q, search, onSearchFiles }
         <section aria-label="Плейлисты">
           <SectionTitle>Плейлисты</SectionTitle>
           <ul className="space-y-1 px-4">
-            {playlists.slice(0, 6).map((p) => (
-              <li key={p.id}>
-                <SearchPlaylistRow playlist={p} query={q} />
-              </li>
-            ))}
+            {playlists.slice(0, 6).map((p, i) => {
+              const cp = cascadeProps(i, cascade);
+              return (
+                <li key={p.id} className={cp.className} style={cp.style}>
+                  <SearchPlaylistRow playlist={p} query={q} />
+                </li>
+              );
+            })}
           </ul>
         </section>
       )}

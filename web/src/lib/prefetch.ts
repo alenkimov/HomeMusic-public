@@ -35,6 +35,7 @@ export function warmChunk(rawTo: string) {
   if (to === '/library' || to === '/liked/albums' || to === '/library/search') return void import('../pages/Library').catch(ignore);
   if (to === '/playlists') return void import('../pages/Playlists').catch(ignore);
   if (to === '/more') return void import('../pages/More').catch(ignore);
+  if (to === '/settings') return void import('../pages/Settings').catch(ignore);
   if (to === '/liked' || to.startsWith('/liked/') || to.startsWith('/playlist/') || to.startsWith('/lib/') || to.startsWith('/selection/') || to === '/artists') {
     return void import('../pages/MediaLibrary').catch(ignore);
   }
@@ -80,7 +81,7 @@ let warmedCore = false;
 export function warmCoreChunks() {
   if (warmedCore || import.meta.env.MODE === 'test' || !canPrefetch()) return;
   warmedCore = true;
-  const routes = ['/home', '/search', '/library', '/more', '/liked', '/playlists', '/player', '/subscriptions', '/offline', '/history'];
+  const routes = ['/player', '/home', '/search', '/library', '/settings', '/liked', '/playlists', '/subscriptions', '/offline', '/history'];
   let idx = 0;
   const step = () => {
     if (idx >= routes.length || !canPrefetch()) return;

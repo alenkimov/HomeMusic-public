@@ -61,7 +61,7 @@ export function LyricsSettingsPage() {
 
   return (
     <div className="mx-auto max-w-3xl pb-8">
-      <PageHeader title="Тексты и перевод" back="/more?section=settings" />
+      <PageHeader title="Тексты и перевод" back="/admin?tab=infra" />
       {res.loading ? (
         <Loading />
       ) : res.error || !v ? (

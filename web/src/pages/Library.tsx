@@ -18,10 +18,13 @@ import { plural } from '../lib/format';
 import { useDebounced } from '../lib/hooks';
 import { useSavedListSearch } from '../lib/listSearchStore';
 import { primeMobileSearchFocus } from '../lib/mobileSearch';
+import { offlineSupported } from '../lib/offline';
 import { filteredListId } from '../lib/playbackModes';
+import { hasAnyPerm } from '../lib/permissions';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
 import { Link, goBack, navigate } from '../lib/router';
+import { useSession } from '../lib/session';
 
 
 export function FavoriteAlbumsPage() {
@@ -42,10 +45,11 @@ export function FavoriteAlbumsPage() {
 }
 
 export function LibraryPage() {
+  const { me } = useSession();
+  const canFiles = hasAnyPerm(me, 'manage_files', 'delete_files');
   const lists = useHubQuery({ queryKey: qk.library.playlists(), queryFn: (s) => api.playlists(s), keep: 'playlists' });
   const sels = useHubQuery({ queryKey: qk.library.selections(), queryFn: (s) => api.tagSelections(s), keep: 'selections' });
   const albums = useAlbumLinks();
-
 
   return (
     <div className="hm-collection pt-safe pb-4">
@@ -63,6 +67,13 @@ export function LibraryPage() {
         />
       </PageBar>
       <div className="flex flex-col gap-(--section-gap)">
+        <nav aria-label="Каталог медиатеки" className="flex flex-wrap gap-2">
+          <Chip size="lg" icon="disc" to="/lib/albums">Все альбомы</Chip>
+          <Chip size="lg" icon="mic" to="/artists">Исполнители</Chip>
+          <Chip size="lg" icon="folder" to="/files">{canFiles ? 'Все файлы' : 'Мои файлы'}</Chip>
+          {offlineSupported() && <Chip size="lg" icon="hardDrive" to="/offline">Офлайн</Chip>}
+          <Chip size="lg" icon="history" to="/history">История</Chip>
+        </nav>
         {!!albums.length && (
           <MusicShelf title={<Link to="/liked/albums" className="inline-flex items-center gap-1">Любимые альбомы <Icon name="chevron" size={17} /></Link>} storageKey="library:favorites">
             {albums.map((a) => <ShelfAlbum key={a.to} {...a} />)}

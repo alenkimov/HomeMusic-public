@@ -19,31 +19,31 @@ export const FOCUS_SEARCH = 'hm:focus-search';
 export type Tab = 'home' | 'search' | 'downloads' | 'library' | 'more';
 
 /** The tabs of a phone: what is listened to — «Главная»,
- * «Поиск», «Библиотека» — and «Меню» with everything else (the downloads among it: the number of
- * downloads under way stands on «Меню»). */
+ * «Поиск», «Библиотека» — and «Настройки» with everything else (the downloads among it: the number of
+ * downloads under way stands on «Настройки»). */
 const TABS: Array<{ id: Tab; to: string; label: string; icon: IconName }> = [
   { id: 'home', to: '/home', label: 'Главная', icon: 'home' },
   { id: 'search', to: '/search', label: 'Поиск', icon: 'search' },
   { id: 'library', to: '/library', label: 'Библиотека', icon: 'library' },
-  { id: 'more', to: '/more', label: 'Меню', icon: 'menu' },
+  { id: 'more', to: '/settings', label: 'Настройки', icon: 'settings' },
 ];
 
-/** The tab a route's own tab shows under: the downloads live in «Меню». */
+/** The tab a route's own tab shows under: the downloads live in «Настройки». */
 const shownTab = (t: Tab | null): Tab | null => (t && !TABS.some((x) => x.id === t) ? 'more' : t);
 
 export function shouldFocusSearchOnTabTap(tabId: Tab, isAlreadyActive: boolean, target: string): boolean {
   return tabId === 'search' && isAlreadyActive && (target === '/search' || target.startsWith('/search?'));
 }
 
-export function resolveMoreTabAppearance(showOffline: boolean, hasAnyUpdate: boolean): { icon: IconName; toneClass?: string } {
-  if (showOffline) return { icon: 'wifiOff', toneClass: 'text-info' };
-  if (hasAnyUpdate) return { icon: 'install', toneClass: 'text-accent' };
-  return { icon: 'menu' };
+export function resolveMoreTabAppearance(showOffline: boolean, hasAnyUpdate: boolean): { icon: IconName; dotTone?: 'info' | 'accent' } {
+  if (showOffline) return { icon: 'settings', dotTone: 'info' };
+  if (hasAnyUpdate) return { icon: 'settings', dotTone: 'accent' };
+  return { icon: 'settings' };
 }
 
 export function TabBar({ active: routeTab, last }: { active: Tab | null; last: Partial<Record<Tab, string>> }) {
   const activeDownloads = useActiveDownloads();
-  const fresh = useVersion().fresh; // a release not opened yet: a dot on «Меню»
+  const fresh = useVersion().fresh; // a release not opened yet: a dot on «Настройки»
   const { showOffline } = useOfflineBannerState();
   const webUpdate = useUpdateState();
   const nativeAndroid = getNativeAndroid();
@@ -101,21 +101,20 @@ export function TabBar({ active: routeTab, last }: { active: Tab | null; last: P
                     name={t.id === 'more' ? moreLook.icon : t.icon}
                     size={24}
                     stroke={on ? 2.4 : 2}
-                    className={t.id === 'more' ? moreLook.toneClass : undefined}
                   />
                   {t.id === 'more' && activeDownloads > 0 && (
                     <span className="absolute -right-2.5 -top-1.5 min-w-4 rounded-full bg-accent px-1 text-center text-[10px] font-bold leading-4 text-on-accent">
                       {activeDownloads > 99 ? '99+' : activeDownloads}
                     </span>
                   )}
-                  {t.id === 'more' && !activeDownloads && !showOffline && !hasAnyUpdate && fresh && (
+                  {t.id === 'more' && !activeDownloads && (moreLook.dotTone || fresh) && (
                     <span
-                      className="absolute -right-1 -top-0.5 size-2 rounded-full bg-accent"
-                      aria-label="Что нового"
+                      className={cx('absolute -right-1 -top-0.5 size-2 rounded-full', moreLook.dotTone === 'info' ? 'bg-info' : 'bg-accent')}
+                      aria-label={showOffline ? 'Без сети' : hasAnyUpdate ? 'Доступно обновление' : 'Что нового'}
                     />
                   )}
                 </span>
-                <span className={cx(on && 'font-semibold', t.id === 'more' && moreLook.toneClass)}>{t.label}</span>
+                <span className={cx(on && 'font-semibold')}>{t.label}</span>
               </Link>
             </li>
           );

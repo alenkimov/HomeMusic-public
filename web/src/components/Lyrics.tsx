@@ -35,6 +35,7 @@ import { BackgroundVocals, InterludeDots, KaraokeWords } from './LyricsKaraoke';
 import { AimedLine } from './SeekLine';
 import { LyricsConsensusBadge, LyricsInspectorSheet, type LyricsSheetTab } from './LyricsInspectorSheet';
 import { Button, Spinner, cx } from './ui';
+import { LyricsLinesSkeleton, cascadeProps, useCascadeOnce } from './Skeletons';
 
 const HOLD_MS = 4000; // after the user scrolls the text themselves it stays where they left it this long
 
@@ -230,6 +231,10 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
   }, [playing, timed, visible, wordy]);
 
   const lines = useMemo<LyricsLine[]>(() => data?.lines ?? [], [data]);
+  const cascadeLyrics = useCascadeOnce(
+    !loading && Boolean(data && data.kind !== 'none'),
+    `${currentLyricsKey}|${data?.kind ?? ''}:${data?.variant_id ?? ''}`,
+  );
   // what «Наведение порядка» offers for the text: each line it is about, by its place (while it still reads so)
   const proposals = useTidyMarks(data?.track_id ? { track: data.track_id } : null, true);
   const fixes = useMemo(
@@ -380,11 +385,7 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
   };
 
   if (loading && (online || remembered === undefined))
-    return (
-      <div role="status" className="flex h-full items-center justify-center text-sm text-muted">
-        Ищу текст…
-      </div>
-    );
+    return <LyricsLinesSkeleton />;
   if (!data || data.track_id === null)
     return (
       <div className="grid h-full place-items-center px-6 text-center text-sm text-muted">
@@ -502,8 +503,9 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
                 const trans = meaningfulTranslation(ln.text, tl?.[i]);
                 const isPressing = pressing === i;
                 const isFocused = lineMenu?.index === i;
+                const cp = cascadeProps(i, cascadeLyrics);
                 return (
-                  <div key={i} className={fixes.has(i) ? 'flex items-center gap-1' : undefined}>
+                  <div key={i} className={cx(fixes.has(i) && 'flex items-center gap-1', cp.className)} style={cp.style}>
                     <button
                       type="button"
                       data-line={i}
@@ -565,15 +567,18 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
                 );
                 const isPressing = pressing === i;
                 const isFocused = lineMenu?.index === i;
+                const cp = cascadeProps(i, cascadeLyrics);
                 return (
                   <p
                     key={i}
                     {...pressProps(i)}
+                    style={cp.style}
                     className={cx(
                       'hm-lyric-line min-h-[1.2em] select-none rounded-lg px-2 py-0.5 transition-[opacity,transform,background-color] duration-200 hover:bg-fg/5 [-webkit-touch-callout:none]',
                       hasFix && 'flex items-center gap-2',
                       isPressing && 'scale-[0.985] bg-fg/[0.09]',
                       isFocused && 'opacity-0',
+                      cp.className,
                     )}
                   >
                     <span className={hasFix ? 'min-w-0 flex-1' : 'block'}>

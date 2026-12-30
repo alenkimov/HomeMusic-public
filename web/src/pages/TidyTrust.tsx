@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { api } from '../api/client';
 import type { TidyLevel, TidyTrustOut } from '../api/types';
-import { ErrorState, PageHeader, Segmented, SkeletonRows } from '../components/ui';
+import { ErrorState, PageHeader, Segmented, cx } from '../components/ui';
+import { SettingsCardsSkeleton, cascadeProps, useCascadeOnce } from '../components/Skeletons';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
 import { attempt } from '../lib/ui';
@@ -30,6 +31,7 @@ export function TidyTrustPage() {
   const res = useHubQuery({ queryKey: qk.tidy.trust(), queryFn: (s) => api.tidyTrust(s) });
   const [saved, setSaved] = useState<TidyTrustOut | null>(null);
   const trust = saved ?? res.data ?? null;
+  const cascade = useCascadeOnce(Boolean(trust?.areas.length));
 
   const save = async (levels: Record<string, TidyLevel>) => {
     const next = await attempt(() => api.tidySetTrust({ levels }));
@@ -41,7 +43,7 @@ export function TidyTrustPage() {
     <div className="pb-10">
       <PageHeader title="Доверие" back="/tidy" sub="Наведение порядка" />
       {!trust ? (
-        res.error ? <ErrorState text={res.error} onRetry={() => res.reload()} /> : <SkeletonRows n={6} />
+        res.error ? <ErrorState text={res.error} onRetry={() => res.reload()} /> : <SettingsCardsSkeleton cards={4} className="max-w-3xl px-4 pt-3 lg:px-6" />
       ) : (
         <div className="max-w-3xl">
           <p className="px-4 text-[14px] leading-relaxed text-muted lg:px-6">
@@ -49,8 +51,10 @@ export function TidyTrustPage() {
             Всё сделанное — в журнале и откатывается.{!trust.can_edit && ' Менять доверие может администратор.'}
           </p>
           <ul className="mx-4 mt-4 overflow-hidden rounded-2xl bg-raised/60 lg:mx-6">
-            {trust.areas.map((a) => (
-              <li key={a.id} className="flex flex-wrap items-center gap-3 border-line px-4 py-3 [&+&]:border-t">
+            {trust.areas.map((a, i) => {
+              const cp = cascadeProps(i, cascade);
+              return (
+              <li key={a.id} style={cp.style} className={cx('flex flex-wrap items-center gap-3 border-line px-4 py-3 [&+&]:border-t', cp.className)}>
                 <span className="min-w-0 flex-1 basis-56">
                   <span className="block text-[15px] font-semibold">{a.title}</span>
                   {ABOUT[a.id] && <span className="block text-[13px] text-dim">{ABOUT[a.id]}</span>}
@@ -58,7 +62,8 @@ export function TidyTrustPage() {
                 <Segmented<TidyLevel> label={a.title} value={a.level} options={LEVELS}
                   onChange={(level) => { if (trust.can_edit && level !== a.level) void save({ ...levelsOf(trust), [a.id]: level }); }} />
               </li>
-            ))}
+              );
+            })}
           </ul>
         </div>
       )}

@@ -225,7 +225,7 @@ export function DownloadsPage() {
 
   return (
     <div className="pb-6">
-      <ListBar plain title="Загрузки" back="/more" search={onlyImport ? undefined : { found: null, open: sf.open, alone: sf.alone, show: sf.show, close: sf.close, field: sf.field(needle ? total : null) }} />
+      <ListBar plain title="Загрузки" back="/settings" search={onlyImport ? undefined : { found: null, open: sf.open, alone: sf.alone, show: sf.show, close: sf.close, field: sf.field(needle ? total : null) }} />
       {/* the list keeps itself up to date over a live line; said only when the line is down */}
       {!connected && !res.error && !res.loading && <p className="px-4 pb-2 text-xs text-muted lg:px-6">Нет связи с сервером — переподключаюсь, список может отставать.</p>}
       <div className="hm-filter-bar mb-3 flex flex-wrap items-center gap-2 px-4 lg:px-6 max-[360px]:[&_[role=tab]]:text-[13px] max-[360px]:[&_[role=tablist]]:gap-2!">

@@ -36,6 +36,8 @@ import { toggleLike, useLiked } from '../lib/stars';
 import { seedKey, startWave, useWave } from '../lib/wave';
 import { ArtistBanner, ArtistPage } from './Artist';
 import { NdAlbumCard } from './NdAlbumsPage';
+import { cascadeProps, useCascadeOnce } from '../components/Skeletons';
+import { findCachedArtist } from '../lib/cachedPreview';
 
 const albumsWord = (n: number) => {
   const m10 = n % 10, m100 = n % 100;
@@ -67,7 +69,7 @@ export function ArtistsPage() {
       <ListBar
         plain
         title="Исполнители"
-        back="/more"
+        back="/library"
         end={res.data && !sf.alone ? <span className="px-2 text-xs tabular-nums text-muted">{res.data.length}</span> : undefined}
         search={{
           found: null,
@@ -134,7 +136,21 @@ export function NdArtistPage({ id }: { id: string }) {
   const names = useArtistCard(d && !d.catalog_ref ? d.artist.name : null);
   const [naming, setNaming] = useState<'names' | 'looks' | 'menu' | null>(null);
   const [namingAt, setNamingAt] = useState<MenuAt | null>(null);
-  if (res.loading && !d) return (<><PageHeader hero title="Исполнитель" back="/artists" /><HeroSkeleton round /></>);
+  const cached = useMemo(() => findCachedArtist(id, 'nd'), [id]);
+  const cascade = useCascadeOnce(Boolean(d && !d.hub_artist_id && !d.catalog_ref), id);
+  if (res.loading && !d) {
+    return cached ? (
+      <div>
+        <ListBar title={cached.name} kind="Артист" back="/artists" />
+        <ArtistBanner name={cached.name} photo={cached.picture_url} />
+        <div className="relative z-[1] min-h-[60dvh] bg-bg pt-3">
+          <SkeletonRows n={6} />
+        </div>
+      </div>
+    ) : (
+      <><PageHeader hero title="Исполнитель" back="/artists" /><HeroSkeleton round /></>
+    );
+  }
   if (!d) return (<><PageHeader hero title="Исполнитель" back="/artists" /><ErrorState text={res.error ?? 'Исполнитель не найден'} onRetry={() => res.reload()} /></>);
   if (d.hub_artist_id || d.catalog_ref) {
     return <ArtistPage refId={String(d.hub_artist_id ?? d.catalog_ref)} initialPath={`/lib/artist/${enc(id)}`} />;
@@ -220,9 +236,14 @@ export function NdArtistPage({ id }: { id: string }) {
             <SectionTitle page note="в медиатеке">Треки</SectionTitle>
             <TrackTable tracks={tracks} numbered>
               <TrackTableHeader numbered />
-              {tracks.map((t, i) => (
-                <TrackRow key={t.ref} track={t} number={i + 1} queue={tracks} />
-              ))}
+              {tracks.map((t, i) => {
+                const cp = cascadeProps(i, cascade);
+                return (
+                  <div key={t.ref} className={cp.className} style={cp.style}>
+                    <TrackRow track={t} number={i + 1} queue={tracks} />
+                  </div>
+                );
+              })}
             </TrackTable>
           </section>
         )}

@@ -13,7 +13,9 @@ import { ArtistLooksWindow } from '../components/ArtistLooks';
 import { ArtistServiceButtons } from '../components/ArtistSources';
 import { SourceStatuses } from '../components/SourceStatuses';
 import { ArtistProjects, ArtistWindow, artistHint, useArtistCard } from '../components/ArtistNames';
-import { Button, Cover, Empty, ErrorState, HeroSkeleton, IconButton, PageHeader, Sheet, cx, iconButtonClass, SectionTitle, Segmented } from '../components/ui';
+import { Button, Cover, Empty, ErrorState, HeroSkeleton, IconButton, PageHeader, Sheet, SkeletonRows, cx, iconButtonClass, SectionTitle, Segmented } from '../components/ui';
+import { cascadeProps, useCascadeOnce } from '../components/Skeletons';
+import { findCachedArtist, findCachedArtistByName, type CachedArtistPreview } from '../lib/cachedPreview';
 import { useDesktop } from '../lib/desktop';
 import { ContextMenu, menuPressProps, useContextMenu } from '../components/ContextMenu';
 import { startDownload } from '../lib/actions';
@@ -41,14 +43,35 @@ function PopularTracks({ tracks }: { tracks: readonly TrackOut[] }) {
   const twoLists = useTrackTable()?.twoLists;
   const middle = Math.ceil(tracks.length / 2);
   const lists = twoLists ? [tracks.slice(0, middle), tracks.slice(middle)] : [tracks];
+  const cascade = useCascadeOnce(tracks.length > 0);
   return (
     <div className={twoLists ? 'grid grid-cols-2 gap-x-4' : undefined}>
       {lists.map((list, side) => (
         <div key={side} className="min-w-0">
           <TrackTableHeader numbered />
-          {list.map((track, i) => <TrackRow key={track.ref} track={track} number={side * middle + i + 1} queue={tracks} />)}
+          {list.map((track, i) => {
+            const rank = side * middle + i;
+            const cp = cascadeProps(rank, cascade);
+            return (
+              <div key={track.ref} className={cp.className} style={cp.style}>
+                <TrackRow track={track} number={rank + 1} queue={tracks} />
+              </div>
+            );
+          })}
         </div>
       ))}
+    </div>
+  );
+}
+
+function ArtistLoadingHero({ cached, back, status }: { cached: CachedArtistPreview; back: string; status?: React.ReactNode }) {
+  return (
+    <div>
+      <ListBar title={cached.name} kind="Артист" back={back} overBanner={Boolean(cached.banner_url)} before={status || undefined} />
+      <ArtistBanner name={cached.name} banner={cached.banner_url} photo={cached.picture_url} />
+      <div className="relative z-[1] min-h-[60dvh] bg-bg pt-3">
+        <SkeletonRows n={8} />
+      </div>
     </div>
   );
 }
@@ -95,11 +118,16 @@ export function ArtistNamedPage({ name }: { name: string }) {
     queryKey: qk.catalog.artist(`named:${name}`),
     queryFn: (s) => api.artistNamed(name, s),
   });
+  const cached = useMemo(() => findCachedArtistByName(name), [name]);
   useEffect(() => {
     if (!background && res.data) navigate(res.data.ref ? `/artist/${enc(res.data.ref)}` : `/search?q=${enc(name)}`, { replace: true });
   }, [background, res.data, name]);
   if (res.error) return (<><PageHeader hero title={name} back="/search" /><ErrorState text={res.error} onRetry={() => res.reload()} /></>);
-  return (<><PageHeader hero title={name} back="/search" /><HeroSkeleton round rows={10} /></>);
+  return cached ? (
+    <ArtistLoadingHero cached={cached} back="/search" />
+  ) : (
+    <><PageHeader hero title={name} back="/search" /><HeroSkeleton round rows={10} /></>
+  );
 }
 
 export function ArtistPage({ refId, initialPath }: { refId: string; initialPath?: string }) {
@@ -136,7 +164,12 @@ export function ArtistPage({ refId, initialPath }: { refId: string; initialPath?
   useCanonicalPath(initialPath ?? `/artist/${enc(refId)}`, artist?.hub_artist_id ? artistPath(artist) : undefined);
   // the artist as the Hub knows them: the name everyone sees may be another spelling than the catalog's
   const names = useArtistCard(artist?.name, artist ? identityRef : undefined);
-  if (res.loading && !d) return (<><PageHeader hero title="Исполнитель" back="/search" right={status} /><HeroSkeleton round rows={10} /></>);
+  const cached = useMemo(() => findCachedArtist(refId, 'catalog'), [refId]);
+  if (res.loading && !d) {
+    return cached
+      ? <ArtistLoadingHero cached={cached} back="/search" status={status} />
+      : (<><PageHeader hero title="Исполнитель" back="/search" right={status} /><HeroSkeleton round rows={10} /></>);
+  }
   if (!d || !artist) return (<><PageHeader hero title="Исполнитель" back="/search" right={status} /><ErrorState text={res.error ?? 'Исполнитель не найден'} onRetry={() => res.reload()} /></>);
 
   const releases = [...d.albums, ...d.singles, ...d.compilations].sort((a, b) => (b.release_date ?? '').localeCompare(a.release_date ?? ''));

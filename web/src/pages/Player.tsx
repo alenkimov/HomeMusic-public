@@ -85,7 +85,7 @@ export function MobilePlayerSheet() {
   }, []);
 
   return (
-    <div ref={sheet} role="dialog" aria-modal="true" aria-label="Плеер" className="fixed inset-0 z-[45] bg-bg">
+    <div ref={sheet} role="dialog" aria-modal="true" aria-label="Плеер" className="hm-sheet-in fixed inset-0 z-[45] bg-bg">
       <div ref={scroller} className="no-scrollbar h-full overflow-y-auto overscroll-y-none">
         <PlayerPage />
       </div>
