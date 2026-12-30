@@ -56,20 +56,24 @@ _lock = asyncio.Lock()  # one refresh at a time: the feed's own lookup and the l
 
 
 async def albums_of(ref: str, name: str) -> list[CatalogAlbum]:
-    src, id_ = split_ref(ref)
-    if src == "dz" and svc.deezer is not None:
-        return await svc.deezer.artist_albums_now(id_, name)
+    src, _ = split_ref(ref)
+    if src == "dz":
+        return []
     return (await svc.artist_page(ref)).albums
 
 
 async def picture_of(ref: str) -> str | None:
     """The artist's photo in the catalog (a small one: it is shown as a circle in a list)."""
-    src, id_ = split_ref(ref)
-    a = await svc.deezer.get_artist(id_) if src == "dz" and svc.deezer is not None else (await svc.artist_page(ref)).artist
+    src, _ = split_ref(ref)
+    if src == "dz":
+        return None
+    a = (await svc.artist_page(ref)).artist
     return a.picture_small_url or a.picture_url
 
 
 async def tracks_of(album_ref: str) -> list[CatalogTrack]:
+    if album_ref.startswith("dz:"):
+        return []
     return (await svc.album(album_ref, credited=True)).tracks or []
 
 
@@ -130,17 +134,22 @@ async def _make_follows(s: AsyncSession, user_id: int) -> list[Follow]:
         if st.target_type != "artist" or not st.liked:
             continue
         name = str((st.data or {}).get("name") or "")
-        ref = st.ref if st.ref and st.ref.startswith(("dz:", "sp:", "ym:")) else None
+        ref = st.ref if st.ref and st.ref.startswith(("sp:", "ym:", "am:")) else None
         if ref is None:
             holder = await artists.by_ref(s, st.ref) if st.ref else None
             if holder is not None:
                 refs = await artists.profiles(s, holder.id)
-                ref = next(iter(lookup.preferred_refs(refs)), None) or next(iter(refs), None)
-        if ref is None and name:
+                clean = [r for r in refs if not r.startswith("dz:")]
+                ref = next(iter(lookup.preferred_refs(clean)), None)
+        if ref is None and name and any(c is not None for c in (svc.spotify, svc.apple, svc.yandex)):
             try:
-                ref = await build.artist_by_name(name)
+                candidate = await build.artist_by_name(name)
+                if candidate and not candidate.startswith("dz:"):
+                    ref = candidate
             except (CatalogNotFound, *EXTERNAL_ERRORS) as e:  # the catalog is away: this artist waits for the next look
                 log.info("releases: artist %r not found in the catalog: %r", name, e)
+        if ref is None and st.ref and st.ref.startswith("dz:"):
+            ref = st.ref
         if ref:
             out.setdefault(ref, Follow(ref=ref, name=name, like_ref=st.ref, nd_id=st.nd_id, since=st.since))
     return sorted(out.values(), key=lambda f: f.since.replace(tzinfo=None) if f.since else datetime.min,
@@ -295,7 +304,7 @@ async def refresh(user_id: int, *, only_new: bool = False) -> int:
         to_tie: dict[str, int] = {}
         found_profiles: set[int] = set()
         for ref in due:  # the network, with no transaction open
-            if not lookup.source_available(ref):
+            if ref.startswith("dz:") or not lookup.source_available(ref):
                 continue
             try:
                 found[ref] = await albums_of(ref, artists[ref])
@@ -400,37 +409,26 @@ async def unseen(s: AsyncSession, user_id: int, artists: dict[str, str] | None =
 
 
 async def fill_tracks(user_id: int, limit: int = FILL_AT_ONCE, *, repair_credits: bool = False) -> int:
-    """Fill missing track lists and, in the background, revisit Deezer releases with incomplete credits."""
+    """Fill missing track lists for non-Deezer recent releases (Deezer credit repair is disabled)."""
+    del repair_credits
     async with _lock:
-        previous: dict[str, list[dict[str, Any]]] = {}
         async with session_scope() as s:
-            q = select(ArtistRelease.album_ref, ArtistRelease.tracks_json).where(
-                ArtistRelease.user_id == user_id, ArtistRelease.release_date >= date.today() - timedelta(days=WINDOW_DAYS),
-            ).order_by(ArtistRelease.release_date.desc(), ArtistRelease.id.desc())
-            if repair_credits and svc.deezer is not None:
-                rows = await s.execute(q)
-                selected = [(ref, tracks) for ref, tracks in rows if tracks is None or (
-                    ref.startswith("dz:") and any(not t.get("credits_complete") for t in tracks))][:limit]
-                refs = [ref for ref, _ in selected]
-                previous = {ref: tracks for ref, tracks in selected if tracks is not None}
-            else:
-                refs = list((await s.scalars(q.with_only_columns(ArtistRelease.album_ref)
-                             .where(ArtistRelease.tracks_json.is_(None)).limit(limit))).all())
+            refs = list((await s.scalars(
+                select(ArtistRelease.album_ref).where(
+                    ArtistRelease.user_id == user_id,
+                    ArtistRelease.release_date >= date.today() - timedelta(days=WINDOW_DAYS),
+                    ArtistRelease.tracks_json.is_(None),
+                    ~ArtistRelease.album_ref.like("dz:%"),
+                ).order_by(ArtistRelease.release_date.desc(), ArtistRelease.id.desc()).limit(limit)
+            )).all())
         if not refs:
             return 0
         tracks = await _tracks(refs)  # the network, with no transaction open
-        changed = 0
         async with session_scope() as s:
             for ref, rows in tracks.items():
-                if old := previous.get(ref):
-                    credited = {track["ref"]: track for track in old if track.get("credits_complete")}
-                    rows = [track if track.get("credits_complete") else credited.get(track["ref"], track) for track in rows]
-                    if not rows or rows == old:
-                        continue
                 await s.execute(update(ArtistRelease).where(
                     ArtistRelease.user_id == user_id, ArtistRelease.album_ref == ref).values(tracks_json=rows))
-                changed += 1
-        return changed
+        return len(tracks)
 
 
 class FollowOut(Schema):

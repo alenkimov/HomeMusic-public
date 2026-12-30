@@ -10,7 +10,7 @@ from tests.test_plays import env as env  # the fixture
 def album(id_: str, title: str, days_ago: int, kind: str = "album"):
     from app.catalog.models import CatalogAlbum
 
-    return CatalogAlbum(ref=f"dz:{id_}", source="dz", id=id_, title=title, artist="Кино", artist_ref="dz:7",
+    return CatalogAlbum(ref=f"sp:{id_}", source="sp", id=id_, title=title, artist="Кино", artist_ref="sp:7",
                         record_type=kind, release_date=date.today() - timedelta(days=days_ago), nb_tracks=3)
 
 
@@ -36,7 +36,7 @@ async def test_the_feed_of_followed_artists(env, monkeypatch):
 
     c = env["client"]
     asked: list[str] = []
-    shelf = {"dz:7": [album("71", "Новый альбом", 3), album("72", "Сингл", 10, "single"), album("73", "Старое", 400)]}
+    shelf = {"sp:7": [album("71", "Новый альбом", 3), album("72", "Сингл", 10, "single"), album("73", "Старое", 400)]}
 
     async def albums_of(ref, name):
         asked.append(ref)
@@ -48,26 +48,26 @@ async def test_the_feed_of_followed_artists(env, monkeypatch):
         from app.catalog.models import CatalogTrack
 
         n = album_ref.split(":")[1]
-        return [CatalogTrack(ref=f"dz:{n}{i}", source="dz", id=f"{n}{i}", title=f"Трек {i}", artist="Кино", artist_ref="dz:7",
+        return [CatalogTrack(ref=f"sp:{n}{i}", source="sp", id=f"{n}{i}", title=f"Трек {i}", artist="Кино", artist_ref="sp:7",
                              album_ref=album_ref) for i in (1, 2)]
 
     monkeypatch.setattr(releases, "tracks_of", tracks_of)
 
     # a liked track does not follow its artist
-    await like(c, target_type="track", ref="dz:1001", target_data={"title": "Песня", "artist": "Кино", "artist_ref": "dz:7"})
+    await like(c, target_type="track", ref="sp:1001", target_data={"title": "Песня", "artist": "Кино", "artist_ref": "sp:7"})
     r = await feed(c)
     assert (r["artists"], r["items"], asked) == (0, [], [])
 
-    await like(c, target_type="artist", ref="dz:7", target_data={"name": "Кино"})
+    await like(c, target_type="artist", ref="sp:7", target_data={"name": "Кино"})
     r = await feed(c)
     assert r["artists"] == 1 and r["unseen"] == 2
     assert [(x["title"], x["record_type"], x["new"]) for x in r["items"]] == [("Новый альбом", "album", True), ("Сингл", "single", True)]
     assert (await c.get("/api/releases/count")).json() == {"unseen": 2, "artists": 1}
     # each release comes with its tracks; the artist — with what they released last, however long ago it was
     assert [[x["title"] for x in i["tracks"]] for i in r["items"]] == [["Трек 1", "Трек 2"]] * 2
-    assert r["items"][0]["tracks"][0]["ref"] == "dz:711" and r["items"][0]["tracks"][0]["owned"] is False
+    assert r["items"][0]["tracks"][0]["ref"] == "sp:711" and r["items"][0]["tracks"][0]["owned"] is False
     assert [(f["ref"], f["name"], f["like_ref"], f["new"], f["last_release_title"]) for f in r["following"]] == [
-        ("dz:7", "Кино", "dz:7", 2, "Новый альбом")]
+        ("sp:7", "Кино", "sp:7", 2, "Новый альбом")]
     assert r["following"][0]["last_release_date"] == (date.today() - timedelta(days=3)).isoformat()
 
     # a release kept without its tracks (the catalog did not answer then) gets them at the next opening
@@ -76,7 +76,7 @@ async def test_the_feed_of_followed_artists(env, monkeypatch):
     from app.db import session_scope
     from app.models.releases import ArtistRelease
     async with session_scope() as s:
-        await s.execute(update(ArtistRelease).where(ArtistRelease.album_ref == "dz:72").values(tracks_json=None))
+        await s.execute(update(ArtistRelease).where(ArtistRelease.album_ref == "sp:72").values(tracks_json=None))
     r = await feed(c)
     assert [len(i["tracks"]) for i in r["items"]] == [2, 2]
 
@@ -94,10 +94,10 @@ async def test_the_feed_of_followed_artists(env, monkeypatch):
     # opened: nothing is new any more; the artist is not looked up again before its time
     assert (await c.post("/api/releases/seen")).status_code == 200
     r = await feed(c)
-    assert r["unseen"] == 0 and asked == ["dz:7"]
+    assert r["unseen"] == 0 and asked == ["sp:7"]
 
     # the next look finds what has come out since, once
-    shelf["dz:7"].insert(0, album("74", "Вчерашний", 1, "ep"))
+    shelf["sp:7"].insert(0, album("74", "Вчерашний", 1, "ep"))
     monkeypatch.setattr(releases, "CHECK_EVERY", timedelta(0))
     assert await releases.refresh(1) == 1
     assert await releases.refresh(1) == 0
@@ -105,13 +105,13 @@ async def test_the_feed_of_followed_artists(env, monkeypatch):
     assert [(x["title"], x["new"]) for x in r["items"]] == [("Вчерашний", True), ("Новый альбом", False), ("Сингл", False)]
 
     # not followed any more: out of the feed
-    await like(c, target_type="artist", ref="dz:7", target_data={"name": "Кино"}, unstar=True)
+    await like(c, target_type="artist", ref="sp:7", target_data={"name": "Кино"}, unstar=True)
     r = await feed(c)
     assert (r["artists"], r["items"]) == (0, [])
     assert (await c.get("/api/releases/count")).json() == {"unseen": 0, "artists": 0}
 
 
-async def test_saved_release_gets_complete_track_credits(env, monkeypatch):
+async def test_releases_never_calls_deezer_for_albums_photos_or_credit_repair(env, monkeypatch):
     from sqlalchemy import select
 
     from app import releases
@@ -121,26 +121,43 @@ async def test_saved_release_gets_complete_track_credits(env, monkeypatch):
     from app.models.releases import ArtistRelease
     from app.services import svc
 
+    class TrapDeezer:
+        async def artist_albums_now(self, *_args, **_kwargs):
+            raise AssertionError("releases must not call Deezer artist_albums_now")
+
+        async def get_artist(self, *_args, **_kwargs):
+            raise AssertionError("releases must not call Deezer get_artist")
+
+        async def get_album_credited(self, *_args, **_kwargs):
+            raise AssertionError("releases must not call Deezer get_album_credited")
+
+        async def get_album(self, *_args, **_kwargs):
+            raise AssertionError("releases must not call Deezer get_album")
+
+        async def search(self, *_args, **_kwargs):
+            raise AssertionError("releases must not call Deezer search")
+
     original = CatalogTrack(ref="dz:1000", id="1000", source="dz", title="БЕССЕРДЕШНЫЙ", artist="OSA", artists=["OSA"])
-    full = original.model_copy(update={"artists": ["OSA", "ЛСП", "old honda", "Selfish"], "credits_complete": True})
-
-    async def credited(id_):
-        assert id_ == "71"
-        return album("71", original.title, 1, "single").model_copy(update={"tracks": [full]})
-
-    monkeypatch.setattr(svc.deezer, "get_album_credited", credited)
+    monkeypatch.setattr(svc, "deezer", TrapDeezer())
     stamp = utcnow()
     async with session_scope() as s:
         s.add(ArtistRelease(user_id=1, artist_ref="dz:7", artist="OSA", album_ref="dz:71", title=original.title,
                             record_type="single", release_date=date.today(), seen_at=stamp,
                             tracks_json=[original.model_dump(mode="json")]))
 
-    assert await releases.fill_tracks(1, repair_credits=True) == 1
+    assert await releases.albums_of("dz:7", "OSA") == []
+    assert await releases.picture_of("dz:7") is None
+    assert await releases.tracks_of("dz:71") == []
     assert await releases.fill_tracks(1, repair_credits=True) == 0
+    await like(env["client"], target_type="artist", ref="dz:7", target_data={"name": "OSA"})
+    monkeypatch.setattr(svc, "spotify", None)
+    monkeypatch.setattr(svc, "yandex", None)
+    monkeypatch.setattr(svc, "apple", None)
+    assert await releases.refresh(1) == 0
     async with session_scope() as s:
         row = await s.scalar(select(ArtistRelease).where(ArtistRelease.album_ref == "dz:71"))
-        assert row.seen_at == stamp
-        assert row.tracks_json[0]["artists"] == full.artists
+        assert row is not None and row.seen_at == stamp
+        assert row.tracks_json[0]["artists"] == ["OSA"]
 
 
 async def test_late_catalog_arrival_does_not_duplicate_or_re_mark_unseen(env, monkeypatch):
@@ -160,40 +177,41 @@ async def test_late_catalog_arrival_does_not_duplicate_or_re_mark_unseen(env, mo
         ref="sp:t1", id="t1", source="sp", title="замри", artist="семьсот семь",
         artist_ref="sp:art1", album_ref="sp:alb1", duration_s=104, track_no=1,
     )
-    dz_track = CatalogTrack(
-        ref="dz:t2", id="t2", source="dz", title="замри", artist="семьсот семь",
-        artist_ref="dz:art1", album_ref="dz:alb2", duration_s=104, track_no=1,
+    ym_track = CatalogTrack(
+        ref="ym:t2", id="t2", source="ym", title="замри", artist="семьсот семь",
+        artist_ref="ym:art1", album_ref="ym:alb2", duration_s=104, track_no=1,
     )
     sp_album = CatalogAlbum(
         ref="sp:alb1", source="sp", id="alb1", title="замри", artist="семьсот семь",
         artist_ref="sp:art1", record_type="single", release_date=day, nb_tracks=1,
         cover_url="https://example.test/cover.jpg", tracks=[sp_track],
     )
-    dz_album = CatalogAlbum(
-        ref="dz:alb2", source="dz", id="alb2", title="замри", artist="семьсот семь",
-        artist_ref="dz:art1", record_type="single", release_date=day, nb_tracks=1,
-        cover_url="https://example.test/cover.jpg", tracks=[dz_track],
+    ym_album = CatalogAlbum(
+        ref="ym:alb2", source="ym", id="alb2", title="замри", artist="семьсот семь",
+        artist_ref="ym:art1", record_type="single", release_date=day, nb_tracks=1,
+        cover_url="https://example.test/cover.jpg", tracks=[ym_track],
     )
 
     async with session_scope() as s:
         who = await artists.who(s, "семьсот семь", "sp:art1")
         assert who is not None
-        await profiles.tie_profile(s, who.id, "dz:art1")
+        await profiles.tie_profile(s, who.id, "ym:art1")
 
-    shelves: dict[str, list[CatalogAlbum]] = {"sp:art1": [sp_album.model_copy(update={"tracks": None})], "dz:art1": []}
+    shelves: dict[str, list[CatalogAlbum]] = {"sp:art1": [sp_album.model_copy(update={"tracks": None})], "ym:art1": []}
 
     async def albums_of(ref, name):
         return shelves.get(ref, [])
 
     async def tracks_of(album_ref):
-        return [sp_track] if album_ref == "sp:alb1" else [dz_track]
+        return [sp_track] if album_ref == "sp:alb1" else [ym_track]
 
     async def fake_album(album_ref, credited=False):
-        return sp_album if album_ref == "sp:alb1" else dz_album
+        return sp_album if album_ref == "sp:alb1" else ym_album
 
     async def no_cover(_album):
         return None
 
+    monkeypatch.setattr(svc, "yandex", object())
     monkeypatch.setattr(releases, "albums_of", albums_of)
     monkeypatch.setattr(releases, "picture_of", no_cover)
     monkeypatch.setattr(releases, "tracks_of", tracks_of)
@@ -207,8 +225,8 @@ async def test_late_catalog_arrival_does_not_duplicate_or_re_mark_unseen(env, mo
     assert (await c.post("/api/releases/seen")).status_code == 200
     assert (await c.get("/api/releases/count")).json()["unseen"] == 0
 
-    # Days later Deezer publishes the same single: must attach to the existing release without duplicating or resurfacing.
-    shelves["dz:art1"] = [dz_album.model_copy(update={"tracks": None})]
+    # Days later Yandex publishes the same single: must attach to the existing release without duplicating or resurfacing.
+    shelves["ym:art1"] = [ym_album.model_copy(update={"tracks": None})]
     assert await releases.refresh(1) == 0
 
     r = await feed(c)

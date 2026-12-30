@@ -67,14 +67,22 @@ async def test_search_then_open_artist_and_keep_its_address_without_deezer(env, 
     sp = CatalogArtist(ref="sp:artist", source="sp", id="artist", name="New Artist")
     pages = {a.ref: ArtistPage(artist=a) for a in (dz, sp)}
 
+    class TrapDeezer:
+        async def get_artist_page(self, *_args, **_kwargs):
+            raise AssertionError("artist_page must not call Deezer get_artist_page")
+
+        async def search(self, *_args, **_kwargs):
+            raise AssertionError("artist_page must not call Deezer search")
+
     async def provider_page(ref):
-        if ref == dz.ref and svc.deezer is None:
-            raise HTTPException(404, "Deezer is off")
+        if ref == dz.ref:
+            raise AssertionError("artist_page must not fetch dz:71")
         return pages[ref]
 
     async def no_new_spotify(*args):
         return None
 
+    monkeypatch.setattr(svc, "deezer", TrapDeezer())
     monkeypatch.setattr(artist_page, "get_artist_page", provider_page)
     monkeypatch.setattr(artist_page, "spotify_profile", no_new_spotify)
     async with session_scope() as s:
@@ -83,10 +91,11 @@ async def test_search_then_open_artist_and_keep_its_address_without_deezer(env, 
         assert found[0].hub_artist_id is None
         assert await s.scalar(select(func.count(Artist.id))) == before
     client = env["client"]
-    first = (await client.get("/api/catalog/artist/dz:71")).json()
-    ident = first["artist"]["hub_artist_id"]
-    assert ident
+    assert (await client.get("/api/catalog/artist/dz:71")).status_code == 404
     async with session_scope() as s:
+        who = await artists.who(s, dz.name, dz.ref)
+        assert who is not None
+        ident = who.id
         await profiles.tie_profile(s, ident, sp.ref)
         old = await artists.who(s, "Old duplicate spelling")
         await artists.merge(s, None, await artists.by_id(s, ident), old)

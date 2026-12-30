@@ -272,26 +272,31 @@ async def test_the_whole_discography_of_an_artist(env, monkeypatch):
     from datetime import date
 
     from app.catalog.models import ArtistPage, CatalogArtist
+    from app.errors import ExternalError
     from app.services import svc
 
-    old = svc.deezer.album.model_copy(update={"ref": "dz:11", "id": "11", "title": "Раньше", "release_date": date(1986, 1, 1),
-                                               "tracks": None})
+    base = svc.deezer.album.model_copy(update={"ref": "ym:10", "source": "ym", "id": "10", "artist_ref": "ym:1",
+                                                "tracks": [t.model_copy(update={"ref": "ym:100", "source": "ym", "id": "100"})
+                                                           for t in svc.deezer.album.tracks or []]})
+    old = base.model_copy(update={"ref": "ym:11", "id": "11", "title": "Раньше", "release_date": date(1986, 1, 1),
+                                  "tracks": None})
     asked: list[str] = []
 
-    async def get_artist_page(id_):
-        return ArtistPage(artist=CatalogArtist(ref="dz:1", source="dz", id="1", name="Кино"),
-                          albums=[old, svc.deezer.album.model_copy(update={"tracks": None})])
+    class FakeYm:
+        async def get_artist(self, id_):
+            return ArtistPage(artist=CatalogArtist(ref="ym:1", source="ym", id="1", name="Кино"),
+                              albums=[old, base.model_copy(update={"tracks": None})])
 
-    async def get_album(id_):
-        from app.catalog.deezer import DeezerError
-        asked.append(str(id_))
-        if str(id_) == "11":
-            raise DeezerError("the catalog does not give it")
-        return svc.deezer.album
+        async def get_album(self, id_):
+            asked.append(str(id_))
+            if str(id_) == "11":
+                raise ExternalError("the catalog does not give it")
+            return base
 
-    monkeypatch.setattr(svc.deezer, "get_artist_page", get_artist_page, raising=False)
-    monkeypatch.setattr(svc.deezer, "get_album", get_album)
-    got = (await env["client"].get("/api/catalog/artist/dz:1/discography")).json()
+    monkeypatch.setattr(svc, "yandex", FakeYm())
+    monkeypatch.setattr(svc, "spotify", None)
+    monkeypatch.setattr(svc, "musicbrainz", None)
+    got = (await env["client"].get("/api/catalog/artist/ym:1/discography")).json()
     assert got["artist"]["name"] == "Кино" and sorted(asked) == ["10", "11"]
     assert [(a["title"], [t["title"] for t in a["tracks"] or []]) for a in got["albums"]] == [
         ("Группа крови", ["Группа крови"]), ("Раньше", [])]  # newest first; the one without tracks comes without them

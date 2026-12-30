@@ -55,8 +55,8 @@ async def releases_of(ref: str) -> int | None:
             return n
         albums, partial, pending = await svc.spotify.discography(id_)
         return None if partial or pending else own(ref, albums)
-    if source == "dz" and svc.deezer is not None:
-        return own(ref, await svc.deezer.get_artist_albums(id_, everyones=True))
+    if source == "dz":
+        return None
     if source == "ym" and svc.yandex is not None:
         return own(ref, (await svc.yandex.get_artist(id_)).albums)
     return None
@@ -114,7 +114,7 @@ async def empty(s: AsyncSession, refs: list[str], *, look: bool) -> set[str]:
         select(ArtistProfileCheck).where(ArtistProfileCheck.ref.in_(refs)))).scalars()}
     if look:
         now = utcnow()
-        due = [r for r in refs if r.partition(":")[0] in ("sp", "am", "dz", "ym")
+        due = [r for r in refs if r.partition(":")[0] in ("sp", "am", "ym")
                and (r not in known or known[r].checked_at + _again(known[r]) < now)][:CHECKS]
         jobs = []
         for ref in due:

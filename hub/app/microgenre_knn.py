@@ -28,7 +28,7 @@ from app.models.library import Track, TrackFile
 log = logging.getLogger(__name__)
 
 EXTERNAL_SOURCES = frozenset({
-    "spotify", "musicbrainz", "deezer", "applemusic", "yandex", "hitmoz", "lastfm",
+    "spotify", "musicbrainz", "applemusic", "yandex", "hitmoz", "lastfm",
 })
 
 MIN_CONFIRMED_TRACKS = 10

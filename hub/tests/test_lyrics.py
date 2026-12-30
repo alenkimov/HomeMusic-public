@@ -507,7 +507,7 @@ async def test_tags_languages_genres_and_ones_own(env):
     a = await add_track("nd1")
     b = await add_track("nd2")
     async with session_scope() as s:
-        (await s.get(Track, a)).genre_sources = {"deezer": ["Asian Music"]}
+        (await s.get(Track, a)).genre_sources = {"applemusic": ["Asian Music"]}
     answers["lrclib"] = Found("lrclib", plain="君はふてぶてしくつぶやいた\n" * 6 + "and you know that I love you\n" * 3)
     await c.get("/api/lyrics", params={"nd_song_id": "nd1"})  # the lyrics are found: the languages are told
     async with session_scope() as s:

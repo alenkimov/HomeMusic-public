@@ -26,7 +26,7 @@ from app.mixes.sources import (
 )
 from app.models.artists import Artist, TrackArtist
 from app.models.base import utcnow
-from app.models.library import Album, Track, TrackLink
+from app.models.library import Track, TrackLink
 from app.services import svc
 
 log = logging.getLogger(__name__)
@@ -50,8 +50,11 @@ def _spotify_key(track: Track, linked: str | None) -> str | None:
     return next((key for key in candidates if key and ID.fullmatch(key)), None)
 
 
-def _album_ref(track: Track, deezer_id: str | None) -> str | None:
-    return (track.catalog or {}).get("album_ref") or (f"dz:{deezer_id}" if deezer_id else None)
+def _album_ref(track: Track) -> str | None:
+    ref = (track.catalog or {}).get("album_ref")
+    if not isinstance(ref, str) or not ref or ref.startswith("dz:"):
+        return None
+    return ref
 
 
 def _release_genres(albums: list[CatalogAlbum]) -> dict[str, list[str]]:
@@ -65,16 +68,16 @@ async def enrich_batch() -> int:
     link = and_(TrackLink.track_id == Track.id, TrackLink.service == "spotify")
     async with session_scope() as s:
         rows = (await s.execute(
-            select(Track, TrackLink.external_id, Album.deezer_album_id)
-            .outerjoin(TrackLink, link).outerjoin(Album, Album.id == Track.album_id)
+            select(Track, TrackLink.external_id)
+            .outerjoin(TrackLink, link)
             .where(due, Track.artist != "", Track.title != "")
             .order_by(Track.genres_checked_at.asc().nulls_first(),
                       or_(TrackLink.external_id.is_not(None), Track.ref.like("sp:%")).desc(), Track.id.desc())
             .limit(BATCH_SIZE)
         )).all()
-        refs = {ref for track, _, dz in rows if (ref := _album_ref(track, dz))}
+        refs = {ref for track, _ in rows if (ref := _album_ref(track))}
         groups = await release_matches.groups_for(s, refs)
-        row_ids = [track.id for track, _, _ in rows]
+        row_ids = [track.id for track, _ in rows]
         artist_cache: dict[int, tuple[datetime | None, dict[str, list[str]] | None]] = {}
         if row_ids:
             for tid, checked_at, a_gs in (await s.execute(
@@ -138,13 +141,13 @@ async def enrich_batch() -> int:
 
     refs = sorted(refs)
     keys, release_rows, listener_rows = await asyncio.gather(
-        asyncio.gather(*(spotify_key(track, linked) for track, linked, _ in rows)),
+        asyncio.gather(*(spotify_key(track, linked) for track, linked in rows)),
         asyncio.gather(*(release_genres(ref) for ref in refs)),
-        asyncio.gather(*(listener_tags(track) for track, _, _ in rows)),
+        asyncio.gather(*(listener_tags(track) for track, _ in rows)),
     )
     need_artist_names = sorted({
         track.artist
-        for (track, _, _), listener in zip(rows, listener_rows, strict=True)
+        for (track, _), listener in zip(rows, listener_rows, strict=True)
         if track.artist and (
             listener is None or sum(1 for name in listener if tag_taxonomy.is_known_tag(name)) < 2
         )
@@ -160,7 +163,7 @@ async def enrich_batch() -> int:
     cached_mb_by_track: dict[int, list[str]] = {}
     need_mb_names: dict[str, list[int]] = {}
     sample_titles: dict[str, str] = {}
-    for (track, _, _), listener in zip(rows, listener_rows, strict=True):
+    for (track, _), listener in zip(rows, listener_rows, strict=True):
         if not track.artist:
             continue
         lfm_known = sum(1 for name in (listener or ()) if tag_taxonomy.is_known_tag(name))
@@ -217,7 +220,7 @@ async def enrich_batch() -> int:
 
     changed = []
     async with session_scope() as s:
-        ids = [track.id for track, _, _ in rows]
+        ids = [track.id for track, _ in rows]
         current = {track.id: track for track in await s.scalars(select(Track).where(Track.id.in_(ids)))}
         artist_by_track: dict[int, Artist] = {}
         if ids:
@@ -227,14 +230,15 @@ async def enrich_batch() -> int:
                 .where(TrackArtist.track_id.in_(ids), TrackArtist.position == 0)
             )).all():
                 artist_by_track[tid] = artist_row
-        for (snapshot, linked, dz), key, listener in zip(rows, keys, listener_rows, strict=True):
+        for (snapshot, linked), key, listener in zip(rows, keys, listener_rows, strict=True):
             track = current.get(snapshot.id)
             if track is None or (track.artist, track.title, track.album_id, track.ref, track.catalog) != (
                 snapshot.artist, snapshot.title, snapshot.album_id, snapshot.ref, snapshot.catalog
             ):
                 continue
             source_values = dict(track.genre_sources or {})
-            release = releases.get(_album_ref(snapshot, dz), {})
+            source_values.pop("deezer", None)
+            release = releases.get(_album_ref(snapshot), {})
             updates = dict(release or {})
             if key in spotify:
                 updates["spotify"] = tags.genre_names(spotify[key])

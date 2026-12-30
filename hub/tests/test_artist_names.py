@@ -69,8 +69,8 @@ async def test_detaching_a_profile_keeps_two_namesakes_separate(env, monkeypatch
     from app.models.library import LibraryEvent
 
     profiles = {
-        "dz:50": CatalogArtist(ref="dz:50", source="dz", id="50", name="TAK", nb_fans=5103),
-        "dz:51": CatalogArtist(ref="dz:51", source="dz", id="51", name="TAK", nb_fans=17),
+        "sp:50": CatalogArtist(ref="sp:50", source="sp", id="50", name="TAK", nb_fans=5103),
+        "sp:51": CatalogArtist(ref="sp:51", source="sp", id="51", name="TAK", nb_fans=17),
     }
 
     async def profile_card(ref):
@@ -79,27 +79,27 @@ async def test_detaching_a_profile_keeps_two_namesakes_separate(env, monkeypatch
     async def get_artist_page(ref):
         who = profiles[ref]
         return ArtistPage(artist=who, albums=[
-            CatalogAlbum(ref=f"dz:al{who.id}", source="dz", id=f"al{who.id}",
+            CatalogAlbum(ref=f"sp:al{who.id}", source="sp", id=f"al{who.id}",
                          title=f"Album {who.id}", artist=who.name, artist_ref=ref),
         ])
 
     monkeypatch.setattr(api_artists, "profile_card", profile_card)
     monkeypatch.setattr(artist_page, "get_artist_page", get_artist_page)
     c = env["client"]
-    main = (await c.get("/api/artists/of", params={"name": "TAK", "ref": "dz:50"})).json()
-    namesake = (await c.get("/api/artists/of", params={"name": "TAK", "ref": "dz:51"})).json()
+    main = (await c.get("/api/artists/of", params={"name": "TAK", "ref": "sp:50"})).json()
+    namesake = (await c.get("/api/artists/of", params={"name": "TAK", "ref": "sp:51"})).json()
     assert main["id"] != namesake["id"]
     api = f"/api/artists/{main['id']}"
     merged = await c.post(f"{api}/merge", json={"other_id": namesake["id"]})
     assert merged.status_code == 200
     rows = (await c.get(f"{api}/profiles")).json()
-    assert [(p["ref"], p["service"], p["followers"]) for p in rows] == [("dz:50", "deezer", 5103), ("dz:51", "deezer", 17)]
-    assert rows[1]["url"] == "https://www.deezer.com/artist/51"
+    assert [(p["ref"], p["service"], p["followers"]) for p in rows] == [("sp:50", "spotify", 5103), ("sp:51", "spotify", 17)]
+    assert rows[1]["url"] == "https://open.spotify.com/artist/51"
 
-    detached = await asyncio.gather(*(c.delete(f"{api}/profiles/dz%3A51") for _ in range(2)))
+    detached = await asyncio.gather(*(c.delete(f"{api}/profiles/sp%3A51") for _ in range(2)))
     assert sorted(r.status_code for r in detached) in ([200, 404], [200, 409])
-    assert next(r.json() for r in detached if r.status_code == 200)["profiles"] == ["dz:50"]
-    for ref, title in [("dz:50", "Album 50"), ("dz:51", "Album 51")]:
+    assert next(r.json() for r in detached if r.status_code == 200)["profiles"] == ["sp:50"]
+    for ref, title in [("sp:50", "Album 50"), ("sp:51", "Album 51")]:
         d = (await c.get(f"/api/catalog/artist/{ref}")).json()
         assert d["profiles"] == [ref] and [a["title"] for a in d["albums"]] == [title]
         card = (await c.get("/api/artists/of", params={"ref": ref})).json()
@@ -111,7 +111,7 @@ async def test_detaching_a_profile_keeps_two_namesakes_separate(env, monkeypatch
         edits = (await s.scalars(select(LibraryEvent).where(
             LibraryEvent.entity_type == "artist", LibraryEvent.entity_id == main["id"]
         ))).all()
-        assert [e.diff_json["profile"] for e in edits if "profile" in e.diff_json] == [["dz:51", None]]
+        assert [e.diff_json["profile"] for e in edits if "profile" in e.diff_json] == [["sp:51", None]]
 
 
 async def test_discography_stream_reports_active_catalogs_and_pending_spotify(env, monkeypatch):
@@ -293,63 +293,63 @@ async def test_a_catalog_keeps_several_records_of_one_artist_and_a_namesake_is_s
     from app.library.owned import annotate_tracks
 
     def page(id_, name, fans, albums, top=()):
-        a = CatalogArtist(ref=f"dz:{id_}", source="dz", id=str(id_), name=name, nb_fans=fans)
-        return ArtistPage(artist=a, albums=[CatalogAlbum(ref=f"dz:al{n}", source="dz", id=f"al{n}", title=title, artist=name, artist_ref=a.ref,
+        a = CatalogArtist(ref=f"sp:{id_}", source="sp", id=str(id_), name=name, nb_fans=fans)
+        return ArtistPage(artist=a, albums=[CatalogAlbum(ref=f"sp:al{n}", source="sp", id=f"al{n}", title=title, artist=name, artist_ref=a.ref,
                                                          record_type="album", release_date=date(year, 1, 1)) for n, title, year in albums],
-                          top_tracks=[CatalogTrack(ref=f"dz:t{n}", source="dz", id=f"t{n}", title=title, artist=name, artists=[name],
-                                                   artist_refs=[a.ref], artist_ref=a.ref, rank=rank) for n, title, rank in top])
+                          top_tracks=[CatalogTrack(ref=f"sp:t{n}", source="sp", id=f"t{n}", title=title, artist=name, artists=[name],
+                                                   artist_refs=[a.ref], artist_ref=a.ref, spotify_plays=rank) for n, title, rank in top])
 
-    pages = {"dz:1": page(1, "ЛСП", 1000, [(1, "Искра", 2026), (2, "Общий", 2020)], [(1, "Новое", 5)]),
-             "dz:2": page(2, "LSP", 10, [(3, "Magic City", 2015), (4, "Obschiy", 2020)], [(2, "Staroe", 9)]),
-             "dz:3": page(3, "LSP", 500, [(5, "Boots and Suits", 2026)], [(3, "Boots", 7)])}
+    pages = {"sp:1": page(1, "ЛСП", 1000, [(1, "Искра", 2026), (2, "Общий", 2020)], [(1, "Новое", 5)]),
+             "sp:2": page(2, "LSP", 10, [(3, "Magic City", 2015), (4, "Obschiy", 2020)], [(2, "Staroe", 9)]),
+             "sp:3": page(3, "LSP", 500, [(5, "Boots and Suits", 2026)], [(3, "Boots", 7)])}
 
     async def get_artist_page(ref):
         return pages[ref]
 
     monkeypatch.setattr(artist_page, "get_artist_page", get_artist_page)
     c = env["client"]
-    one = (await c.get("/api/catalog/artist/dz:1")).json()
-    two = (await c.get("/api/catalog/artist/dz:2")).json()  # «LSP»: nobody's spelling yet — an artist of its own
-    assert (one["artist"]["name"], one["profiles"], two["artist"]["name"], two["profiles"]) == ("ЛСП", ["dz:1"], "LSP", ["dz:2"])
-    a = (await c.get("/api/artists/of", params={"ref": "dz:1"})).json()
-    b = (await c.get("/api/artists/of", params={"ref": "dz:2"})).json()
-    assert [x["name"] for x in a["suggestions"]] == ["LSP"] and a["suggestions"][0]["ref"] == "dz:2"
+    one = (await c.get("/api/catalog/artist/sp:1")).json()
+    two = (await c.get("/api/catalog/artist/sp:2")).json()  # «LSP»: nobody's spelling yet — an artist of its own
+    assert (one["artist"]["name"], one["profiles"], two["artist"]["name"], two["profiles"]) == ("ЛСП", ["sp:1"], "LSP", ["sp:2"])
+    a = (await c.get("/api/artists/of", params={"ref": "sp:1"})).json()
+    b = (await c.get("/api/artists/of", params={"ref": "sp:2"})).json()
+    assert [x["name"] for x in a["suggestions"]] == ["LSP"] and a["suggestions"][0]["ref"] == "sp:2"
     r = await c.post(f"/api/artists/{a['id']}/merge", json={"other_id": b["id"]})
-    assert r.status_code == 200 and r.json()["profiles"] == ["dz:1", "dz:2"], r.text
+    assert r.status_code == 200 and r.json()["profiles"] == ["sp:1", "sp:2"], r.text
 
     # one page, whichever record it is opened by: the name here, the releases of both, the followers of both
-    for ref in ("dz:1", "dz:2"):
+    for ref in ("sp:1", "sp:2"):
         d = (await c.get(f"/api/catalog/artist/{ref}")).json()
-        assert (d["artist"]["name"], d["artist"]["ref"], d["artist"]["nb_fans"], d["profiles"]) == ("ЛСП", "dz:1", 1010, ["dz:1", "dz:2"])
+        assert (d["artist"]["name"], d["artist"]["ref"], d["artist"]["nb_fans"], d["profiles"]) == ("ЛСП", "sp:1", 1010, ["sp:1", "sp:2"])
         # each record as the catalog itself shows it: its own name, followers and releases
         assert [(x["service"], x["ref"], x["name"], x["followers"], x["releases"], x["url"]) for x in d["sources"]] == [
-            ("deezer", "dz:1", "ЛСП", 1000, 2, "https://www.deezer.com/artist/1"), ("deezer", "dz:2", "LSP", 10, 2, "https://www.deezer.com/artist/2")]
+            ("spotify", "sp:1", "ЛСП", 1000, 2, "https://open.spotify.com/artist/1"), ("spotify", "sp:2", "LSP", 10, 2, "https://open.spotify.com/artist/2")]
         assert {x["title"] for x in d["albums"]} == {"Искра", "Общий", "Magic City"}  # «Obschiy» of 2020 is «Общий»
         assert [t["title"] for t in d["top_tracks"]] == ["Staroe"] and d["top_tracks"][0]["artist"] == "ЛСП"
 
     # a third record under a spelling of theirs: not theirs by the name alone
-    three = (await c.get("/api/catalog/artist/dz:3")).json()
-    assert (three["artist"]["name"], three["profiles"]) == ("LSP", ["dz:3"])
-    band = (await c.get("/api/artists/of", params={"ref": "dz:3"})).json()
+    three = (await c.get("/api/catalog/artist/sp:3")).json()
+    assert (three["artist"]["name"], three["profiles"]) == ("LSP", ["sp:3"])
+    band = (await c.get("/api/artists/of", params={"ref": "sp:3"})).json()
     assert band["id"] != a["id"] and band["held_by"] == "ЛСП" and band["names"][0] == {"id": None, "name": "LSP", "source": "catalog", "main": True}
-    assert [x["ref"] for x in (await c.get("/api/artists/of", params={"ref": "dz:1"})).json()["suggestions"]] == ["dz:3"]
+    assert [x["ref"] for x in (await c.get("/api/artists/of", params={"ref": "sp:1"})).json()["suggestions"]] == ["sp:3"]
     async with session_scope() as s:
-        told = await annotate_tracks(s, [pages["dz:2"].top_tracks[0], pages["dz:3"].top_tracks[0]])
+        told = await annotate_tracks(s, [pages["sp:2"].top_tracks[0], pages["sp:3"].top_tracks[0]])
         assert [t.artist for t in told] == ["ЛСП", "LSP"]  # the artist's own record, and the namesake's
-        cards = await artist_cards.shown(s, [pages[r].artist for r in ("dz:2", "dz:1", "dz:3")])
-        assert [(x.ref, x.name) for x in cards] == [("dz:1", "ЛСП"), ("dz:3", "LSP")]  # one card an artist
+        cards = await artist_cards.shown(s, [pages[r].artist for r in ("sp:2", "sp:1", "sp:3")])
+        assert [(x.ref, x.name) for x in cards] == [("sp:1", "ЛСП"), ("sp:3", "LSP")]  # one card an artist
         # music that says only the name is the artist's whose spelling it is; the catalog's record says otherwise
         assert (await artists.credits(s, "LSP"))[0] == "ЛСП"
-        assert (await artists.credits(s, "LSP", {"lsp": "dz:3"}))[0] == "LSP"
+        assert (await artists.credits(s, "LSP", {"lsp": "sp:3"}))[0] == "LSP"
         await s.rollback()
     r = await c.post(f"/api/artists/{a['id']}/apart", json={"other_id": band["id"]})
     assert r.status_code == 200 and r.json()["suggestions"] == []
 
     # «Не включать» is of the whole artist: put on one record, it is of the other too — and not of the namesake
-    r = await c.post("/api/dislikes", json={"artist_ref": "dz:2", "artist": "LSP"})
-    assert r.status_code == 200 and set(r.json()["artist_refs"]) == {"dz:1", "dz:2", f"artist:{a['id']}"}, r.text
+    r = await c.post("/api/dislikes", json={"artist_ref": "sp:2", "artist": "LSP"})
+    assert r.status_code == 200 and set(r.json()["artist_refs"]) == {"sp:1", "sp:2", f"artist:{a['id']}"}, r.text
     assert sorted(r.json()["artist_names"]) == ["LSP", "ЛСП"]
-    assert (await c.post("/api/dislikes", json={"artist_ref": "dz:1", "artist": "ЛСП"})).json()["id"] == r.json()["id"]  # one mark
+    assert (await c.post("/api/dislikes", json={"artist_ref": "sp:1", "artist": "ЛСП"})).json()["id"] == r.json()["id"]  # one mark
     from sqlalchemy import select
 
     from app.mixes.taste_build import build_profile
@@ -359,9 +359,9 @@ async def test_a_catalog_keeps_several_records_of_one_artist_and_a_namesake_is_s
         user = (await s.execute(select(User).limit(1))).scalars().first()
         prof = await build_profile(s, user)
         hid = lambda name, ref: prof.disliked(ref=None, nd_song_id=None, artist=name, artist_ref=ref, artists=[name], artist_refs=[ref])  # noqa: E731
-        assert hid("ЛСП", "dz:1") and hid("LSP", "dz:2") and hid("lsp", None)
-        assert not hid("LSP", "dz:3")  # the namesake's own record says it is somebody else
-    assert (await c.delete("/api/dislikes", params={"artist_ref": "dz:1"})).json() == {"removed": 1}
+        assert hid("ЛСП", "sp:1") and hid("LSP", "sp:2") and hid("lsp", None)
+        assert not hid("LSP", "sp:3")  # the namesake's own record says it is somebody else
+    assert (await c.delete("/api/dislikes", params={"artist_ref": "sp:1"})).json() == {"removed": 1}
     assert (await c.get("/api/dislikes")).json() == []
 
 
@@ -379,7 +379,7 @@ async def test_how_an_artist_looks_is_chosen_for_everyone(env, monkeypatch):
         Image.new("RGB", size, (20, 40, 200)).save(out, "PNG")
         return out.getvalue()
 
-    page = ArtistPage(artist=CatalogArtist(ref="dz:1", source="dz", id="1", name="ЛСП", nb_fans=5,
+    page = ArtistPage(artist=CatalogArtist(ref="sp:1", source="sp", id="1", name="ЛСП", nb_fans=5,
                                            picture_url="https://img.test/big.jpg", picture_small_url="https://img.test/small.jpg"))
 
     async def get_artist_page(ref):
@@ -397,11 +397,11 @@ async def test_how_an_artist_looks_is_chosen_for_everyone(env, monkeypatch):
     c = env["client"]
 
     async def shown():
-        d = (await c.get("/api/catalog/artist/dz:1")).json()
+        d = (await c.get("/api/catalog/artist/sp:1")).json()
         return d["artist"]["picture_url"], d["banner_url"]
 
     assert await shown() == ("https://img.test/big.jpg", "/found-by-itself")
-    a = (await c.get("/api/artists/of", params={"ref": "dz:1"})).json()
+    a = (await c.get("/api/artists/of", params={"ref": "sp:1"})).json()
     await c.post(f"/api/artists/{a['id']}/names", json={"name": "LSP"})
     looks = (await c.get(f"/api/artists/{a['id']}/looks")).json()
     assert (looks["photo"], looks["banner"]) == (None, None)
@@ -426,7 +426,7 @@ async def test_how_an_artist_looks_is_chosen_for_everyone(env, monkeypatch):
     photo = (await shown())[0]
     assert photo.startswith(f"/api/artists/{a['id']}/photo?v=") and Image.open(io.BytesIO((await c.get(photo)).content)).size == (640, 640)
     assert (await c.post(f"/api/artists/{a['id']}/photo", files={"file": ("p.txt", b"not a picture", "text/plain")})).status_code == 422
-    assert (await c.put(f"/api/artists/{a['id']}/photo", json={"choice": "profile:dz:999"})).status_code == 422
+    assert (await c.put(f"/api/artists/{a['id']}/photo", json={"choice": "profile:sp:999"})).status_code == 422
     # back to how it was by itself
     await c.put(f"/api/artists/{a['id']}/photo", json={"choice": None})
     await c.put(f"/api/artists/{a['id']}/banner", json={"choice": None})

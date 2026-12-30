@@ -59,6 +59,8 @@ COVER_CATALOGS = set(CATALOGS)
 
 async def get_artist_page(ref: str) -> ArtistPage:
     src, id_ = ref_parts(ref)
+    if src == "dz":
+        raise HTTPException(404, "Исполнитель не найден")
     try:
         return await svc.artist_page(f"{src}:{id_}")
     except (CatalogNotFound, *EXTERNAL_ERRORS, TypeError, ValueError, KeyError) as e:
@@ -121,9 +123,13 @@ async def _profile_holder(s: AsyncSession, page: ArtistPage, progress: SourcePro
     for ref in refs:
         if ref.startswith(f"{page.artist.source}:"):
             continue
-        try:
-            other = await tracked(progress, ref.partition(":")[0], asyncio.wait_for(svc.artist_page(ref), 5))
-        except (CatalogNotFound, *EXTERNAL_ERRORS, TypeError, ValueError, KeyError):
+        other: ArtistPage | None = None
+        if not ref.startswith("dz:"):
+            try:
+                other = await tracked(progress, ref.partition(":")[0], asyncio.wait_for(svc.artist_page(ref), 5))
+            except (CatalogNotFound, *EXTERNAL_ERRORS, TypeError, ValueError, KeyError):
+                other = None
+        if other is None:
             row = await s.get(ArtistRef, ref)
             try:
                 other = ArtistPage.model_validate(row.page_json) if row and row.page_json else None
@@ -132,27 +138,6 @@ async def _profile_holder(s: AsyncSession, page: ArtistPage, progress: SourcePro
         if other and _same_artist(page, other):
             return who, False
     return None, not refs
-
-
-async def _tie_deezer(s: AsyncSession, who: Any, page: ArtistPage, progress: SourceProgress | None = None) -> None:
-    """Find the Deezer profile when a Spotify page has room for fallback tracks."""
-
-    if svc.deezer is None or any(r.startswith("dz:") for r in await artists.profiles(s, who.id)):
-        return
-    try:
-        async with asyncio.timeout(8):
-            found = await tracked(progress, "dz", svc.deezer.search(page.artist.name, kinds=("artist",), limit=5),
-                                   lambda result: availability(result.artists))
-            known = await artists.spellings(s, who.id) | {artists.key(page.artist.name)}
-            candidates = [a for a in found.artists if artists.key(a.name) in known  # any name of theirs here
-                          and await artists.by_ref(s, a.ref) is None]
-            pages = await asyncio.gather(*(tracked(progress, "dz", get_artist_page(a.ref)) for a in candidates),
-                                         return_exceptions=True)
-            matches = [other for other in pages if isinstance(other, ArtistPage) and _same_artist(page, other)]
-            if len(matches) == 1:
-                await profiles.tie_profile(s, who.id, matches[0].artist.ref)
-    except (HTTPException, CatalogNotFound, *EXTERNAL_ERRORS) as e:
-        log.info("Artist %s: Deezer search failed: %r", page.artist.ref, e)
 
 
 async def _tie_musicbrainz(s: AsyncSession, who: Artist, page: ArtistPage, progress: SourceProgress | None = None) -> None:
@@ -197,6 +182,30 @@ async def _tie_apple(s: AsyncSession, who: Artist, page: ArtistPage, progress: S
         log.info("Artist %s: Apple Music search failed: %r", page.artist.ref, e)
 
 
+async def _tie_seed(s: AsyncSession, who: Artist) -> ArtistPage | None:
+    rows = list(await s.scalars(select(ArtistRef).where(ArtistRef.artist_id == who.id)
+                                .order_by(ArtistRef.tied_at, ArtistRef.ref)))
+    for row in rows:
+        if row.page_json:
+            try:
+                return ArtistPage.model_validate(row.page_json)
+            except ValidationError:
+                log.warning("Invalid artist snapshot: %s", row.ref)
+    titles = list(await s.scalars(
+        select(Track.title).join(TrackArtist, TrackArtist.track_id == Track.id)
+        .where(TrackArtist.artist_id == who.id).limit(50)
+    ))
+    if not titles:
+        return None
+    return ArtistPage(
+        artist=CatalogArtist(ref=f"artist:{who.id}", source="nd", id=str(who.id), name=who.name),
+        top_tracks=[
+            CatalogTrack(ref=f"nd:seed:{i}", source="nd", id=str(i), title=t, artist=who.name)
+            for i, t in enumerate(dict.fromkeys(titles))
+        ],
+    )
+
+
 async def whole_artist(s: AsyncSession, ref: str, *, include_sources: bool = True,
                        progress: SourceProgress | None = None, tie: bool = True,
                        observed: set[str] | None = None,
@@ -220,6 +229,8 @@ async def whole_artist(s: AsyncSession, ref: str, *, include_sources: bool = Tru
         if ident is not None:
             raise HTTPException(404, "Исполнитель не найден")
         source, _ = ref_parts(ref)
+        if source == "dz":
+            raise HTTPException(404, "Исполнитель не найден")
         page = await tracked(progress, source, get_artist_page(ref), page_state)
         live[ref] = page
         match, allow_name_match = await _profile_holder(s, page, progress)
@@ -240,9 +251,8 @@ async def whole_artist(s: AsyncSession, ref: str, *, include_sources: bool = Tru
 
     async def read_profiles() -> None:
         all_refs = await artists.profiles(s, who.id)
-        has_clean = any(r.startswith(("sp:", "am:", "ym:", "mb:")) for r in all_refs)
         refs = [r for r in all_refs if r not in live and r not in attempted
-                and not (has_clean and r.startswith("dz:"))
+                and not r.startswith("dz:")
                 and (lookup.source_available(r) or (r.startswith("hm:") and svc.hitmoz_catalog is not None))]
         attempted.update(refs)
         live.update((p.artist.ref, p) for p in await asyncio.gather(*(other(r) for r in refs)) if p is not None)
@@ -255,17 +265,18 @@ async def whole_artist(s: AsyncSession, ref: str, *, include_sources: bool = Tru
         return order.get(p.artist.source, 1), p.artist.nb_fans or 0
 
     page = max(live.values(), key=priority, default=None)
-    if page is not None and tie:
-        await _tie_yandex(s, who, page, progress)
-        if page.artist.source != "am":
-            await _tie_apple(s, who, page, progress)
+    tie_page = page if page is not None else (await _tie_seed(s, who) if tie else None)
+    if tie_page is not None and tie:
+        await _tie_yandex(s, who, tie_page, progress)
+        if tie_page.artist.source != "am":
+            await _tie_apple(s, who, tie_page, progress)
         await s.commit()
         if not any(r.startswith("sp:") for r in await artists.profiles(s, who.id)):
-            if spotify := await spotify_profile(page, progress):
+            if spotify := await spotify_profile(tie_page, progress):
                 await profiles.tie_profile(s, who.id, spotify.artist.ref)
                 await s.commit()
-        if page.artist.source != "mb":
-            await _tie_musicbrainz(s, who, page, progress)
+        if tie_page.artist.source != "mb":
+            await _tie_musicbrainz(s, who, tie_page, progress)
             await s.commit()
     if tie:
         await read_profiles()
@@ -273,20 +284,19 @@ async def whole_artist(s: AsyncSession, ref: str, *, include_sources: bool = Tru
         observed.update(live)
     rows = list(await s.scalars(select(ArtistRef).where(ArtistRef.artist_id == who.id)
                                 .order_by(ArtistRef.tied_at, ArtistRef.ref)))
-    has_clean_saved = any(r.ref.startswith(("sp:", "am:", "ym:", "mb:")) for r in rows)
     saved = []
     for row in rows:
         if current := live.get(row.ref):
             data = current.model_dump(mode="json")
             if row.page_json != data:
                 row.page_json = data
-        elif row.page_json and not (has_clean_saved and row.ref.startswith("dz:")):
+        elif row.page_json and not row.ref.startswith("dz:"):
             try:
                 saved.append(ArtistPage.model_validate(row.page_json))
             except ValidationError:
                 log.warning("Invalid artist snapshot: %s", row.ref)
     await s.commit()
-    live_pages = [p for p in live.values() if not (has_clean_saved and p.artist.source == "dz")]
+    live_pages = [p for p in live.values() if p.artist.source != "dz"]
     pages = [*sorted(live_pages, key=priority, reverse=True), *sorted(saved, key=priority, reverse=True)]
     records = list(dict.fromkeys([*(p.artist.ref for p in pages), *(r.ref for r in rows)]))
     if not pages:
@@ -456,7 +466,7 @@ async def assemble_artist(s: AsyncSession, ref: str, *, progress: SourceProgress
     profile, records, sources, pages = await whole_artist(s, ref, progress=timer, tie=tie, observed=observed)
     # what each record has of its own, as its page says — for nothing: an empty one is untied (`catalog.profiles`)
     for page in pages:
-        if page.artist.source in ("sp", "am", "dz", "ym"):
+        if page.artist.source in ("sp", "am", "ym"):
             await profiles.record(s, page.artist.ref, profiles.own(page.artist.ref, page.albums))
     await s.commit()  # who the record is of is known from now on
     t = step("records", t0)

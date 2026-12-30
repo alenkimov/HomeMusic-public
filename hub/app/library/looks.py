@@ -103,8 +103,8 @@ async def profile_card(ref: str | None) -> CatalogArtist | None:
         return None
     try:
         src, id_ = split_ref(ref)
-        if src == "dz" and svc.deezer is not None:
-            return await svc.deezer.get_artist(id_)
+        if src == "dz":
+            return None
         if src == "sp" and svc.spotify is not None:
             return (await svc.spotify.artist_page(id_)).artist
         if src in ("ym", "am"):
@@ -239,7 +239,7 @@ async def _titles(s: AsyncSession, artist: Artist) -> list[str]:
     for ref in await artists.profiles(s, artist.id):
         try:
             src, _ = split_ref(ref)
-            if src not in ("dz", "sp"):
+            if src != "sp":
                 continue
             page = await svc.artist_page(ref)
             out += [t.title for t in page.top_tracks] + [a.title for a in page.albums]

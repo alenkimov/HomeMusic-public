@@ -130,9 +130,9 @@ async def test_sync_projects_canonical_tags_queues_unknowns_and_ai_resolves(hub_
                 genre="Metal",  # legacy/file Track.genre must be completely ignored
                 genre_sources={
                     "spotify": ["Chillstep", "BrandNewSubgenreX"],
-                    "deezer": ["Films/Games", "Asian Music"],
+                    "deezer": ["Films/Games", "Asian Music", "DeezerOnlyUnknownToken"],
                     "yandex": ["rusrap"],
-                    "applemusic": ["䰀漀挀愀氀ⴀ椀渀搀椀攀"],
+                    "applemusic": ["䰀漀挀愀氀ⴀ椀渀搀椀攀", "Anime Rock"],
                     "file": ["DriveMusic.me", "Jazz", "FileOnlyUnknownToken"],
                 },
             )
@@ -161,20 +161,22 @@ async def test_sync_projects_canonical_tags_queues_unknowns_and_ai_resolves(hub_
             assert ("genre", "Электроника") in assigned
             assert ("genre", "Хип-хоп") in assigned
             assert ("mood", "Спокойное") in assigned
-            assert ("context", "Саундтрек") in assigned
-            assert ("context", "Игры") in assigned
-            assert ("context", "Азиатская") in assigned
+            assert ("context", "Аниме") in assigned
+            assert ("context", "Саундтрек") not in assigned
+            assert ("context", "Игры") not in assigned
+            assert ("context", "Азиатская") not in assigned
             assert ("genre", "Метал") not in assigned
             assert ("genre", "Джаз") not in assigned
             assert ("genre", "Asian Music") not in assigned
-            assert all(name not in {"BrandNewSubgenreX", "DriveMusic.me", "rusrap", "FileOnlyUnknownToken"} for _, name in assigned)
+            assert all(name not in {"BrandNewSubgenreX", "DeezerOnlyUnknownToken", "DriveMusic.me", "rusrap", "FileOnlyUnknownToken"} for _, name in assigned)
 
             # Legacy non-canonical auto tag was pruned
             assert await s.get(Tag, legacy_tag.id) is None
 
-            # Unknown token from trusted source queued as pending; file unknown ignored
+            # Unknown token from trusted source queued as pending; file and deezer unknowns ignored
             alias = await s.get(TagAlias, "brandnewsubgenrex")
             assert alias is not None and alias.status == "pending" and alias.seen_count == 1
+            assert await s.get(TagAlias, "deezeronlyunknowntoken") is None
             assert await s.get(TagAlias, "fileonlyunknowntoken") is None
 
             # Source attribution maps canonical tags back to raw sources
@@ -380,5 +382,98 @@ async def test_genres_enrich_falls_back_to_artist_tags_and_caches_on_artist(hub_
                 .where(TrackTag.track_id == tr_id, Tag.group == "genre")
             )).scalars())
             assert {"Инди", "Шугейз"} <= assigned
+    finally:
+        await db.dispose()
+
+
+async def test_genres_enrich_ignores_dz_albums_and_prunes_legacy_deezer_sources(hub_env, monkeypatch):
+    from sqlalchemy import select
+
+    from app import db, genres, microgenre_knn, tags
+    from app.models.library import Album, Track
+    from app.models.tags import Tag, TrackTag
+    from app.services import svc
+
+    assert "deezer" not in tags.TRUSTED_GENRE_SOURCES
+    assert "dz" not in tags.RELEASE_GENRE_SOURCES
+    assert "deezer" not in microgenre_knn.EXTERNAL_SOURCES
+
+    class TrapDeezer:
+        async def get_album(self, *_args, **_kwargs):
+            raise AssertionError("genres.enrich_batch must not call Deezer get_album")
+
+        async def get_album_credited(self, *_args, **_kwargs):
+            raise AssertionError("genres.enrich_batch must not call Deezer get_album_credited")
+
+    async def trap_album(ref: str, *, credited: bool = False):
+        if ref.startswith("dz:"):
+            raise AssertionError(f"genres.enrich_batch must not fetch Deezer album {ref}")
+        raise AssertionError(f"unexpected album fetch: {ref}")
+
+    async def lfm_off() -> bool:
+        return False
+
+    async def empty_lb(_pairs: dict[str, str], *, limit: int = 14) -> dict[str, list[str]]:
+        return {}
+
+    monkeypatch.setattr(svc, "deezer", TrapDeezer())
+    monkeypatch.setattr(svc, "spotify", None)
+    monkeypatch.setattr(svc, "musicbrainz", None)
+    monkeypatch.setattr(svc, "album", trap_album)
+    monkeypatch.setattr(genres, "lastfm_configured", lfm_off)
+    monkeypatch.setattr(genres, "listenbrainz_artist_tags_batch", empty_lb)
+
+    db.init_engine()
+    try:
+        async with db.session_scope() as s:
+            alb = Album(uid="dz-alb-1", title="Old Album", album_artist="Artist", deezer_album_id="888")
+            s.add(alb)
+            await s.flush()
+            tr = Track(
+                artist="Artist",
+                title="Song",
+                fingerprint="artist|song",
+                ref="dz:123",
+                album_id=alb.id,
+                catalog={"album_ref": "dz:999"},
+                genre_sources={
+                    "deezer": ["Pop", "Films/Games"],
+                    "spotify": ["indie rock"],
+                    "yandex": ["rusrock"],
+                    "applemusic": ["shoegaze"],
+                    "musicbrainz": ["maidcore"],
+                    "lastfm": ["dream pop"],
+                },
+            )
+            s.add(tr)
+            await s.flush()
+            assert genres._album_ref(tr) is None
+            await tags.sync(s, [tr.id])
+            tr_id = tr.id
+
+        assert await genres.enrich_batch() == 1
+
+        async with db.session_scope() as s:
+            row = await s.get(Track, tr_id)
+            assert row is not None
+            assert "deezer" not in (row.genre_sources or {})
+            assert row.genre_sources == {
+                "spotify": ["indie rock"],
+                "yandex": ["rusrock"],
+                "applemusic": ["shoegaze"],
+                "musicbrainz": ["maidcore"],
+                "lastfm": ["dream pop"],
+            }
+            assigned = {
+                (g, n)
+                for g, n in (await s.execute(
+                    select(Tag.group, Tag.name).join(TrackTag, TrackTag.tag_id == Tag.id)
+                    .where(TrackTag.track_id == tr_id)
+                )).all()
+            }
+            assert ("genre", "Поп") not in assigned
+            assert ("context", "Саундтрек") not in assigned
+            assert ("context", "Игры") not in assigned
+            assert {("genre", "Инди"), ("genre", "Шугейз"), ("genre", "Мейдкор"), ("genre", "Дрим-поп")} <= assigned
     finally:
         await db.dispose()
