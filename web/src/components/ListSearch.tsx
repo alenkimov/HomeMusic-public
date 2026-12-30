@@ -6,6 +6,7 @@ import { getSavedListSearch, setSavedListSearch } from '../lib/listSearchStore';
 import { primeMobileSearchFocus } from '../lib/mobileSearch';
 import { useRoute } from '../lib/router';
 import { getTrackIndex, normalizeSearchText, searchTrackIndex } from '../lib/trackSearch';
+import { useRegisterPullSearch } from '../lib/topPull';
 import { MobileSearchDock } from './MobileSearchDock';
 import { SearchPill } from './SearchPill';
 
@@ -222,6 +223,7 @@ export function useListSearch(
   options?: SearchFieldOptions,
 ): ListSearch {
   const f = useSearchField(placeholder, persistKey, false, options);
+  useRegisterPullSearch(!f.open && tracks.length > 0 ? f.show : null);
   const raw = f.q.trim();
   // Build/fetch the search index lazily only when the user actually opens list search.
   const indexed = useMemo(() => (f.open || raw ? getTrackIndex(tracks) : null), [f.open, raw, tracks]);

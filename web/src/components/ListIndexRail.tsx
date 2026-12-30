@@ -16,7 +16,8 @@ import {
   type ListIndexModel,
   type RailTick,
 } from '../lib/listIndexRail';
-import { cx } from './ui';
+import { setRailScrubbing } from '../lib/scrollVelocity';
+import { Cover, cx } from './ui';
 import type { VirtualRowsHandle } from './VirtualRows';
 
 const RAIL_VERTICAL_PAD = 6;
@@ -59,7 +60,7 @@ function RailTicks({ ticks, activeTickPos }: { ticks: RailTick[]; activeTickPos:
             aria-hidden="true"
             className={cx(
               'pointer-events-none flex items-center justify-center leading-none tabular-nums transition-[color,transform] duration-75',
-              isDot ? 'text-[8px]' : isWide ? 'text-[9px] tracking-tighter' : 'text-[10px]',
+              isDot ? 'text-[8px]' : isWide ? 'text-[9px] tracking-tighter drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]' : 'text-[10px] drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]',
               isActive
                 ? 'scale-110 font-semibold text-accent'
                 : isDot
@@ -105,6 +106,7 @@ function useRailScrub(
 
   useEffect(() => () => {
     if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    setRailScrubbing(false);
   }, []);
 
   const commitScroll = (bucketIdx: number) => {
@@ -122,6 +124,7 @@ function useRailScrub(
     e.currentTarget.setPointerCapture(e.pointerId);
     activePointerId.current = e.pointerId;
     lastScrolledIndex.current = null;
+    setRailScrubbing(true);
     const pos = resolvePointerBucket(el, e.clientY, buckets.length);
     setScrub(pos);
     commitScroll(pos.bucketIdx);
@@ -160,6 +163,7 @@ function useRailScrub(
       pendingBucketIdx.current = null;
       commitScroll(idx);
     }
+    setRailScrubbing(false);
     setScrub(null);
   };
 
@@ -223,14 +227,15 @@ function useRailVisibility(enabled: boolean, scrubbing: boolean, desktop: boolea
 
 export interface ListIndexRailProps {
   model: ListIndexModel;
-  topIndex: number;
+  topIndex?: number;
   handleRef: RefObject<VirtualRowsHandle | null>;
 }
 
-export function ListIndexRail({ model, topIndex, handleRef }: ListIndexRailProps) {
+export function ListIndexRail({ model, topIndex = 0, handleRef }: ListIndexRailProps) {
   const desktop = useDesktop();
   const railRef = useRef<HTMLDivElement>(null);
   const [railHeight, setRailHeight] = useState(400);
+  const [subscribed, setSubscribed] = useState<{ buckets: readonly IndexRailBucket[]; bucketIdx: number } | null>(null);
   const { scrub, commitScroll, onPointerDown, onPointerMove, finishScrub } = useRailScrub(
     railRef,
     railHeight,
@@ -259,9 +264,26 @@ export function ListIndexRail({ model, topIndex, handleRef }: ListIndexRailProps
     return () => obs.disconnect();
   }, []);
 
+  useEffect(() => {
+    const handle = handleRef.current;
+    if (!handle?.subscribeTopIndex) {
+      setSubscribed(null);
+      return;
+    }
+    const sync = (rowIdx: number) => {
+      const next = activeBucketIndex(model.buckets, rowIdx);
+      setSubscribed((prev) => (prev && prev.buckets === model.buckets && prev.bucketIdx === next
+        ? prev
+        : { buckets: model.buckets, bucketIdx: next }));
+    };
+    sync(handle.getTopIndex ? handle.getTopIndex() : 0);
+    return handle.subscribeTopIndex(sync);
+  }, [model.buckets, handleRef]);
+
   const maxSlots = Math.max(3, Math.floor((railHeight - RAIL_VERTICAL_PAD * 2) / MIN_TICK_HEIGHT));
   const ticks = useMemo(() => sampleRailTicks(model.buckets, maxSlots), [model.buckets, maxSlots]);
-  const activeFromScroll = useMemo(() => activeBucketIndex(model.buckets, topIndex), [model.buckets, topIndex]);
+  const propBucketIdx = useMemo(() => activeBucketIndex(model.buckets, topIndex), [model.buckets, topIndex]);
+  const activeFromScroll = subscribed && subscribed.buckets === model.buckets ? subscribed.bucketIdx : propBucketIdx;
   const currentBucketIdx = Math.min(
     model.buckets.length - 1,
     Math.max(0, scrub ? scrub.bucketIdx : activeFromScroll),
@@ -314,26 +336,47 @@ export function ListIndexRail({ model, topIndex, handleRef }: ListIndexRailProps
       )}
     >
       {scrub && activeBucket && (
-        <div
-          aria-hidden="true"
-          style={{ top: scrub.localY }}
-          className={cx(
-            'pointer-events-none absolute -translate-y-1/2 whitespace-nowrap rounded-full border border-line bg-surface/95 px-3 py-1.5 text-sm font-semibold text-fg tabular-nums shadow-lg backdrop-blur-md',
-            desktop ? 'right-9' : 'right-12',
-          )}
-        >
-          {activeBucket.previewLabel}
-        </div>
+        activeBucket.landmark ? (
+          <div
+            aria-hidden="true"
+            style={{ top: scrub.localY }}
+            className={cx(
+              'pointer-events-none absolute -translate-y-1/2 flex max-w-[224px] items-center gap-2.5 rounded-2xl border border-white/12 bg-surface/95 p-2 pr-3.5 shadow-2xl backdrop-blur-md',
+              desktop ? 'right-8' : 'right-11',
+            )}
+          >
+            <Cover src={activeBucket.landmark.cover} size={36} eager />
+            <div className="flex min-w-0 flex-col">
+              <span className="text-xs font-bold leading-tight text-accent tabular-nums">
+                {activeBucket.previewLabel}
+              </span>
+              <span className="truncate text-xs font-semibold leading-snug text-fg">
+                {activeBucket.landmark.title}
+              </span>
+              {activeBucket.landmark.subtitle && (
+                <span className="truncate text-[11px] leading-tight text-muted">
+                  {activeBucket.landmark.subtitle}
+                </span>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div
+            aria-hidden="true"
+            style={{ top: scrub.localY }}
+            className={cx(
+              'pointer-events-none absolute -translate-y-1/2 whitespace-nowrap rounded-full border border-line bg-surface/95 px-3 py-1.5 text-sm font-semibold text-fg tabular-nums shadow-lg backdrop-blur-md',
+              desktop ? 'right-9' : 'right-12',
+            )}
+          >
+            {activeBucket.previewLabel}
+          </div>
+        )
       )}
       <div
         className={cx(
-          'flex h-full flex-col items-center justify-between py-1.5 transition-[background-color,border-color] duration-150',
-          desktop ? 'w-5 rounded-full' : 'w-9 rounded-2xl px-1',
-          scrub
-            ? 'border border-line/80 bg-surface/90 shadow-md backdrop-blur-md'
-            : desktop
-              ? 'border border-transparent group-hover:border-line/60 group-hover:bg-surface/75 group-hover:backdrop-blur-sm'
-              : 'border border-white/8 bg-bg/88 shadow-[0_4px_16px_rgba(0,0,0,0.45)] backdrop-blur-md',
+          'flex h-full flex-col items-center justify-between py-1.5',
+          desktop ? 'w-5' : 'w-9 px-1',
         )}
       >
         {!hiddenByHeight && <RailTicks ticks={ticks} activeTickPos={activeTickPos} />}

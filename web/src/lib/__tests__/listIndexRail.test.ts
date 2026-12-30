@@ -182,6 +182,59 @@ describe('buildTrackListIndex', () => {
     expect(buildTrackListIndex(tracks, (t) => t, { sort: 'title', ranked: true })).toBeNull();
     expect(buildTrackListIndex(tracks, (t) => t, { sort: null, ranked: true, defaultDateWhenUnsorted: true })).toBeNull();
   });
+
+  it('picks bucket landmark by top-played track -> repeated album -> first track fallback', () => {
+    const padTail = Array.from({ length: 34 }, (_, i) =>
+      makeTrack({
+        id: `tail-${i}`,
+        title: `${['В', 'Г', 'Д'][i % 3]} Tail ${i}`,
+        artist: `Tail Artist ${i}`,
+      }),
+    );
+
+    const bucketA = [
+      makeTrack({ id: 'a1', title: 'А Первая', artist: 'Artist A1', album_title: 'Album X', cover_small_url: '/img/a1.jpg' }),
+      makeTrack({ id: 'a2', title: 'А Вторая', artist: 'Artist A2', album_title: 'Album X', cover_small_url: '/img/a2.jpg' }),
+      makeTrack({ id: 'a3', title: 'А Хит', artist: 'Artist A3', album_title: 'Single', cover_small_url: '/img/a3.jpg' }),
+      makeTrack({ id: 'a4', title: 'А Без Обложки', artist: 'Artist A4', cover_small_url: null, cover_url: null }),
+    ];
+
+    const bucketB = [
+      makeTrack({ id: 'b1', title: 'Б Одиночка', artist: 'Artist B1', album_title: 'One-Off', cover_small_url: '/img/b1.jpg' }),
+      makeTrack({ id: 'b2', title: 'Б Альбом 1', artist: 'Artist B2', album_title: 'Big LP', cover_small_url: '/img/b2.jpg' }),
+      makeTrack({ id: 'b3', title: 'Б Альбом 2', artist: 'Artist B2', album_title: 'Big LP', cover_small_url: '/img/b3.jpg' }),
+    ];
+
+    const bucketC = [
+      makeTrack({ id: 'c1', title: 'Е Первая без обложки', artist: 'Artist C1' }),
+      makeTrack({ id: 'c2', title: 'Е Вторая с обложкой', artist: 'Artist C2', cover_url: '/img/c2.jpg' }),
+    ];
+
+    const model = buildTrackListIndex(
+      [...bucketA, ...bucketB, ...bucketC, ...padTail],
+      (t) => t,
+      {
+        sort: 'title',
+        playCounts: { a3: 15, a4: 99, a1: 3 },
+      },
+    );
+
+    expect(model?.buckets[0].landmark).toEqual({
+      cover: '/img/a3.jpg',
+      title: 'А Хит',
+      subtitle: 'Artist A3',
+    });
+    expect(model?.buckets[1].landmark).toEqual({
+      cover: '/img/b2.jpg',
+      title: 'Big LP',
+      subtitle: 'Artist B2',
+    });
+    expect(model?.buckets[2].landmark).toEqual({
+      cover: '/img/c2.jpg',
+      title: 'Е Вторая с обложкой',
+      subtitle: 'Artist C2',
+    });
+  });
 });
 
 describe('activeBucketIndex and sampleRailTicks', () => {

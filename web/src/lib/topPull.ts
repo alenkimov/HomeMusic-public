@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 
 type TopPull = {
   ready: (target: EventTarget | null) => boolean;
@@ -184,51 +184,133 @@ export function useSheetSwipeDismiss({
   }, [enabled, sheetRef, scrollRef, backdropRef]);
 }
 
+export const PULL_SEARCH_THRESHOLD = 58;
+
+export type PullSearchState = {
+  pullSearchVisible: boolean;
+  pullSearchArmed: boolean;
+};
+
+const pullSearchStack: Array<{ current: (() => void) | null }> = [];
+
+function getPullSearchHandler(): (() => void) | null {
+  for (let i = pullSearchStack.length - 1; i >= 0; i -= 1) {
+    const fn = pullSearchStack[i].current;
+    if (fn) return fn;
+  }
+  return null;
+}
+
+/** Register a pull-to-search callback invoked synchronously inside `touchend` when pulled past `PULL_SEARCH_THRESHOLD`. */
+export function useRegisterPullSearch(onTrigger: (() => void) | null): void {
+  const cbRef = useRef(onTrigger);
+  useLayoutEffect(() => {
+    cbRef.current = onTrigger;
+  }, [onTrigger]);
+
+  const active = onTrigger !== null;
+  useEffect(() => {
+    if (!active) return;
+    const entry = cbRef;
+    pullSearchStack.push(entry);
+    return () => {
+      const idx = pullSearchStack.indexOf(entry);
+      if (idx !== -1) pullSearchStack.splice(idx, 1);
+    };
+  }, [active]);
+}
+
+export function attachPagePull(
+  page: HTMLElement,
+  onPullSearchState?: (state: PullSearchState) => void,
+): () => void {
+  let offset = 0;
+  let frame = 0;
+  let visible = false;
+  let armed = false;
+
+  const updateSearchState = (nextVisible: boolean, nextArmed: boolean) => {
+    if (nextVisible === visible && nextArmed === armed) return;
+    if (!armed && nextArmed && typeof navigator !== 'undefined') {
+      navigator.vibrate?.(10);
+    }
+    visible = nextVisible;
+    armed = nextArmed;
+    onPullSearchState?.({ pullSearchVisible: visible, pullSearchArmed: armed });
+  };
+
+  const place = (distance: number) => {
+    offset = distance;
+    page.style.setProperty('--hm-page-pull', `${distance.toFixed(2)}px`);
+    page.style.setProperty('--hm-page-pull-scale', `${(1 + distance / 220).toFixed(4)}`);
+  };
+
+  const reset = () => {
+    page.removeAttribute('data-page-pulling');
+    page.style.removeProperty('--hm-page-pull');
+    page.style.removeProperty('--hm-page-pull-scale');
+    offset = 0;
+    updateSearchState(false, false);
+  };
+
+  const stop = listenTopPull(page, {
+    ready: () => window.scrollY <= 1 && !frame,
+    move: (distance) => {
+      if (offset === 0) page.setAttribute('data-page-pulling', '');
+      const limit = Math.min(window.innerHeight * 0.38, 240);
+      const next = (limit * distance) / (limit + distance);
+      place(next);
+      const canSearch = getPullSearchHandler() !== null;
+      updateSearchState(canSearch && next >= 14, canSearch && next >= PULL_SEARCH_THRESHOLD);
+    },
+    end: (distance) => {
+      const from = offset;
+      const trigger = distance > 0 && from >= PULL_SEARCH_THRESHOLD ? getPullSearchHandler() : null;
+      if (trigger) {
+        // Reset synchronously inside touchend so focus priming opens the iOS/Android keyboard on the first gesture.
+        reset();
+        trigger();
+        return;
+      }
+      updateSearchState(false, false);
+      if (from <= 0) {
+        reset();
+        return;
+      }
+      const started = performance.now();
+      const bounce = (time: number) => {
+        const progress = Math.min(1, (time - started) / 190);
+        if (progress === 1) {
+          frame = 0;
+          reset();
+          return;
+        }
+        place(from * (1 - progress) ** 3);
+        frame = requestAnimationFrame(bounce);
+      };
+      frame = requestAnimationFrame(bounce);
+    },
+  });
+
+  return () => {
+    stop();
+    cancelAnimationFrame(frame);
+    reset();
+  };
+}
+
 /** Stretch the space below the page bar so the controls and any artwork behind them stay in place. */
-export function usePagePull(ref: RefObject<HTMLElement | null>, enabled: boolean, route: string) {
+export function usePagePull(ref: RefObject<HTMLElement | null>, enabled: boolean, route: string): PullSearchState {
+  const [pullSearch, setPullSearch] = useState<PullSearchState>({
+    pullSearchVisible: false,
+    pullSearchArmed: false,
+  });
+
   useEffect(() => {
     const page = ref.current;
     if (!page || !enabled || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    let offset = 0;
-    let frame = 0;
-    const place = (distance: number) => {
-      offset = distance;
-      page.style.setProperty('--hm-page-pull', `${distance.toFixed(2)}px`);
-      page.style.setProperty('--hm-page-pull-scale', `${(1 + distance / 220).toFixed(4)}`);
-    };
-    const reset = () => {
-      page.removeAttribute('data-page-pulling');
-      page.style.removeProperty('--hm-page-pull');
-      page.style.removeProperty('--hm-page-pull-scale');
-      offset = 0;
-    };
-    const stop = listenTopPull(page, {
-      ready: () => window.scrollY <= 1 && !frame,
-      move: (distance) => {
-        if (offset === 0) page.setAttribute('data-page-pulling', '');
-        const limit = Math.min(window.innerHeight * 0.38, 240);
-        place((limit * distance) / (limit + distance));
-      },
-      end: () => {
-        const from = offset;
-        const started = performance.now();
-        const bounce = (time: number) => {
-          const progress = Math.min(1, (time - started) / 190);
-          if (progress === 1) {
-            frame = 0;
-            reset();
-            return;
-          }
-          place(from * (1 - progress) ** 3);
-          frame = requestAnimationFrame(bounce);
-        };
-        frame = requestAnimationFrame(bounce);
-      },
-    });
-    return () => {
-      stop();
-      cancelAnimationFrame(frame);
-      reset();
-    };
+    return attachPagePull(page, setPullSearch);
   }, [ref, enabled, route]);
+
+  return enabled ? pullSearch : { pullSearchVisible: false, pullSearchArmed: false };
 }

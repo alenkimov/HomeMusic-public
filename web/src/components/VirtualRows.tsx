@@ -23,6 +23,8 @@ export function scrollContainer(element: HTMLElement): HTMLElement | null {
 
 export interface VirtualRowsHandle {
   scrollToIndex: (index: number) => void;
+  getTopIndex?: () => number;
+  subscribeTopIndex?: (cb: (index: number) => void) => () => void;
 }
 
 export interface VirtualRowsProps<T> {
@@ -41,7 +43,13 @@ export interface VirtualRowsProps<T> {
   onTopIndexChange?: (index: number) => void;
 }
 
-const overscanCount = (screens: number) => Math.max(8, Math.round(screens * 14));
+const isCoarsePointer = () =>
+  typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+
+const overscanCount = (screens: number) =>
+  isCoarsePointer()
+    ? Math.max(6, Math.round(screens * 5))
+    : Math.max(8, Math.round(screens * 10));
 
 function useCoreVirtualizer<TScroll extends Element | Window>(
   options: VirtualizerOptions<TScroll, HTMLLIElement>,
@@ -71,11 +79,21 @@ function useVirtualRowsBridge<TScroll extends Element | Window>(
   handleRef: Ref<VirtualRowsHandle> | undefined,
   onTopIndexChange: ((index: number) => void) | undefined,
 ) {
+  const topIndexRef = useRef(0);
+  const topSubsRef = useRef(new Set<(index: number) => void>());
+
   useImperativeHandle(
     handleRef,
     () => ({
       scrollToIndex: (index: number) => {
         virtualizer.scrollToIndex(index, { align: 'start' });
+      },
+      getTopIndex: () => topIndexRef.current,
+      subscribeTopIndex: (cb: (index: number) => void) => {
+        topSubsRef.current.add(cb);
+        return () => {
+          topSubsRef.current.delete(cb);
+        };
       },
     }),
     [virtualizer],
@@ -97,7 +115,9 @@ function useVirtualRowsBridge<TScroll extends Element | Window>(
     }
     if (prevTopRef.current === topIndex) return;
     prevTopRef.current = topIndex;
+    topIndexRef.current = topIndex;
     onTopRef.current?.(topIndex);
+    for (const cb of topSubsRef.current) cb(topIndex);
   }, [topIndex]);
 }
 

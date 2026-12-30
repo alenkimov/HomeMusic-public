@@ -79,7 +79,11 @@ describe('ListIndexRail & row more cross-fade', () => {
     expect(html).not.toContain('+88px');
     expect(html).toContain('--filter-bar-h,52px');
     expect(html).toContain('right-1 w-11 items-center');
-    expect(html).toContain('w-9 rounded-2xl px-1');
+    expect(html).toContain('w-9 px-1');
+    expect(html).not.toContain('border-white/8');
+    expect(html).not.toContain('bg-bg/88');
+    expect(html).not.toContain('backdrop-blur-md');
+    expect(html).toContain('drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]');
   });
 
   it('renders desktop ListIndexRail hidden at rest with +48px header clearance', async () => {
@@ -103,7 +107,9 @@ describe('ListIndexRail & row more cross-fade', () => {
     expect(html).toContain('z-[15]');
     expect(html).toContain('top-[calc(var(--page-top,0px)+var(--hm-page-bar-height,56px)+48px)]');
     expect(html).toContain('right-[22px] w-6');
-    expect(html).toContain('w-5 rounded-full');
+    expect(html).toContain('w-5');
+    expect(html).not.toContain('group-hover:border-line/60');
+    expect(html).not.toContain('backdrop-blur-sm');
   });
 
   it('marks TrackMenuButton and ArtistRow more buttons with data-row-more and opacity transition', async () => {
@@ -241,5 +247,89 @@ describe('ListIndexRail & row more cross-fade', () => {
     const el3 = renderRail();
     expect(el3.props.className).toContain('z-[15]');
     expect(el3.props.className).not.toContain('z-30');
+  });
+
+  it('renders landmark cover card during scrub when active bucket has a landmark', async () => {
+    const states: unknown[] = [];
+    const refs: Array<{ current: unknown }> = [];
+    let stateIdx = 0;
+    let refIdx = 0;
+
+    vi.doMock('react', async () => {
+      const actual = await vi.importActual<typeof import('react')>('react');
+      return {
+        ...actual,
+        useState: <T,>(init: T | (() => T)) => {
+          const i = stateIdx++;
+          if (!(i in states)) states[i] = typeof init === 'function' ? (init as () => T)() : init;
+          const set = (next: T | ((prev: T) => T)) => {
+            states[i] = typeof next === 'function' ? (next as (prev: T) => T)(states[i] as T) : next;
+          };
+          return [states[i] as T, set] as const;
+        },
+        useRef: <T,>(init: T) => {
+          const i = refIdx++;
+          if (!(i in refs)) refs[i] = { current: init };
+          return refs[i] as { current: T };
+        },
+        useEffect: () => {},
+        useLayoutEffect: () => {},
+        useMemo: <T,>(fn: () => T) => fn(),
+        useSyncExternalStore: <T,>(_sub: (cb: () => void) => () => void, snap: () => T) => snap(),
+      };
+    });
+    vi.doMock('../lib/desktop', () => ({
+      isDesktop: () => false,
+      useDesktop: () => false,
+      useWideTable: () => false,
+    }));
+
+    const { ListIndexRail } = await import('../components/ListIndexRail');
+    const baseModel = makeAlphaModel();
+    const landmarkModel = {
+      ...baseModel,
+      buckets: baseModel.buckets.map((bucket, idx) => ({
+        ...bucket,
+        landmark: {
+          cover: `https://cdn.example.test/cover-${idx}.jpg`,
+          title: `Landmark Title ${idx}`,
+          subtitle: `Landmark Artist ${idx}`,
+        },
+      })),
+    };
+    const handleRef: RefObject<VirtualRowsHandle | null> = { current: { scrollToIndex: vi.fn() } };
+
+    const renderRail = () => {
+      stateIdx = 0;
+      refIdx = 0;
+      return ListIndexRail({ model: landmarkModel, handleRef });
+    };
+
+    const el1 = renderRail() as ReactElement<{ onPointerDown: (e: unknown) => void }>;
+    refs[0].current = {
+      clientHeight: 400,
+      getBoundingClientRect: () => ({ top: 0, height: 400 }),
+    };
+
+    el1.props.onPointerDown({
+      button: 0,
+      pointerId: 3,
+      clientY: 160,
+      preventDefault: vi.fn(),
+      stopPropagation: vi.fn(),
+      currentTarget: {
+        setPointerCapture: vi.fn(),
+        hasPointerCapture: () => true,
+        releasePointerCapture: vi.fn(),
+      },
+    });
+
+    const el2 = renderRail();
+    const scrubHtml = renderToStaticMarkup(el2);
+    expect(scrubHtml).toContain('max-w-[224px]');
+    expect(scrubHtml).toContain('Landmark Title');
+    expect(scrubHtml).toContain('Landmark Artist');
+    expect(scrubHtml).toContain('width="36" height="36"');
+    expect(scrubHtml).toContain('right-11');
   });
 });

@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type CSS
 import { createPortal } from 'react-dom';
 import { directImageFallback, imageUrl } from '../lib/img';
 import { useKeptImage } from '../lib/deviceFiles';
+import { useDeferUncachedCover } from '../lib/scrollVelocity';
 import { hubReachable, useHubReachEpoch } from '../lib/reach';
 import { goBack } from '../lib/router';
 import { downloadStatusLabel, percent } from '../lib/format';
@@ -367,6 +368,7 @@ export function Cover({
   round,
   className,
   icon = 'note',
+  eager = false,
 }: {
   src?: string | null;
   alt?: string;
@@ -374,6 +376,7 @@ export function Cover({
   round?: boolean;
   className?: string;
   icon?: IconName;
+  eager?: boolean;
 }) {
   const rawSrc = src;
   const epoch = useHubReachEpoch();
@@ -393,12 +396,13 @@ export function Cover({
   const [failedState, setFailedState] = useState<{ scope: string; urls: readonly string[] } | null>(null);
   const failedUrls = failedState?.scope === failScope ? failedState.urls : [];
   const activeSrc = candidates.find((u) => !failedUrls.includes(u));
+  const deferred = useDeferUncachedCover(activeSrc, Boolean(kept) || eager);
   const style = size ? { width: size, height: size } : undefined;
   const shape = round ? 'rounded-full' : 'rounded-md';
-  if (!activeSrc) {
+  if (!activeSrc || deferred) {
     return (
       <div className={cx('flex shrink-0 items-center justify-center bg-raised text-dim', shape, className)} style={style} role="img" aria-label={alt || undefined}>
-        <Icon name={icon} size={size ? Math.max(16, Math.round(size * 0.4)) : 28} />
+        {!activeSrc && <Icon name={icon} size={size ? Math.max(16, Math.round(size * 0.4)) : 28} />}
       </div>
     );
   }
@@ -407,6 +411,8 @@ export function Cover({
       key={activeSrc}
       src={activeSrc}
       alt={alt}
+      width={size}
+      height={size}
       loading="lazy"
       decoding="async"
       referrerPolicy={activeSrc.startsWith('http') ? 'no-referrer' : undefined}

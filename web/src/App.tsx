@@ -31,6 +31,7 @@ import { closeAccountOverlays, Overlays } from './components/Overlays';
 import { SelectionBar } from './components/SelectionBar';
 import { TabBar, type Tab } from './components/TabBar';
 import { ErrorState, PageSkeleton, Spinner, cx } from './components/ui';
+import { Icon } from './components/Icon';
 import { useDesktop } from './lib/desktop';
 import { installHorizontalWheel } from './lib/horizontalWheel';
 import { useMobileKeyboardOpen, useMobileSearchActive } from './lib/mobileSearch';
@@ -505,7 +506,11 @@ export function App() {
   const mobileKeyboard = useMobileKeyboardOpen();
   const hideMobileDock = mobileSearch || mobileKeyboard;
   const page = useRef<HTMLElement>(null);
-  usePagePull(page, me != null && !desktop && !fullPlayer && !hideMobileDock, route.full);
+  const { pullSearchVisible, pullSearchArmed } = usePagePull(
+    page,
+    me != null && !desktop && !fullPlayer && !hideMobileDock,
+    route.full,
+  );
   const background = mobilePlayer ? backgroundRoute() ?? parseHash(START) : null;
   // Keep the previous screen mounted so it shows through as the mobile player slides away.
   const resolved = background ? resolve(background) ?? resolve(parseHash(START)) : resolve(route);
@@ -688,6 +693,24 @@ export function App() {
             </>
           ) : null}
           {!fullPlayer && <SelectionBar />}
+          {!desktop && pullSearchVisible && (
+            <div
+              aria-hidden="true"
+              className="fixed inset-x-0 top-[calc(var(--hm-bar-top,0px)+var(--hm-bar-row-h,44px)+6px)] z-30 flex justify-center pointer-events-none"
+            >
+              <div
+                className={cx(
+                  'inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium shadow-lg backdrop-blur-md transition-[background-color,color,transform] duration-150',
+                  pullSearchArmed
+                    ? 'scale-105 bg-accent font-semibold text-on-accent'
+                    : 'border border-line/70 bg-surface/90 text-muted',
+                )}
+              >
+                <Icon name="search" size={14} />
+                <span>{pullSearchArmed ? 'Отпустите для поиска' : 'Потяните для поиска'}</span>
+              </div>
+            </div>
+          )}
         </div>
       </RouteBackground.Provider>
       {!(mobilePlayer || fullPlayer) && (

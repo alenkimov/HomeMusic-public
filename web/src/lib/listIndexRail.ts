@@ -7,12 +7,19 @@ export const MIN_RAIL_BUCKETS = 3;
 
 export type IndexRailMode = 'alpha' | 'date';
 
+export interface RailLandmark {
+  cover?: string | null;
+  title: string;
+  subtitle?: string | null;
+}
+
 export interface IndexRailBucket {
   key: string;
   railLabel: string;
   previewLabel: string;
   index: number;
   count: number;
+  landmark?: RailLandmark;
 }
 
 export interface ListIndexModel {
@@ -168,6 +175,90 @@ export function buildDateIndex<T>(
   return buckets.length >= MIN_RAIL_BUCKETS ? { mode: 'date', buckets } : null;
 }
 
+function trackCover(track: TrackOut): string | null {
+  return track.cover_small_url || track.cover_url || null;
+}
+
+function trackPlays(track: TrackOut, playCounts?: Readonly<Record<string, number>>): number {
+  if (!playCounts) return 0;
+  if (track.nd_song_id && track.nd_song_id in playCounts) return playCounts[track.nd_song_id] ?? 0;
+  return playCounts[track.ref] ?? 0;
+}
+
+function pickBucketLandmark<T>(
+  items: readonly T[],
+  getTrack: (item: T) => TrackOut,
+  playCounts?: Readonly<Record<string, number>>,
+): RailLandmark | undefined {
+  if (!items.length) return undefined;
+
+  let bestPlayed: TrackOut | null = null;
+  let bestPlays = 0;
+  const albumGroups = new Map<string, { count: number; coverTrack: TrackOut | null }>();
+  let firstWithCover: TrackOut | null = null;
+  let firstTrack: TrackOut | null = null;
+
+  for (let i = 0; i < items.length; i += 1) {
+    const track = getTrack(items[i]);
+    if (!firstTrack) firstTrack = track;
+    const cover = trackCover(track);
+    if (cover && !firstWithCover) firstWithCover = track;
+
+    if (cover && playCounts) {
+      const plays = trackPlays(track, playCounts);
+      if (plays > bestPlays) {
+        bestPlays = plays;
+        bestPlayed = track;
+      }
+    }
+
+    const album = track.album_title?.trim();
+    if (album) {
+      const entry = albumGroups.get(album);
+      if (entry) {
+        entry.count += 1;
+        if (!entry.coverTrack && cover) entry.coverTrack = track;
+      } else {
+        albumGroups.set(album, { count: 1, coverTrack: cover ? track : null });
+      }
+    }
+  }
+
+  if (bestPlayed) {
+    return {
+      cover: trackCover(bestPlayed),
+      title: bestPlayed.title,
+      subtitle: bestPlayed.artist,
+    };
+  }
+
+  let bestAlbumTitle: string | null = null;
+  let bestAlbumCount = 1;
+  let bestAlbumTrack: TrackOut | null = null;
+  for (const [album, group] of albumGroups) {
+    if (group.count > bestAlbumCount && group.coverTrack) {
+      bestAlbumCount = group.count;
+      bestAlbumTitle = album;
+      bestAlbumTrack = group.coverTrack;
+    }
+  }
+  if (bestAlbumTitle && bestAlbumTrack) {
+    return {
+      cover: trackCover(bestAlbumTrack),
+      title: bestAlbumTitle,
+      subtitle: bestAlbumTrack.artist,
+    };
+  }
+
+  const fallback = firstWithCover ?? firstTrack;
+  if (!fallback) return undefined;
+  return {
+    cover: trackCover(fallback),
+    title: fallback.title,
+    subtitle: fallback.artist,
+  };
+}
+
 export function buildTrackListIndex<T>(
   items: readonly T[],
   getTrack: (item: T) => TrackOut,
@@ -175,32 +266,51 @@ export function buildTrackListIndex<T>(
     sort: ListSort;
     ranked?: boolean;
     defaultDateWhenUnsorted?: boolean;
+    playCounts?: Readonly<Record<string, number>>;
   },
 ): ListIndexModel | null {
   if (items.length < MIN_RAIL_ITEMS || options.ranked) return null;
-  const { sort, defaultDateWhenUnsorted = false } = options;
+  const { sort, defaultDateWhenUnsorted = false, playCounts } = options;
 
+  let model: ListIndexModel | null;
   switch (sort) {
     case 'title':
     case '-title':
-      return buildAlphaIndex(items, (item) => getTrack(item).title);
+      model = buildAlphaIndex(items, (item) => getTrack(item).title);
+      break;
     case 'artist':
     case '-artist':
-      return buildAlphaIndex(items, (item) => getTrack(item).artist);
+      model = buildAlphaIndex(items, (item) => getTrack(item).artist);
+      break;
     case 'album':
     case '-album':
-      return buildAlphaIndex(items, (item) => getTrack(item).album_title);
+      model = buildAlphaIndex(items, (item) => getTrack(item).album_title);
+      break;
     case 'new':
     case 'old':
-      return buildDateIndex(items, (item) => getTrack(item).added_at);
+      model = buildDateIndex(items, (item) => getTrack(item).added_at);
+      break;
     case null:
-      return defaultDateWhenUnsorted ? buildDateIndex(items, (item) => getTrack(item).added_at) : null;
+      model = defaultDateWhenUnsorted ? buildDateIndex(items, (item) => getTrack(item).added_at) : null;
+      break;
     case 'duration':
     case '-duration':
     case 'most':
     case 'least':
       return null;
   }
+  if (!model) return null;
+  return {
+    mode: model.mode,
+    buckets: model.buckets.map((bucket) => ({
+      ...bucket,
+      landmark: pickBucketLandmark(
+        items.slice(bucket.index, bucket.index + bucket.count),
+        getTrack,
+        playCounts,
+      ),
+    })),
+  };
 }
 
 export function activeBucketIndex(buckets: readonly IndexRailBucket[], topIndex: number): number {

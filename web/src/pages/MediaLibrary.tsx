@@ -86,7 +86,6 @@ export interface SongListMixOptions<T extends TrackOut> {
 export function SongList<T extends TrackOut>({ tracks, extra, found, sort, onSort, period, listId, mix, defaultDateIndex = false }: { period?: { label: string; of: Record<string, number> }; tracks: readonly T[]; extra?: (t: T, i: number) => Parameters<typeof TrackRow>[0]['menuExtra']; found?: Found[] | null; sort: ListSort; onSort: (next: ListSort) => void; listId?: string | null; mix?: SongListMixOptions<T>; defaultDateIndex?: boolean }) {
   const desktop = useDesktop();
   const listRef = useRef<VirtualRowsHandle>(null);
-  const [topIndex, setTopIndex] = useState(0);
   const setSort = onSort;
   const dated = useMemo(() => tracks.some((t) => t.added_at), [tracks]);
   const counts = usePlayCounts();
@@ -96,8 +95,8 @@ export function SongList<T extends TrackOut>({ tracks, extra, found, sort, onSor
     [tracks, found, sort, sortCounts],
   );
   const indexModel = useMemo(
-    () => buildTrackListIndex(primary, (row) => row.t, { sort, ranked, defaultDateWhenUnsorted: defaultDateIndex }),
-    [primary, sort, ranked, defaultDateIndex],
+    () => buildTrackListIndex(primary, (row) => row.t, { sort, ranked, defaultDateWhenUnsorted: defaultDateIndex, playCounts: counts }),
+    [primary, sort, ranked, defaultDateIndex, counts],
   );
   const allRows = useMemo(() => (lyrics.length ? [...primary, ...lyrics] : primary), [primary, lyrics]);
   const displayed = useMemo(() => allRows.map(({ t }) => t), [allRows]);
@@ -113,7 +112,6 @@ export function SongList<T extends TrackOut>({ tracks, extra, found, sort, onSor
               items={primary}
               rowKey={songRowKey}
               handleRef={listRef}
-              onTopIndexChange={setTopIndex}
               render={({ t, i }, at) => {
                 const mixActive = Boolean(mix?.enabled && !IOS_BROWSER);
                 const mixConnectors = Boolean(mixActive && !found && !sort);
@@ -152,7 +150,7 @@ export function SongList<T extends TrackOut>({ tracks, extra, found, sort, onSor
           </TrackTable>
         </div>
       )}
-      {indexModel && <ListIndexRail model={indexModel} topIndex={topIndex} handleRef={listRef} />}
+      {indexModel && <ListIndexRail model={indexModel} handleRef={listRef} />}
       {lyrics.length > 0 && (
         <section aria-label="По тексту песни" className={primary.length > 0 ? 'pt-4' : undefined}>
           <div className="flex items-center gap-2 px-4 pb-2 text-xs font-semibold uppercase tracking-wider text-muted lg:px-6">

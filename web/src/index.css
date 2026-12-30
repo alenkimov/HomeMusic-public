@@ -512,9 +512,17 @@ html[data-index-rail='1'] [data-row-more] {
   --side-w: 0px; /* the left panel of a computer (`Sidebar`); a phone has none */
   --page-top: 0px; /* where the page starts, and its bars stick: a computer's page is a panel with room around it */
   --hm-safe-top: env(safe-area-inset-top, 0px);
-  --hm-bar-top: min(var(--hm-safe-top), max(24px, calc(var(--hm-safe-top) - 6px)));
+  --hm-bar-top: var(--hm-safe-top);
   --hm-bar-row-h: 2.75rem;
   --hm-page-bar-height: calc(var(--hm-bar-row-h) + var(--hm-bar-top));
+}
+@supports (-webkit-touch-callout: none) {
+  @media (display-mode: standalone) {
+    :root {
+      --hm-safe-top: calc(env(safe-area-inset-top, 0px) + 8px);
+      --hm-bar-top: var(--hm-safe-top);
+    }
+  }
 }
 @media (pointer: coarse) {
   html,

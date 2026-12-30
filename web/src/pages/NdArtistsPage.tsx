@@ -45,7 +45,6 @@ const albumsWord = (n: number) => {
 export function ArtistsPage() {
   const desktop = useDesktop();
   const listRef = useRef<VirtualRowsHandle>(null);
-  const [topIndex, setTopIndex] = useState(0);
   const res = useHubQuery({
     queryKey: qk.library.ndArtists(),
     queryFn: (s) => api.ndArtists(s),
@@ -90,11 +89,10 @@ export function ArtistsPage() {
             rowKey={(a) => a.id}
             estimate={60}
             handleRef={listRef}
-            onTopIndexChange={setTopIndex}
             className={indexModel && desktop ? 'pr-8' : undefined}
             render={(a) => <LibArtistRow artist={a} />}
           />
-          {indexModel && <ListIndexRail model={indexModel} topIndex={topIndex} handleRef={listRef} />}
+          {indexModel && <ListIndexRail model={indexModel} handleRef={listRef} />}
         </>
       )}
     </div>
