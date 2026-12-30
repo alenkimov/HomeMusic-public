@@ -2,7 +2,8 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub const DEFAULT_DISCORD_CLIENT_ID: &str = "1346936221862133801";
+pub const DEFAULT_DISCORD_CLIENT_ID: &str = "";
+pub const RETIRED_PLACEHOLDER_CLIENT_ID: &str = "1346936221862133801";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MonitorSettings {
@@ -113,7 +114,10 @@ pub fn load_settings() -> MonitorSettings {
         discord_rpc_enabled: persisted.discord_rpc_enabled.unwrap_or(false),
         discord_client_id: persisted
             .discord_client_id
-            .filter(|s| !s.trim().is_empty())
+            .filter(|s| {
+                let t = s.trim();
+                !t.is_empty() && t != RETIRED_PLACEHOLDER_CLIENT_ID
+            })
             .unwrap_or_else(default_discord_client_id),
     }
 }

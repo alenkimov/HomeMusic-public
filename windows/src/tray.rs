@@ -219,9 +219,7 @@ fn handle_tray_menu_event(app: &AppHandle, state: &PlayerState, id: &str) {
         }
         "quit" => {
             state.quitting.store(true, Ordering::SeqCst);
-            if let Ok(mut rpc) = state.discord.lock() {
-                rpc.clear();
-            }
+            state.discord.clear_async();
             if let Some(win) = app.get_webview_window("main") {
                 persist_window_geometry(&win, state);
             }
@@ -232,11 +230,14 @@ fn handle_tray_menu_event(app: &AppHandle, state: &PlayerState, id: &str) {
 }
 
 pub(crate) fn build_tray(app: &AppHandle, state: &Arc<PlayerState>) -> tauri::Result<()> {
-    let (close_checked, discord_checked) = state
+    let (close_checked, discord_checked, has_discord_id) = state
         .config
         .lock()
-        .map(|c| (c.close_to_tray, c.discord_rpc_enabled))
-        .unwrap_or((true, true));
+        .map(|c| {
+            let has_id = !crate::discord_rpc::sanitize_client_id(&c.discord_client_id).is_empty();
+            (c.close_to_tray, c.discord_rpc_enabled && has_id, has_id)
+        })
+        .unwrap_or((true, false, false));
 
     let open_item = MenuItem::with_id(app, "open", "Открыть HomeMusic", true, None::<&str>)?;
     let now_playing = MenuItem::with_id(app, "np", "HomeMusic — ничего не играет", false, None::<&str>)?;
@@ -259,7 +260,7 @@ pub(crate) fn build_tray(app: &AppHandle, state: &Arc<PlayerState>) -> tauri::Re
         app,
         "discord_rpc",
         "Статус в Discord (Rich Presence)",
-        true,
+        has_discord_id,
         discord_checked,
         None::<&str>,
     )?;

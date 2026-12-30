@@ -2,18 +2,29 @@
 //! Zero external crates: frames opcode+length LE headers directly over the local named pipe.
 
 use crate::collector::NowPlayingInfo;
-use crate::config::MonitorSettings;
+use crate::config::{MonitorSettings, RETIRED_PLACEHOLDER_CLIENT_ID};
 use serde_json::{json, Value};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const OP_HANDSHAKE: u32 = 0;
 const OP_FRAME: u32 = 1;
+const OP_CLOSE: u32 = 2;
+const RECONNECT_BACKOFF: Duration = Duration::from_secs(30);
+
+#[derive(Debug, PartialEq, Eq)]
+enum IpcFailure {
+    InvalidClientId,
+    Transient(String),
+}
 
 pub struct DiscordRpc {
     pipe: Option<File>,
     connected_client_id: String,
+    rejected_client_id: String,
+    retry_after: Option<Instant>,
+    retry_client_id: String,
     last_signature: String,
     nonce: u64,
 }
@@ -23,9 +34,24 @@ impl Default for DiscordRpc {
         Self {
             pipe: None,
             connected_client_id: String::new(),
+            rejected_client_id: String::new(),
+            retry_after: None,
+            retry_client_id: String::new(),
             last_signature: String::new(),
             nonce: 0,
         }
+    }
+}
+
+pub fn sanitize_client_id(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed == RETIRED_PLACEHOLDER_CLIENT_ID
+        || !trimmed.bytes().all(|b| b.is_ascii_digit())
+    {
+        ""
+    } else {
+        trimmed
     }
 }
 
@@ -42,7 +68,7 @@ pub fn encode_ipc_frame(opcode: u32, payload: &Value) -> Vec<u8> {
 pub fn build_activity_payload(np: Option<&NowPlayingInfo>, pid: u32, nonce: &str) -> Value {
     let activity = np.filter(|t| t.playing && !t.title.trim().is_empty()).map(|t| {
         let mut act = json!({
-            "type": 2, // Listening
+            "type": 2,
             "details": truncate_discord(&t.title, 128),
             "state": truncate_discord(
                 if t.artist.trim().is_empty() { "HomeMusic" } else { &t.artist },
@@ -87,6 +113,39 @@ fn truncate_discord(s: &str, max_chars: usize) -> String {
     }
 }
 
+fn classify_ipc_response(resp_opcode: u32, body: &[u8]) -> Result<(), IpcFailure> {
+    let parsed: Option<Value> = if body.is_empty() {
+        None
+    } else {
+        serde_json::from_slice(body).ok()
+    };
+    if resp_opcode == OP_CLOSE {
+        let code = parsed.as_ref().and_then(|v| v.get("code")).and_then(Value::as_i64);
+        let msg = parsed
+            .as_ref()
+            .and_then(|v| v.get("message"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if code == Some(4000) || msg.to_ascii_lowercase().contains("invalid client id") {
+            return Err(IpcFailure::InvalidClientId);
+        }
+        return Err(IpcFailure::Transient(format!("discord ipc closed ({msg})")));
+    }
+    if resp_opcode != OP_FRAME {
+        return Err(IpcFailure::Transient(format!("unexpected discord opcode {resp_opcode}")));
+    }
+    if let Some(ref val) = parsed {
+        if val.get("evt").and_then(Value::as_str) == Some("ERROR") {
+            let msg = val
+                .pointer("/data/message")
+                .and_then(Value::as_str)
+                .unwrap_or("discord rpc error");
+            return Err(IpcFailure::Transient(msg.to_string()));
+        }
+    }
+    Ok(())
+}
+
 fn open_discord_pipe() -> Option<File> {
     for i in 0..10 {
         let path = format!(r"\\?\pipe\discord-ipc-{i}");
@@ -97,19 +156,22 @@ fn open_discord_pipe() -> Option<File> {
     None
 }
 
-fn write_and_drain(pipe: &mut File, opcode: u32, payload: &Value) -> Result<(), String> {
+fn write_and_drain(pipe: &mut File, opcode: u32, payload: &Value) -> Result<(), IpcFailure> {
     let frame = encode_ipc_frame(opcode, payload);
-    pipe.write_all(&frame).map_err(|e| e.to_string())?;
-    pipe.flush().map_err(|e| e.to_string())?;
-    // Read single response frame header + body so Discord's IPC buffer never stalls
+    pipe.write_all(&frame).map_err(|e| IpcFailure::Transient(e.to_string()))?;
+    pipe.flush().map_err(|e| IpcFailure::Transient(e.to_string()))?;
     let mut header = [0u8; 8];
-    pipe.read_exact(&mut header).map_err(|e| e.to_string())?;
+    pipe.read_exact(&mut header).map_err(|e| IpcFailure::Transient(e.to_string()))?;
+    let resp_op = u32::from_le_bytes([header[0], header[1], header[2], header[3]]);
     let len = u32::from_le_bytes([header[4], header[5], header[6], header[7]]) as usize;
-    if len > 0 && len < 65_536 {
-        let mut body = vec![0u8; len];
-        pipe.read_exact(&mut body).map_err(|e| e.to_string())?;
+    if len > 65_536 {
+        return Err(IpcFailure::Transient(format!("oversized discord frame ({len} bytes)")));
     }
-    Ok(())
+    let mut body = vec![0u8; len];
+    if len > 0 {
+        pipe.read_exact(&mut body).map_err(|e| IpcFailure::Transient(e.to_string()))?;
+    }
+    classify_ipc_response(resp_op, &body)
 }
 
 impl DiscordRpc {
@@ -119,21 +181,47 @@ impl DiscordRpc {
         self.last_signature.clear();
     }
 
+    fn note_failure(&mut self, client_id: &str, err: IpcFailure) {
+        self.disconnect();
+        match err {
+            IpcFailure::InvalidClientId => {
+                self.rejected_client_id = client_id.to_string();
+                self.retry_after = None;
+            }
+            IpcFailure::Transient(_) => {
+                self.retry_client_id = client_id.to_string();
+                self.retry_after = Some(Instant::now() + RECONNECT_BACKOFF);
+            }
+        }
+    }
+
     fn ensure_connected(&mut self, client_id: &str) -> bool {
+        if self.rejected_client_id == client_id {
+            return false;
+        }
         if self.pipe.is_some() && self.connected_client_id == client_id {
             return true;
         }
+        if let Some(until) = self.retry_after {
+            if self.retry_client_id == client_id && Instant::now() < until {
+                return false;
+            }
+        }
         self.disconnect();
         let Some(mut pipe) = open_discord_pipe() else {
+            self.retry_client_id = client_id.to_string();
+            self.retry_after = Some(Instant::now() + RECONNECT_BACKOFF);
             return false;
         };
         let handshake = json!({
             "v": 1,
             "client_id": client_id,
         });
-        if write_and_drain(&mut pipe, OP_HANDSHAKE, &handshake).is_err() {
+        if let Err(err) = write_and_drain(&mut pipe, OP_HANDSHAKE, &handshake) {
+            self.note_failure(client_id, err);
             return false;
         }
+        self.retry_after = None;
         self.pipe = Some(pipe);
         self.connected_client_id = client_id.to_string();
         true
@@ -150,19 +238,18 @@ impl DiscordRpc {
     }
 
     pub fn sync(&mut self, settings: &MonitorSettings, np: Option<&NowPlayingInfo>) {
-        if !settings.discord_rpc_enabled {
+        let client_id = sanitize_client_id(&settings.discord_client_id);
+        if !settings.discord_rpc_enabled || client_id.is_empty() {
             if self.pipe.is_some() {
                 self.clear();
             }
             return;
         }
-        let client_id = settings.discord_client_id.trim();
-        if client_id.is_empty() {
+        if self.rejected_client_id == client_id {
             return;
         }
 
         let active = np.filter(|t| t.playing && !t.title.trim().is_empty());
-        // Quantize started_at to 5s buckets so tiny clock jitter doesn't spam Discord IPC
         let sig = match active {
             Some(t) => format!(
                 "{}|{}|{}|{}",
@@ -194,11 +281,15 @@ impl DiscordRpc {
             .unwrap_or(0);
         let nonce = format!("hm-{}-{}", ts, self.nonce);
         let payload = build_activity_payload(active, std::process::id(), &nonce);
-        if let Some(pipe) = self.pipe.as_mut() {
-            if write_and_drain(pipe, OP_FRAME, &payload).is_ok() {
-                self.last_signature = sig;
-            } else {
-                self.disconnect();
+        if let Some(mut pipe) = self.pipe.take() {
+            match write_and_drain(&mut pipe, OP_FRAME, &payload) {
+                Ok(()) => {
+                    self.pipe = Some(pipe);
+                    self.last_signature = sig;
+                }
+                Err(err) => {
+                    self.note_failure(client_id, err);
+                }
             }
         }
     }
@@ -244,5 +335,15 @@ mod tests {
     fn builds_null_activity_when_idle() {
         let payload = build_activity_payload(None, 1234, "n2");
         assert!(payload["args"]["activity"].is_null());
+    }
+
+    #[test]
+    fn classifies_invalid_client_id_close_frame() {
+        let invalid = br#"{"code":4000,"message":"Invalid Client ID"}"#;
+        assert_eq!(
+            classify_ipc_response(OP_CLOSE, invalid),
+            Err(IpcFailure::InvalidClientId)
+        );
+        assert_eq!(sanitize_client_id(RETIRED_PLACEHOLDER_CLIENT_ID), "");
     }
 }

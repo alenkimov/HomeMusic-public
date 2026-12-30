@@ -1,4 +1,4 @@
-use crate::discord_rpc::DEFAULT_DISCORD_CLIENT_ID;
+use crate::discord_rpc::{sanitize_client_id, DEFAULT_DISCORD_CLIENT_ID, RETIRED_PLACEHOLDER_CLIENT_ID};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
@@ -33,7 +33,7 @@ pub fn parse_calver_code(ver: &str) -> u64 {
         .filter_map(|p| p.parse::<u64>().ok())
         .collect();
     if parts.len() == 3 {
-        parts[0] * 10_000 + parts[1] * 100 + parts[2]
+        parts[0] * 100_000 + parts[1] * 1_000 + parts[2]
     } else {
         1
     }
@@ -100,7 +100,7 @@ impl Default for DesktopConfig {
         Self {
             custom_server_url: String::new(),
             close_to_tray: true,
-            discord_rpc_enabled: true,
+            discord_rpc_enabled: false,
             discord_client_id: DEFAULT_DISCORD_CLIENT_ID.to_string(),
             window_width: 1280.0,
             window_height: 820.0,
@@ -119,6 +119,19 @@ impl DesktopConfig {
         baked_server_url()
     }
 
+    pub fn sanitize_legacy_discord(&mut self) -> bool {
+        let mut changed = false;
+        if self.discord_client_id.trim() == RETIRED_PLACEHOLDER_CLIENT_ID {
+            self.discord_client_id.clear();
+            changed = true;
+        }
+        if sanitize_client_id(&self.discord_client_id).is_empty() && self.discord_rpc_enabled {
+            self.discord_rpc_enabled = false;
+            changed = true;
+        }
+        changed
+    }
+
     pub fn load() -> Self {
         let Some(path) = config_file_path() else {
             return Self::default();
@@ -126,7 +139,11 @@ impl DesktopConfig {
         let Ok(raw) = fs::read_to_string(path) else {
             return Self::default();
         };
-        serde_json::from_str(&raw).unwrap_or_default()
+        let mut cfg: Self = serde_json::from_str(&raw).unwrap_or_default();
+        if cfg.sanitize_legacy_discord() {
+            cfg.save();
+        }
+        cfg
     }
 
     pub fn save(&self) {
@@ -147,4 +164,28 @@ fn config_file_path() -> Option<PathBuf> {
         .or_else(|| std::env::var_os("LOCALAPPDATA"))
         .map(PathBuf::from)?;
     Some(base.join("HomeMusic").join("desktop-player.json"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_calver_code_uses_unified_9_digit_scheme() {
+        assert_eq!(parse_calver_code("2026.12.131"), 202_612_131);
+        assert_eq!(parse_calver_code("2026.1.5"), 202_601_005);
+        assert_eq!(parse_calver_code("invalid"), 1);
+    }
+
+    #[test]
+    fn sanitize_legacy_discord_clears_retired_placeholder() {
+        let mut cfg = DesktopConfig {
+            discord_rpc_enabled: true,
+            discord_client_id: "1346936221862133801".to_string(),
+            ..DesktopConfig::default()
+        };
+        assert!(cfg.sanitize_legacy_discord());
+        assert!(!cfg.discord_rpc_enabled);
+        assert!(cfg.discord_client_id.is_empty());
+    }
 }

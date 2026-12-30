@@ -764,7 +764,7 @@ function SettingsPanel({
               type="text"
               value={draft.discord_client_id}
               onChange={(e) => setDraft({ ...draft, discord_client_id: e.target.value.replace(/\D/g, '') })}
-              placeholder="1346936221862133801"
+              placeholder="Application ID из Discord Developer Portal"
               className="w-full rounded-lg border border-line bg-bg/60 px-2.5 py-1.5 font-mono text-xs text-fg outline-none focus:border-accent"
             />
           </label>

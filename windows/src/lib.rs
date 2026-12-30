@@ -6,7 +6,7 @@ mod tray;
 mod updater;
 
 use config::{baked_server_url, extract_host, normalize_server_url, version_code, version_name, DesktopConfig};
-use discord_rpc::{DiscordRpc, NowPlayingTrack};
+use discord_rpc::{DiscordWorker, NowPlayingTrack};
 use taskbar::ThumbState;
 use tray::TrayHandles;
 pub(crate) use tray::TRAY_ID;
@@ -35,10 +35,19 @@ pub(crate) struct PlaybackSnapshot {
     pub(crate) duration_ms: u64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UiChromeSnapshot {
+    pub(crate) window_title: String,
+    pub(crate) has_track: bool,
+    pub(crate) playing: bool,
+    pub(crate) liked: bool,
+}
+
 pub(crate) struct PlayerState {
     pub(crate) config: Mutex<DesktopConfig>,
     pub(crate) playback: Mutex<PlaybackSnapshot>,
-    pub(crate) discord: Mutex<DiscordRpc>,
+    pub(crate) last_ui: Mutex<Option<UiChromeSnapshot>>,
+    pub(crate) discord: DiscordWorker,
     pub(crate) tray_items: Mutex<Option<TrayHandles>>,
     pub(crate) updater: Arc<UpdaterState>,
     pub(crate) quitting: AtomicBool,
@@ -208,12 +217,14 @@ fn current_thumb_state(state: &PlayerState) -> ThumbState {
         .unwrap_or_default()
 }
 
-fn refresh_tray_and_title(app: &AppHandle, state: &PlayerState) {
+fn refresh_tray_and_title(app: &AppHandle, state: &Arc<PlayerState>) {
     let snap = state
         .playback
         .lock()
         .map(|g| g.clone())
         .unwrap_or_default();
+
+    sync_discord_state(state, &snap);
 
     let window_title = if snap.has_track && !snap.title.is_empty() {
         if snap.artist.is_empty() {
@@ -225,21 +236,34 @@ fn refresh_tray_and_title(app: &AppHandle, state: &PlayerState) {
         "HomeMusic".to_string()
     };
 
-    if let Some(win) = app.get_webview_window("main") {
-        let _ = win.set_title(&window_title);
+    let next_ui = UiChromeSnapshot {
+        window_title: window_title.clone(),
+        has_track: snap.has_track,
+        playing: snap.playing,
+        liked: snap.liked,
+    };
+    if let Ok(mut last_guard) = state.last_ui.lock() {
+        if last_guard.as_ref() == Some(&next_ui) {
+            return;
+        }
+        *last_guard = Some(next_ui);
     }
 
-    tray::sync_tray_items(app, state, &snap, &window_title);
+    let thumb = ThumbState {
+        has_track: snap.has_track,
+        playing: snap.playing,
+        liked: snap.liked,
+    };
+    let app_main = app.clone();
+    let state_main = Arc::clone(state);
+    let _ = app.run_on_main_thread(move || {
+        if let Some(win) = app_main.get_webview_window("main") {
+            let _ = win.set_title(&window_title);
+        }
+        tray::sync_tray_items(&app_main, &state_main, &snap, &window_title);
+    });
 
-    sync_discord_state(state, &snap);
-    taskbar::update(
-        app,
-        ThumbState {
-            has_track: snap.has_track,
-            playing: snap.playing,
-            liked: snap.liked,
-        },
-    );
+    taskbar::update(app, thumb);
 }
 
 pub(crate) fn sync_discord_state(state: &PlayerState, snap: &PlaybackSnapshot) {
@@ -260,9 +284,7 @@ pub(crate) fn sync_discord_state(state: &PlayerState, snap: &PlaybackSnapshot) {
     } else {
         None
     };
-    if let Ok(mut rpc) = state.discord.lock() {
-        rpc.sync(enabled, &client_id, track.as_ref());
-    }
+    state.discord.sync(enabled, &client_id, track);
 }
 
 pub(crate) fn persist_window_geometry(win: &WebviewWindow, state: &PlayerState) {
@@ -442,9 +464,7 @@ fn handle_updater_rpc(app: &AppHandle, state: &Arc<PlayerState>, req: &RpcReques
                 return Some(json!({ "ok": false, "error": err }));
             }
             state.quitting.store(true, Ordering::SeqCst);
-            if let Ok(mut rpc) = state.discord.lock() {
-                rpc.clear();
-            }
+            state.discord.clear_async();
             if let Some(win) = app.get_webview_window("main") {
                 persist_window_geometry(&win, state);
             }
@@ -895,7 +915,8 @@ pub fn run() {
     let state = Arc::new(PlayerState {
         config: Mutex::new(initial_cfg),
         playback: Mutex::new(PlaybackSnapshot::default()),
-        discord: Mutex::new(DiscordRpc::default()),
+        last_ui: Mutex::new(None),
+        discord: DiscordWorker::new(),
         tray_items: Mutex::new(None),
         updater: Arc::new(UpdaterState::default()),
         quitting: AtomicBool::new(false),
@@ -926,12 +947,14 @@ pub fn run() {
                 }
             }
         }))
-        .register_uri_scheme_protocol("hmipc", move |ctx, request| {
+        .register_asynchronous_uri_scheme_protocol("hmipc", move |ctx, request, responder| {
             if request.method() == Method::OPTIONS {
-                return cors_json_response(StatusCode::NO_CONTENT, json!({}));
+                responder.respond(cors_json_response(StatusCode::NO_CONTENT, json!({})));
+                return;
             }
             if request.method() != Method::POST {
-                return cors_json_response(StatusCode::METHOD_NOT_ALLOWED, json!({ "ok": false }));
+                responder.respond(cors_json_response(StatusCode::METHOD_NOT_ALLOWED, json!({ "ok": false })));
+                return;
             }
             let provided = request
                 .headers()
@@ -939,11 +962,21 @@ pub fn run() {
                 .and_then(|v| v.to_str().ok())
                 .unwrap_or("");
             if provided != state_for_proto.bridge_token {
-                return cors_json_response(StatusCode::FORBIDDEN, json!({ "ok": false }));
+                responder.respond(cors_json_response(StatusCode::FORBIDDEN, json!({ "ok": false })));
+                return;
             }
             let parsed: RpcRequest = serde_json::from_slice(request.body()).unwrap_or_default();
+            if parsed.cmd == "setAppIcon" {
+                let app_bg = ctx.app_handle().clone();
+                std::thread::spawn(move || {
+                    let out = handle_appearance_rpc(&app_bg, &parsed)
+                        .unwrap_or_else(|| json!({ "ok": false }));
+                    responder.respond(cors_json_response(StatusCode::OK, out));
+                });
+                return;
+            }
             let out = handle_rpc(ctx.app_handle(), &state_for_proto, parsed);
-            cors_json_response(StatusCode::OK, out)
+            responder.respond(cors_json_response(StatusCode::OK, out));
         })
         .setup(move |app| {
             tray::build_tray(app.handle(), &state_for_setup)?;
