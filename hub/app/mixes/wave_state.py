@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -289,9 +290,25 @@ class Runtime:
     save: Callable[[str, Runtime], Awaitable[None]] | None = None
     download_finished: bool = True
     blocked: Callable[[candidates.Cand], bool] | None = None  # candidates the session never takes (its own songs...)
+    last_active: float = field(default_factory=time.monotonic)
 
 
 _rt: dict[str, Runtime] = {}
+RT_TTL_S = IDLE.total_seconds()  # inactive in-memory sessions expire after 24 h (86400 s)
+
+
+def prune_inactive(now: float | None = None) -> int:
+    """Drop in-memory `Runtime` objects inactive for `RT_TTL_S` (24 h) so idle waves never linger."""
+    cutoff = (time.monotonic() if now is None else now) - RT_TTL_S
+    stale = [
+        sid for sid, rt in _rt.items()
+        if (last := getattr(rt, "last_active", None)) is not None and last < cutoff
+    ]
+    for sid in stale:
+        if (rt := _rt.pop(sid, None)) is not None:
+            for t in (*getattr(rt, "tasks", ()), *getattr(rt, "bg_tasks", ())):
+                t.cancel()
+    return len(stale)
 
 
 async def _save(sid: str, rt: Runtime) -> None:
@@ -302,6 +319,7 @@ async def _save(sid: str, rt: Runtime) -> None:
 
 
 async def _runtime(sid: str, user: User) -> Runtime:
+    prune_inactive()
     rt = _rt.get(sid)
     if rt is None:
         async with session_scope() as s:
@@ -319,6 +337,7 @@ async def _runtime(sid: str, user: User) -> Runtime:
         rt = _rt.setdefault(sid, rt)
     elif rt.user_id != user.id:
         raise WaveError(404, "Волна закончилась: запустите новую")
+    rt.last_active = time.monotonic()
     return rt
 
 

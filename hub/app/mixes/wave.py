@@ -89,6 +89,7 @@ from app.mixes.wave_state import (
     _runtime,
     _save,
     fp_of,
+    prune_inactive,
 )
 from app.models.accounts import User
 from app.models.artists import TrackArtist
@@ -302,6 +303,7 @@ async def clear_old(s: AsyncSession, now: datetime | None = None) -> int:
     """Sessions not asked for `KEEP`: their state becomes a summary (`CLEARED_KEYS`; the pool, the queue and the
     played tracks are heavy and no longer needed), the row and its `wave_items` stay for the history. Over already
     (`IDLE`): such a session answers 404 as before. Returns how many were cleared."""
+    prune_inactive()
     now = now or utcnow()
     rows = list((await s.execute(select(WaveSession).where(WaveSession.updated_at < now - KEEP,
                                                            WaveSession.cleared_at.is_(None)))).scalars())
@@ -463,6 +465,7 @@ async def start(user: User, seed: dict[str, Any] | None, mode: str | None, *, au
 
     t_start = time.monotonic()
     cfg = get_settings().cfg.mixes
+    prune_inactive()
     _schedule_clear_old()
     async with session_scope() as s:
         mode = mode or (await settings_of(s, user.id)).mode

@@ -28,6 +28,7 @@ import hashlib
 import logging
 import os
 import shutil
+import stat
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -284,6 +285,14 @@ async def _ffmpeg(src: Path, out: Path, enc: Encoding) -> None:
         raise RuntimeError(err.decode("utf-8", "replace").strip()[-300:] or f"ffmpeg exited with {proc.returncode}")
 
 
+def _stat_regular(f: Path) -> os.stat_result | None:
+    try:
+        st = f.stat()
+    except FileNotFoundError:
+        return None  # concurrent `os.replace` or `prune` moved/removed the file
+    return st if stat.S_ISREG(st.st_mode) else None
+
+
 def prune(folder: Path, max_bytes: int, busy: set[str] | None = None) -> None:
     """Least recently used copies go while all of them take more than `max_bytes`; leftovers of an interrupted
     encode go too. `busy`: file names to leave alone (being written, just made)."""
@@ -292,9 +301,9 @@ def prune(folder: Path, max_bytes: int, busy: set[str] | None = None) -> None:
     files: list[tuple[float, int, Path]] = []  # what may go
     total = 0
     for f in folder.iterdir():
-        if not f.is_file():
+        st = _stat_regular(f)
+        if st is None:
             continue
-        st = f.stat()
         if f.name.endswith(".part"):
             if f.name not in (busy or ()) and time.time() - st.st_mtime > 3600:
                 f.unlink(missing_ok=True)

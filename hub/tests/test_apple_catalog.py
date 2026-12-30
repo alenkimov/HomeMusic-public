@@ -163,6 +163,47 @@ async def test_external_profiles_verifies_ytm_and_soundcloud_against_known_title
     assert by_svc["soundcloud"].followers == 5000
 
 
+async def test_banners_look_caches_ytm_channel_for_external_profiles(hub_env, monkeypatch):
+    from app import db
+    from app.catalog import banners, external_profiles
+
+    artist = CatalogArtist(ref="sp:tak2", source="sp", id="tak2", name="TAK")
+    wide = {"thumbnail": {"musicThumbnailRenderer": {"thumbnail": {"thumbnails": [{"url": "https://img.test/w", "width": 1440, "height": 600}]}}}}
+    ytm_search_calls = 0
+
+    with respx.mock(assert_all_called=False) as mock:
+        def search_handler(_req: httpx.Request) -> httpx.Response:
+            nonlocal ytm_search_calls
+            ytm_search_calls += 1
+            return httpx.Response(200, json={
+                "contents": {"musicResponsiveListItemRenderer": {
+                    "navigationEndpoint": {"browseEndpoint": {"browseId": "UC_TAK_SHARED"}},
+                    "flexColumns": [{"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "TAK"}]}}}],
+                }},
+            })
+
+        mock.post("https://music.youtube.com/youtubei/v1/search").mock(side_effect=search_handler)
+        mock.post("https://music.youtube.com/youtubei/v1/browse").mock(return_value=httpx.Response(200, json={
+            "header": {"h": {"title": {"runs": [{"text": "TAK"}]}, **wide}},
+            "body": {"musicTwoRowItemRenderer": {"title": {"runs": [{"text": "Mochimochi"}]}}},
+        }))
+        mock.get("https://img.test/w").mock(return_value=httpx.Response(200, content=b"jpeg"))
+        monkeypatch.setattr(banners, "_jpeg", lambda data: b"kept:" + data)
+
+        db.init_engine()
+        try:
+            await banners._look(artist, ["Mochimochi"])
+            assert ytm_search_calls == 1
+            # `external_profiles._find_ytm` hits the `remember_ytm` cache populated by `banners._look`.
+            ytm_profile = await external_profiles._find_ytm(artist, ["Mochimochi"])
+            assert ytm_profile is not None
+            assert ytm_profile.ref == "ytm:UC_TAK_SHARED"
+            assert ytm_profile.url == "https://music.youtube.com/channel/UC_TAK_SHARED"
+            assert ytm_search_calls == 1
+        finally:
+            await db.dispose()
+
+
 async def test_apple_catalog_disables_http2_on_shared_client():
     cat = AppleMusicCatalog()
     client = cat._http()

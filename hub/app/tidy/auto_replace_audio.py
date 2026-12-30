@@ -8,7 +8,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from sqlalchemy import select
-from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import activity, audit, listen, vocal_repair
@@ -42,11 +41,6 @@ MAX_CANDIDATES_PER_TRACK = 5
 
 def _file_ref(provider: str, provider_id: str) -> str:
     return f"file:{provider}:{provider_id}"
-
-
-def _fmt_quality(codec: str | None, kbps: int | None) -> str:
-    c = (codec or "audio").upper()
-    return f"{c} {kbps} kbps" if kbps else c
 
 
 def _parse_censor_hits(raw_hits: object) -> list[embedder.VocalCensorHit]:
@@ -120,50 +114,6 @@ async def _bound_catalog_duration(s: AsyncSession, track: Track) -> int | None:
         if isinstance(dur, (int, float)) and dur > 0:
             return round(float(dur))
     return None
-
-
-async def _save_candidate_check(
-    s: AsyncSession,
-    *,
-    track_id: int,
-    cand_ref: str,
-    cand: Candidate,
-    verdict: str,
-    detail: str,
-    duration_s: int | None = None,
-    codec: str | None = None,
-    bitrate_kbps: int | None = None,
-    likeness: float | None = None,
-) -> None:
-    now = utcnow()
-    stmt = insert(CandidateCheck).values(
-        track_id=track_id,
-        ref=cand_ref,
-        provider=cand.provider[:40],
-        title=(cand.title or "")[:300],
-        artist=(cand.artist or "")[:300],
-        duration_s=duration_s if duration_s is not None else cand.duration_s,
-        codec=codec or None,
-        bitrate_kbps=bitrate_kbps if bitrate_kbps is not None else cand.bitrate_kbps,
-        verdict=verdict[:24],
-        likeness=likeness,
-        censor_count=0,
-        detail=detail[:300],
-        checked_at=now,
-    ).on_conflict_do_update(
-        index_elements=[CandidateCheck.track_id, CandidateCheck.ref],
-        set_={
-            "codec": codec or None,
-            "bitrate_kbps": bitrate_kbps if bitrate_kbps is not None else cand.bitrate_kbps,
-            "duration_s": duration_s if duration_s is not None else cand.duration_s,
-            "verdict": verdict[:24],
-            "likeness": likeness,
-            "detail": detail[:300],
-            "checked_at": now,
-        },
-    )
-    await s.execute(stmt)
-    await s.flush()
 
 
 async def _yandex_track_id(s: AsyncSession, track: Track) -> str | None:
@@ -534,7 +484,7 @@ async def replace_confirmed_bad_files(
                         raise probe.ProbeError("empty audio")
                 except (*EXTERNAL_ERRORS, probe.ProbeError, OSError, TimeoutError, ValueError) as exc:
                     async with session_scope() as s:
-                        await _save_candidate_check(
+                        await vocal_candidates.save_candidate_check(
                             s, track_id=snap_track.id, cand_ref=cand_ref, cand=cand,
                             verdict="error", detail=f"Ошибка скачивания ({type(exc).__name__})",
                         )
@@ -548,7 +498,7 @@ async def replace_confirmed_bad_files(
                     dur_bad = True
                 if dur_bad:
                     async with session_scope() as s:
-                        await _save_candidate_check(
+                        await vocal_candidates.save_candidate_check(
                             s, track_id=snap_track.id, cand_ref=cand_ref, cand=cand,
                             verdict="wrong_audio", duration_s=round(info.duration_s),
                             codec=info.codec, bitrate_kbps=info.bitrate_kbps,
@@ -559,11 +509,11 @@ async def replace_confirmed_bad_files(
                 new_rank = quality.rank(info.codec, info.bitrate_kbps)
                 if new_rank is not None and new_rank < 160:
                     async with session_scope() as s:
-                        await _save_candidate_check(
+                        await vocal_candidates.save_candidate_check(
                             s, track_id=snap_track.id, cand_ref=cand_ref, cand=cand,
                             verdict="wrong_audio", duration_s=round(info.duration_s),
                             codec=info.codec, bitrate_kbps=info.bitrate_kbps,
-                            detail=f"Низкий битрейт ({_fmt_quality(info.codec, info.bitrate_kbps)})",
+                            detail=f"Низкий битрейт ({vocal_candidates.fmt_quality(info.codec, info.bitrate_kbps)})",
                         )
                     continue
 
@@ -572,7 +522,7 @@ async def replace_confirmed_bad_files(
                 )
                 if not verified_ok:
                     async with session_scope() as s:
-                        await _save_candidate_check(
+                        await vocal_candidates.save_candidate_check(
                             s, track_id=snap_track.id, cand_ref=cand_ref, cand=cand,
                             verdict=check_verdict, duration_s=round(info.duration_s),
                             codec=info.codec, bitrate_kbps=info.bitrate_kbps,
@@ -580,7 +530,7 @@ async def replace_confirmed_bad_files(
                         )
                     continue
 
-                fmt = _fmt_quality(info.codec, info.bitrate_kbps)
+                fmt = vocal_candidates.fmt_quality(info.codec, info.bitrate_kbps)
                 label_ru = (
                     "полный файл"
                     if kind == "truncated_audio"
@@ -644,7 +594,7 @@ async def replace_confirmed_bad_files(
                         if new_file is not None and preview_ref is not None and verified_sim is not None:
                             new_file.preview_likeness = verified_sim
                             new_file.preview_checked_at = utcnow()
-                        await _save_candidate_check(
+                        await vocal_candidates.save_candidate_check(
                             s, track_id=snap_track.id, cand_ref=cand_ref, cand=cand,
                             verdict="clean", duration_s=round(info.duration_s),
                             codec=info.codec, bitrate_kbps=info.bitrate_kbps,

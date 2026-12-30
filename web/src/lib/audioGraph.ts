@@ -25,7 +25,6 @@ let ctx: AudioContext | null = null;
 let eqInput: GainNode | null = null;
 let preampNode: GainNode | null = null;
 let filters: BiquadFilterNode[] = [];
-let limiter: DynamicsCompressorNode | null = null;
 let analyser: AnalyserNode | null = null;
 let analyserBuf: Float32Array<ArrayBuffer> | null = null;
 let freqBuf: Uint8Array<ArrayBuffer> | null = null;
@@ -103,7 +102,6 @@ function ensureContext(): AudioContext | null {
     eqInput = input;
     preampNode = preamp;
     filters = bands;
-    limiter = comp;
     analyser = an;
     analyserBuf = new Float32Array(new ArrayBuffer(an.fftSize * 4));
     freqBuf = new Uint8Array(new ArrayBuffer(an.frequencyBinCount));
@@ -327,14 +325,4 @@ export function readAudioBeatBands(): { bass: number; mid: number } | null {
   const mid = Math.max(0, Math.min(1, (midRaw - midFloor) / (1 - midFloor)));
 
   return { bass, mid };
-}
-
-/** Expose limiter ref check for diagnostics/tests. */
-export function getAudioGraphStatus() {
-  return {
-    active: ctx !== null,
-    state: ctx?.state ?? 'uninitialized',
-    eqEnabled: eqParams.enabled,
-    hasLimiter: limiter !== null,
-  };
 }

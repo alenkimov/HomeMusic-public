@@ -26,7 +26,7 @@ jobs:
           VNAME=$(tr -d '\r\n' < VERSION)
           VCODE="${{ inputs.version_code }}"
           if [ -z "$VCODE" ]; then
-            VCODE=$(python3 -c "import re; m=re.match(r'^(\d{4})\.(\d{1,2})\.(\d+)$', '$VNAME'); print(int(m[1])*10000+int(m[2])*100+int(m[3]) if m else 1)")
+            VCODE=$(python3 -c "import re; m=re.match(r'^(\d{4})\.(\d{1,2})\.(\d+)$', '$VNAME'); print(int(m[1])*100000+int(m[2])*1000+int(m[3]) if m else 1)")
           fi
           RAW_URL="${{ inputs.server_url || 'https://music.pleasedonthackme.ru' }}"
           SCHEME=$(python3 -c "from urllib.parse import urlparse; u=urlparse('$RAW_URL'); print(u.scheme or 'https')")

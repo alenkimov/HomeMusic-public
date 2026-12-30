@@ -19,82 +19,47 @@ import io
 import logging
 import secrets
 from datetime import timedelta
-from typing import Any
 
 from PIL import Image
 from sqlalchemy import select
 
+from app.catalog.external_profiles import (
+    ARTISTS_PARAMS,
+    TRIED,
+    YTM_BROWSE_URL,
+    artists_found,
+    find_ytm_channel,
+    page_of,
+    remember_ytm,
+    theirs,
+)
 from app.catalog.models import CatalogArtist
 from app.db import session_scope
 from app.errors import EXTERNAL_ERRORS
-from app.matching.normalize import normalize_title
-from app.mixes.sources import YTM_API_URL, _runs_text, _ytm_headers, ytm_client_version
 from app.models.artists import ArtistBanner
 from app.models.base import utcnow
 from app.net import make_client
 
 log = logging.getLogger(__name__)
 
-YTM_BROWSE_URL = "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false"
-ARTISTS_PARAMS = "EgWKAQIgAWoMEA4QChADEAQQCRAF"  # the «Artists» filter of the search
+__all__ = [
+    "ARTISTS_PARAMS",
+    "RETRY_DAYS",
+    "TRIED",
+    "WIDTH",
+    "YTM_BROWSE_URL",
+    "artists_found",
+    "find",
+    "image_of",
+    "page_of",
+    "theirs",
+    "url_of",
+]
+
 RETRY_DAYS = 7
 WIDTH = 1920  # the widest it is kept: a page is no wider
-TRIED = 3  # pages of that very name looked at
 
 _tasks: dict[str, asyncio.Task] = {}
-
-
-def _walk(data: Any, key: str) -> list[dict]:
-    out: list[dict] = []
-    stack = [data]
-    while stack:
-        cur = stack.pop()
-        if isinstance(cur, dict):
-            if isinstance(row := cur.get(key), dict):
-                out.append(row)
-            stack.extend(reversed(list(cur.values())))
-        elif isinstance(cur, list):
-            stack.extend(reversed(cur))
-    return out
-
-
-def _first_text(row: dict) -> str:
-    cols = row.get("flexColumns") or []
-    return _runs_text(((cols[0] if cols else {}).get("musicResponsiveListItemFlexColumnRenderer") or {}).get("text"))
-
-
-def artists_found(body: Any) -> list[tuple[str, str]]:
-    """(name, the id of its page) of the artists a search answered, in its order."""
-    out = []
-    for row in _walk(body, "musicResponsiveListItemRenderer"):
-        bid = ((row.get("navigationEndpoint") or {}).get("browseEndpoint") or {}).get("browseId")
-        if bid and str(bid).startswith("UC"):
-            out.append((_first_text(row), bid))
-    return out
-
-
-def page_of(body: Any) -> tuple[str, list[dict], set[str]]:
-    """(the name over an artist's page, the sizes of its wide picture, the names of the songs and releases on it)."""
-    header = next(iter((body.get("header") or {}).values()), {}) if isinstance(body, dict) else {}
-    header = header if isinstance(header, dict) else {}
-    pics = (((header.get("thumbnail") or {}).get("musicThumbnailRenderer") or {}).get("thumbnail") or {}).get("thumbnails") or []
-    names = {normalize_title(t).text for row in _walk(body, "musicResponsiveListItemRenderer") if (t := _first_text(row))}
-    names |= {normalize_title(t).text for row in _walk(body, "musicTwoRowItemRenderer") if (t := _runs_text(row.get("title")))}
-    return _runs_text(header.get("title")), [p for p in pics if p.get("url") and p.get("width")], names - {""}
-
-
-def theirs(known: set[str], on_page: set[str]) -> bool:
-    """Something of the artist's is on the page: a name of the catalog and a name of the page are one, or one is
-    the other with more said — YouTube Music writes «プシ (Psi)» where the catalog has «Psi», «My Level (Egotrip)»
-    where it has «Egotrip». A word of one or two letters alone proves nothing."""
-    words = [set(x.split()) for x in on_page]
-    for k in known:
-        kw = set(k.split())
-        if len(k.replace(" ", "")) < 3:
-            continue
-        if any(w and (kw <= w or (w <= kw and len("".join(w)) >= 3)) for w in words):
-            return True
-    return False
 
 
 def _wide(pics: list[dict]) -> dict | None:
@@ -113,41 +78,34 @@ def _jpeg(data: bytes) -> bytes:
     return out.getvalue()
 
 
+async def _find_with_channel(artist: CatalogArtist, titles: list[str]) -> tuple[bytes | None, tuple[str, str] | None]:
+    async with make_client(timeout=20) as c:
+        hit = await find_ytm_channel(artist, titles, client=c, raise_on_empty=True, pick_pic=_wide)
+        if hit is None:
+            return None, None
+        bid, name, pic = hit
+        if pic is None:
+            return None, (bid, name)
+        img = await c.get(pic["url"])
+        img.raise_for_status()
+        return await asyncio.to_thread(_jpeg, img.content), (bid, name)
+
+
 async def find(artist: CatalogArtist, titles: list[str]) -> bytes | None:
     """The artist's wide picture from YouTube Music, as a JPEG; None: no page that is surely theirs has one.
     `titles`: what the catalog knows the artist by — their popular tracks, their releases."""
-    want = artist.name.strip().casefold()
-    known = {normalize_title(t).text for t in titles} - {""}
-    version = ytm_client_version()
-    ctx = {"context": {"client": {"clientName": "WEB_REMIX", "clientVersion": version, "hl": "en"}}}
-    async with make_client(timeout=20) as c:
-        r = await c.post(YTM_API_URL, headers=_ytm_headers(version), json={**ctx, "query": artist.name, "params": ARTISTS_PARAMS})
-        r.raise_for_status()
-        found = artists_found(r.json())
-        if not found:  # not «nobody of that name» but no answer at all: asked again, not kept as «none»
-            raise RuntimeError("YouTube Music named no artists")
-        same = [bid for name, bid in found if name.strip().casefold() == want][:TRIED]
-        for bid in same:
-            b = await c.post(YTM_BROWSE_URL, headers=_ytm_headers(version), json={**ctx, "browseId": bid})
-            b.raise_for_status()
-            name, pics, songs = page_of(b.json())
-            if name.strip().casefold() != want or (known and not theirs(known, songs)):
-                continue  # a namesake's page
-            pic = _wide(pics)
-            if pic is None:
-                continue
-            img = await c.get(pic["url"])
-            img.raise_for_status()
-            return await asyncio.to_thread(_jpeg, img.content)
-    return None
+    image, _ = await _find_with_channel(artist, titles)
+    return image
 
 
 async def _look(artist: CatalogArtist, titles: list[str]) -> None:
     try:
-        image = await find(artist, titles)
+        image, channel = await _find_with_channel(artist, titles)
     except (*EXTERNAL_ERRORS, ValueError) as e:  # YouTube Music did not answer: asked again the next time the page opens
         log.info("banner of %s (%r): %r", artist.ref, artist.name, e)
         return
+    if channel is not None:
+        await remember_ytm(artist.ref, channel[0], channel[1])
     async with session_scope() as s:
         row = await s.get(ArtistBanner, artist.ref)
         if row is None:

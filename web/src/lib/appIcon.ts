@@ -69,10 +69,6 @@ export const APP_ICONS: readonly AppIconSpec[] = [
   },
 ];
 
-export function isBuiltinAppIcon(id?: string): id is AppIconId {
-  return APP_ICONS.some((item) => item.id === id);
-}
-
 export function getAppIconSpec(id?: string): AppIconSpec {
   return APP_ICONS.find((item) => item.id === id) ?? APP_ICONS[0];
 }

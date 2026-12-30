@@ -73,21 +73,6 @@ export function menuTrackOfOut(t: TrackOut & { nd_album_id?: string | null; nd_a
   };
 }
 
-/** ▷ for a track that is not downloaded yet (or a provider's file): listens in the page (⏸ while it plays). */
-export function ListenButton({ track, onListen }: { track: { ref: string; title: string }; onListen: () => void }) {
-  const phase = useTrackListenPhase(track.ref);
-  const waiting = phase === 'resolving' || phase === 'loading';
-  const on = phase === 'playing' || waiting;
-  return (
-    <IconButton
-      icon={on ? 'pause' : 'play'}
-      label={on ? 'Пауза' : `Послушать «${track.title}»`}
-      onClick={onListen}
-      className={phase ? '!text-accent' : 'text-muted hover:text-fg'}
-    />
-  );
-}
-
 /** A catalog track with ♥, ownership status and a download button. Owned tracks play, the rest can be listened to
  * before downloading (a tap on the row or ▷), and the player goes on through `queue` (the album or the list). */
 /** A track of a list as what is picked of it (`lib/selection.ts`). */

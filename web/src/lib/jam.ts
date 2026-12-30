@@ -50,10 +50,6 @@ export function useJam(): JamState {
   );
 }
 
-export function getJamState(): JamState {
-  return state;
-}
-
 function toJamTrack(t: ListenTrack): JamTrack {
   return {
     ref: t.ref,

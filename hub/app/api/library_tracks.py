@@ -36,10 +36,11 @@ from app.db import get_session
 from app.events import bus
 from app.imports.row_tracks import unfound
 from app.library import access, album_assignment, artists, cards, editor, edits, track_names, versions
-from app.library.files import main_of
+from app.library.files import main_of, mains
 from app.library.importer import get_or_create_album
 from app.library.layout import lock_library
 from app.library.schemas import NdSongOut
+from app.library.tracks import by_ids as tracks_by_ids
 from app.lyrics.service import track_for
 from app.models.accounts import User
 from app.models.catalog import CatalogRelease
@@ -207,12 +208,17 @@ async def delete_tracks(body: TracksDeleteIn, user: User = Depends(current_user)
                         s: AsyncSession = Depends(get_session, scope="function")):
     """The files of the picked tracks go to the trash together — by the rule of one (library/access.py): a track
     somebody else keeps is left alone, unless an admin asks. A track with no file, or one that is gone, is passed."""
+    ids = list(dict.fromkeys(body.track_ids))
+    tracks_map = await tracks_by_ids(s, ids)
+    files_map = await mains(s, list(tracks_map))
+    filed_tracks = {tid: t for tid, t in tracks_map.items() if tid in files_map}
+    keeping_map = await access.keeping_many(s, user, filed_tracks)
     out = TracksDeleteOut(deleted=0, kept=0, others=0, mine=0)
-    for track_id in dict.fromkeys(body.track_ids):
-        t = await s.get(Track, track_id)
-        if t is None or await main_of(s, t.id) is None:
+    for track_id in ids:
+        t = filed_tracks.get(track_id)
+        if t is None:
             continue
-        may, others, mine = await access.keeping(s, user, t.id)
+        may, others, mine = keeping_map[track_id]
         if not may:
             out.kept += 1
             continue

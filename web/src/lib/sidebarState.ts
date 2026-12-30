@@ -76,7 +76,3 @@ export function useSidebarCollapsed(): boolean {
     () => false,
   );
 }
-
-export function resetSidebarStateForTests(): void {
-  emit(computeCollapsed());
-}

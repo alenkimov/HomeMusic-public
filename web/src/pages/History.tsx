@@ -1,5 +1,5 @@
 import { TrackCell } from '../components/Track';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api/client';
 import type { HistoryItem, HistoryOut } from '../api/types';
 import { listenTrack, menuTrackOfOut } from '../components/catalog';
@@ -78,23 +78,25 @@ export function HistoryPage() {
       .catch((e) => mine === asked.current && setError(e instanceof Error ? e.message : 'Не удалось загрузить историю'));
   }, [show, dq]);
 
-  const loadMore = async () => {
-    if (!data || data.next_offset === null || data.next_offset === undefined || more) return;
+  const nextOffset = data?.next_offset;
+  const loadMore = useCallback(async () => {
+    if (nextOffset === null || nextOffset === undefined || more) return;
     const mine = asked.current;
     setMore(true);
-    const r = await attempt(() => api.playsHistory({ offset: data.next_offset as number, limit: PAGE, show, q: dq }));
+    const r = await attempt(() => api.playsHistory({ offset: nextOffset, limit: PAGE, show, q: dq }));
     setMore(false);
     if (r && mine === asked.current) setData((prev) => (prev ? { ...r, items: [...prev.items, ...r.items], days: { ...prev.days, ...r.days } } : r));
-  };
+  }, [nextOffset, more, show, dq]);
   // the next part comes as the end of the list comes into view
   const end = useRef<HTMLDivElement>(null);
+  const hasList = !error && Boolean(data && data.items.length > 0);
   useEffect(() => {
     const el = end.current;
-    if (!el) return;
+    if (!el || !hasList) return;
     const io = new IntersectionObserver((xs) => xs.some((x) => x.isIntersecting) && void loadMore(), { rootMargin: '600px' });
     io.observe(el);
     return () => io.disconnect();
-  });
+  }, [hasList, loadMore]);
 
   const forget = async (x: HistoryItem) => {
     if (!(await attempt(() => api.forgetListen(x.uid)))) return;

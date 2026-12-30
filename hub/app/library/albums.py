@@ -47,10 +47,6 @@ async def tracks_of(s: AsyncSession, a: Album) -> list[Track]:
     return list((await s.execute(select(Track).where(Track.album_id == a.id))).scalars())
 
 
-async def first_with_file(s: AsyncSession, a: Album) -> Track | None:
-    return (await s.execute(select(Track).where(Track.album_id == a.id, Track.path.is_not(None)).limit(1))).scalar_one_or_none()
-
-
 async def tracks_with_file(s: AsyncSession, a: Album) -> list[Track]:
     return list((await s.execute(
         select(Track).where(Track.album_id == a.id, Track.path.is_not(None))

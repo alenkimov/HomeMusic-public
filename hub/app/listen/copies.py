@@ -65,8 +65,28 @@ class PreparedAudio:
     suffix: str
 
 
-def prepared_file(ref: str, candidate: Candidate | None = None) -> PreparedAudio | None:
-    """A whole server-side copy of this exact file. A partial stream isn't ready to be filed."""
+def _read_kept_note(ref: str, candidate: Candidate | None = None) -> tuple[Path, str, int] | None:
+    """Read a completed server copy's `COPY_NOTE` and verify its on-disk byte size."""
+    path = get_settings().staging_dir / LOCAL_DIR / _local_name(ref) / COPY_NAME
+    try:
+        note = json.loads((path.parent / COPY_NOTE).read_text())
+        size = path.stat().st_size
+    except (OSError, ValueError):
+        return None
+    if not size or note.get("size") != size:
+        return None
+    if candidate is not None and (note.get("provider"), note.get("provider_id")) != (
+        candidate.provider,
+        candidate.provider_id,
+    ):
+        return None
+    media_type = note.get("media_type") or ""
+    if not isinstance(media_type, str) or media_type not in STREAM_SUFFIXES:
+        return None
+    return path, media_type, size
+
+
+def _mem_prepared_file(ref: str, candidate: Candidate | None = None) -> PreparedAudio | None:
     c = _choices.get(ref)
     if (c is not None and (candidate is None or _same_file(c.candidate, candidate))
             and c.local is not None and c.local.is_file()):
@@ -76,24 +96,30 @@ def prepared_file(ref: str, candidate: Candidate | None = None) -> PreparedAudio
             and cp.done and cp.failed is None and cp.have and cp.path.is_file()):
         if suffix := STREAM_SUFFIXES.get(cp.media_type):
             return PreparedAudio(cp.path, suffix)
+    return None
+
+
+def prepared_file(ref: str, candidate: Candidate | None = None) -> PreparedAudio | None:
+    """A whole server-side copy of this exact file. A partial stream isn't ready to be filed."""
+    if hit := _mem_prepared_file(ref, candidate):
+        return hit
     # a whole copy on the disk the other process made (the api's player, the worker's download): its note says which
     # file it is (`COPY_NOTE`)
-    path = get_settings().staging_dir / LOCAL_DIR / _local_name(ref) / COPY_NAME
-    try:
-        note = json.loads((path.parent / COPY_NOTE).read_text())
-        size = path.stat().st_size
-    except (OSError, ValueError):
+    if (kept := _read_kept_note(ref, candidate)) is None:
         return None
-    if size and note.get("size") == size and (candidate is None or (note.get("provider"), note.get("provider_id")) == (
-            candidate.provider, candidate.provider_id)) and (suffix := STREAM_SUFFIXES.get(note.get("media_type") or "")):
-        return PreparedAudio(path, suffix)
-    return None
+    path, media_type, _ = kept
+    return PreparedAudio(path, STREAM_SUFFIXES[media_type])
+
+
+async def async_prepared_file(ref: str, candidate: Candidate | None = None) -> PreparedAudio | None:
+    """Non-blocking version of `prepared_file` for async request/playback paths."""
+    return await asyncio.to_thread(prepared_file, ref, candidate)
 
 
 async def prepare_file(cand: Candidate) -> PreparedAudio:
     """Finish the copy already playing, or download the candidate once if nobody opened it yet."""
     ref = file_ref(cand.provider, cand.provider_id)
-    if ready := prepared_file(ref):
+    if ready := await async_prepared_file(ref):
         await asyncio.to_thread(os.utime, ready.path)
         return ready
     await remember_files([cand])
@@ -104,7 +130,7 @@ async def prepare_file(cand: Candidate) -> PreparedAudio:
         await cp.until(cp.settled)
         if cp.failed is not None:
             raise cp.failed
-        if ready := prepared_file(ref):
+        if ready := await async_prepared_file(ref):
             return ready
     path = await _predownload(c)
     if current := _choices.get(ref):
@@ -116,7 +142,7 @@ async def prepare_file(cand: Candidate) -> PreparedAudio:
 
 async def stage_prepared_file(ref: str, folder: Path) -> Path:
     """Copy the completed download for tagging, leaving the player's copy untouched."""
-    audio = prepared_file(ref)
+    audio = await async_prepared_file(ref)
     if audio is None:
         raise ListenError(409, "Файл ещё не скачан или уже удалён из временного хранилища. Нажмите «Скачать».")
     return await _stage_audio(audio, folder)
@@ -127,7 +153,7 @@ async def stage_playback_file(candidate: Candidate, folder: Path, track_ref: str
     exact = file_ref(candidate.provider, candidate.provider_id)
     refs = list(dict.fromkeys([exact, *(await _track_addresses(track_ref) if track_ref and track_ref != exact else [])]))
     for ref in refs:
-        if audio := prepared_file(ref, candidate):
+        if audio := await async_prepared_file(ref, candidate):
             return await _stage_audio(audio, Path(mkdtemp(prefix="playback-", dir=folder)))
     for ref in refs:
         if (copy := _copies.get(ref)) is not None and not copy.settled() and _same_file(copy.cand, candidate):
@@ -135,7 +161,7 @@ async def stage_playback_file(candidate: Candidate, folder: Path, track_ref: str
             copy.prio.foreground()
             _stir()
             await copy.until(copy.settled)
-            if audio := prepared_file(ref, candidate):
+            if audio := await async_prepared_file(ref, candidate):
                 return await _stage_audio(audio, Path(mkdtemp(prefix="playback-", dir=folder)))
         if (job := _fetching.get(ref)) is not None and _same_file(job.candidate, candidate):
             job.prio.foreground()
@@ -167,7 +193,7 @@ async def _stage_audio(audio: PreparedAudio, folder: Path) -> Path:
 async def _predownload(c: Choice) -> Path:
     """The local copy of the file (downloaded now, or already). Concurrent callers share one download; a user
     request joining a background one lifts it."""
-    if c.local is not None and c.local.is_file():
+    if c.local is not None and await asyncio.to_thread(c.local.is_file):
         await asyncio.to_thread(os.utime, c.local)  # in use: pruned last
         return c.local
     job = _fetching.get(c.ref)
@@ -270,9 +296,6 @@ def _server_copy(c: Choice, *, background: bool, head: bool = False) -> _Copy:
     for ref in [r for r, old in _copies.items() if old.failed or (old.done and not old.path.is_file())]:
         del _copies[ref]
     assert c.candidate is not None
-    if (kept := _kept_copy(c)) is not None:
-        _copies[c.ref] = kept
-        return kept
     cp = _Copy(c.candidate, get_settings().staging_dir / LOCAL_DIR / _local_name(c.ref) / COPY_NAME,
                Priority(background), limit=HEAD_BYTES if head else None)
     if not head:
@@ -283,22 +306,14 @@ def _server_copy(c: Choice, *, background: bool, head: bool = False) -> _Copy:
     return cp
 
 
-def _kept_copy(c: Choice) -> _Copy | None:
-    """A whole copy of the picked file left on disk (`COPY_NOTE`): the Hub restarted, or the pick was forgotten in
-    the meantime. It is served as it is, and its use keeps it (`prune_local` goes by the time of the last use)."""
+def _kept_copy(c: Choice) -> tuple[str, int] | None:
+    """Verify a completed copy left on disk (`COPY_NOTE`) and refresh its mtime (`prune_local` keeps it)."""
     assert c.candidate is not None
-    path = get_settings().staging_dir / LOCAL_DIR / _local_name(c.ref) / COPY_NAME
-    try:
-        note = json.loads((path.parent / COPY_NOTE).read_text())
-        size = path.stat().st_size
-    except (OSError, ValueError):
+    if (kept := _read_kept_note(c.ref, c.candidate)) is None:
         return None
-    if (note.get("provider"), note.get("provider_id")) != (c.candidate.provider, c.candidate.provider_id) \
-            or note.get("size") != size or not size:
-        return None
+    path, media_type, size = kept
     os.utime(path)
-    return _Copy(c.candidate, path, Priority(False), media_type=note.get("media_type") or "audio/mpeg", size=size,
-                 have=size, done=True)
+    return media_type or "audio/mpeg", size
 
 
 def _note_copy(cp: _Copy) -> None:
@@ -342,6 +357,11 @@ async def _download_copy(c: Choice, cp: _Copy) -> None:
     t0 = time.monotonic()
     f = None
     try:
+        if (kept := await asyncio.to_thread(_kept_copy, c)) is not None:
+            cp.media_type, cp.size = kept
+            cp.have = kept[1]
+            cp.done = True
+            return
         await asyncio.to_thread(prune_local, cp.path.parent.parent, _busy_dirs())
         await asyncio.to_thread(cp.path.parent.mkdir, parents=True, exist_ok=True)
         f = await asyncio.to_thread(open, cp.path, "wb", buffering=0)  # unbuffered: readers see every byte written

@@ -5,31 +5,17 @@ import { seek } from './listen';
  * for the three. The track is sought when the handle is let go; while it is dragged, and while a mouse is over the
  * bar, the place aimed at is known (`aim`) — `components/SeekLine.tsx` shows the line of the text sung there. */
 
-let scrubAt: number | null = null;
 let aimAt: number | null = null;
-const subs = new Set<() => void>();
 const aimSubs = new Set<() => void>();
-const subscribe = (fn: () => void) => {
-  subs.add(fn);
-  return () => void subs.delete(fn);
-};
 const subscribeAim = (fn: () => void) => {
   aimSubs.add(fn);
   return () => void aimSubs.delete(fn);
 };
-function setScrubAt(v: number | null) {
-  if (scrubAt === v) return;
-  scrubAt = v;
-  subs.forEach((f) => f());
-}
 function setAimAt(v: number | null) {
   if (aimAt === v) return;
   aimAt = v;
   aimSubs.forEach((f) => f());
 }
-
-/** Where the handle is being dragged to, in seconds (null: it is not dragged): the open text goes there with it. */
-export const useScrubAt = (): number | null => useSyncExternalStore(subscribe, () => scrubAt);
 
 /** Seconds aimed at on the seek bar — either dragging or mouse hover (null: neither). */
 export const useSeekAim = (): number | null => useSyncExternalStore(subscribeAim, () => aimAt);
@@ -56,13 +42,9 @@ export function useSeek(position: number, duration: number): Seek {
   const pct = duration ? Math.min(100, (shownPos / duration) * 100) : 0;
   const aim = duration ? (scrub ?? hover) : null;
   useEffect(() => {
-    setScrubAt(scrub);
-  }, [scrub]);
-  useEffect(() => {
     setAimAt(aim);
   }, [aim]);
   useEffect(() => () => {
-    setScrubAt(null);
     setAimAt(null);
   }, []);
   const commit = () => {

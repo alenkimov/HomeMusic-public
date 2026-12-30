@@ -73,5 +73,3 @@ export function usePlayCounts(enabled = true): Record<string, number> {
     () => counts,
   );
 }
-
-export const playCount = (ndSongId?: string | null): number => (ndSongId ? (counts[ndSongId] ?? 0) : 0);

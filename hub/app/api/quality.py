@@ -3,6 +3,7 @@ found, and the listener's word on the files that are only alike."""
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime
 from typing import Literal
 
@@ -96,6 +97,7 @@ async def listed(user: User = Depends(require_perm("manage_files")), s: AsyncSes
     rows = await upgrade.of_user(s, user.id)
 
     files = await mains(s, [t.id for row, t, *_ in rows if row.state == "found"])
+    revertible = await upgrade.revertible_ids(s, [row for row, *_ in rows])
     seen: set[int] = set()
     out = []
     for row, t, status, progress, active_provider, sources in rows:  # of a track looked for twice, the last time
@@ -118,7 +120,7 @@ async def listed(user: User = Depends(require_perm("manage_files")), s: AsyncSes
             note=row.note, duration_s=t.duration_s,
             sure=row.likeness is not None and row.likeness >= SAME_AUDIO,
             better=row.state == "found" and (f := files.get(t.id)) is not None and quality.better(row.codec, row.bitrate_kbps, f.codec, f.bitrate_kbps),
-            can_revert=row.state == "replaced" and await upgrade.was(s, row) is not None, updated_at=row.updated_at))
+            can_revert=row.id in revertible, updated_at=row.updated_at))
     return QualityOut(rows=out, weak=len([i for i in await _weak_ids(s, user) if i not in seen]))
 
 
@@ -205,7 +207,7 @@ async def _file(s: AsyncSession, row: Upgrade, which: str):
     else:
         f = await main_of(s, row.track_id)
         path = library_abs(f.path) if f else None
-    if path is None or not path.is_file():
+    if path is None or not await asyncio.to_thread(path.is_file):
         raise HTTPException(404, "Файла нет")
     return path
 

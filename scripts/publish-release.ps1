@@ -31,7 +31,7 @@ try {
     if ($VersionName -notmatch '^(\d{4})\.([1-9]\d?)\.(\d+)$') {
         throw "Invalid VERSION '$VersionName' (expected YYYY.M.N without leading zero in month)"
     }
-    $VersionCode = [int]$Matches[1] * 10000 + [int]$Matches[2] * 100 + [int]$Matches[3]
+    $VersionCode = [int]$Matches[1] * 100000 + [int]$Matches[2] * 1000 + [int]$Matches[3]
     $Tag = "v$VersionName"
     Write-Host "==> Preparing HomeMusic release $Tag (versionCode $VersionCode)..."
 
@@ -88,15 +88,30 @@ try {
     }
 
     $assets = @()
+    $winAssets = @(
+        (Join-Path $RepoRoot "data\windows\HomeMusic-Setup.exe"),
+        (Join-Path $RepoRoot "data\windows\HomeMusic-Portable.exe")
+    )
     if (-not $SkipWindows) {
-        $assets += (Join-Path $RepoRoot "data\windows\HomeMusic-Setup.exe")
-        $assets += (Join-Path $RepoRoot "data\windows\HomeMusic-Portable.exe")
+        $assets += $winAssets
+    } else {
+        foreach ($candidate in $winAssets) {
+            if (Test-Path $candidate) { $assets += $candidate }
+        }
     }
+
+    $iosAsset = Join-Path $RepoRoot "data\ios\HomeMusic.ipa"
     if (-not $SkipIos) {
-        $assets += (Join-Path $RepoRoot "data\ios\HomeMusic.ipa")
+        $assets += $iosAsset
+    } elseif (Test-Path $iosAsset) {
+        $assets += $iosAsset
     }
+
+    $androidAsset = Join-Path $RepoRoot "data\android\HomeMusic.apk"
     if (-not $SkipAndroid) {
-        $assets += (Join-Path $RepoRoot "data\android\HomeMusic.apk")
+        $assets += $androidAsset
+    } elseif (Test-Path $androidAsset) {
+        $assets += $androidAsset
     }
 
     if (-not $SkipGitHubRelease) {

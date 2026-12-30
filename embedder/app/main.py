@@ -579,14 +579,24 @@ def create_app(settings: Settings | None = None, factory: Callable[[Settings], M
         results: dict[str, FeatureOut] = {}
         failed: list[str] = []
         beat: BeatEngine = st.beat
-        for item in body.items:
-            try:
-                full = library_path(settings.music_root, item.path)
-                wav = await decode(full, sr=22050, clip_s=60.0)
-                bpm, key = await beat.extract(wav, sr=22050)
-                results[item.key] = FeatureOut(bpm=bpm, musical_key=key)
-            except (AudioError, OSError, ValueError):
-                failed.append(item.key)
+        sem = asyncio.Semaphore(4)
+
+        async def process(item: FeatureItem) -> tuple[str, FeatureOut | None]:
+            # Bound concurrent in-flight clips to <= 4 while overlapping CPU ffmpeg decode with GPU beat.extract.
+            async with sem:
+                try:
+                    full = library_path(settings.music_root, item.path)
+                    wav = await decode(full, sr=22050, clip_s=60.0)
+                    bpm, key = await beat.extract(wav, sr=22050)
+                    return item.key, FeatureOut(bpm=bpm, musical_key=key)
+                except (AudioError, OSError, ValueError):
+                    return item.key, None
+
+        for key, feat in await asyncio.gather(*(process(item) for item in body.items)):
+            if feat is None:
+                failed.append(key)
+            else:
+                results[key] = feat
         return FeaturesOut(results=results, failed=failed)
 
     @app.post("/vocal/analyze", response_model=VocalAnalyzeOut, dependencies=[Depends(auth)])

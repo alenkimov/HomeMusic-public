@@ -33,11 +33,6 @@ function rememberSources(scope: SearchScope, sources: readonly SourceStatus[]) {
   knownServicesByScope.set(scope, sources.map((s) => s.service));
 }
 
-export function resetKnownSearchSources() {
-  knownEpochKey = '';
-  knownServicesByScope.clear();
-}
-
 export function useLiveSearch(q: string, scope: SearchScope, enabled: boolean, settled: boolean) {
   const [reloadState, setReloadState] = useState<{ key: string; n: number }>({ key: '', n: 0 });
   const seqRef = useRef(0);

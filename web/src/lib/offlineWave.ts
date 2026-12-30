@@ -23,7 +23,6 @@ import { hubFetch, hubReachable, onHubBack } from './reach';
 
 export const OFFLINE_WAVE = 'wave:offline';
 export const WAVE_PRESETS = [0, 20, 50, 100, 200] as const;
-export const WAVE_SIZES = WAVE_PRESETS;
 export const MAX_WAVE_RESERVE = 500;
 const EST_TRACK_BYTES = Math.round(3.5 * 1024 * 1024);
 const MAX_SINGLE_TRACK_BYTES = 64 * 1024 * 1024;
@@ -41,7 +40,6 @@ export function clampWaveReserveSize(size: number): number {
 }
 
 export const estimateWaveReserveBytes = (size: number) => clampWaveReserveSize(size) * EST_TRACK_BYTES;
-export const waveBudget = estimateWaveReserveBytes;
 
 interface Entry {
   track: WaveTrackOut;
@@ -453,7 +451,6 @@ export function useWaveReserve() {
 
 export const offlineWaveTracks = (): WaveTrackOut[] =>
   saved.size ? saved.entries.filter(isActivePoolEntry).map((entry) => entry.track) : [];
-export const waveReserveEnabled = () => saved.size > 0;
 
 /** Returns local `wave/` audio descriptor (including during the 5-min skip grace window so ⏮ Back plays immediately). */
 export function waveAudio(ref: string): { key: string; url?: string; info: ListenOut } | null {

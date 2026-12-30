@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import re
 from pathlib import Path
@@ -11,6 +10,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
 
 from app.config import get_settings
+from app.native_releases import file_exists, meta_str, probe_release, read_lines, resolve_version
 from app.schema import Schema
 
 log = logging.getLogger(__name__)
@@ -38,31 +38,19 @@ def _apk_path() -> Path:
     return _android_dir() / "HomeMusic.apk"
 
 
-def _read_meta() -> dict[str, object]:
-    meta_file = _android_dir() / "meta.json"
-    if not meta_file.is_file():
-        return {}
-    try:
-        parsed = json.loads(meta_file.read_text(encoding="utf-8"))
-        return parsed if isinstance(parsed, dict) else {}
-    except (OSError, ValueError):
-        return {}
-
-
-def _cert_fingerprints() -> list[str]:
+async def _cert_fingerprints() -> list[str]:
     raw: list[str] = []
     env_val = get_settings().android_app_sha256.strip()
     if env_val:
         raw.extend(part.strip() for part in env_val.split(",") if part.strip())
     sha_file = _android_dir() / "sha256.txt"
-    if sha_file.is_file():
-        try:
-            for line in sha_file.read_text(encoding="utf-8").splitlines():
-                line = line.strip()
-                if line:
-                    raw.append(line)
-        except OSError as exc:
-            log.warning("android: failed to read %s: %s", sha_file, exc)
+    try:
+        for line in await read_lines(sha_file):
+            line = line.strip()
+            if line:
+                raw.append(line)
+    except OSError as exc:
+        log.warning("android: failed to read %s: %s", sha_file, exc)
     out: list[str] = []
     seen: set[str] = set()
     for item in raw:
@@ -77,34 +65,26 @@ def _cert_fingerprints() -> list[str]:
 async def latest():
     s = get_settings()
     apk = _apk_path()
-    if not apk.is_file():
+    (apk_probe,), meta = await probe_release(_android_dir(), apk)
+    if not apk_probe.exists:
         return AndroidLatestOut(available=False, package_id=s.android_app_package)
-    meta = _read_meta()
-    raw_code = meta.get("version_code")
-    version_code = raw_code if isinstance(raw_code, int) else 1
-    raw_name = meta.get("version_name")
-    version_name = str(raw_name) if isinstance(raw_name, str) and raw_name else None
-    raw_sha = meta.get("sha256")
-    sha256 = str(raw_sha) if isinstance(raw_sha, str) and raw_sha else None
-    try:
-        size_bytes = apk.stat().st_size
-    except OSError:
-        size_bytes = None
+    version_name, version_code = resolve_version(meta)
     return AndroidLatestOut(
         available=True,
         package_id=s.android_app_package,
         version_name=version_name,
         version_code=version_code,
-        size_bytes=size_bytes,
-        sha256=sha256,
+        size_bytes=apk_probe.size_bytes,
+        sha256=meta_str(meta, "sha256"),
         download_url="/api/android/apk",
     )
 
 
-@router.get("/api/android/apk", include_in_schema=False)
+@router.api_route("/api/android/apk", methods=["GET", "HEAD"], include_in_schema=False)
+@router.api_route("/api/android/HomeMusic.apk", methods=["GET", "HEAD"], include_in_schema=False)
 async def download_apk():
     apk = _apk_path()
-    if not apk.is_file():
+    if not await file_exists(apk):
         raise HTTPException(404, "APK-файл ещё не собран")
     return FileResponse(
         apk,
@@ -117,7 +97,7 @@ async def download_apk():
 @well_known_router.get("/.well-known/assetlinks.json")
 async def assetlinks():
     s = get_settings()
-    fingerprints = _cert_fingerprints()
+    fingerprints = await _cert_fingerprints()
     payload = [
         {
             "relation": ["delegate_permission/common.handle_all_urls"],

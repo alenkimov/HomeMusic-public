@@ -229,15 +229,3 @@ async def duplicate_confirmed(s: AsyncSession, left: int, right: int) -> bool:
         right_title=facts[right].title,
         allow_isrc_master_dup=allow_master,
     )
-
-
-async def duplicate_evidence(s: AsyncSession, left: int, right: int) -> Comparison | None:
-    ids = {left, right}
-    files = await mains(s, ids)
-    tracks = {track.id: track for track in await s.scalars(select(Track).where(Track.id.in_(ids)))}
-    if len(files) != 2 or len(tracks) != 2:
-        return None
-    codes = await recording_codes(s, ids)
-    facts = await library_recordings(s, tracks, codes)
-    likeness = await file_likeness(s, files[left], files[right])
-    return compare(facts[left], facts[right], sound=likeness)

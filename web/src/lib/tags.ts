@@ -14,8 +14,6 @@ import { toastError } from './ui';
 
 export type Tag = Schemas['TagOut'];
 
-export type TagGroup = Schemas['TagGroupOut'];
-
 export type TagsData = Schemas['TagsOut'];
 
 /** Hub track id -> its genre tags -> the sources that tell each */

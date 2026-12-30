@@ -75,7 +75,7 @@ async def add(s: AsyncSession, subject_type: str, subject_id: int, data: bytes, 
     """Keep a picture of the album or the track: one it has already (the same picture) is that variant — the better
     of the two kept, the place said (`source` None: a variant chosen again, no new place). `main`: it is the one
     shown now. None: not a picture."""
-    info = cover_info(data)
+    info = await asyncio.to_thread(cover_info, data)
     if not info or not info.get("w") or not info.get("h"):
         return None
     try:
@@ -111,9 +111,12 @@ async def unmain(s: AsyncSession, subject_type: str, subject_id: int) -> None:
         CoverVariant.subject_type == subject_type, CoverVariant.subject_id == subject_id).values(main=False))
 
 
+def _read_if_file(p: Path) -> bytes | None:
+    return p.read_bytes() if p.is_file() else None
+
+
 async def image(v: CoverVariant) -> bytes | None:
-    p = path_of(v)
-    return await asyncio.to_thread(p.read_bytes) if p.is_file() else None
+    return await asyncio.to_thread(_read_if_file, path_of(v))
 
 
 async def _fetch(url: str | None) -> bytes | None:

@@ -38,20 +38,6 @@ let active: ActiveCrossfade | null = null;
 let seq = 0;
 let triggeredForTrackRef: string | null = null;
 let skippedStartForTrackRef: string | null = null;
-let crossfadeOutgoingGain: number | null = null;
-let crossfadeIncomingGain: number | null = null;
-
-export function isCrossfading(): boolean {
-  return active !== null;
-}
-
-/** Optional override multiplier for the currently active `rt.audio` deck during crossfade. */
-export function crossfadeVolumeMultiplier(audio: HTMLAudioElement): number {
-  if (!active) return 1;
-  if (audio === active.outgoing && crossfadeOutgoingGain !== null) return crossfadeOutgoingGain;
-  if (audio === active.incoming && crossfadeIncomingGain !== null) return crossfadeIncomingGain;
-  return 1;
-}
 
 export function resetTransitionTrackState() {
   triggeredForTrackRef = null;
@@ -63,8 +49,6 @@ export function cancelCrossfade() {
   if (!active) return;
   const cur = active;
   active = null;
-  crossfadeOutgoingGain = null;
-  crossfadeIncomingGain = null;
   window.clearInterval(cur.timer);
   cur.controller.abort();
   if (!cur.committed) {
@@ -197,16 +181,12 @@ export function tickSmartTransition(audio: HTMLAudioElement, hooks: CrossfadeHoo
     }
     cf.startedAt = performance.now();
     incoming.muted = false;
-    crossfadeOutgoingGain = 1;
-    crossfadeIncomingGain = 0;
 
     const step = () => {
       if (active?.id !== id || signal.aborted) return;
       const elapsed = performance.now() - cf.startedAt;
       const t = Math.min(1, elapsed / cf.durationMs);
       const { out: gOut, in: gIn } = mixEnvelopeGains(t, cf.preset);
-      crossfadeOutgoingGain = gOut;
-      crossfadeIncomingGain = gIn;
 
       const userVol = getListenState().volume;
       cf.outgoing.volume = Math.max(0, Math.min(1, userVol * gOut));
@@ -224,8 +204,6 @@ export function tickSmartTransition(audio: HTMLAudioElement, hooks: CrossfadeHoo
         window.clearInterval(cf.timer);
         cf.timer = undefined;
         active = null;
-        crossfadeOutgoingGain = null;
-        crossfadeIncomingGain = null;
         hardPause(cf.outgoing);
         clearAudio(cf.outgoing);
         pinOutgoingAudioBlob(null);

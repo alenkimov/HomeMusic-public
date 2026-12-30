@@ -850,6 +850,22 @@ async def test_an_old_session_is_cleared_to_a_summary_not_deleted(env, monkeypat
     assert wave_state.State.load(cleared.state_json).started == 3
 
 
+def test_wave_runtime_retention_prunes_inactive_after_24h() -> None:
+    now = 100_000.0
+    stale = wave_state.Runtime(user_id=1, mode="normal", state=wave_state.State(), last_active=now - 86_401.0)
+    fresh = wave_state.Runtime(user_id=1, mode="normal", state=wave_state.State(), last_active=now - 3_600.0)
+    wave_state._rt["stale-rt"] = stale
+    wave_state._rt["fresh-rt"] = fresh
+    try:
+        removed = wave_state.prune_inactive(now=now)
+        assert removed == 1
+        assert "stale-rt" not in wave_state._rt
+        assert "fresh-rt" in wave_state._rt
+    finally:
+        wave_state._rt.pop("stale-rt", None)
+        wave_state._rt.pop("fresh-rt", None)
+
+
 async def test_handed_out_tracks_are_recorded_once_and_counted_again(env, monkeypatch) -> None:
     c = env["client"]
     await history(env["admin"])

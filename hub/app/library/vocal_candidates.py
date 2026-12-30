@@ -29,6 +29,7 @@ from app.mixes import embedder
 from app.models.base import utcnow
 from app.models.library import CandidateCheck, Track
 from app.models.lyrics import Lyrics, LyricsVariant, LyricText
+from app.providers.base import Candidate, file_ref
 
 log = logging.getLogger(__name__)
 
@@ -432,6 +433,63 @@ async def persist_candidate_probes(
             },
         )
         await s.execute(stmt)
+    await s.flush()
+
+
+def fmt_quality(codec: str | None, bitrate_kbps: int | None, *, fallback: str = "audio") -> str:
+    """Human-readable codec + bitrate label for replacement audit notes and check rows."""
+    c = (codec or "").upper()
+    parts = [c, f"{bitrate_kbps} kbps" if bitrate_kbps else ""]
+    return " ".join(p for p in parts if p) or fallback
+
+
+async def save_candidate_check(
+    s: AsyncSession,
+    *,
+    track_id: int,
+    cand: Candidate,
+    verdict: str,
+    detail: str,
+    cand_ref: str | None = None,
+    duration_s: int | None = None,
+    codec: str | None = None,
+    bitrate_kbps: int | None = None,
+    likeness: float | None = None,
+    censor_count: int = 0,
+) -> None:
+    """Upsert a lightweight candidate evaluation result into `candidate_checks`."""
+    ref = cand_ref or file_ref(cand.provider, cand.provider_id)
+    now = utcnow()
+    eff_duration = duration_s if duration_s is not None else cand.duration_s
+    eff_bitrate = bitrate_kbps if bitrate_kbps is not None else cand.bitrate_kbps
+    stmt = insert(CandidateCheck).values(
+        track_id=track_id,
+        ref=ref,
+        provider=cand.provider[:40],
+        title=(cand.title or "")[:300],
+        artist=(cand.artist or "")[:300],
+        duration_s=eff_duration,
+        codec=codec or None,
+        bitrate_kbps=eff_bitrate,
+        verdict=verdict[:24],
+        likeness=likeness,
+        censor_count=censor_count,
+        detail=detail[:300],
+        checked_at=now,
+    ).on_conflict_do_update(
+        index_elements=[CandidateCheck.track_id, CandidateCheck.ref],
+        set_={
+            "codec": codec or None,
+            "bitrate_kbps": eff_bitrate,
+            "duration_s": eff_duration,
+            "verdict": verdict[:24],
+            "likeness": likeness,
+            "censor_count": censor_count,
+            "detail": detail[:300],
+            "checked_at": now,
+        },
+    )
+    await s.execute(stmt)
     await s.flush()
 
 

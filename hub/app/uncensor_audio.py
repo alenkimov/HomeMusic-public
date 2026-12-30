@@ -24,7 +24,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from sqlalchemy import delete, func, select, update
-from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -35,7 +34,7 @@ from app.errors import EXTERNAL_ERRORS
 from app.events import bus
 from app.identity.recordings import SAME_AUDIO
 from app.jobs.scan_schedule import enqueue_scan
-from app.library import acoustic, probe, quality, upgrade
+from app.library import acoustic, probe, quality, upgrade, vocal_candidates
 from app.library.files import main_of
 from app.library.importer import TrackAlreadyFiled
 from app.library.layout import library_abs
@@ -66,11 +65,6 @@ def _clock(ms: int) -> str:
     return f"{sec // 60}:{sec % 60:02d}"
 
 
-def _fmt_quality(codec: str | None, bitrate_kbps: int | None) -> str:
-    parts = [(codec or "").upper(), f"{bitrate_kbps} kbps" if bitrate_kbps else ""]
-    return " ".join(p for p in parts if p) or "аудио"
-
-
 async def checks_for_track(s: AsyncSession, track_id: int) -> list[CandidateCheck]:
     """Return all cached AI candidate checks for `track_id` (most recent first)."""
     return list((await s.execute(
@@ -83,52 +77,6 @@ async def checks_for_track(s: AsyncSession, track_id: int) -> list[CandidateChec
 async def _likeness(mine: Path, other: Path) -> float | None:
     a, b = await asyncio.gather(acoustic.of_file(mine), acoustic.of_file(other))
     return round(await asyncio.to_thread(acoustic.likeness, a[0], b[0]), 3) if a and b else None
-
-
-async def _save_check(
-    s: AsyncSession,
-    *,
-    track_id: int,
-    cand: Candidate,
-    verdict: str,
-    detail: str,
-    codec: str | None = None,
-    bitrate_kbps: int | None = None,
-    duration_s: int | None = None,
-    likeness: float | None = None,
-    censor_count: int = 0,
-) -> None:
-    ref = file_ref(cand.provider, cand.provider_id)
-    now = utcnow()
-    stmt = insert(CandidateCheck).values(
-        track_id=track_id,
-        ref=ref,
-        provider=cand.provider[:40],
-        title=(cand.title or "")[:300],
-        artist=(cand.artist or "")[:300],
-        duration_s=duration_s if duration_s is not None else cand.duration_s,
-        codec=(codec or None),
-        bitrate_kbps=bitrate_kbps if bitrate_kbps is not None else cand.bitrate_kbps,
-        verdict=verdict[:24],
-        likeness=likeness,
-        censor_count=censor_count,
-        detail=detail[:300],
-        checked_at=now,
-    ).on_conflict_do_update(
-        index_elements=[CandidateCheck.track_id, CandidateCheck.ref],
-        set_={
-            "codec": codec or None,
-            "bitrate_kbps": bitrate_kbps if bitrate_kbps is not None else cand.bitrate_kbps,
-            "duration_s": duration_s if duration_s is not None else cand.duration_s,
-            "verdict": verdict[:24],
-            "likeness": likeness,
-            "censor_count": censor_count,
-            "detail": detail[:300],
-            "checked_at": now,
-        },
-    )
-    await s.execute(stmt)
-    await s.flush()
 
 
 async def _search_candidates(
@@ -212,7 +160,7 @@ async def _apply_clean_replacement(
     run_id: int | None = None,
 ) -> bool:
     """Atomically replace a censored file with a verified clean file, recording full `undo_json` and `run_id`."""
-    fmt = _fmt_quality(info.codec, info.bitrate_kbps)
+    fmt = vocal_candidates.fmt_quality(info.codec, info.bitrate_kbps, fallback="аудио")
     try:
         async with session_scope() as s:
             live_track = await s.get(Track, snapshot_track.id)
@@ -338,7 +286,7 @@ async def check_track_proposal(
             source=current_file.source, source_url=current_file.source_url, main=True,
         )
 
-    if not current_path.is_file():
+    if not await asyncio.to_thread(current_path.is_file):
         return 0, False
 
     candidates = await _search_candidates(snapshot_track, snapshot_file, already_refs, yandex_id=ym_id)
@@ -365,7 +313,7 @@ async def check_track_proposal(
         return 0, False
 
     staging_root = get_settings().staging_dir
-    staging_root.mkdir(parents=True, exist_ok=True)
+    await asyncio.to_thread(staging_root.mkdir, parents=True, exist_ok=True)
     checked = 0
     replaced = False
     clean_found: tuple[Candidate, probe.ProbeInfo, float | None] | None = None
@@ -382,7 +330,7 @@ async def check_track_proposal(
                     raise probe.ProbeError("empty audio")
             except (*EXTERNAL_ERRORS, probe.ProbeError, OSError, TimeoutError, ValueError) as exc:
                 async with session_scope() as s:
-                    await _save_check(
+                    await vocal_candidates.save_candidate_check(
                         s, track_id=snapshot_track.id, cand=cand, verdict="error",
                         detail=f"Не удалось скачать/прочитать ({type(exc).__name__})",
                     )
@@ -392,7 +340,7 @@ async def check_track_proposal(
             alike = await _likeness(current_path, dl_path)
             if alike is not None and alike < acoustic.ALIKE:
                 async with session_scope() as s:
-                    await _save_check(
+                    await vocal_candidates.save_candidate_check(
                         s, track_id=snapshot_track.id, cand=cand, verdict="wrong_audio",
                         codec=info.codec, bitrate_kbps=info.bitrate_kbps, duration_s=round(info.duration_s),
                         likeness=alike, detail=f"Другой звук (сходство {round(alike * 100)}%)",
@@ -414,7 +362,7 @@ async def check_track_proposal(
             bucket, sim = vocal_match.classify_match(req.lines, whisper_texts, vocal_ratio=float(res.vocal_ratio))
             if float(res.vocal_ratio) < vocal.VOCAL_INSTRUMENTAL_MAX or bucket == "wrong":
                 async with session_scope() as s:
-                    await _save_check(
+                    await vocal_candidates.save_candidate_check(
                         s, track_id=snapshot_track.id, cand=cand, verdict="wrong_lyrics",
                         codec=info.codec, bitrate_kbps=info.bitrate_kbps, duration_s=round(info.duration_s),
                         likeness=alike,
@@ -433,7 +381,7 @@ async def check_track_proposal(
                     for h in cand_hits[:3]
                 )
                 async with session_scope() as s:
-                    await _save_check(
+                    await vocal_candidates.save_candidate_check(
                         s, track_id=snapshot_track.id, cand=cand, verdict="censored",
                         codec=info.codec, bitrate_kbps=info.bitrate_kbps, duration_s=round(info.duration_s),
                         likeness=alike, censor_count=len(cand_hits),
@@ -442,11 +390,11 @@ async def check_track_proposal(
                 continue
 
             # Clean candidate found!
-            fmt = _fmt_quality(info.codec, info.bitrate_kbps)
+            fmt = vocal_candidates.fmt_quality(info.codec, info.bitrate_kbps, fallback="аудио")
             sim_note = f"звук {round(alike * 100)}%" if alike is not None else "текст подтверждён"
             clean_detail = f"Без цензуры · {sim_note} · {fmt}"
             async with session_scope() as s:
-                await _save_check(
+                await vocal_candidates.save_candidate_check(
                     s, track_id=snapshot_track.id, cand=cand, verdict="clean",
                     codec=info.codec, bitrate_kbps=info.bitrate_kbps, duration_s=round(info.duration_s),
                     likeness=alike, censor_count=0, detail=clean_detail,
@@ -494,7 +442,7 @@ async def check_track_proposal(
                 show["checked_count"] = total_checked
                 if clean_found is not None:
                     c_cand, c_info, _ = clean_found
-                    fmt = _fmt_quality(c_info.codec, c_info.bitrate_kbps)
+                    fmt = vocal_candidates.fmt_quality(c_info.codec, c_info.bitrate_kbps, fallback="аудио")
                     show["clean_candidate"] = {
                         "ref": file_ref(c_cand.provider, c_cand.provider_id),
                         "provider": c_cand.provider,
@@ -582,13 +530,13 @@ async def reconcile_cached_clean(
     if not eligible:
         return 0
     staging_root = get_settings().staging_dir
-    staging_root.mkdir(parents=True, exist_ok=True)
+    await asyncio.to_thread(staging_root.mkdir, parents=True, exist_ok=True)
     replaced = 0
     for prop_id, snap_track, snap_file, chk, req in eligible:
         skip_key = (snap_track.id, chk.ref)
         current_path = library_abs(snap_file.path)
         provider = svc.providers.get(chk.provider)
-        if not current_path.is_file() or provider is None:
+        if not await asyncio.to_thread(current_path.is_file) or provider is None:
             _reconcile_skip[skip_key] = time.monotonic() + RECONCILE_SKIP_COOLDOWN_S
             continue
         # Resolve exact cached candidate by ref (`file:<provider>:<provider_id>`).

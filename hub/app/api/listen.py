@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 from urllib.parse import quote
@@ -127,24 +128,44 @@ def _trusted_accel_peer(host: str | None) -> bool:
     return any(addr in net for net in _TRUSTED_ACCEL_NETS)
 
 
+@lru_cache(maxsize=8)
+def _resolved_roots(music_root: Path, data_dir: Path) -> tuple[tuple[str, Path], ...]:
+    return (("music", music_root.resolve()), ("data", data_dir.resolve()))
+
+
+def _resolve_accel(path: Path, music_root: Path, data_dir: Path) -> str | None:
+    resolved = path.resolve()
+    for name, root_resolved in _resolved_roots(music_root, data_dir):
+        if resolved.is_relative_to(root_resolved):
+            rel = resolved.relative_to(root_resolved)
+            return f"{ACCEL_PREFIX}/{name}/{quote(rel.as_posix())}"
+    return None
+
+
+def _can_accel(request: Request) -> bool:
+    return (
+        request.headers.get(ACCEL_HEADER) == "1"
+        and _trusted_accel_peer(request.client.host if request.client else None)
+    )
+
+
 def accel_path(request: Request, path: Path) -> str | None:
     """Where the gateway finds the file, when it sends files itself: the Hub checks who asks and picks the file,
     and answers with its place (`X-Accel-Redirect`) instead of its bytes — Caddy reads it from the disk, with the
     ranges a seek asks for, and Python sends no audio. The music folder and the Hub's data folder are the ones the
     gateway has (docker-compose.yml: under /srv/_files); a file elsewhere, or a request not through the gateway, is
     sent by the Hub."""
-    if request.headers.get(ACCEL_HEADER) != "1":
-        return None
-    if not _trusted_accel_peer(request.client.host if request.client else None):
+    if not _can_accel(request):
         return None
     s = get_settings()
-    resolved = path.resolve()
-    for name, root in (("music", s.music_root), ("data", s.data_dir)):
-        root_resolved = root.resolve()
-        if resolved.is_relative_to(root_resolved):
-            rel = resolved.relative_to(root_resolved)
-            return f"{ACCEL_PREFIX}/{name}/{quote(rel.as_posix())}"
-    return None
+    return _resolve_accel(path, s.music_root, s.data_dir)
+
+
+async def _accel_path_async(request: Request, path: Path) -> str | None:
+    if not _can_accel(request):
+        return None
+    s = get_settings()
+    return await asyncio.to_thread(_resolve_accel, path, s.music_root, s.data_dir)
 
 
 @router.get("/stream", response_class=Response)
@@ -182,7 +203,7 @@ async def stream(ref: str, request: Request, q: str | None = None, cant: str | N
         variant["X-HomeMusic-Variant"] = m.variant
     if m.path is not None:
         media_type = m.media_type or listen_ahead.local_media_type(m.path)
-        if (inner := accel_path(request, m.path)) is not None:
+        if (inner := await _accel_path_async(request, m.path)) is not None:
             # the gateway (Caddy) sends the file itself: the Hub has only said which one (`accel_path`)
             return Response(status_code=200, headers={
                 "Cache-Control": "no-store", **variant, "X-Accel-Redirect": inner,

@@ -64,13 +64,6 @@ export function getNetBannerState(): NetBannerState {
   return state;
 }
 
-export function getOfflineBannerState(): { showOffline: boolean; showBackOnline: boolean } {
-  return {
-    showOffline: state === 'offline',
-    showBackOnline: state === 'reconnected',
-  };
-}
-
 export function resetNetBannerForTests() {
   clearTimers();
   state = 'online';

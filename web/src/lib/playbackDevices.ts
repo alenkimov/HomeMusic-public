@@ -35,10 +35,6 @@ export function localDeviceId(): string {
   return device.id;
 }
 
-export function localDeviceName(): string {
-  return device.name;
-}
-
 const initial = {
   devices: [] as OnlineDevice[],
   incoming: null as Arrival | null,

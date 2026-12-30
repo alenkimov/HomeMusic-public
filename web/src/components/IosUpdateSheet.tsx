@@ -1,7 +1,5 @@
-import { useCallback, useEffect, useId, useMemo, useRef } from 'react';
-import { createPortal } from 'react-dom';
+import { useCallback, useMemo } from 'react';
 import { api } from '../api/client';
-import { useBackDismiss } from '../lib/backDismiss';
 import {
   closeIosUpdate,
   dismissIosUpdate,
@@ -20,11 +18,11 @@ import {
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
 import { copyText } from '../lib/share';
-import { useSheetSwipeDismiss } from '../lib/topPull';
 import { toast, toastError } from '../lib/ui';
 import { useVersion } from '../lib/version';
 import { Icon } from './Icon';
-import { ReleaseNotesList, fmtVersion, formatMegabytes, pickReleases } from './ReleaseNotesList';
+import { NativeUpdateModal } from './NativeUpdateModal';
+import { fmtVersion, formatMegabytes, pickReleases } from './ReleaseNotesList';
 
 /** Hand off `.ipa` download to Safari via Swift's `openExternal` bridge, delaying dismiss so `history.back()` cannot cancel navigation. */
 export function handoffIosIpaDownload(ipaUrl: string, onDone: () => void): void {
@@ -103,24 +101,6 @@ function IosUpdateSheetInner({ nativeIos }: { nativeIos: HomeMusicIosBridge }) {
     handoffIosIpaDownload(ipaUrl, later);
   }, [ipaUrl, later]);
 
-  const headingId = useId();
-  const sheetRef = useRef<HTMLDivElement>(null);
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const backdropRef = useRef<HTMLButtonElement>(null);
-  useBackDismiss(open, later);
-  useSheetSwipeDismiss({ enabled: open, sheetRef, scrollRef, backdropRef, onClose: later });
-
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') later();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [open, later]);
-
   const picked = useMemo(
     () => pickReleases(versionData?.releases ?? [], currentName, latest?.version_name ?? null),
     [versionData?.releases, currentName, latest?.version_name],
@@ -128,62 +108,25 @@ function IosUpdateSheetInner({ nativeIos }: { nativeIos: HomeMusicIosBridge }) {
 
   if (!open || !latest) return null;
 
-  const currentLabel = fmtVersion(currentName, currentCode);
-  const latestLabel = fmtVersion(latest.version_name, latestCode);
-  const sizeLabel = formatMegabytes(latest.size_bytes);
-
-  return createPortal(
-    <div
-      className="fixed inset-0 z-50 flex items-end justify-center overflow-hidden overscroll-contain sm:items-center sm:p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby={headingId}
+  return (
+    <NativeUpdateModal
+      open
+      title={hasUpdate ? 'Найдено обновление' : 'Приложение iPhone'}
+      currentLabel={fmtVersion(currentName, currentCode)}
+      latestLabel={fmtVersion(latest.version_name, latestCode)}
+      sizeLabel={formatMegabytes(latest.size_bytes)}
+      releases={picked}
+      fallback="Доступна новая сборка приложения HomeMusic для iPhone."
+      onClose={later}
     >
-      <button
-        ref={backdropRef}
-        type="button"
-        aria-label="Закрыть"
-        className="absolute inset-0 touch-none overflow-hidden overscroll-contain bg-black/70"
-        onClick={later}
+      <IosUpdateFooterActions
+        hasUpdate={hasUpdate}
+        onDownloadInSafari={downloadInSafari}
+        onCopyLink={() => void copyLink()}
+        onLater={later}
+        onSkip={skip}
       />
-      <div
-        ref={sheetRef}
-        className="anim-up pb-safe relative flex max-h-[86dvh] w-full max-w-md flex-col overflow-hidden overscroll-contain rounded-t-3xl bg-surface shadow-2xl sm:rounded-3xl"
-      >
-        <div className="shrink-0 touch-none select-none">
-          <div aria-hidden="true" className="mx-auto mt-3 h-1 w-10 shrink-0 rounded-full bg-fg/25" />
-          <h2 id={headingId} className="px-5 pb-4 pt-3.5 text-center text-[22px] font-bold tracking-tight">
-            {hasUpdate ? 'Найдено обновление' : 'Приложение iPhone'}
-          </h2>
-        </div>
-
-        <div className="mx-4 flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-line/60 bg-bg/55">
-          <div className="flex items-center gap-2.5 border-b border-line/60 px-4 py-3">
-            <Icon name="changelog" size={18} className="shrink-0 text-fg/80" />
-            <span className="min-w-0 flex-1 truncate font-mono text-[13px] font-medium text-fg">
-              {currentLabel} → {latestLabel}
-            </span>
-            {sizeLabel && <span className="shrink-0 text-xs text-dim tabular-nums">{sizeLabel}</span>}
-          </div>
-
-          <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3.5">
-            <ReleaseNotesList
-              releases={picked}
-              fallback="Доступна новая сборка приложения HomeMusic для iPhone."
-            />
-          </div>
-        </div>
-
-        <IosUpdateFooterActions
-          hasUpdate={hasUpdate}
-          onDownloadInSafari={downloadInSafari}
-          onCopyLink={() => void copyLink()}
-          onLater={later}
-          onSkip={skip}
-        />
-      </div>
-    </div>,
-    document.body,
+    </NativeUpdateModal>
   );
 }
 

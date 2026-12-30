@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { api } from '../api/client';
 import { tracksWord } from '../lib/format';
 import { useHubQuery } from '../lib/query';
-import { queryClient, rememberSnapshot } from '../lib/queryClient';
+import { queryClient } from '../lib/queryClient';
 import { qk } from '../lib/queryKeys';
 import {
   closePlaylistShare,
@@ -19,10 +19,9 @@ import {
   type TelegramChat,
 } from '../lib/telegram';
 import { attempt } from '../lib/ui';
-import { Icon } from './Icon';
 import { SearchPill } from './SearchPill';
-import { ServiceIcon } from './ServiceBadge';
-import { ChatTile, ServiceLinkTile } from './ShareSheet';
+import { ServiceLinkTile } from './ShareSheet';
+import { TelegramShareSection, useTelegramShareStatus } from './TelegramShareSection';
 import { TrackTitle } from './TrackTitle';
 import { Button, Checkbox, Cover, Sheet, Spinner, cx } from './ui';
 
@@ -99,13 +98,7 @@ function Body({ target }: { target: SharePlaylistTarget }) {
   const [makingPublic, setMakingPublic] = useState(false);
   const isPublic = publicOverride ?? serverPublic;
 
-  const stQuery = useHubQuery({
-    queryKey: qk.system.telegram(),
-    queryFn: (s) => api.telegram(s),
-    keep: 'telegram',
-    staleTime: 60_000,
-  });
-  const st = stQuery.data ?? (stQuery.error ? { configured: false, ready: false } : null);
+  const { online, st, stOfflineError } = useTelegramShareStatus();
   const maxTracks = Math.max(5, Math.min(MAX_PLAYLIST_SHARE_TRACKS, st?.max_tracks ?? DEFAULT_SHARE_TRACKS));
 
   const sendable = useMemo(() => tracks.filter(isSendable), [tracks]);
@@ -119,29 +112,8 @@ function Body({ target }: { target: SharePlaylistTarget }) {
   const [picking, setPicking] = useState(false);
   const [query, setQuery] = useState('');
   const [anonymous, setAnonymous] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
 
   const activeSelectedIds = useMemo(() => selectedIds.slice(0, maxTracks), [selectedIds, maxTracks]);
-
-  const chatsQuery = useHubQuery({
-    queryKey: qk.system.telegramChats(),
-    queryFn: (s) => api.telegramChats(s),
-    enabled: Boolean(st?.ready),
-    keep: 'telegram-chats',
-    staleTime: 5 * 60_000,
-  });
-  const chats = chatsQuery.data ?? (chatsQuery.error ? [] : null);
-
-  const selectedSet = useMemo(() => new Set(activeSelectedIds), [activeSelectedIds]);
-  const filteredTracks = useMemo(() => {
-    const q = query.trim().toLocaleLowerCase('ru');
-    if (!q) return tracks;
-    return tracks.filter(
-      (t) =>
-        t.title.toLocaleLowerCase('ru').includes(q)
-        || (t.artist ?? '').toLocaleLowerCase('ru').includes(q),
-    );
-  }, [tracks, query]);
 
   const shareUrl = isAlbum
     ? target.albumRef
@@ -203,43 +175,7 @@ function Body({ target }: { target: SharePlaylistTarget }) {
     }
   };
 
-  const refresh = async () => {
-    setRefreshing(true);
-    const r = await attempt(() => api.telegramChatsRefresh());
-    setRefreshing(false);
-    if (r) {
-      chatsQuery.setData(r);
-      rememberSnapshot('telegram-chats', r);
-    }
-  };
-
-  const count = activeSelectedIds.length;
-  const batchesCount = Math.ceil(count / 10);
-  const formatSummary =
-    count === 0
-      ? isAlbum
-        ? 'Одним сообщением: обложка и ссылка на альбом'
-        : 'Одним сообщением: обложка, ссылка и кнопка ❤️'
-      : count === 1
-        ? isAlbum
-          ? 'Одним сообщением: трек и ссылка на альбом'
-          : 'Одним сообщением: трек, ссылка на плейлист и кнопка ❤️'
-        : count <= 10
-          ? `Одним сообщением: ${tracksWord(count)} и ссылка`
-          : `Серией из ${batchesCount} сообщений (${tracksWord(count)}) со ссылкой`;
-
   const loadingList = (needPlaylistFetch && plQuery.loading) || (needAlbumFetch && albumQuery.loading);
-  const takeCount = Math.min(maxTracks, sendable.length);
-  const firstLabel = isAlbum && sendable.length <= maxTracks ? `Все (${sendable.length})` : `Первые (${takeCount})`;
-
-  const label = 'px-4 pb-1 pt-3 text-xs text-muted';
-  const pillClass = (active: boolean) =>
-    cx(
-      'min-h-8 shrink-0 rounded-full border px-3 py-1 text-xs font-medium transition',
-      active
-        ? 'border-accent bg-accent/15 text-accent'
-        : 'border-line bg-raised/70 text-muted hover:border-fg/30 hover:text-fg',
-    );
 
   return (
     <Sheet open onClose={closePlaylistShare} title={`Поделиться: ${rawName}`}>
@@ -258,160 +194,35 @@ function Body({ target }: { target: SharePlaylistTarget }) {
           </div>
         )}
 
-        <div className={label}>
-          <ServiceIcon service="telegram" /> Отправить в Telegram
-        </div>
-
-        {!st ? (
-          <div className="flex h-24 items-center px-4 text-muted"><Spinner size={16} /></div>
-        ) : !st.configured ? (
-          <p className="px-4 pb-2 text-sm text-muted">Бот Telegram недоступен. Его настраивает администратор Хаба.</p>
-        ) : !st.ready ? (
-          <button
-            type="button"
-            onClick={() => {
-              closePlaylistShare();
-              openTelegramSetup([], { anonymous });
-            }}
-            className="flex min-h-14 items-center gap-4 px-4 py-2 text-left transition hover:bg-fg/5"
-          >
-            <ServiceIcon service="telegram" size={22} />
-            <span className="min-w-0 flex-1">
-              <span className="block text-[15px]">Подключить Telegram</span>
-              <span className="block text-[13px] text-muted">Откройте @{st.bot_username} и нажмите Start</span>
-            </span>
-          </button>
-        ) : (
-          <>
-            <div className="flex gap-1 overflow-x-auto px-3 pb-1 pt-1">
-              {!chats && <div className="flex h-24 items-center px-1 text-muted"><Spinner size={16} /></div>}
-              {chats?.map((c) => <ChatTile key={c.id} chat={c} onClick={() => send(c)} />)}
-              {chats && (
-                <button
-                  type="button"
-                  onClick={() => void refresh()}
-                  disabled={refreshing}
-                  title="Обновить список чатов"
-                  className="flex w-[4.75rem] shrink-0 flex-col items-center rounded-xl px-1 py-2 text-center transition hover:bg-fg/5"
-                >
-                  <span className="flex h-[52px] w-[52px] items-center justify-center rounded-full border border-dashed border-line text-muted">
-                    {refreshing ? <Spinner size={16} /> : <Icon name="refresh" size={20} />}
-                  </span>
-                  <span className="mt-1.5 block w-full truncate text-xs text-muted">Обновить</span>
-                  <span className="block text-[11px] text-dim">чаты</span>
-                </button>
-              )}
-            </div>
-            {chats && chats.length < 2 && (
-              <p className="px-4 pb-1 text-xs text-dim">
-                Группа появится здесь, когда @{st.bot_username} станет её администратором и подтвердит ваше членство.
-              </p>
-            )}
-
-            <div className="mt-1 border-t border-line/70 px-4 pt-3">
-              <div className="flex items-center justify-between gap-2 pb-2">
-                <span className="text-xs font-medium text-fg">
-                  Прикрепить треки
-                  <span className="ml-1.5 font-normal tabular-nums text-muted">
-                    {count} / {maxTracks}
-                  </span>
-                </span>
-                {loadingList ? (
-                  <Spinner size={14} />
-                ) : sendable.length > 0 ? (
-                  <button
-                    type="button"
-                    aria-expanded={picking}
-                    onClick={() => setPicking((v) => !v)}
-                    className="min-h-7 rounded-lg px-2 py-0.5 text-xs font-medium text-accent transition hover:bg-accent/10"
-                  >
-                    {picking ? 'Свернуть список' : 'Выбрать вручную'}
-                  </button>
-                ) : (
-                  <span className="text-xs text-dim">Нет скачанных треков</span>
-                )}
-              </div>
-
-              {sendable.length > 0 && (
-                <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-1">
-                  <button type="button" aria-pressed={preset === 'none'} onClick={() => applyPreset('none')} className={pillClass(preset === 'none')}>
-                    Без треков
-                  </button>
-                  {!isAlbum && (
-                    <button type="button" aria-pressed={preset === 'recent'} onClick={() => applyPreset('recent')} className={pillClass(preset === 'recent')}>
-                      Недавние ({takeCount})
-                    </button>
-                  )}
-                  <button type="button" aria-pressed={preset === 'first'} onClick={() => applyPreset('first')} className={pillClass(preset === 'first')}>
-                    {firstLabel}
-                  </button>
-                  {sendable.length > 1 && (
-                    <button type="button" aria-pressed={preset === 'random'} onClick={() => applyPreset('random')} className={pillClass(preset === 'random')}>
-                      Случайные ({takeCount})
-                    </button>
-                  )}
-                </div>
-              )}
-
-              <p className="pt-1.5 text-xs text-muted">{formatSummary}</p>
-
-              {picking && tracks.length > 0 && (
-                <div className="mt-2.5 overflow-hidden rounded-xl border border-line bg-raised/50">
-                  {tracks.length > 6 && (
-                    <div className="border-b border-line/70 px-2.5 py-2">
-                      <SearchPill
-                        size="pill"
-                        className="w-full"
-                        value={query}
-                        onChange={setQuery}
-                        placeholder="Что ищем?"
-                        ariaLabel={isAlbum ? 'Поиск треков в альбоме' : 'Поиск треков в плейлисте'}
-                      />
-                    </div>
-                  )}
-                  <div className="max-h-56 overflow-y-auto divide-y divide-line/40">
-                    {filteredTracks.map((t) => {
-                      const ok = isSendable(t);
-                      const checked = ok && selectedSet.has(t.library_track_id);
-                      const limitReached = !checked && count >= maxTracks;
-                      const disabled = !ok || limitReached;
-                      const rowKey = t.library_track_id != null ? String(t.library_track_id) : `${t.ref ?? ''}:${t.title}:${t.artist ?? ''}`;
-                      return (
-                        <label
-                          key={rowKey}
-                          className={cx(
-                            'flex min-h-11 items-center gap-2.5 px-3 py-1.5 text-sm transition',
-                            disabled ? 'cursor-default opacity-50' : 'cursor-pointer hover:bg-fg/5',
-                          )}
-                        >
-                          <Checkbox
-                            checked={checked}
-                            disabled={disabled}
-                            label={`${t.artist ? `${t.artist} — ` : ''}${t.title}`}
-                            onChange={() => ok && toggleTrack(t.library_track_id)}
-                          />
-                          <Cover src={t.cover_url} size={32} className="shrink-0 rounded-md" />
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate text-[13px] font-medium text-fg">
-                              <TrackTitle title={t.title} track={t} />
-                            </span>
-                            <span className="block truncate text-[11px] text-muted">
-                              {t.artist || artist || 'Неизвестный исполнитель'}
-                              {!ok && ' · не скачан'}
-                            </span>
-                          </span>
-                        </label>
-                      );
-                    })}
-                    {filteredTracks.length === 0 && (
-                      <p className="px-3 py-4 text-center text-xs text-muted">Ничего не найдено</p>
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-          </>
-        )}
+        <TelegramShareSection
+          heading="Отправить в Telegram"
+          offlineNotice="Нет связи с сервером — отправка в Telegram станет доступна онлайн."
+          online={online}
+          st={st}
+          stOfflineError={stOfflineError}
+          onOpenSetup={() => {
+            closePlaylistShare();
+            openTelegramSetup([], { anonymous });
+          }}
+          onSendChat={send}
+        >
+          <PlaylistTrackPicker
+            isAlbum={isAlbum}
+            artist={artist}
+            tracks={tracks}
+            sendable={sendable}
+            activeSelectedIds={activeSelectedIds}
+            maxTracks={maxTracks}
+            loadingList={loadingList}
+            preset={preset}
+            picking={picking}
+            query={query}
+            onTogglePicking={() => setPicking((v) => !v)}
+            onApplyPreset={applyPreset}
+            onQueryChange={setQuery}
+            onToggleTrack={toggleTrack}
+          />
+        </TelegramShareSection>
 
         {st?.configured && (
           <label className="flex cursor-pointer items-center justify-between gap-3 px-4 py-2 text-sm">
@@ -423,7 +234,7 @@ function Body({ target }: { target: SharePlaylistTarget }) {
           </label>
         )}
 
-        <div className={cx(label, 'mt-1 border-t border-line')}>Скопировать ссылку</div>
+        <div className="mt-1 border-t border-line px-4 pb-1 pt-3 text-xs text-muted">Скопировать ссылку</div>
         <div className="flex gap-1 px-3 pb-2 pt-1">
           <ServiceLinkTile
             service="homemusic"
@@ -435,5 +246,178 @@ function Body({ target }: { target: SharePlaylistTarget }) {
         </div>
       </div>
     </Sheet>
+  );
+}
+
+function PlaylistTrackPicker({
+  isAlbum,
+  artist,
+  tracks,
+  sendable,
+  activeSelectedIds,
+  maxTracks,
+  loadingList,
+  preset,
+  picking,
+  query,
+  onTogglePicking,
+  onApplyPreset,
+  onQueryChange,
+  onToggleTrack,
+}: {
+  isAlbum: boolean;
+  artist: string | null;
+  tracks: readonly ShareTrackItem[];
+  sendable: readonly (ShareTrackItem & { library_track_id: number; nd_song_id: string })[];
+  activeSelectedIds: readonly number[];
+  maxTracks: number;
+  loadingList: boolean;
+  preset: Preset;
+  picking: boolean;
+  query: string;
+  onTogglePicking: () => void;
+  onApplyPreset: (next: Preset) => void;
+  onQueryChange: (q: string) => void;
+  onToggleTrack: (trackId: number) => void;
+}) {
+  const selectedSet = useMemo(() => new Set(activeSelectedIds), [activeSelectedIds]);
+  const filteredTracks = useMemo(() => {
+    const q = query.trim().toLocaleLowerCase('ru');
+    if (!q) return tracks;
+    return tracks.filter(
+      (t) =>
+        t.title.toLocaleLowerCase('ru').includes(q)
+        || (t.artist ?? '').toLocaleLowerCase('ru').includes(q),
+    );
+  }, [tracks, query]);
+
+  const count = activeSelectedIds.length;
+  const batchesCount = Math.ceil(count / 10);
+  const formatSummary =
+    count === 0
+      ? isAlbum
+        ? 'Одним сообщением: обложка и ссылка на альбом'
+        : 'Одним сообщением: обложка, ссылка и кнопка ❤️'
+      : count === 1
+        ? isAlbum
+          ? 'Одним сообщением: трек и ссылка на альбом'
+          : 'Одним сообщением: трек, ссылка на плейлист и кнопка ❤️'
+        : count <= 10
+          ? `Одним сообщением: ${tracksWord(count)} и ссылка`
+          : `Серией из ${batchesCount} сообщений (${tracksWord(count)}) со ссылкой`;
+
+  const takeCount = Math.min(maxTracks, sendable.length);
+  const firstLabel = isAlbum && sendable.length <= maxTracks ? `Все (${sendable.length})` : `Первые (${takeCount})`;
+  const pillClass = (active: boolean) =>
+    cx(
+      'min-h-8 shrink-0 rounded-full border px-3 py-1 text-xs font-medium transition',
+      active
+        ? 'border-accent bg-accent/15 text-accent'
+        : 'border-line bg-raised/70 text-muted hover:border-fg/30 hover:text-fg',
+    );
+
+  return (
+    <div className="mt-1 border-t border-line/70 px-4 pt-3">
+      <div className="flex items-center justify-between gap-2 pb-2">
+        <span className="text-xs font-medium text-fg">
+          Прикрепить треки
+          <span className="ml-1.5 font-normal tabular-nums text-muted">
+            {count} / {maxTracks}
+          </span>
+        </span>
+        {loadingList ? (
+          <Spinner size={14} />
+        ) : sendable.length > 0 ? (
+          <button
+            type="button"
+            aria-expanded={picking}
+            onClick={onTogglePicking}
+            className="min-h-7 rounded-lg px-2 py-0.5 text-xs font-medium text-accent transition hover:bg-accent/10"
+          >
+            {picking ? 'Свернуть список' : 'Выбрать вручную'}
+          </button>
+        ) : (
+          <span className="text-xs text-dim">Нет скачанных треков</span>
+        )}
+      </div>
+
+      {sendable.length > 0 && (
+        <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-1">
+          <button type="button" aria-pressed={preset === 'none'} onClick={() => onApplyPreset('none')} className={pillClass(preset === 'none')}>
+            Без треков
+          </button>
+          {!isAlbum && (
+            <button type="button" aria-pressed={preset === 'recent'} onClick={() => onApplyPreset('recent')} className={pillClass(preset === 'recent')}>
+              Недавние ({takeCount})
+            </button>
+          )}
+          <button type="button" aria-pressed={preset === 'first'} onClick={() => onApplyPreset('first')} className={pillClass(preset === 'first')}>
+            {firstLabel}
+          </button>
+          {sendable.length > 1 && (
+            <button type="button" aria-pressed={preset === 'random'} onClick={() => onApplyPreset('random')} className={pillClass(preset === 'random')}>
+              Случайные ({takeCount})
+            </button>
+          )}
+        </div>
+      )}
+
+      <p className="pt-1.5 text-xs text-muted">{formatSummary}</p>
+
+      {picking && tracks.length > 0 && (
+        <div className="mt-2.5 overflow-hidden rounded-xl border border-line bg-raised/50">
+          {tracks.length > 6 && (
+            <div className="border-b border-line/70 px-2.5 py-2">
+              <SearchPill
+                size="pill"
+                className="w-full"
+                value={query}
+                onChange={onQueryChange}
+                placeholder="Что ищем?"
+                ariaLabel={isAlbum ? 'Поиск треков в альбоме' : 'Поиск треков в плейлисте'}
+              />
+            </div>
+          )}
+          <div className="max-h-56 overflow-y-auto divide-y divide-line/40">
+            {filteredTracks.map((t) => {
+              const ok = isSendable(t);
+              const checked = ok && selectedSet.has(t.library_track_id);
+              const limitReached = !checked && count >= maxTracks;
+              const disabled = !ok || limitReached;
+              const rowKey = t.library_track_id != null ? String(t.library_track_id) : `${t.ref ?? ''}:${t.title}:${t.artist ?? ''}`;
+              return (
+                <label
+                  key={rowKey}
+                  className={cx(
+                    'flex min-h-11 items-center gap-2.5 px-3 py-1.5 text-sm transition',
+                    disabled ? 'cursor-default opacity-50' : 'cursor-pointer hover:bg-fg/5',
+                  )}
+                >
+                  <Checkbox
+                    checked={checked}
+                    disabled={disabled}
+                    label={`${t.artist ? `${t.artist} — ` : ''}${t.title}`}
+                    onChange={() => ok && onToggleTrack(t.library_track_id)}
+                  />
+                  <Cover src={t.cover_url} size={32} className="shrink-0 rounded-md" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[13px] font-medium text-fg">
+                      <TrackTitle title={t.title} track={t} />
+                    </span>
+                    <span className="block truncate text-[11px] text-muted">
+                      {t.artist || artist || 'Неизвестный исполнитель'}
+                      {!ok && ' · не скачан'}
+                    </span>
+                  </span>
+                </label>
+              );
+            })}
+            {filteredTracks.length === 0 && (
+              <p className="px-3 py-4 text-center text-xs text-muted">Ничего не найдено</p>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
   );
 }

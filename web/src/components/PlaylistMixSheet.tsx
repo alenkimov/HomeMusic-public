@@ -17,7 +17,6 @@ import {
   mixEnvelopeGains,
   normalizeMixTransition,
   resolveAutoPreset,
-  sortTracksHarmonically,
   toCamelot,
   type MixBars,
   type MixPreset,
@@ -43,85 +42,6 @@ export function TrackMixMetaBadge({ track }: { track: TrackOut }) {
         </span>
       ) : null}
     </span>
-  );
-}
-
-/** Header toolbar strip on PlaylistPage (`!IOS` only): toggles `🎚 Микс` and offers 1-click harmonic BPM + key sort. */
-export function PlaylistMixToolbar({
-  tracks,
-  mixEnabled,
-  editable,
-  filtered,
-  onToggleMix,
-  onHarmonicallySorted,
-}: {
-  tracks: readonly NdSongOut[];
-  mixEnabled: boolean;
-  editable: boolean;
-  filtered: boolean;
-  onToggleMix: (next: boolean) => Promise<void>;
-  onHarmonicallySorted: (sorted: NdSongOut[]) => Promise<void>;
-}) {
-  const [busyMix, setBusyMix] = useState(false);
-  const [busySort, setBusySort] = useState(false);
-  if (IOS_BROWSER || tracks.length < 2) return null;
-  if (!editable && !mixEnabled) return null;
-
-  const analyzedCount = tracks.filter((t) => Boolean(t.file?.bpm || toCamelot(t.file?.musical_key))).length;
-  const canSort = mixEnabled && editable && !filtered && analyzedCount >= 2 && tracks.every((t) => t.library_track_id != null);
-
-  const handleToggle = async () => {
-    if (!editable || busyMix) return;
-    setBusyMix(true);
-    try {
-      await onToggleMix(!mixEnabled);
-    } finally {
-      setBusyMix(false);
-    }
-  };
-
-  const handleHarmonicSort = async () => {
-    if (!canSort || busySort) return;
-    setBusySort(true);
-    try {
-      const next = sortTracksHarmonically(tracks);
-      await onHarmonicallySorted(next);
-    } finally {
-      setBusySort(false);
-    }
-  };
-
-  return (
-    <div className="flex flex-wrap items-center gap-2 px-4 pb-2.5 lg:px-6">
-      <button
-        type="button"
-        disabled={!editable || busyMix}
-        aria-pressed={mixEnabled}
-        onClick={() => void handleToggle()}
-        className={cx(
-          'inline-flex min-h-9 items-center gap-2 rounded-full border px-3.5 text-sm font-semibold transition duration-150 active:scale-[0.97]',
-          mixEnabled
-            ? 'border-accent/40 bg-accent/18 text-accent hover:bg-accent/25'
-            : 'border-fg/15 bg-surface text-fg hover:border-fg/30 hover:bg-raised',
-          !editable && 'cursor-default opacity-90',
-        )}
-      >
-        <Icon name="mix" size={16} />
-        <span>Микс</span>
-        {mixEnabled && <span className="h-1.5 w-1.5 rounded-full bg-accent" />}
-      </button>
-      {canSort && (
-        <button
-          type="button"
-          disabled={busySort}
-          onClick={() => void handleHarmonicSort()}
-          className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-fg/15 bg-surface px-3.5 text-xs font-medium text-muted transition hover:border-fg/30 hover:text-fg active:scale-[0.97] disabled:opacity-50"
-        >
-          <Icon name="sparkle" size={14} className="text-accent" />
-          <span>{busySort ? 'Выстраиваем…' : 'Выстроить по BPM и тональности'}</span>
-        </button>
-      )}
-    </div>
   );
 }
 

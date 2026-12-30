@@ -1,18 +1,13 @@
-import { useSyncExternalStore } from 'react';
 import type { WindowsLatestOut } from '../api/types';
 import { markRestartAutoplay, persistListening, persistNextTrackForRestart } from './listenPersistence';
 import { automaticIndex } from './listenQueue';
 import { listenBusy, setTrackEndBarrier } from './listenState';
 import { getNativeWindows, windowsInstallMode } from './nativeWindows';
-
-const SKIPPED_KEY = 'hm-windows-update-skipped';
+import { createUpdateStore, type UpdateDismissState } from './updateDismissStore';
 
 export type WindowsUpdatePhase = 'idle' | 'downloading' | 'waiting_track' | 'applying' | 'error';
 
-export interface WindowsUpdateState {
-  manualOpen: boolean;
-  dismissedCode: number | null;
-  skippedCode: number | null;
+export interface WindowsUpdateState extends UpdateDismissState {
   phase: WindowsUpdatePhase;
   targetVersion: string | null;
   targetCode: number;
@@ -21,35 +16,17 @@ export interface WindowsUpdateState {
   error: string | null;
 }
 
-function readSkipped(): number | null {
-  try {
-    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(SKIPPED_KEY) : null;
-    const n = raw ? Number(raw) : NaN;
-    return Number.isInteger(n) && n > 0 ? n : null;
-  } catch {
-    return null;
-  }
-}
-
-let state: WindowsUpdateState = {
-  manualOpen: false,
-  dismissedCode: null,
-  skippedCode: readSkipped(),
+const store = createUpdateStore<WindowsUpdateState>('hm-windows-update-skipped', (base) => ({
+  ...base,
   phase: 'idle',
   targetVersion: null,
   targetCode: 0,
   downloadedBytes: 0,
   totalBytes: 0,
   error: null,
-};
+}));
 
-const listeners = new Set<() => void>();
 let pollTimer: ReturnType<typeof setInterval> | null = null;
-
-function emit(next: WindowsUpdateState): void {
-  state = next;
-  for (const fn of listeners) fn();
-}
 
 function stopPolling(): void {
   if (pollTimer !== null) {
@@ -58,57 +35,18 @@ function stopPolling(): void {
   }
 }
 
-export function getWindowsUpdateState(): WindowsUpdateState {
-  return state;
-}
+export const getWindowsUpdateState = store.getState;
+export const openWindowsUpdate = store.open;
+export const dismissWindowsUpdate = store.dismiss;
+export const skipWindowsUpdate = store.skip;
 
 export function useWindowsUpdateState(): WindowsUpdateState {
-  return useSyncExternalStore(
-    (cb) => {
-      listeners.add(cb);
-      return () => {
-        listeners.delete(cb);
-      };
-    },
-    () => state,
-    () => state,
-  );
-}
-
-export function openWindowsUpdate(): void {
-  emit({ ...state, manualOpen: true });
-}
-
-export function dismissWindowsUpdate(versionCode: number): void {
-  emit({ ...state, manualOpen: false, dismissedCode: versionCode });
-}
-
-export function skipWindowsUpdate(versionCode: number): void {
-  try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(SKIPPED_KEY, String(versionCode));
-    }
-  } catch (e) {
-    console.debug('skipWindowsUpdate storage write failed', e);
-  }
-  emit({
-    ...state,
-    manualOpen: false,
-    dismissedCode: versionCode,
-    skippedCode: versionCode,
-  });
-}
-
-export function cancelWindowsTrackWait(): void {
-  setTrackEndBarrier(null);
-  if (state.phase === 'waiting_track') {
-    emit({ ...state, phase: 'idle' });
-  }
+  return store.useState();
 }
 
 export async function applyWindowsUpdateNow(opts?: { alreadyPersisted?: boolean }): Promise<void> {
   const bridge = getNativeWindows();
-  if (!bridge || state.phase === 'applying') return;
+  if (!bridge || store.getState().phase === 'applying') return;
   stopPolling();
   setTrackEndBarrier(null);
 
@@ -117,11 +55,10 @@ export async function applyWindowsUpdateNow(opts?: { alreadyPersisted?: boolean 
     persistListening(true);
   }
 
-  emit({ ...state, manualOpen: false, phase: 'applying', error: null });
+  store.patch({ manualOpen: false, phase: 'applying', error: null });
   const reply = await bridge.send('applyDownloadedUpdate');
   if (!reply.ok) {
-    emit({
-      ...state,
+    store.patch({
       manualOpen: true,
       phase: 'error',
       error: reply.error ?? 'Не удалось запустить установку обновления',
@@ -144,20 +81,21 @@ function armTrackEndOrApplyNow(versionCode: number): void {
     void applyWindowsUpdateNow({ alreadyPersisted: true });
     return true;
   });
-  emit({
-    ...state,
+  store.patch((prev) => ({
+    ...prev,
     manualOpen: false,
-    dismissedCode: versionCode > 0 ? versionCode : state.dismissedCode,
+    dismissedCode: versionCode > 0 ? versionCode : prev.dismissedCode,
     phase: 'waiting_track',
     error: null,
-  });
+  }));
 }
 
 export async function startWindowsUpdate(latest: WindowsLatestOut): Promise<void> {
   const bridge = getNativeWindows();
   if (!bridge) return;
-  if (state.phase === 'downloading' || state.phase === 'applying') return;
-  if (state.phase === 'waiting_track' && state.targetCode === latest.version_code) {
+  const cur = store.getState();
+  if (cur.phase === 'downloading' || cur.phase === 'applying') return;
+  if (cur.phase === 'waiting_track' && cur.targetCode === latest.version_code) {
     await applyWindowsUpdateNow();
     return;
   }
@@ -174,8 +112,7 @@ export async function startWindowsUpdate(latest: WindowsLatestOut): Promise<void
 
   stopPolling();
   setTrackEndBarrier(null);
-  emit({
-    ...state,
+  store.patch({
     phase: 'downloading',
     targetVersion: versionName,
     targetCode: versionCode,
@@ -191,8 +128,7 @@ export async function startWindowsUpdate(latest: WindowsLatestOut): Promise<void
   });
 
   if (!reply.ok) {
-    emit({
-      ...state,
+    store.patch({
       phase: 'error',
       error: reply.error ?? 'Не удалось начать скачивание обновления',
     });
@@ -200,8 +136,7 @@ export async function startWindowsUpdate(latest: WindowsLatestOut): Promise<void
   }
 
   if (reply.status?.state === 'ready') {
-    emit({
-      ...state,
+    store.patch({
       downloadedBytes: reply.status.downloaded_bytes,
       totalBytes: reply.status.total_bytes || expectedSize,
     });
@@ -216,23 +151,21 @@ export async function startWindowsUpdate(latest: WindowsLatestOut): Promise<void
       if (!poll.ok || !st) return;
 
       if (st.state === 'downloading') {
-        emit({
-          ...state,
+        store.patch((prev) => ({
+          ...prev,
           downloadedBytes: st.downloaded_bytes,
-          totalBytes: st.total_bytes || state.totalBytes,
-        });
+          totalBytes: st.total_bytes || prev.totalBytes,
+        }));
       } else if (st.state === 'ready') {
         stopPolling();
-        emit({
-          ...state,
+        store.patch({
           downloadedBytes: st.downloaded_bytes,
           totalBytes: st.total_bytes || st.downloaded_bytes,
         });
         armTrackEndOrApplyNow(versionCode);
       } else if (st.state === 'error') {
         stopPolling();
-        emit({
-          ...state,
+        store.patch({
           phase: 'error',
           error: st.error ?? 'Ошибка при загрузке обновления',
         });
@@ -244,15 +177,5 @@ export async function startWindowsUpdate(latest: WindowsLatestOut): Promise<void
 export function resetWindowsUpdateForTests(): void {
   stopPolling();
   setTrackEndBarrier(null);
-  state = {
-    manualOpen: false,
-    dismissedCode: null,
-    skippedCode: null,
-    phase: 'idle',
-    targetVersion: null,
-    targetCode: 0,
-    downloadedBytes: 0,
-    totalBytes: 0,
-    error: null,
-  };
+  store.resetForTests();
 }

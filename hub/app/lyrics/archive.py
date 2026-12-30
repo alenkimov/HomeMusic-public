@@ -104,22 +104,3 @@ async def restore(s: AsyncSession, track_id: int, data: dict[str, Any]) -> None:
                   "created_at": datetime.fromisoformat(saved["created_at"])}
         await s.execute(insert(LyricsTranslation).values(track_id=track_id, **values).on_conflict_do_nothing())
     await s.flush()
-
-
-async def set_no_words(s: AsyncSession, track_ids: list[int], on: bool) -> None:
-    """«Без слов» put on tracks by hand, or taken off (app/tags.py). On: they have no text and none is looked for,
-    as if the listener said so in the lyrics window. Off: a track without a text is looked for again, as a new one."""
-    for i in range(0, len(track_ids), 300):
-        part = track_ids[i:i + 300]
-        rows = {r.track_id: r for r in (await s.execute(select(Lyrics).where(Lyrics.track_id.in_(part)))).scalars()}
-        for tid in part:
-            row = rows.get(tid)
-            if on:
-                if row is None:
-                    row = Lyrics(track_id=tid, offset_ms=0, pinned=False)
-                    s.add(row)
-                activate(row, None)
-                row.pinned, row.offset_ms = True, 0
-            elif row is not None and row.kind == "none":
-                await s.delete(row)  # the scan takes a track without a row as a new one
-    await s.flush()

@@ -18,7 +18,7 @@ if (-not $VersionName) {
 
 if ($VersionCode -le 0) {
     if ($VersionName -match '^(\d{4})\.(\d{1,2})\.(\d+)$') {
-        $VersionCode = [int]$Matches[1] * 10000 + [int]$Matches[2] * 100 + [int]$Matches[3]
+        $VersionCode = [int]$Matches[1] * 100000 + [int]$Matches[2] * 1000 + [int]$Matches[3]
     } else {
         $VersionCode = 1
     }

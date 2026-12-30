@@ -55,6 +55,58 @@ async def test_audio_features_extract_batch(hub_env, monkeypatch):
         await db.dispose()
 
 
+async def test_audio_features_ensure_algo_version_resets_once_and_is_idempotent(hub_env):
+    from app import audio_features, db
+    from app.models.base import utcnow
+    from app.models.library import Track, TrackFile
+    from app.models.system import AppSetting
+
+    db.init_engine()
+    try:
+        async with db.session_scope() as s:
+            t1 = Track(artist="A", title="Old Algo", fingerprint="a|old algo")
+            t2 = Track(artist="B", title="Unchecked", fingerprint="b|unchecked")
+            s.add_all([t1, t2])
+            await s.flush()
+            f1 = TrackFile(
+                track_id=t1.id, path="a/old.mp3", uid="uid-algo-1", main=True,
+                bpm=120, musical_key="Dm", features_checked_at=utcnow(),
+            )
+            f2 = TrackFile(track_id=t2.id, path="b/new.mp3", uid="uid-algo-2", main=True)
+            s.add_all([f1, f2])
+            await s.flush()
+            f1_id = f1.id
+
+        reset_first = await audio_features.ensure_algo_version()
+        assert reset_first == 1
+
+        async with db.session_scope() as s:
+            refreshed = await s.get(TrackFile, f1_id)
+            assert refreshed is not None
+            assert refreshed.bpm is None
+            assert refreshed.musical_key is None
+            assert refreshed.features_checked_at is None
+            setting = await s.get(AppSetting, audio_features.ALGO_SETTING_KEY)
+            assert setting is not None
+            assert setting.value_json.get("version") == audio_features.FEATURES_ALGO_VERSION
+
+        # Second call is a no-op returning 0 (and does not touch newly extracted values).
+        async with db.session_scope() as s:
+            refreshed = await s.get(TrackFile, f1_id)
+            assert refreshed is not None
+            refreshed.bpm = 128
+            refreshed.musical_key = "Am"
+            refreshed.features_checked_at = utcnow()
+
+        assert await audio_features.ensure_algo_version() == 0
+
+        async with db.session_scope() as s:
+            kept = await s.get(TrackFile, f1_id)
+            assert kept is not None and kept.bpm == 128 and kept.musical_key == "Am"
+    finally:
+        await db.dispose()
+
+
 async def test_vocal_pipeline_plain_to_word_wrong_lyrics_and_censor_hits(hub_env):
     from sqlalchemy import select
 

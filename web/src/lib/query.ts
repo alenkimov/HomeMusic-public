@@ -1,5 +1,5 @@
 import { hashKey, useQuery, type QueryKey } from '@tanstack/react-query';
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { errorMessage } from '../api/http';
 import { pageData } from './pageTiming';
 import {
@@ -84,11 +84,17 @@ export function useHubQuery<T>({
     queryClient.setQueryData<T>(keyRef.current, v);
   }, []);
 
-  return {
-    data: query.data,
-    error: query.data === undefined && query.error ? errorMessage(query.error) : undefined,
-    loading: enabled && query.data === undefined && (query.isPending || query.isFetching),
-    reload,
-    setData,
-  };
+  const error = query.data === undefined && query.error ? errorMessage(query.error) : undefined;
+  const loading = enabled && query.data === undefined && (query.isPending || query.isFetching);
+
+  return useMemo(
+    () => ({
+      data: query.data,
+      error,
+      loading,
+      reload,
+      setData,
+    }),
+    [query.data, error, loading, reload, setData],
+  );
 }

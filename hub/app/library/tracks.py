@@ -148,6 +148,16 @@ async def by_ref(s: AsyncSession, ref: str | None) -> Track | None:
     return (await tracks_by_refs(s, [ref])).get(ref)
 
 
+async def by_ids(s: AsyncSession, track_ids: Iterable[int]) -> dict[int, Track]:
+    """Batch-load `Track` rows keyed by ID without N+1 `s.get` calls."""
+    ids = list(dict.fromkeys(track_ids))
+    out: dict[int, Track] = {}
+    for k in range(0, len(ids), 500):
+        for t in (await s.execute(select(Track).where(Track.id.in_(ids[k:k + 500])))).scalars():
+            out[t.id] = t
+    return out
+
+
 async def tracks_by_refs(s: AsyncSession, refs: Iterable[str]) -> dict[str, Track]:
     refs = set(refs)
     if not refs:

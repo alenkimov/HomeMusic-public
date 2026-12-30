@@ -125,6 +125,39 @@ async def keeping(s: AsyncSession, user: User, track_id: int) -> tuple[bool, int
     return own_sandbox, others, who.get(user.id, [])
 
 
+async def keeping_many(
+    s: AsyncSession,
+    user: User,
+    tracks_by_id: dict[int, Track],
+) -> dict[int, tuple[bool, int, list[Playlist]]]:
+    """Batch version of `keeping` across preloaded `Track` objects without N+1 queries."""
+    if not tracks_by_id:
+        return {}
+    ids = list(tracks_by_id)
+    by_track: dict[int, dict[int, list[Playlist]]] = {tid: {} for tid in ids}
+    seen_pairs: dict[int, set[int]] = {tid: set() for tid in ids}
+    for k in range(0, len(ids), 500):
+        rows = (await s.execute(
+            select(PlaylistItem.track_id, Playlist)
+            .join(Playlist, Playlist.id == PlaylistItem.playlist_id)
+            .where(PlaylistItem.track_id.in_(ids[k:k + 500]), Playlist.kind.in_(KEEPING))
+            .order_by(Playlist.id)
+        )).all()
+        for tid, pl in rows:
+            if pl.id not in seen_pairs[tid]:
+                seen_pairs[tid].add(pl.id)
+                by_track[tid].setdefault(pl.user_id, []).append(pl)
+
+    can_delete = has_perm(user, "delete_files")
+    out: dict[int, tuple[bool, int, list[Playlist]]] = {}
+    for tid, t in tracks_by_id.items():
+        who = by_track[tid]
+        others = len([u for u in who if u != user.id])
+        may = True if can_delete else bool(t.personal_only and t.created_by == user.id and not others)
+        out[tid] = (may, others, who.get(user.id, []))
+    return out
+
+
 async def need_deletable_track(s: AsyncSession, user: User, track_id: int) -> Track:
     t = await s.get(Track, track_id)
     if t is None:

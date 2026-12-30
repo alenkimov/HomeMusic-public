@@ -76,8 +76,13 @@ async def start(s: AsyncSession, user_id: int, track_ids: list[int]) -> int:
 
     ids = list(dict.fromkeys(track_ids))
     busy = set((await s.execute(select(Upgrade.track_id).where(Upgrade.state.in_(OPEN)))).scalars())
-    files = await mains(s, ids)
-    tracks = [t for t in [await s.get(Track, i) for i in ids if i not in busy] if t is not None and wanted(files.get(t.id))]
+    wanted_ids = [i for i in ids if i not in busy]
+    files = await mains(s, wanted_ids)
+    by_id: dict[int, Track] = {}
+    for k in range(0, len(wanted_ids), 500):
+        for t in (await s.execute(select(Track).where(Track.id.in_(wanted_ids[k:k + 500])))).scalars():
+            by_id[t.id] = t
+    tracks = [t for i in wanted_ids if (t := by_id.get(i)) is not None and wanted(files.get(t.id))]
     tracks.sort(key=lambda t: (t.ref or "").partition(":")[0] not in CATALOGS)
     if not tracks:
         return 0
@@ -399,7 +404,25 @@ async def accept(s: AsyncSession, row: Upgrade, user_id: int, *, take_file: bool
 async def was(s: AsyncSession, row: Upgrade) -> LibraryEvent | None:
     """The file the track had before (its «trashed» event in the journal), while the trash folder keeps it."""
     event = await s.get(LibraryEvent, row.was_event_id) if row.was_event_id else None
-    return event if event is not None and files.kept(event) is not None else None
+    if event is None:
+        return None
+    return event if await asyncio.to_thread(files.kept, event) is not None else None
+
+
+def _kept_event_ids(events: list[LibraryEvent]) -> set[int]:
+    return {e.id for e in events if files.kept(e) is not None}
+
+
+async def revertible_ids(s: AsyncSession, rows: list[Upgrade]) -> set[int]:
+    """Batch version of `was(s, row) is not None` for replaced upgrade rows without N+1 DB or disk stat calls."""
+    event_ids = list({row.was_event_id for row in rows if row.state == "replaced" and row.was_event_id})
+    if not event_ids:
+        return set()
+    events: list[LibraryEvent] = []
+    for k in range(0, len(event_ids), 500):
+        events.extend((await s.scalars(select(LibraryEvent).where(LibraryEvent.id.in_(event_ids[k:k + 500])))).all())
+    kept_ids = await asyncio.to_thread(_kept_event_ids, events)
+    return {row.id for row in rows if row.state == "replaced" and row.was_event_id in kept_ids}
 
 
 async def revert(s: AsyncSession, row: Upgrade, user_id: int) -> None:

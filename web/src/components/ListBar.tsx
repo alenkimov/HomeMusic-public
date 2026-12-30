@@ -61,39 +61,6 @@ export function BarWindow({ icon, label, children }: { icon: IconName; label: st
   );
 }
 
-/** Inline desktop tags panel rendered directly beside the playlist cover inside `Hero`. */
-export function InlineTagsPanel({ tags, onClose }: { tags: ListTags; onClose: () => void }) {
-  const narrowed = filterActive(tags.filter);
-  return (
-    <div className="rounded-xl border border-line/70 bg-surface/90 p-4" role="region" aria-label="Фильтр по тегам">
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-          <span className="text-sm font-semibold">Теги</span>
-          <span className="text-xs text-dim">1 клик — включить · 2 — исключить</span>
-        </div>
-        <IconButton
-          icon="x"
-          size={16}
-          label="Свернуть панель тегов"
-          onClick={onClose}
-          className="!h-8 !w-8 text-muted hover:text-fg"
-        />
-      </div>
-      <div className="max-h-60 overflow-y-auto pr-1">
-        <TagFilterBody {...tags} wrap />
-      </div>
-      <div className="mt-3 flex items-center justify-between border-t border-line/60 pt-2.5 text-xs text-muted">
-        <span className="tabular-nums">{tags.count} из {tags.songIds.length}</span>
-        {narrowed && (
-          <button type="button" className="text-fg hover:underline" onClick={() => tags.onChange({})}>
-            Сбросить
-          </button>
-        )}
-      </div>
-    </div>
-  );
-}
-
 /** Unified sticky top bar for media pages (Artist, Album, Playlist, Liked, Selection, For You).
  * Renders a single full-width translucent backdrop instead of per-button circular pills,
  * shows the screen type (`kind`) beside Back (and smoothly reveals `title` on scroll),
