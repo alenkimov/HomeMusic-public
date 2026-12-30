@@ -90,7 +90,7 @@
    - Путь к папке музыки (`MUSIC_ROOT`; если Docker запущен внутри WSL2 Ubuntu,
      переведи Windows-путь `D:\Music` в `/mnt/d/Music`).
    - Доступ: только локальная сеть / свой домен (`direct`) / через VPS (`tunnel`).
-   - Нужны ли опциональные ключи сейчас (OpenRouter/Ollama, Telegram-бот,
+   - Нужны ли опциональные ключи сейчас (OpenRouter / Cloudflare AI, Telegram-бот,
      Google Drive бэкапы) — можно пропустить.
 
 3. Подготовь файлы и секреты:
@@ -105,16 +105,10 @@
    - Для `tunnel`: ДО запуска сгенерируй `gateway/tunnel/tunnel_key` и `known_hosts`,
      задай `COMPOSE_PROFILES=tunnel`, `VPS_HOST`, `PUBLIC_MUSIC_URL`, `PUBLIC_HUB_URL`
      и выведи команду `scp`/`ssh` для `gateway/vps/setup-vps.sh`.
-   - Если есть NVIDIA GPU ≥10 ГБ VRAM и нужен локальный перевод текстов — добавь
-     `ollama` в `COMPOSE_PROFILES`, задай `LYRICS_LLM_BASE_URL=http://ollama:11434/v1`
-     и `LYRICS_LLM_MODEL=gemma4:12b`.
-
 4. Запусти `docker compose up -d --build` и проверь стек:
    - Дождись `http://localhost:4533/ping` (200) и создай первого админа Navidrome
      через `POST http://localhost:4533/auth/createAdmin` с `username`/`password` из `.env`
      (403 = уже создан), затем проверь `POST /auth/login`.
-   - Если включён профиль `ollama` — выполни:
-     `docker exec homemusic_ollama ollama pull gemma4:12b`
    - Проверь: `GET http://localhost:8080/healthz` (`ok: true`, `navidrome: true`),
      `http://youtube-pot:4416/ping` (200) из `homemusic_hub`, и при наличии GPU —
      `http://localhost:8090/healthz` (200) из `homemusic_embedder`.
@@ -178,8 +172,8 @@ curl -fsS http://localhost:8080/healthz
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/assets/desktop-artist.webp" alt="Страница артиста из 6 каталогов с баннером и дискографией" width="100%" />
-      <br /><sub><strong>Единые дискографии из 6 каталогов:</strong> Spotify, Deezer, Яндекс Музыка, Apple Music, MusicBrainz и Hitmoz склеиваются в одну карточку артиста с широкими баннерами, сворачиванием тёзок, группировкой изданий (Deluxe / синглы / EP) и подпиской на новинки.</sub>
+      <img src="docs/assets/desktop-artist.webp" alt="Страница артиста из 5 каталогов с баннером и дискографией" width="100%" />
+      <br /><sub><strong>Единые дискографии из 5 каталогов:</strong> Spotify, Яндекс Музыка, Apple Music, MusicBrainz и Hitmoz склеиваются в одну карточку артиста с широкими баннерами, сворачиванием тёзок, группировкой изданий (Deluxe / синглы / EP) и подпиской на новинки.</sub>
     </td>
     <td width="50%" valign="top">
       <img src="docs/assets/desktop-tidy-censor.webp" alt="Наведение порядка, анализ аудио на GPU и интерактивная волна цензуры" width="100%" />
@@ -194,7 +188,7 @@ curl -fsS http://localhost:8080/healthz
   <tr>
     <td width="50%" valign="top">
       <img src="docs/assets/desktop-people.webp" alt="Раздел Люди: роли, онлайн-статус и совместимость вкусов" width="100%" />
-      <br /><sub><strong>Роли и квоты для семьи и друзей:</strong> <code>admin</code>, <code>moderator</code> (8 гранулярных прав в стиле Telegram) и <code>user</code> (лимиты треков/ГБ, песочница пользовательских загрузок, стоп-кран диска на 45 ГБ). Вход по инвайт-ссылкам <code>/invite/CODE</code> или по email через SMTP.</sub>
+      <br /><sub><strong>Роли и квоты для семьи и друзей:</strong> <code>admin</code>, <code>moderator</code> (8 гранулярных прав в стиле Telegram) и <code>user</code> (лимиты треков/ГБ, песочница пользовательских загрузок, стоп-кран диска на 45 ГБ). Регистрация по инвайтам <code>/invite/CODE</code> или почте, вход в 1 касание через <strong>Passkey</strong> и <strong>Telegram-бота</strong>, восстановление пароля через Telegram или почту в разделе «Безопасность».</sub>
     </td>
     <td width="50%" valign="top">
       <img src="docs/assets/desktop-profile.webp" alt="Профиль пользователя со статистикой и любимыми артистами" width="100%" />
@@ -252,7 +246,7 @@ curl -fsS http://localhost:8080/healthz
 #### Плеер, караоке и тексты
 - Пословное/послоговое караоке **60 fps** (дуэты, бэк-вокал, точки проигрышей, сдвиг `offset_ms`, ручной ввод LRC).
 - **14 источников текстов** (Spicy Lyrics, lrc.red, LyricsPlus, Karalyr, FkCensorData, Яндекс, Spotify, LRCLIB, Kugou, NetEase, QQ, Musixmatch, Genius, lyrics.ovh).
-- Литературный и фоновый **AI-перевод** (локальная Ollama Gemma 4 12B или OpenRouter / Cloudflare AI).
+- Живые и литературные **переводы песен** (`Amalgama-Lab`, `Genius`, пакетный конвейер `Helium` и облачный перевод по запросу через `Claude Haiku`).
 - Свайпы на мобильном (вправо → в очередь, влево → следующим), синхронизируемый shuffle по спискам, умный поиск с опечатками, `ё→е`, транслитом и раскладкой.
 
 </td>
@@ -278,7 +272,7 @@ curl -fsS http://localhost:8080/healthz
     <td width="50%" valign="top">
 
 #### Шаринг, сети и надёжность
-- **Telegram-бот:** отправка треков (автотранскод ≤ 50 МБ, текст, анонимный режим, кнопки `[ В очередь ] [ ❤️ ]`) и **плейлистов одним сообщением** (карточка с 2×2 коллажем или альбом до 5 треков).
+- **Telegram-бот:** вход в аккаунт в 1 касание с защитой от фишинга, сброс пароля по коду в личку, отправка треков (автотранскод ≤ 50 МБ, текст, анонимный режим, кнопки `[ В очередь ] [ ❤️ ]`) и **плейлистов одним сообщением** (карточка с 2×2 коллажем или медиагруппа треков).
 - Публичный виджет **«Сейчас играет»** (`/api/status/<token>/banner.svg`) для GitHub README / OBS.
 - Доступ снаружи (`direct` Caddy с `X-Accel-Redirect` или `tunnel` на VPS), прокси по сервисам + **dual-mode `proxy-manager`** с L7-телеметрией и `proxy-bridge` для WSL2.
 - Ночные бэкапы PostgreSQL/Navidrome локально и в **Google Drive** + восстановление одной командой (`restore-server.ps1`).
@@ -293,7 +287,7 @@ curl -fsS http://localhost:8080/healthz
 | Сервис | Каталог и поиск | Аудиофайлы | Метаданные и тексты | Импорт / прочее | Ключ или подписка |
 |---|---|---|---|---|---|
 | **Spotify** | Поиск, артисты, дискографии, счётчики, публичные плейлисты | — | Жанры, обложки, даты, `color-lyrics`; ISRC с аккаунтом | Импорт лайков, плейлистов, истории | Бесплатно (гостевой доступ без входа; аккаунт для ISRC/импорта) |
-| **Deezer** | Поиск, артисты, дискографии, альбомы | 30-с превью (для `embedder`) | ISRC, UPC, жанры, обложки, даты | — | Бесплатно, без ключа |
+| **Deezer** | Рекомендации для «Моей волны» | 30-с превью (для `embedder`) | — | — | Бесплатно, без ключа |
 | **Яндекс Музыка** | Поиск, артисты, дискографии, оригинальная кириллица | **FLAC / MP3 320** | Жанры, обложки, `explicit`, синхр. LRC | Импорт лайков, плейлистов, альбомов | Каталог бесплатно; файлы — с подпиской Яндекс Плюс |
 | **Apple Music / iTunes** | Поиск, артисты, дискографии, сверка изданий | — | ISRC, UPC, жанры, обложки, `explicit` | — | Бесплатно, без ключа (`amp-api`) |
 | **MusicBrainz** | Записи, артисты, восстановление альбомов | — | MBID, ISRC, связи релизов | — | Бесплатно, без ключа |
@@ -312,16 +306,16 @@ curl -fsS http://localhost:8080/healthz
 
 ## Локальный ИИ на GPU
 
-Все аудио-нейросети работают локально в контейнере `embedder` — без облачных лимитов, тарифов и отправки вашей медиатеки наружу.
+Все 6 аудио-нейросетей работают локально в контейнере `embedder` — без облачных лимитов, тарифов и отправки вашей медиатеки наружу.
 
 | Модель | Контейнер | Вес | Задача |
 |---|---|---|---|
-| **OpenMuQ/MuQ-MuLan-large** | `embedder` | ~2,5 ГБ | 512-dim аудио↔текст эмбеддинги: «Моя волна», Taste Model v2, теги настроения/контекста, 2D-карта вкусов, поиск кросс-версий |
-| **BS-RoFormer Revive V3e** | `embedder` | ~640 МБ | Отделение вокала (~13 дБ SDR): детекция инструменталов, обрезанных файлов и аудиоцензуры |
-| **Whisper large-v3-turbo** | `embedder` | ~1,6 ГБ | Распознавание текста (~99 языков), определение языка, поиск неверных текстов (`wrong_lyrics`) |
-| **Silero VAD** | `embedder` | ~2 МБ | Отсечение инструментальных проигрышей до распознавания речи |
-| **Meta MMS-300M Forced Aligner** | `embedder` | ~1,2 ГБ | Пословное выравнивание (±20–50 мс, 1 130 языков): апгрейд в караоке 60 fps, калибровка сдвига, точные границы слов цензуры |
-| **Gemma 4 12B** *(опционально)* | `ollama` | ~7,5 ГБ | Литературный и фоновый перевод текстов песен (`COMPOSE_PROFILES=ollama`) |
+| **OpenMuQ/MuQ-MuLan-large** | `embedder` (`bf16` / `fp16`) | ~2,5 ГБ | 512-dim аудио↔текст эмбеддинги (~30 треков/с в `bf16`): «Моя волна», Taste Model v2, теги настроения/контекста, 2D-карта вкусов, поиск кросс-версий |
+| **BS-RoFormer Revive V3e** | `embedder` (`fp16`) | ~610 МБ | Отделение вокала (~13 дБ SDR): детекция инструменталов, обрезанных файлов и аудиоцензуры |
+| **Whisper large-v3-turbo** | `embedder` (`fp16` batch=16) | ~1,6 ГБ | Распознавание текста (~99 языков, ~1 с/трек), определение языка, проверка неверных текстов (`wrong_lyrics`) |
+| **Silero VAD** | `embedder` | ~2 МБ | Отсечение инструментальных проигрышей до распознавания речи (с автоповтором без VAD на плотном вокале) |
+| **Meta MMS-300M Forced Aligner** | `embedder` (`fp16` CTC) | ~1,2 ГБ | Пословное выравнивание (±20–50 мс, 1 130 языков): апгрейд в караоке 60 fps, калибровка сдвига, точные границы слов цензуры |
+| **Beat This! (`final0`)** | `embedder` (GPU + DSP) | ~78 МБ | Нейросетевой расчёт точного BPM для DJ-кроссфейда (~77 мс/трек на GPU, без октавных ошибок) в паре с лог-частотной гармонической хромаграммой (`EDMA`) для музыкальной тональности |
 
 > [!TIP]
 > **Общая видеокарта и работа без GPU:** перед каждой задачей `embedder` проверяет реальную загрузку через `nvidia-smi` — если вы запустили игру или 3D-приложение (>4 ГБ VRAM сторонних программ или >25% нагрузки), модели мгновенно выгружаются из видеопамяти и фон встаёт на паузу (плюс можно включить ночное окно, например `01:00–08:00`). Видеокарта **не обязательна**: без `embedder` Хаб работает полностью, строя миксы и волну по каталогам, Last.fm и истории прослушиваний.
@@ -338,8 +332,8 @@ flowchart LR
     API & WRK --> PG[("PostgreSQL 17")]
     API & WRK --> ND["Navidrome<br/>сканирование · стрим"]
     WRK --> POT["youtube-pot<br/>PO-токены"]
-    WRK -.->|"опц. GPU"| EMB["embedder<br/>5 аудио-моделей"]
-    WRK -.->|"опц. GPU / API"| LLM["Ollama / OpenRouter<br/>перевод · tidy AI"]
+    WRK -.->|"опц. GPU"| EMB["embedder<br/>6 аудио-моделей"]
+    API & WRK -.->|"опц. API"| LLM["OpenRouter / Cloudflare AI<br/>перевод по запросу · tidy AI"]
 ```
 
 Хаб разделён на два процесса (`hub` для мгновенного отклика приложений и `hub-worker` для тяжёлых загрузок, `ffmpeg`, `fpcalc` и фоновых циклов) — массовый импорт тысяч треков не тормозит плеер. Подробнее об инвариантах и потоках данных — в [ARCHITECTURE.md](ARCHITECTURE.md), спецификация API — в [hub/API.md](hub/API.md), ADR — в [docs/adr/](docs/adr/).
@@ -352,8 +346,8 @@ flowchart LR
 |---|---|
 | [Установка и эксплуатация](docs/deployment.md) | Ручной запуск на Windows (WSL2 / Docker Desktop), Linux, macOS, запуск без GPU, `HomeMusic.bat`, автообновление `update-server.ps1`, `diag.py` |
 | [Доступ снаружи и прокси](docs/remote-access.md) | Режим `direct` (Caddy HTTPS + `X-Accel-Redirect`), обратный SSH-туннель на VPS (`setup-vps.sh` и откат), `proxy-manager` и `proxy-bridge` |
-| [ИИ-модели и GPU](docs/ai-and-gpu.md) | Настройка `embedder`, GPU Game Guard, политика фона, бенчмарк, OpenRouter / Cloudflare AI и локальная Ollama (`gemma4:12b`) |
-| [Интеграции, Telegram и бэкапы](docs/integrations.md) | Telegram-бот (треки, плейлисты, группы), SMTP-регистрация, Last.fm/ListenBrainz, YouTube cookies, бэкапы в Google Drive и `restore-server.ps1` |
+| [ИИ-модели и GPU](docs/ai-and-gpu.md) | Настройка `embedder` (6 локальных аудио-моделей, `bf16`), GPU Game Guard, политика фона, бенчмарк, OpenRouter и Cloudflare AI |
+| [Интеграции, Telegram и бэкапы](docs/integrations.md) | Telegram-бот (вход в 1 касание, сброс пароля, треки, плейлисты, группы), SMTP, Last.fm/ListenBrainz, YouTube cookies, бэкапы в Google Drive и `restore-server.ps1` |
 | [Клиенты и виджеты](docs/clients.md) | Приложения для Android (`.apk`), iPhone (`.ipa`) и Windows (`.exe`), сборка без Mac и Android Studio, Windows Tray Monitor + Discord RPC, SVG-баннер «Сейчас играет», Subsonic-клиенты |
 | [Разработка и тесты](docs/development.md) | `scripts/dev.sh`, `docker-compose.dev.yml`, фронтенд с мок-API, pytest Хаба/embedder, `scripts/strict.py` и правила релизов |
 | [История изменений](CHANGELOG.md) | Все релизы в формате CalVer (текущая версия в [VERSION](VERSION)) |

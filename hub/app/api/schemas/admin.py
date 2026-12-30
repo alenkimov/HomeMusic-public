@@ -45,6 +45,14 @@ class UserAccessIn(Schema):
     quotas: QuotaOverridesIn | None = None
 
 
+class AdminResetPasswordIn(Schema):
+    new_password: str | None = Field(default=None, max_length=256)
+
+
+class AdminResetPasswordOut(Schema):
+    temporary_password: str
+
+
 class InviteIn(Schema):
     note: str = Field("", max_length=128)
     days: int | None = Field(None, ge=1, le=90)  # default INVITE_DAYS

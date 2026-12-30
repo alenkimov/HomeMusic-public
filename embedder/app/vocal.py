@@ -26,7 +26,7 @@ import numpy as np
 
 from .audio import AudioError, _run
 from .config import Settings
-from .models import GpuBusy, _drop_page_cache, ensure_gpu_idle, gpu_status, own_gpu_mb, pick_device
+from .models import GpuBusy, _drop_page_cache, ensure_gpu_idle, gpu_status, own_gpu_mb, pick_device, trim_process_memory
 from .vocal_align import (
     WHISPER_SR,
     AlignmentOut,
@@ -195,6 +195,7 @@ class VocalEngine:
                 torch = importlib.import_module("torch")
                 torch.cuda.empty_cache()
             self._device = None
+            trim_process_memory()
             log.info("vocal models unloaded")
 
     async def unload(self) -> None:
@@ -257,19 +258,7 @@ class VocalEngine:
         self._device = device
         return roformer, chunk_size, asr, mms_bundle, device
 
-    def _transcribe_sync(self, vocal_16k: np.ndarray, asr, language: str | None) -> tuple[list[WordStamp], str | None]:
-        lang_arg = language if language in ("ru", "en", "ja", "uk", "ko", "zh", "de", "fr", "es", "it") else None
-        batch_size = WHISPER_BATCH_CUDA if self._device == "cuda" else 4
-        segments, info = asr.transcribe(
-            vocal_16k,
-            batch_size=batch_size,
-            language=lang_arg,
-            task="transcribe",
-            word_timestamps=True,
-            vad_filter=True,
-            vad_parameters={"min_silence_duration_ms": 500},
-            condition_on_previous_text=False,
-        )
+    def _collect_segments(self, segments) -> list[WordStamp]:
         words: list[WordStamp] = []
         for seg in segments:
             seg_text = str(getattr(seg, "text", "") or "")
@@ -288,13 +277,57 @@ class VocalEngine:
                     else:
                         self._append_distributed(words, toks, s_ms, e_ms)
                 continue
-            toks = _tokenize_line(str(getattr(seg, "text", "") or ""))
+            toks = _tokenize_line(seg_text)
             if not toks:
                 continue
             s_ms = max(0, round(float(seg.start) * 1000))
             e_ms = max(s_ms + len(toks) * 80, round(float(seg.end) * 1000))
             self._append_distributed(words, toks, s_ms, e_ms)
+        return words
+
+    def _transcribe_sync(
+        self,
+        vocal_16k: np.ndarray,
+        asr,
+        language: str | None,
+        *,
+        lyrics_lines: list[str] | None = None,
+    ) -> tuple[list[WordStamp], str | None]:
+        lang_arg = language if language in ("ru", "en", "ja", "uk", "ko", "zh", "de", "fr", "es", "it") else None
+        batch_size = WHISPER_BATCH_CUDA if self._device == "cuda" else 4
+        segments, info = asr.transcribe(
+            vocal_16k,
+            batch_size=batch_size,
+            language=lang_arg,
+            task="transcribe",
+            word_timestamps=True,
+            vad_filter=True,
+            vad_parameters={"min_silence_duration_ms": 500},
+            condition_on_previous_text=False,
+        )
+        words = self._collect_segments(segments)
         detected = lang_arg or (getattr(info, "language", None) or None)
+        # Silero VAD can strip sustained singing completely on isolated stems; retry unbatched without VAD when sparse.
+        needs_retry = self._whisper_model is not None and (
+            len(words) < 25 or (bool(lyrics_lines) and whisper_match_ratio(lyrics_lines or [], words) < 0.35)
+        )
+        if needs_retry and self._whisper_model is not None:
+            raw_segments, raw_info = self._whisper_model.transcribe(
+                vocal_16k,
+                language=detected or lang_arg,
+                task="transcribe",
+                word_timestamps=True,
+                vad_filter=False,
+                condition_on_previous_text=False,
+            )
+            raw_words = self._collect_segments(raw_segments)
+            if lyrics_lines:
+                if whisper_match_ratio(lyrics_lines, raw_words) > whisper_match_ratio(lyrics_lines, words):
+                    words = raw_words
+                    detected = detected or (getattr(raw_info, "language", None) or None)
+            elif len(raw_words) > len(words):
+                words = raw_words
+                detected = detected or (getattr(raw_info, "language", None) or None)
         return words, detected
 
     @staticmethod
@@ -432,7 +465,7 @@ class VocalEngine:
                 vocal_16k = _resample_linear(vocal_44k, DEMUCS_SR, WHISPER_SR)
                 if ratio < VOCAL_RATIO_INSTRUMENTAL:
                     return ratio, vocal_16k, [], None, None, None
-                words, lang = self._transcribe_sync(vocal_16k, asr, language)
+                words, lang = self._transcribe_sync(vocal_16k, asr, language, lyrics_lines=lyrics_lines)
                 trim: TrimSpan | None = None
                 forced_spans: list[tuple[int, int]] | None = None
                 if lyrics_lines:

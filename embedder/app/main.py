@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field, model_validator
 from .audio import AudioError, decode, library_path
 from .config import Settings
 from .db import Store
-from .features import extract_features
+from .features import BeatEngine
 from .geometry import MAX_DIM, Geometry, facet_cosines, facets, fit_axes, nearest, project
 from .geometry import similarity as similarity_v2
 from .models import Model, gpu_status, load_model
@@ -379,15 +379,22 @@ def create_app(settings: Settings | None = None, factory: Callable[[Settings], M
         if n := store.recover():
             logging.getLogger("embedder").info("%d items back in the queue after a restart", n)
         vocal = VocalEngine(settings)
+        beat = BeatEngine(settings)
         engine = Engine(settings, factory, name=model_name(settings), before_load=vocal.unload)
         client = httpx.AsyncClient(timeout=settings.download_timeout_s, follow_redirects=True)
         # the sample rate is the model's; known without loading it
         sr = 8000 if settings.model == "fake" else 24000
-        worker = Worker(settings, store, engine, client, sr, on_idle=vocal.maybe_unload)
+
+        async def on_idle() -> None:
+            await vocal.maybe_unload()
+            await beat.maybe_unload()
+
+        worker = Worker(settings, store, engine, client, sr, on_idle=on_idle)
         app.state.store, app.state.engine, app.state.worker, app.state.index = store, engine, worker, Index()
         app.state.geometry = Geometry(rebuild_frac=settings.geometry_rebuild_frac)
         app.state.text_cache = {}
         app.state.vocal = vocal
+        app.state.beat = beat
         task = None if settings.disable_worker else asyncio.create_task(worker.run())
         try:
             yield
@@ -398,6 +405,7 @@ def create_app(settings: Settings | None = None, factory: Callable[[Settings], M
                     await task
             await client.aclose()
             app.state.vocal.close()
+            app.state.beat.close()
             if engine.model:
                 engine.model.close()
             app.state.geometry.clear()
@@ -567,14 +575,15 @@ def create_app(settings: Settings | None = None, factory: Callable[[Settings], M
         return ClassifyOut(model=name, scores=scores_out, zscores=z_out, missing=missing)
 
     @app.post("/features", response_model=FeaturesOut, dependencies=[Depends(auth)])
-    async def features(body: FeaturesIn):
+    async def features(body: FeaturesIn, st=Depends(state)):
         results: dict[str, FeatureOut] = {}
         failed: list[str] = []
+        beat: BeatEngine = st.beat
         for item in body.items:
             try:
                 full = library_path(settings.music_root, item.path)
                 wav = await decode(full, sr=22050, clip_s=60.0)
-                bpm, key = await asyncio.to_thread(extract_features, wav, sr=22050)
+                bpm, key = await beat.extract(wav, sr=22050)
                 results[item.key] = FeatureOut(bpm=bpm, musical_key=key)
             except (AudioError, OSError, ValueError):
                 failed.append(item.key)

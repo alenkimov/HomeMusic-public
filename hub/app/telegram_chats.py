@@ -22,12 +22,12 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from app import favorites, favorites_liked, playback_queue, telegram
+from app import account_security, favorites, favorites_liked, playback_queue, telegram
 from app.config import get_settings
 from app.db import session_scope
 from app.errors import EXTERNAL_ERRORS
 from app.events import bus
-from app.models.accounts import User
+from app.models.accounts import AuthChallenge, User
 from app.models.base import utcnow
 from app.models.integrations import TelegramAccount, TelegramGroup
 from app.models.library import Track
@@ -39,6 +39,8 @@ GROUP_KINDS = ("group", "supergroup", "channel")
 POLL_S = 25
 _LINK_TTL = timedelta(minutes=15)
 _LINK = re.compile(r"hm_[A-Za-z0-9_-]{32}")
+_LOGIN = re.compile(r"login_[A-Za-z0-9_-]{32}")
+_AUTH_BUTTON = re.compile(r"(tg_auth_ok|tg_auth_no):([a-f0-9]{24}):([a-f0-9]{16})")
 _TRACK_BUTTON = re.compile(r"(like|queue):([1-9][0-9]{0,18}):[a-f0-9]{32}")
 _PLAYLIST_BUTTON = re.compile(r"(pl_like|pl_queue):([1-9][0-9]{0,18}):[a-f0-9]{32}")
 _TG_ERRORS = (TelegramAPIError, TimeoutError, OSError)
@@ -314,13 +316,74 @@ async def groups(s: AsyncSession, shared: telegram.SharedBot, telegram_id: str, 
     return sorted((row for row, yes in zip(rows, allowed, strict=True) if yes), key=lambda row: row.title.casefold())
 
 
-async def _private(s: AsyncSession, shared: telegram.SharedBot, msg: Any) -> str | None:
+async def _handle_login_start(
+    s: AsyncSession,
+    shared: telegram.SharedBot,
+    tg_id: str,
+    code: str,
+) -> tuple[str, InlineKeyboardMarkup | None]:
+    user = await s.scalar(
+        select(User)
+        .join(TelegramAccount, TelegramAccount.user_id == User.id)
+        .where(TelegramAccount.bot_id == shared.id, TelegramAccount.telegram_id == tg_id)
+    )
+    if user is None:
+        return (
+            "Этот Telegram ещё не привязан к аккаунту HomeMusic. "
+            "Сначала войдите по логину и паролю и подключите Telegram в разделе Настройки → Безопасность.",
+            None,
+        )
+    chal = await s.scalar(
+        select(AuthChallenge)
+        .where(
+            AuthChallenge.id == _digest(code),
+            AuthChallenge.kind == "tg_login",
+            AuthChallenge.expires_at > utcnow(),
+        )
+        .with_for_update()
+    )
+    if chal is None or str((chal.payload or {}).get("status") or "") != "pending":
+        return "Ссылка для входа устарела. Нажмите «Войти через Telegram» в HomeMusic ещё раз.", None
+    if chal.user_id is not None and chal.user_id != user.id:
+        return "Эта ссылка уже открыта другим аккаунтом. Запросите новую ссылку в HomeMusic.", None
+    chal.user_id = user.id
+    device = str((chal.payload or {}).get("device") or "Браузер")
+    markup = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="✅ Подтвердить вход",
+                    callback_data=account_security.tg_auth_button_data(chal.id, True),
+                ),
+                InlineKeyboardButton(
+                    text="❌ Отклонить",
+                    callback_data=account_security.tg_auth_button_data(chal.id, False),
+                ),
+            ]
+        ]
+    )
+    text = (
+        f"Вход в HomeMusic\n"
+        f"Аккаунт: {user.nd_username}\n"
+        f"Устройство: {device}\n\n"
+        "Подтвердите вход, только если это вы только что нажали кнопку на экране входа."
+    )
+    return text, markup
+
+
+async def _private(
+    s: AsyncSession,
+    shared: telegram.SharedBot,
+    msg: Any,
+) -> tuple[str, InlineKeyboardMarkup | None] | None:
     sender = msg.from_user
     if sender is None or sender.is_bot or sender.id != msg.chat.id:
         return None
     text = (msg.text or "").split(maxsplit=1)
     is_start = bool(text and text[0].lower() in ("/start", f"/start@{shared.username.lower()}"))
     tg_id = str(sender.id)
+    if is_start and len(text) == 2 and _LOGIN.fullmatch(text[1].strip()):
+        return await _handle_login_start(s, shared, tg_id, text[1].strip())
     existing = aliased(TelegramAccount)
     occupied = select(existing.user_id).where(existing.bot_id == shared.id, existing.telegram_id == tg_id).exists()
     if is_start and len(text) == 2 and _LINK.fullmatch(text[1].strip()):
@@ -331,17 +394,22 @@ async def _private(s: AsyncSession, shared: telegram.SharedBot, msg: Any) -> str
                 .values(telegram_id=tg_id, name=telegram.chat_name(msg.chat)[:128], link_digest=None, link_expires_at=None)
                 .returning(TelegramAccount.user_id))
         if await s.scalar(stmt) is not None:
-            return "Telegram подключён. Теперь в HomeMusic можно отправлять треки в этот чат."
+            return "Telegram подключён. Теперь в HomeMusic можно отправлять треки в этот чат.", None
         if await s.scalar(select(existing.user_id).where(existing.bot_id == shared.id, existing.telegram_id == tg_id)):
-            return "Этот Telegram уже подключён к HomeMusic."
-        return "Ссылка для подключения устарела. Откройте новую в HomeMusic → Меню → Telegram."
+            return "Этот Telegram уже подключён к HomeMusic.", None
+        return "Ссылка для подключения устарела. Откройте новую в HomeMusic → Меню → Telegram.", None
     linked = await s.scalar(select(existing.user_id).where(existing.bot_id == shared.id, existing.telegram_id == tg_id))
     if linked:
-        return "Telegram уже подключён. Отправляйте треки через «Поделиться» в HomeMusic." if is_start else None
-    return "Чтобы получать треки, откройте HomeMusic → Меню → Telegram и нажмите «Открыть бота»."
+        return ("Telegram уже подключён. Отправляйте треки через «Поделиться» в HomeMusic.", None) if is_start else None
+    return "Чтобы получать треки, откройте HomeMusic → Меню → Telegram и нажмите «Открыть бота».", None
 
 
-async def _apply(s: AsyncSession, shared: telegram.SharedBot, bot: Bot, item: Update) -> tuple[int, str] | None:
+async def _apply(
+    s: AsyncSession,
+    shared: telegram.SharedBot,
+    bot: Bot,
+    item: Update,
+) -> tuple[int, str, InlineKeyboardMarkup | None] | None:
     if event := item.my_chat_member:
         kind = _plain(event.chat.type)
         if kind in GROUP_KINDS:
@@ -355,7 +423,7 @@ async def _apply(s: AsyncSession, shared: telegram.SharedBot, bot: Bot, item: Up
     kind = _plain(msg.chat.type)
     if kind == "private":
         reply = await _private(s, shared, msg)
-        return (msg.chat.id, reply) if reply else None
+        return (msg.chat.id, reply[0], reply[1]) if reply else None
     if msg.migrate_to_chat_id:
         row = await s.scalar(select(TelegramGroup).where(*_lookup(shared, msg.chat.id)))
         if row is not None:
@@ -376,11 +444,11 @@ async def _apply(s: AsyncSession, shared: telegram.SharedBot, bot: Bot, item: Up
     return None
 
 
-async def _reply(bot: Bot, chat_id: int, text: str) -> None:
-    url = get_settings().public_hub_url.rstrip("/")
-    markup = None
-    if url.startswith(("http://", "https://")):
-        markup = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Открыть HomeMusic", url=url + "/#/more")]])
+async def _reply(bot: Bot, chat_id: int, text: str, markup: InlineKeyboardMarkup | None = None) -> None:
+    if markup is None:
+        url = get_settings().public_hub_url.rstrip("/")
+        if url.startswith(("http://", "https://")):
+            markup = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Открыть HomeMusic", url=url + "/#/more")]])
     try:
         await bot.send_message(chat_id=chat_id, text=text, reply_markup=markup)
     except _TG_ERRORS:
@@ -472,8 +540,73 @@ async def _track_action(s: AsyncSession, shared: telegram.SharedBot, query: Call
     return user.id, "Добавлено в Любимое"
 
 
+async def _auth_action(s: AsyncSession, shared: telegram.SharedBot, query: CallbackQuery) -> tuple[str, str | None]:
+    data = query.data or ""
+    match = _AUTH_BUTTON.fullmatch(data)
+    if not match or query.from_user.is_bot:
+        return "Кнопка недоступна", None
+    user = await s.scalar(
+        select(User)
+        .join(TelegramAccount, TelegramAccount.user_id == User.id)
+        .where(TelegramAccount.bot_id == shared.id, TelegramAccount.telegram_id == str(query.from_user.id))
+    )
+    if user is None:
+        return "Подключите Telegram в HomeMusic → Настройки → Безопасность", None
+    action, short_id, _ = match.groups()
+    approve = action == "tg_auth_ok"
+    chal = await s.scalar(
+        select(AuthChallenge)
+        .where(
+            AuthChallenge.kind == "tg_login",
+            AuthChallenge.id.like(f"{short_id}%"),
+            AuthChallenge.user_id == user.id,
+            AuthChallenge.expires_at > utcnow(),
+        )
+        .with_for_update()
+    )
+    if chal is None or not account_security.verify_tg_auth_button_data(data, chal.id, approve):
+        return "Запрос на вход устарел", None
+    if str((chal.payload or {}).get("status") or "") != "pending":
+        return "Этот запрос уже обработан", None
+    chal.payload = {**(chal.payload or {}), "status": "approved" if approve else "rejected"}
+    msg = (
+        f"✅ Вход в HomeMusic ({user.nd_username}) подтверждён. Вернитесь в приложение."
+        if approve
+        else "❌ Запрос на вход отклонён."
+    )
+    return msg, msg
+
+
+async def _answer_auth_button(shared: telegram.SharedBot, bot: Bot, query: CallbackQuery) -> None:
+    edited: str | None = None
+    try:
+        async with session_scope() as s:
+            answer, edited = await _auth_action(s, shared, query)
+    except (*EXTERNAL_ERRORS, SQLAlchemyError, ValueError) as exc:
+        log.warning("telegram: auth button failed: %s", type(exc).__name__)
+        answer = "Не удалось обработать вход. Попробуйте ещё раз"
+    try:
+        await bot.answer_callback_query(callback_query_id=query.id, text=answer, request_timeout=5)
+    except _TG_ERRORS:
+        log.info("telegram: could not answer auth button")
+    if edited and query.message is not None:
+        try:
+            await bot.edit_message_text(
+                chat_id=query.message.chat.id,
+                message_id=query.message.message_id,
+                text=edited,
+                reply_markup=None,
+                request_timeout=5,
+            )
+        except _TG_ERRORS:
+            log.info("telegram: could not edit auth message")
+
+
 async def _answer_track_button(shared: telegram.SharedBot, bot: Bot, query: CallbackQuery) -> None:
     data = query.data or ""
+    if data.startswith(("tg_auth_ok:", "tg_auth_no:")):
+        await _answer_auth_button(shared, bot, query)
+        return
     is_playlist = data.startswith(("pl_like:", "pl_queue:"))
     enqueue_item = data.startswith(("queue:", "pl_queue:"))
     try:

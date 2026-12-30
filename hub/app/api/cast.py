@@ -10,7 +10,7 @@ from pydantic import Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.background import BackgroundTask
 
-from app import activity, cast, listen, now_playing
+from app import activity, cast, links, listen, now_playing
 from app.api.listen import accel_path
 from app.auth import current_user
 from app.db import get_session
@@ -44,8 +44,10 @@ class CastMediaOut(Schema):
 
 
 def _public_origin(request: Request) -> str:
-    proto = request.headers.get("x-forwarded-proto") or request.url.scheme or "https"
-    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
+    if configured := links.public_origin():
+        return configured.rstrip("/")
+    proto = request.url.scheme or "https"
+    host = request.headers.get("host") or request.url.netloc
     return f"{proto}://{host}".rstrip("/") if host else ""
 
 

@@ -334,12 +334,18 @@ async def put_photo(artist_id: int, body: ChoiceIn, user: User = Depends(require
     return await _looks(s, user, a)
 
 
+ARTIST_IMAGE_MAX_BYTES = 10 * 1024 * 1024
+
+
 @router.post("/{artist_id}/photo", response_model=ArtistLooksOut)
 async def upload_photo(artist_id: int, file: UploadFile = File(...), user: User = Depends(require_perm("edit_artwork")),
                        s: AsyncSession = Depends(get_session, scope="function")):
     a = await _artist(s, artist_id)
+    raw = await file.read(ARTIST_IMAGE_MAX_BYTES + 1)
+    if len(raw) > ARTIST_IMAGE_MAX_BYTES:
+        raise HTTPException(413, "Картинка слишком большая (максимум 10 МБ)")
     try:
-        await looks.choose_photo(s, user.id, a, "own", await file.read())
+        await looks.choose_photo(s, user.id, a, "own", raw)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
     return await _looks(s, user, a)
@@ -362,8 +368,11 @@ async def put_banner(artist_id: int, body: ChoiceIn, user: User = Depends(requir
 async def upload_banner(artist_id: int, file: UploadFile = File(...), user: User = Depends(require_perm("edit_artwork")),
                         s: AsyncSession = Depends(get_session, scope="function")):
     a = await _artist(s, artist_id)
+    raw = await file.read(ARTIST_IMAGE_MAX_BYTES + 1)
+    if len(raw) > ARTIST_IMAGE_MAX_BYTES:
+        raise HTTPException(413, "Картинка слишком большая (максимум 10 МБ)")
     try:
-        await looks.choose_banner(s, user.id, a, "own", await file.read())
+        await looks.choose_banner(s, user.id, a, "own", raw)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
     return await _looks(s, user, a)

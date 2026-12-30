@@ -6,8 +6,10 @@ change to something described here changes this file in the same commit.
 
 ## The parts
 
-- **Hub** (`hub/`, FastAPI + PostgreSQL) — everything the user does: the library, playlists, search, listening,
-  downloads, transfers, mixes, the admin's pages. It also answers as a Subsonic server (`/rest`).
+- **Hub** (`hub/`, FastAPI + PostgreSQL) — everything the user does: accounts and `/settings/security` (Passkeys,
+  anti-phishing 1-tap Telegram bot login, Telegram/SMTP password recovery synchronized with Navidrome, and a 60 s
+  bounded in-memory session cache on safe `GET`/`HEAD` invalidated over `relay`), the library, playlists, search,
+  listening, downloads, transfers, mixes, the admin's pages. It also answers as a Subsonic server (`/rest`).
 - **Web app** (`web/`, React PWA) — built into the Hub's image and served by it.
 - **Navidrome** — only a player of files: it scans the library folder and streams. It owns nothing the Hub cares
   about; the Hub mirrors to it what third-party Subsonic apps should see (playlists, ♥ as stars).
@@ -105,12 +107,17 @@ with its stack (`app/watchdog.py`): the first thing to look at when the Hub «fr
 ## Listening
 
 `GET /api/listen?ref=` picks what plays (`app/listen/`): the library's file; else a file of the sources, found as
-a download would find it and streamed through the Hub while it is fetched; the pick is remembered, and the file is
+a download would find it (racing providers with a bounded hedged grace window, isolating YouTube re-upload searches
+into their own slot pool, and capping tap-time Cyrillic original lookups) and streamed through the Hub while it is
+fetched; the pick is remembered, and the file is
 kept on the server 30 days / 30 GB (`stream.json` next to it, so the other process and a restart find it). The
 audio is sent by **Caddy**, not by Python: the Hub checks who asks and answers with the file's place only
 (`X-Accel-Redirect`, `accel_path`); Caddy reads it from the folders mounted under `/srv/_files` with the ranges a
-seek asks for. A browser that does not play a file's format gets a copy (`light.py`): Safari gets Opus put into MP4
-as it is (iOS 17+), else AAC — Safari is never trusted with Ogg.
+seek asks for. A browser that does not play a file's format, or a mobile listener asking for `q=mobile`, gets a
+pre-warmed copy (`light.py`, 25 GiB cap, warming both `.m4a` and `.opus` in the background; cold taps fall back
+immediately to the original stream if the light copy is not ready within 50 ms): Safari gets Opus put into MP4
+as it is (iOS 17+), else AAC — Safari is never trusted with Ogg. Mobile clients defer lookahead prefetching of the
+next track until active playback reaches `playing`, keeping tap-time bandwidth focused on the tapped song.
 
 Ordinary web browsers act as a lightweight streaming player without gigabyte offline audio caching (`offlineSupported()`
 requires a native app wrapper). Full device offline storage runs in the three native apps in compact `q=mobile`

@@ -56,8 +56,16 @@ export function accountHeaders(accept: string): Record<string, string> {
   return apiAccount == null ? { Accept: accept } : { Accept: accept, 'X-HomeMusic-Account': String(apiAccount) };
 }
 
+const UNAUTH_EXEMPT_PREFIXES = [
+  '/api/auth/login',
+  '/api/auth/register',
+  '/api/auth/email/',
+  '/api/auth/password/',
+  '/api/auth/telegram/',
+] as const;
+
 export function onUnauthorized(path: string) {
-  if (!path.startsWith('/api/auth/login') && !path.startsWith('/api/auth/register') && !path.startsWith('/api/auth/email/')) {
+  if (!UNAUTH_EXEMPT_PREFIXES.some((prefix) => path.startsWith(prefix))) {
     window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
   }
 }

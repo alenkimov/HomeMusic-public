@@ -54,6 +54,10 @@ def _file_ident(c: Choice) -> str:
     return f"{c.ref}|{cand.provider}:{cand.provider_id}" if cand else f"{c.ref}|{c.kind}"
 
 
+def _light_encoding(cant: frozenset[str]) -> light.Encoding:
+    return light.AAC if "ogg" in cant else light.OPUS
+
+
 async def _playable_encoding(src: Path, ident: str, can: frozenset[str]) -> light.Encoding:
     """What a file the player cannot play is made into: Opus is put into MP4 as it is where the player plays that."""
     if "opus-mp4" in can and await light.codec(src, ident) == "opus":
@@ -76,25 +80,25 @@ async def _light_source(c: Choice) -> tuple[Path, str] | None:
     return (cp.path, _file_ident(c)) if cp.done else None
 
 
-async def _make_playable(c: Choice, cant: frozenset[str], can: frozenset[str]) -> None:
-    """The playable copy of the pick's file, if the player cannot play its format (`load_ahead`)."""
-    if c.kind == "library" and c.path is not None and _plays(local_media_type(c.path), cant):
-        return  # nothing to wait for
+async def _make_ahead_copy(c: Choice, cant: frozenset[str], can: frozenset[str], bitrate_kbps: int | None = None) -> None:
+    """Prepare the next queue track: a playable copy if `cant` rejects its format, else its mobile light copy."""
+    kbps = bitrate_kbps if bitrate_kbps is not None else c.bitrate_kbps
     try:
         src = await _light_source(c)
         if src is None:
             return
         cp = _copies.get(c.ref)
         media_type = cp.media_type if cp is not None and cp.path == src[0] else local_media_type(src[0])
-        if _plays(media_type, cant):
-            return
-        enc = await _playable_encoding(*src, can)
-        if (task := light.ensure(*src, enc=enc)) is not None:
+        if cant and not _plays(media_type, cant):
+            enc = await _playable_encoding(*src, can)
+        else:
+            enc = _light_encoding(cant)
+        if (task := light.ensure(*src, enc=enc, kbps=kbps)) is not None:
             await task
     except asyncio.CancelledError:
         raise
     except (*EXTERNAL_ERRORS, RuntimeError) as e:
-        log.info("listen %s: no playable copy ahead: %r", c.ref, e)
+        log.info("listen %s: no copy ahead: %r", c.ref, e)
 
 
 def local_media_type(path: Path) -> str:
@@ -172,21 +176,20 @@ async def _warm(ref: str, user_id: int) -> None:
             bus.publish(user_id, "recording", {"ref": ref, "unavailable": True})
 
 
-def load_ahead(c: Choice, *, whole: bool, cant: frozenset[str] = frozenset(), can: frozenset[str] = frozenset()) -> None:
+def load_ahead(c: Choice, *, whole: bool, cant: frozenset[str] = frozenset(), can: frozenset[str] = frozenset(),
+               bitrate_kbps: int | None = None) -> None:
     """A queue plays this pick soon: its file is opened and copied to the Hub's disk now, behind the copies of
-    played tracks. `whole`: it plays next — all of it; else only its start, enough for a switch to it to sound at
-    once. A source with no plain HTTP audio has no start to take: its file is downloaded only when it plays next.
-    `cant`, `can`: what the player cannot play, and what else it can — the next track in a format it cannot play gets
-    its copy now."""
-    if whole and cant:
-        _spawn(_make_playable(c, cant, can), background=True)
-    if c.kind != "full" or c.candidate is None:
-        return  # a library file is on disk already
-    if _uses_local_copy(c):
-        if whole and c.ref not in _fetching:
-            _spawn(_predownload(c), background=True)
-        return
-    _server_copy(c, background=True, head=not whole)
+    played tracks. `whole`: it plays next — all of it, plus its playable or mobile light copy; else only its start,
+    enough for a switch to it to sound at once. A source with no plain HTTP audio has no start to take: its file is
+    downloaded only when it plays next."""
+    if c.kind == "full" and c.candidate is not None:
+        if _uses_local_copy(c):
+            if whole and c.ref not in _fetching:
+                _spawn(_predownload(c), background=True)
+        else:
+            _server_copy(c, background=True, head=not whole)
+    if whole:
+        _spawn(_make_ahead_copy(c, cant, can, bitrate_kbps), background=True)
 
 
 def reset() -> None:

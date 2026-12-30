@@ -514,7 +514,7 @@ async def put_cover(playlist_id: str, file: UploadFile = File(...), user: User =
                     s: AsyncSession = Depends(get_session, scope="function")):
     """The user's own picture for the playlist: cut to a square, kept in the Hub."""
     p = await _own(s, user, playlist_id, change=True)
-    data = await file.read()
+    data = await file.read(COVER_MAX_BYTES + 1)
     if len(data) > COVER_MAX_BYTES:
         raise HTTPException(413, "Картинка слишком большая")
     try:
@@ -568,7 +568,7 @@ async def put_banner(
 ) -> PlaylistOut:
     """Upload or replace a custom wide header banner for a user playlist."""
     p = await _own(s, user, playlist_id, change=True)
-    data = await file.read()
+    data = await file.read(COVER_MAX_BYTES + 1)
     if len(data) > COVER_MAX_BYTES:
         raise HTTPException(413, "Картинка слишком большая")
     try:

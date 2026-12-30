@@ -11,6 +11,7 @@ import secrets
 import time
 from collections import deque
 from datetime import timedelta
+from typing import Literal
 
 from fastapi import HTTPException
 from sqlalchemy import delete, func, select, update
@@ -21,7 +22,7 @@ from app import auth, mailer
 from app.config import get_settings
 from app.db import session_scope
 from app.library.navidrome import AuthError, NavidromeAdmin, NavidromeUserExists
-from app.models.accounts import ND_USERNAME_KEY, EmailCode, Invite, User, nd_username_key
+from app.models.accounts import ND_USERNAME_KEY, EmailCode, EmailCodePurpose, Invite, User, nd_username_key
 from app.models.base import utcnow
 from app.models.system import AppSetting
 
@@ -56,7 +57,7 @@ def format_code(code: str) -> str:
     return f"{code[:4]}-{code[4:]}" if len(code) == 8 else code
 
 
-def invite_status(inv: Invite) -> str:
+def invite_status(inv: Invite) -> Literal["active", "used", "expired"]:
     if inv.used_at is not None:
         return "used"
     return "expired" if inv.expires_at < utcnow() else "active"
@@ -117,8 +118,10 @@ async def register(s: AsyncSession, code: str, username: str, password: str) -> 
         raise _fail(400, "Код приглашения не подходит: проверьте его или попросите новый")
     await _check_name_free(s, username)
     # Taken first, within this transaction: a second registration with the same code waits for it and finds it used.
-    res = await s.execute(update(Invite).where(Invite.id == inv.id, Invite.used_at.is_(None)).values(used_at=utcnow()))
-    if res.rowcount != 1:
+    taken_id = await s.scalar(
+        update(Invite).where(Invite.id == inv.id, Invite.used_at.is_(None)).values(used_at=utcnow()).returning(Invite.id)
+    )
+    if taken_id is None:
         raise _fail(400, "Код приглашения уже использован")
     user, token = await _create_account(s, username, password, inv.note or username)
     inv.used_by = user.id
@@ -152,9 +155,10 @@ def normalize_email(email: str) -> str:
     return email.strip().lower()
 
 
-def _code_hash(email: str, code: str) -> str:
+def _code_hash(email: str, code: str, purpose: EmailCodePurpose = "register") -> str:
     key = get_settings().hub_secret_key.encode()
-    return hmac.new(key, f"{email}:{code}".encode(), hashlib.sha256).hexdigest()
+    msg = f"{email}:{code}" if purpose == "register" else f"{purpose}:{email}:{code}"
+    return hmac.new(key, msg.encode(), hashlib.sha256).hexdigest()
 
 
 def _check_email_signup() -> None:
@@ -190,10 +194,13 @@ async def send_email_code(email: str) -> int:
         if today >= settings.email_daily_limit:
             log.warning("email daily limit %s reached", settings.email_daily_limit)
             raise HTTPException(503, "Сегодня сервер уже отправил все письма. Попробуйте завтра")
-        # only the latest letter counts
-        await s.execute(update(EmailCode).where(EmailCode.email == email, EmailCode.used_at.is_(None))
-                        .values(used_at=now))
-        row = EmailCode(email=email, code_hash=_code_hash(email, code),
+        # only the latest registration letter counts
+        await s.execute(
+            update(EmailCode)
+            .where(EmailCode.email == email, EmailCode.purpose == "register", EmailCode.used_at.is_(None))
+            .values(used_at=now)
+        )
+        row = EmailCode(email=email, purpose="register", code_hash=_code_hash(email, code, "register"),
                         expires_at=now + timedelta(minutes=settings.email_code_minutes))
         s.add(row)
         await s.flush()
@@ -218,24 +225,32 @@ async def register_by_email(s: AsyncSession, email: str, code: str, username: st
     _check_rate()
     email, username = normalize_email(email), username.strip()
     check_new_account(username, password)
-    row = (await s.execute(select(EmailCode).where(EmailCode.email == email, EmailCode.used_at.is_(None))
-                           .order_by(EmailCode.id.desc()).limit(1))).scalar_one_or_none()
+    row = (await s.execute(
+        select(EmailCode)
+        .where(
+            EmailCode.email == email,
+            EmailCode.purpose == "register",
+            EmailCode.used_at.is_(None),
+            EmailCode.attempts < EMAIL_ATTEMPTS,
+        )
+        .order_by(EmailCode.id.desc())
+        .limit(1)
+        .with_for_update()
+    )).scalar_one_or_none()
     if row is None or row.expires_at < utcnow():
         raise _fail(400, "Код устарел или уже использован: запросите новое письмо")
-    if not hmac.compare_digest(row.code_hash, _code_hash(email, re.sub(r"\D", "", code))):
-        left = EMAIL_ATTEMPTS - row.attempts - 1
-        async with session_scope() as w:  # counted although this request's own transaction rolls back
-            await w.execute(update(EmailCode).where(EmailCode.id == row.id).values(
-                attempts=EmailCode.attempts + 1, used_at=utcnow() if left <= 0 else None))
+    if not hmac.compare_digest(row.code_hash, _code_hash(email, re.sub(r"\D", "", code), "register")):
+        row.attempts = row.attempts + 1
+        left = EMAIL_ATTEMPTS - row.attempts
+        if left <= 0:
+            row.used_at = utcnow()
+        await s.commit()
         raise _fail(400, f"Неверный код: осталось попыток — {left}" if left > 0
                     else "Неверный код. Запросите новое письмо")
     await _check_email_free(s, email)
     await _check_name_free(s, username)
-    # Taken first, as an invite is: a second registration with the same letter finds it used.
-    res = await s.execute(update(EmailCode).where(EmailCode.id == row.id, EmailCode.used_at.is_(None))
-                          .values(used_at=utcnow()))
-    if res.rowcount != 1:
-        raise _fail(400, "Код уже использован: запросите новое письмо")
+    row.used_at = utcnow()
+    await s.flush()
     user, token = await _create_account(s, username, password, username)
     user.email = email
     log.info("registered %s by email", username, extra={"user_id": user.id})
@@ -245,8 +260,10 @@ async def register_by_email(s: AsyncSession, email: str, code: str, username: st
 async def purge_email_codes() -> int:
     """Codes past the daily count are of no use; returns how many went."""
     async with session_scope() as s:
-        res = await s.execute(delete(EmailCode).where(EmailCode.created_at < utcnow() - timedelta(days=2)))
-        return res.rowcount
+        deleted = (await s.scalars(
+            delete(EmailCode).where(EmailCode.created_at < utcnow() - timedelta(days=2)).returning(EmailCode.id)
+        )).all()
+        return len(deleted)
 
 
 async def username_for_login(s: AsyncSession, login: str) -> str:

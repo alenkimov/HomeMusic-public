@@ -1,4 +1,5 @@
 import { api } from '../api/client';
+import { isDesktop } from './desktop';
 import { prefetchHeardAhead } from './heard';
 import { updateMediaTitle } from './listenMedia';
 import {
@@ -69,6 +70,8 @@ export function prefetchNext() {
     }
   }
   if (!hubReachable()) return;
+  // On mobile LTE/cellular links, defer lookahead network prefetch while the tapped track is still opening.
+  if (!isDesktop() && !s.local && (s.phase === 'resolving' || s.phase === 'loading')) return;
   const want = new Map(ahead.flatMap((t, k) =>
     (s.context.startsWith('wave:') && waveAudio(t.ref)) || keptPlays(t) ? [] : [[playbackRef(t), k === 0 ? 'whole' : 'head'] as const]));
   for (const [ref, p] of prefetching) {

@@ -61,7 +61,7 @@ async def create_room(body: JamCreateIn, user: User = Depends(current_user)) -> 
     try:
         room, users = jam_manager.create(
             user_id=user.id,
-            username=user.username,
+            username=user.nd_username,
             device_id=body.device_id,
             anchor=body.anchor,
         )
@@ -73,7 +73,7 @@ async def create_room(body: JamCreateIn, user: User = Depends(current_user)) -> 
 
 @router.post("/{code}/join", response_model=JamRoomOut)
 async def join_room(code: str, body: JamDeviceIn, user: User = Depends(current_user)) -> JamRoomOut:
-    res = jam_manager.join(code, user_id=user.id, username=user.username, device_id=body.device_id)
+    res = jam_manager.join(code, user_id=user.id, username=user.nd_username, device_id=body.device_id)
     if res is None:
         raise HTTPException(404, "Комната Джема не найдена")
     room, users = res

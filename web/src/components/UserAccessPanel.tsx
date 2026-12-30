@@ -6,9 +6,9 @@ import { useHubQuery } from '../lib/query';
 import { forgetSnapshots, queryClient } from '../lib/queryClient';
 import { qk } from '../lib/queryKeys';
 import { useSession } from '../lib/session';
-import { attempt, toast } from '../lib/ui';
+import { attempt, confirmDialog, toast } from '../lib/ui';
 import { QuotaMetersList } from './QuotaMeters';
-import { Button, ErrorState, Segmented, Sheet, SkeletonRows, cx } from './ui';
+import { Button, ErrorState, Notice, Segmented, Sheet, SkeletonRows, cx } from './ui';
 
 export type ParsedQuota = { ok: true; value: number | null } | { ok: false };
 
@@ -302,6 +302,72 @@ export function UserAccessEditor({
             Сохранить изменения
           </Button>
         </div>
+      )}
+
+      {u.id != null && !isSelf && <AdminPasswordResetBlock userId={u.id} username={u.username} />}
+    </div>
+  );
+}
+
+function AdminPasswordResetBlock({ userId, username }: { userId: number; username: string }) {
+  const [busy, setBusy] = useState(false);
+  const [tempPassword, setTempPassword] = useState<string | null>(null);
+
+  const resetPassword = async () => {
+    const ok = await confirmDialog({
+      title: `Сбросить пароль для «${username}»?`,
+      body: 'Будет создан новый временный пароль, а активные сессии пользователя на других устройствах завершатся.',
+      okLabel: 'Сбросить пароль',
+      danger: true,
+    });
+    if (!ok) return;
+    setBusy(true);
+    const out = await attempt(() => api.adminResetUserPassword(userId), 'Временный пароль создан');
+    setBusy(false);
+    if (out) setTempPassword(out.temporary_password);
+  };
+
+  const copyPassword = async () => {
+    if (!tempPassword) return;
+    try {
+      await navigator.clipboard.writeText(tempPassword);
+      toast('Пароль скопирован', 'success');
+    } catch (e) {
+      console.debug('clipboard write failed', e);
+      toast('Не удалось скопировать — выделите пароль вручную', 'info');
+    }
+  };
+
+  return (
+    <div className="space-y-2.5 border-t border-line/50 pt-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <div className="text-sm font-semibold">Пароль аккаунта</div>
+          <div className="text-xs text-muted">Если пользователь забыл пароль и не привязал почту или Telegram</div>
+        </div>
+        <Button type="button" variant="danger" small icon="key" busy={busy} onClick={() => void resetPassword()}>
+          Сбросить пароль
+        </Button>
+      </div>
+      {tempPassword && (
+        <Notice kind="info">
+          <div className="space-y-2">
+            <p className="text-xs font-medium text-fg">
+              Временный пароль для «{username}» — передайте его пользователю:
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <code className="select-text rounded-lg bg-bg/80 px-2.5 py-1.5 font-mono text-sm font-semibold tracking-wide text-fg">
+                {tempPassword}
+              </code>
+              <Button type="button" small icon="copy" variant="secondary" onClick={() => void copyPassword()}>
+                Скопировать
+              </Button>
+            </div>
+            <p className="text-xs text-muted">
+              После входа пользователь сможет сменить его на свой в разделе «Безопасность».
+            </p>
+          </div>
+        </Notice>
       )}
     </div>
   );

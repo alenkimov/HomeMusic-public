@@ -58,6 +58,7 @@ from app.listen import ahead, copies, state
 from app.listen.ahead import (
     _file_ident,
     _library_ident,
+    _light_encoding,
     _light_source,
     _playable_encoding,
     _plays,
@@ -105,10 +106,6 @@ def parse_cant(value: str | None) -> frozenset[str]:
 def parse_can(value: str | None) -> frozenset[str]:
     """`can` of a request: «opus-mp4» — what is known here, the rest ignored."""
     return frozenset(f for f in (value or "").split(",") if f in CAN)
-
-
-def _light_encoding(cant: frozenset[str]) -> light.Encoding:
-    return light.AAC if "ogg" in cant else light.OPUS
 
 
 async def open_media(ref: str, range_header: str | None, *, ahead: bool = False, quality: str | None = None,
@@ -207,20 +204,27 @@ async def _playable(c: Choice, src: Path, ident: str, lite: bool, can: frozenset
 async def _lighten(c: Choice, media: Media, src: Path, ident: str, ahead: bool, enc: light.Encoding) -> Media:
     """The answer for a light request when the file is on disk: its light copy, or `media` itself (light enough as
     it is, or the copy is not ready in time)."""
-    hit = await light.get(src, ident, enc=enc, wait_s=light.WAIT_AHEAD_S if ahead else light.WAIT_S)
+    hit = await light.get(src, ident, enc=enc, kbps=c.bitrate_kbps, wait_s=light.WAIT_AHEAD_S if ahead else light.WAIT_S)
     return _variant(c, hit, enc, media)
 
 
 async def _lighten_copy(c: Choice, cp: _Copy, ahead: bool, enc: light.Encoding) -> tuple[Media | None, str]:
-    """The same for a catalog track, whose file is the server copy: the copy is waited for, then the encode. No
-    media: the original plays (the variant to say), and the light copy is finished in the background."""
+    """The same for a catalog track, whose file is the server copy: a live stream with an incomplete copy starts
+    immediately and finishes the light copy in the background; prefetch requests wait for both."""
     ident = _file_ident(c)
+    if not ahead and not cp.done:
+        light.served_original(ident, enc)
+        if not cp.settled():
+            _spawn(_make_light(c, cp, enc), background=True)
+        return None, light.PENDING
     wait_s = light.WAIT_AHEAD_S if ahead else light.WAIT_S
     t0 = time.monotonic()
-    with contextlib.suppress(TimeoutError):
-        await asyncio.wait_for(cp.until(cp.settled), wait_s)
+    if ahead:
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(cp.until(cp.settled), wait_s)
     if cp.done:
-        hit = await light.get(cp.path, ident, enc=enc, wait_s=max(wait_s - (time.monotonic() - t0), 0.2))
+        remaining = max(wait_s - (time.monotonic() - t0), 0.2) if ahead else wait_s
+        hit = await light.get(cp.path, ident, enc=enc, kbps=c.bitrate_kbps, wait_s=remaining)
         if hit[0] is not None:
             return _variant(c, hit, enc), light.LIGHT
         return None, hit[1]
@@ -233,7 +237,7 @@ async def _lighten_copy(c: Choice, cp: _Copy, ahead: bool, enc: light.Encoding) 
 async def _make_light(c: Choice, cp: _Copy, enc: light.Encoding) -> None:
     """Finish the light copy of a catalog track once its server copy is complete."""
     await cp.until(cp.settled)
-    if cp.done and (task := light.ensure(cp.path, _file_ident(c), enc=enc)) is not None:
+    if cp.done and (task := light.ensure(cp.path, _file_ident(c), enc=enc, kbps=c.bitrate_kbps)) is not None:
         await task
 
 
@@ -247,10 +251,18 @@ async def _warm_light(refs: list[str]) -> None:
     for ref in refs:
         try:
             c = await choose(ref, background=True)
-            if c.kind == "full" and await light.cached(_file_ident(c)) is not None:
-                continue  # made already (or light enough as it is)
-            if (src := await _light_source(c)) is not None and (task := light.ensure(*src)) is not None:
-                await task
+            # Warm AAC first so iPhones (cant=ogg) get instant faststart .m4a copies.
+            encs: list[light.Encoding] = [light.AAC, light.OPUS]
+            if c.kind == "full":
+                ident = _file_ident(c)
+                encs = [enc for enc in encs if await light.cached(ident, enc) is None]
+                if not encs:
+                    continue
+            if (src := await _light_source(c)) is None:
+                continue
+            for enc in encs:
+                if (task := light.ensure(*src, enc=enc, kbps=c.bitrate_kbps)) is not None:
+                    await task
         except asyncio.CancelledError:
             raise
         except (*EXTERNAL_ERRORS, RuntimeError) as e:

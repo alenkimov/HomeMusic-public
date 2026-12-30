@@ -9,7 +9,7 @@ from pydantic import Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import quotas, telegram, telegram_chats, telegram_deferred, telegram_share
-from app.auth import current_user
+from app.auth import current_user, invalidate_auth_cache
 from app.db import get_session
 from app.library.files import main_of
 from app.lyrics import service as lyrics_service
@@ -266,6 +266,7 @@ async def prefs(body: TelegramPrefsIn, user: User = Depends(current_user),
     assert u is not None
     u.tg_with_lyrics = body.with_lyrics
     await s.commit()
+    invalidate_auth_cache(user_id=user.id)
     return await _out(s, u, await _bot())
 
 

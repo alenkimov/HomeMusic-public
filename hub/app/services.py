@@ -16,6 +16,7 @@ from app.checks import watch
 from app.config import get_settings
 from app.errors import EXTERNAL_ERRORS
 from app.matching.normalize import is_russian_query
+from app.net import PrioritySemaphore
 from app.providers.base import Provider, TrackQuery
 from app.providers.fkcensor import FkCensorProvider
 from app.providers.hitmos_fm import HitmosFmProvider
@@ -50,12 +51,15 @@ class Services:
         cfg = get_settings().cfg
         hitmoz = HitmozProvider(cfg.hitmoz)
         youtube = YoutubeAccess(cfg.ytdlp)
+        # Share YoutubeAccess cooldown and metadata cache, but isolate slots so reupload searches never starve ytdlp.
+        reupload = YtReuploadProvider(cfg.ytdlp, access=youtube)
+        reupload._sem = PrioritySemaphore(2)
         self.providers = {
             "fkcensor": FkCensorProvider(),
             "hitmoz": hitmoz,
             "hitmos_fm": HitmosFmProvider(cfg.hitmos_fm),
             "ytdlp": YtdlpProvider(cfg.ytdlp, access=youtube),
-            "yt_reupload": YtReuploadProvider(cfg.ytdlp, access=youtube),
+            "yt_reupload": reupload,
             "soundcloud": SoundcloudProvider(cfg.ytdlp),
         }
         if get_settings().yandex_catalog:

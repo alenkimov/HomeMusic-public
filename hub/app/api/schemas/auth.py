@@ -67,12 +67,85 @@ class MeOut(Schema):
 
 
 class AuthOptionsOut(Schema):
-    """What the sign-in screen offers: registration by invite code, by email (a code in a letter, no invite)."""
+    """What the sign-in screen offers: registration by invite code, by email, and 1-tap Telegram login."""
 
     invites: bool = True
     email_signup: bool = False
     # the public address of the Navidrome these accounts are for
     music_url: str = ""
+    telegram_login: bool = False
+    telegram_bot_username: str | None = None
+
+
+class SecurityStatusOut(Schema):
+    email: str | None = None
+    email_configured: bool = False
+    telegram_configured: bool = False
+    telegram_linked: bool = False
+    telegram_name: str | None = None
+    telegram_bot_username: str | None = None
+    passkeys_count: int = 0
+    sessions_count: int = 0
+
+
+class EmailBindCodeIn(Schema):
+    email: str = Field(max_length=320)
+    current_password: str | None = Field(default=None, max_length=256)
+
+
+class EmailBindVerifyIn(Schema):
+    email: str = Field(max_length=320)
+    code: str = Field(max_length=16)
+
+
+class PasswordConfirmIn(Schema):
+    current_password: str = Field(max_length=256)
+
+
+class PasswordChangeIn(Schema):
+    current_password: str = Field(max_length=256)
+    new_password: str = Field(max_length=256)
+    revoke_others: bool = True
+
+
+class PasswordForgotIn(Schema):
+    identifier: str = Field(max_length=320)
+    channel: Literal["auto", "email", "telegram"] = "auto"
+
+
+class PasswordForgotOut(Schema):
+    sent_to: Literal["email", "telegram", "none"]
+    masked_target: str | None = None
+    available_channels: list[Literal["email", "telegram"]] = []
+    resend_in: int = 60
+
+
+class PasswordResetIn(Schema):
+    identifier: str = Field(max_length=320)
+    channel: Literal["email", "telegram"]
+    code: str = Field(max_length=16)
+    new_password: str = Field(max_length=256)
+
+
+class TelegramLoginStartOut(Schema):
+    poll_token: str
+    start_url: str
+    bot_username: str
+    expires_in: int
+
+
+class TelegramLoginPollIn(Schema):
+    poll_token: Annotated[str, StringConstraints(strip_whitespace=True, min_length=16, max_length=128)]
+
+
+class TelegramLoginPollOut(Schema):
+    status: Literal["pending", "approved", "rejected", "expired"]
+    user: MeOut | None = None
+
+
+class RevokeSessionsOut(Schema):
+    revoked: int
+    sessions_count: int
 
 
 class RegisterIn(Schema):

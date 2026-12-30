@@ -360,6 +360,7 @@ function TopBarAccountMenu({ nativeWin, routeFull }: { nativeWin: boolean; route
             />
           )}
           {canQuality && <MenuLinkItem to="/quality" icon="wave" label="Качество звука" onSelect={closeMenu} />}
+          <MenuLinkItem to="/settings/security" icon="key" label="Безопасность" onSelect={closeMenu} />
           <MenuLinkItem
             to="/more?section=settings"
             icon="sliders"

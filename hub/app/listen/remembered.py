@@ -16,6 +16,7 @@ from app.config import get_settings
 from app.db import session_scope
 from app.errors import EXTERNAL_ERRORS
 from app.jobs.source_search import MAX_TRIES_PER_PROVIDER, search_provider
+from app.library.files import main_of
 from app.library.owned import find_owned
 from app.listen.state import KEEP_S, SEARCH_LIMIT, Choice, _choices, _payload, _source_names, _spawn, _track_addresses
 from app.listen_picks import pick_key
@@ -34,14 +35,16 @@ def _forget_relayed(msg: dict) -> None:
     _spawn(run())
 
 
-async def _library_file(query: dict) -> tuple[Path | None, str | None]:
-    """The owned file of this track and its Navidrome song id."""
+async def _library_file(query: dict) -> tuple[Path | None, str | None, int | None]:
+    """The owned file of this track, its Navidrome song id, and its known bitrate."""
     async with session_scope() as s:
         t = await find_owned(s, artist=query["artist"], title=query["title"], duration_s=query.get("duration_s"),
                              isrc=query.get("isrc"), catalog_ref=query.get("catalog_ref"))
-        rel, nd_song_id = (t.path, t.nd_song_id) if t else (None, None)
+        rel, nd_song_id, track_id = (t.path, t.nd_song_id, t.id) if t else (None, None, None)
+        main = await main_of(s, track_id) if rel and track_id is not None else None
+        kbps = main.bitrate_kbps if main is not None else None
     path = get_settings().library_dir / rel if rel else None
-    return (path, nd_song_id) if path and path.is_file() else (None, None)
+    return (path, nd_song_id, kbps) if path and path.is_file() else (None, None, None)
 
 
 async def _after_heard(c: Choice) -> None:
@@ -135,10 +138,10 @@ async def _remembered(ref: str, *, library: bool = True) -> Choice | None:
             return None
         c.alternates = [a for a in c.alternates if same_recording(query, a, duration_tolerance_s=tolerance)]
     if library and c.query:
-        path, nd_song_id = await _library_file(c.query)
+        path, nd_song_id, bitrate_kbps = await _library_file(c.query)
         if path:
             return Choice(ref, "library", c.artist, c.title, c.duration_s, path=path, nd_song_id=nd_song_id,
-                          query=c.query)
+                          bitrate_kbps=bitrate_kbps, query=c.query)
     return c
 
 

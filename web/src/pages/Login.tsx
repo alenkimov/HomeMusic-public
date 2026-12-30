@@ -1,14 +1,18 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, errorMessage } from '../api/client';
-import type { MeOut } from '../api/types';
+import type { MeOut, TelegramLoginStartOut } from '../api/types';
+import { BrandIcon } from '../components/BrandIcon';
 import { Icon } from '../components/Icon';
 import { AppLogoTile } from '../components/AppLogo';
-import { Button, Field, Notice } from '../components/ui';
+import { Button, Field, Notice, buttonClass } from '../components/ui';
+import { useInterval } from '../lib/hooks';
 import { cancelIosWebAuth, isNativeIos, startIosWebAuth, supportsIosWebAuth } from '../lib/nativeIos';
 import { humanizePasskeyError, isPasskeySupported, loginWithPasskey, startConditionalPasskeyLogin } from '../lib/passkeys';
 import { matchPath, navigate, useRoute, type Route } from '../lib/router';
 
-type Mode = 'login' | 'register' | 'email';
+type Mode = 'login' | 'register' | 'email' | 'reset';
+
+const PLAIN_INPUT = { autoCapitalize: 'none', autoCorrect: 'off', spellCheck: false } as const;
 
 function inviteCodeFromRoute(route: Route): string {
   const match = matchPath('/invite/:code', route.path);
@@ -24,7 +28,348 @@ const SUBTITLE: Record<Mode, string> = {
   login: 'Вход в медиатеку',
   register: 'Новый аккаунт по коду приглашения',
   email: 'Новый аккаунт по почте',
+  reset: 'Восстановление пароля',
 };
+
+function TelegramLoginBlock({
+  disabled,
+  onCancelConditional,
+  onApproved,
+  onError,
+}: {
+  disabled: boolean;
+  onCancelConditional: () => void;
+  onApproved: (me: MeOut) => Promise<void>;
+  onError: (msg: string | undefined) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<TelegramLoginStartOut | null>(null);
+  const [popupBlocked, setPopupBlocked] = useState(false);
+  const openLinkRef = useRef<HTMLAnchorElement | null>(null);
+  const pollCtl = useRef<AbortController | null>(null);
+
+  useEffect(() => () => pollCtl.current?.abort(), []);
+
+  useEffect(() => {
+    if (pending && popupBlocked) openLinkRef.current?.focus();
+  }, [pending, popupBlocked]);
+
+  const pollOnce = useCallback(async () => {
+    if (!pending || pollCtl.current) return;
+    const ctl = new AbortController();
+    pollCtl.current = ctl;
+    let approvedUser: MeOut | undefined;
+    try {
+      const res = await api.telegramLoginPoll({ poll_token: pending.poll_token }, ctl.signal);
+      if (ctl.signal.aborted) return;
+      if (res.status === 'approved' && res.user) {
+        setPending(null);
+        approvedUser = res.user;
+      } else if (res.status === 'rejected') {
+        setPending(null);
+        onError('Вход отклонён в Telegram');
+      } else if (res.status === 'expired') {
+        setPending(null);
+        onError('Время ожидания истекло — нажмите «Войти через Telegram» ещё раз');
+      }
+    } catch (err) {
+      if (!ctl.signal.aborted) console.debug('telegram login poll failed', err);
+    } finally {
+      if (pollCtl.current === ctl) pollCtl.current = null;
+    }
+    if (approvedUser) {
+      try {
+        await onApproved(approvedUser);
+      } catch (err) {
+        onError(errorMessage(err));
+      }
+    }
+  }, [pending, onApproved, onError]);
+
+  useInterval(() => void pollOnce(), pending ? 2000 : null);
+
+  useEffect(() => {
+    if (!pending) return;
+    const onResume = () => {
+      if (document.visibilityState === 'visible') void pollOnce();
+    };
+    document.addEventListener('visibilitychange', onResume);
+    window.addEventListener('focus', onResume);
+    return () => {
+      document.removeEventListener('visibilitychange', onResume);
+      window.removeEventListener('focus', onResume);
+    };
+  }, [pending, pollOnce]);
+
+  const start = async () => {
+    onCancelConditional();
+    setBusy(true);
+    onError(undefined);
+    try {
+      const out = await api.telegramLoginStart();
+      const opened = window.open(out.start_url, '_blank', 'noopener,noreferrer');
+      setPopupBlocked(!opened);
+      setPending(out);
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (pending) {
+    return (
+      <div className="space-y-3 rounded-2xl border border-line/70 bg-surface p-3.5 text-sm">
+        <div className="flex items-start gap-2.5">
+          <BrandIcon service="telegram" size={20} className="mt-0.5 shrink-0" />
+          <p className="text-fg">
+            Подтвердите вход в чате с <span className="font-semibold">@{pending.bot_username}</span> в Telegram и вернитесь сюда.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <a
+            ref={openLinkRef}
+            href={pending.start_url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={buttonClass('primary', true, 'min-h-11 flex-1')}
+          >
+            <Icon name="external" size={16} />
+            {popupBlocked ? `Открыть @${pending.bot_username}` : 'Открыть Telegram ещё раз'}
+          </a>
+          <Button
+            type="button"
+            variant="ghost"
+            small
+            className="min-h-11"
+            onClick={() => {
+              pollCtl.current?.abort();
+              pollCtl.current = null;
+              setPending(null);
+            }}
+          >
+            Отмена
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <Button type="button" variant="secondary" block busy={busy} disabled={disabled} onClick={() => void start()}>
+      <BrandIcon service="telegram" size={18} />
+      Войти через Telegram
+    </Button>
+  );
+}
+
+function PasswordResetForm({
+  initialIdentifier,
+  onSuccess,
+}: {
+  initialIdentifier: string;
+  onSuccess: (me: MeOut) => Promise<void>;
+}) {
+  const [identifier, setIdentifier] = useState(initialIdentifier);
+  const [sent, setSent] = useState(false);
+  const [channel, setChannel] = useState<'email' | 'telegram'>('email');
+  const [availableChannels, setAvailableChannels] = useState<('email' | 'telegram')[]>([]);
+  const [maskedTarget, setMaskedTarget] = useState<string | null>(null);
+  const [code, setCode] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [resendAt, setResendAt] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+
+  useEffect(() => {
+    if (resendAt <= now) return;
+    const t = window.setTimeout(() => setNow(Date.now()), 1000);
+    return () => window.clearTimeout(t);
+  }, [resendAt, now]);
+
+  const sendCode = async (requested: 'auto' | 'email' | 'telegram') => {
+    const id = identifier.trim();
+    if (!id) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      const out = await api.passwordForgot({ identifier: id, channel: requested });
+      if (out.sent_to === 'none') {
+        setError('Не удалось найти аккаунт или у него не привязаны почта и Telegram. Обратитесь к администратору.');
+        return;
+      }
+      setChannel(out.sent_to);
+      setAvailableChannels(out.available_channels);
+      setMaskedTarget(out.masked_target);
+      setSent(true);
+      setCode('');
+      setResendAt(Date.now() + out.resend_in * 1000);
+      setNow(Date.now());
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!sent) {
+      await sendCode('auto');
+      return;
+    }
+    if (!code.trim() || !newPassword) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      await onSuccess(await api.passwordReset({ identifier: identifier.trim(), channel, code: code.trim(), new_password: newPassword }));
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const wait = Math.max(0, Math.ceil((resendAt - now) / 1000));
+  const otherChannel = availableChannels.find((c) => c !== channel);
+
+  return (
+    <form onSubmit={handleSubmit} className="space-y-4">
+      <Field label="Имя или почта" htmlFor="reset-identifier">
+        <input
+          id="reset-identifier"
+          name="username"
+          className="input"
+          autoComplete="username"
+          enterKeyHint="next"
+          readOnly={sent}
+          {...PLAIN_INPUT}
+          value={identifier}
+          onChange={(e) => setIdentifier(e.target.value)}
+          required
+        />
+      </Field>
+      {sent && (
+        <PasswordResetFields
+          channel={channel}
+          maskedTarget={maskedTarget}
+          code={code}
+          onCodeChange={setCode}
+          newPassword={newPassword}
+          onNewPasswordChange={setNewPassword}
+          busy={busy}
+          wait={wait}
+          otherChannel={otherChannel}
+          onResend={() => void sendCode(channel)}
+          onSwitchChannel={otherChannel ? () => void sendCode(otherChannel) : undefined}
+          onResetAccount={() => {
+            setSent(false);
+            setCode('');
+            setError(undefined);
+          }}
+        />
+      )}
+      {error && <Notice kind="error">{error}</Notice>}
+      <Button type="submit" variant="primary" block busy={busy}>
+        {sent ? 'Сохранить пароль и войти' : 'Получить код'}
+      </Button>
+    </form>
+  );
+}
+
+function PasswordResetFields({
+  channel,
+  maskedTarget,
+  code,
+  onCodeChange,
+  newPassword,
+  onNewPasswordChange,
+  busy,
+  wait,
+  otherChannel,
+  onResend,
+  onSwitchChannel,
+  onResetAccount,
+}: {
+  channel: 'email' | 'telegram';
+  maskedTarget: string | null;
+  code: string;
+  onCodeChange: (v: string) => void;
+  newPassword: string;
+  onNewPasswordChange: (v: string) => void;
+  busy: boolean;
+  wait: number;
+  otherChannel: 'email' | 'telegram' | undefined;
+  onResend: () => void;
+  onSwitchChannel?: () => void;
+  onResetAccount: () => void;
+}) {
+  const [showPassword, setShowPassword] = useState(false);
+  return (
+    <>
+      <p className="text-sm text-muted">
+        Код отправлен {channel === 'telegram' ? 'в Telegram' : 'на почту'}
+        {maskedTarget ? <> (<span className="font-semibold text-fg">{maskedTarget}</span>)</> : null}.
+      </p>
+      <Field label="Код подтверждения" htmlFor="reset-otp">
+        <input
+          id="reset-otp"
+          name="otp"
+          className="input font-mono tracking-[0.4em]"
+          placeholder="000000"
+          inputMode="numeric"
+          autoComplete="one-time-code"
+          maxLength={12}
+          {...PLAIN_INPUT}
+          value={code}
+          onChange={(e) => onCodeChange(e.target.value)}
+          required
+        />
+      </Field>
+      <Field label="Новый пароль" htmlFor="reset-new-password">
+        <div className="relative">
+          <input
+            id="reset-new-password"
+            name="new_password"
+            className="input pr-12"
+            type={showPassword ? 'text' : 'password'}
+            autoComplete="new-password"
+            minLength={6}
+            placeholder="Не короче 6 символов"
+            enterKeyHint="done"
+            {...(showPassword ? PLAIN_INPUT : {})}
+            value={newPassword}
+            onChange={(e) => onNewPasswordChange(e.target.value)}
+            required
+          />
+          <button
+            type="button"
+            aria-label={showPassword ? 'Скрыть пароль' : 'Показать пароль'}
+            aria-pressed={showPassword}
+            onClick={() => setShowPassword((v) => !v)}
+            className="absolute inset-y-0 right-1 grid w-11 place-items-center rounded-lg text-muted transition-colors hover:text-fg"
+          >
+            <Icon name={showPassword ? 'eyeOff' : 'eye'} size={18} />
+          </button>
+        </div>
+      </Field>
+      <div className="flex flex-wrap gap-x-4">
+        <button type="button" className="min-h-11 text-sm font-semibold text-accent disabled:text-dim" disabled={busy || wait > 0} onClick={onResend}>
+          {wait > 0 ? `Отправить ещё раз через ${wait} с` : 'Отправить ещё раз'}
+        </button>
+        {onSwitchChannel && otherChannel && (
+          <button type="button" className="min-h-11 text-sm font-semibold text-accent" disabled={busy} onClick={onSwitchChannel}>
+            {otherChannel === 'email' ? 'Отправить код на почту' : 'Отправить код в Telegram'}
+          </button>
+        )}
+        <button type="button" className="min-h-11 text-sm font-semibold text-accent" onClick={onResetAccount}>
+          Другой аккаунт
+        </button>
+      </div>
+    </>
+  );
+}
 
 export function LoginPage({ onLogin }: { onLogin: (me: MeOut) => void }) {
   const route = useRoute();
@@ -36,6 +381,7 @@ export function LoginPage({ onLogin }: { onLogin: (me: MeOut) => void }) {
   const [appliedInvite, setAppliedInvite] = useState(routeInvite);
   const [mode, setMode] = useState<Mode>(() => (routeInvite ? 'register' : 'login'));
   const [emailSignup, setEmailSignup] = useState(false);
+  const [telegramLogin, setTelegramLogin] = useState(false);
   const [code, setCode] = useState(() => routeInvite);
   const [email, setEmail] = useState('');
   const [sentTo, setSentTo] = useState<string>();
@@ -74,7 +420,10 @@ export function LoginPage({ onLogin }: { onLogin: (me: MeOut) => void }) {
   useEffect(() => {
     const ctl = new AbortController();
     api.authOptions(ctl.signal).then(
-      (o) => setEmailSignup(!!o.email_signup),
+      (o) => {
+        setEmailSignup(!!o.email_signup);
+        setTelegramLogin(!!o.telegram_login);
+      },
       (err) => console.debug('auth options unavailable', err),
     );
     return () => ctl.abort();
@@ -192,7 +541,6 @@ export function LoginPage({ onLogin }: { onLogin: (me: MeOut) => void }) {
     }
   };
 
-  const plain = { autoCapitalize: 'none', autoCorrect: 'off', spellCheck: false } as const;
   const wait = Math.max(0, Math.ceil((resendAt - now) / 1000));
   const passwordId = mode === 'login' ? 'current-password' : 'new-password';
 
@@ -205,19 +553,21 @@ export function LoginPage({ onLogin }: { onLogin: (me: MeOut) => void }) {
           <p className="text-sm text-muted">{SUBTITLE[mode]}</p>
         </div>
 
-        {mode === 'login' && (iosWebAuth || passkeyAvailable) && (
+        {mode === 'login' && (iosWebAuth || passkeyAvailable || telegramLogin) && (
           <div className="mb-5 space-y-3">
-            <Button
-              type="button"
-              variant={iosWebAuth ? 'primary' : 'secondary'}
-              icon="key"
-              block
-              busy={passkeyBusy}
-              disabled={busy}
-              onClick={() => void handlePasskeyButton()}
-            >
-              {iosWebAuth ? 'Войти с Face ID или паролем iPhone' : 'Войти по ключу доступа (Passkey)'}
-            </Button>
+            {(iosWebAuth || passkeyAvailable) && (
+              <Button
+                type="button"
+                variant={iosWebAuth ? 'primary' : 'secondary'}
+                icon="key"
+                block
+                busy={passkeyBusy}
+                disabled={busy}
+                onClick={() => void handlePasskeyButton()}
+              >
+                {iosWebAuth ? 'Войти с Face ID или паролем iPhone' : 'Войти по ключу доступа (Passkey)'}
+              </Button>
+            )}
             {passkeyBusy && iosWebAuth && (
               <button
                 type="button"
@@ -229,6 +579,17 @@ export function LoginPage({ onLogin }: { onLogin: (me: MeOut) => void }) {
               >
                 Отменить вход через iOS
               </button>
+            )}
+            {telegramLogin && (
+              <TelegramLoginBlock
+                disabled={busy || passkeyBusy}
+                onCancelConditional={() => {
+                  conditionalAbort.current?.abort();
+                  conditionalAbort.current = null;
+                }}
+                onApproved={finishLogin}
+                onError={setError}
+              />
             )}
             <div className="flex items-center gap-3 text-xs text-dim">
               <span className="h-px flex-1 bg-line" />
@@ -243,6 +604,9 @@ export function LoginPage({ onLogin }: { onLogin: (me: MeOut) => void }) {
           </p>
         )}
 
+        {mode === 'reset' ? (
+          <PasswordResetForm initialIdentifier={username} onSuccess={finishLogin} />
+        ) : (
         <form onSubmit={submit} className="space-y-4">
           {mode === 'register' && (
             <Field label="Код приглашения" htmlFor="invite-code">
@@ -252,7 +616,7 @@ export function LoginPage({ onLogin }: { onLogin: (me: MeOut) => void }) {
                 className="input font-mono uppercase tracking-widest"
                 placeholder="ABCD-EFGH"
                 autoComplete="one-time-code"
-                {...plain}
+                {...PLAIN_INPUT}
                 value={code}
                 onChange={(e) => setCode(e.target.value)}
                 required
@@ -269,7 +633,7 @@ export function LoginPage({ onLogin }: { onLogin: (me: MeOut) => void }) {
                 inputMode="email"
                 autoComplete="email"
                 placeholder="name@example.com"
-                {...plain}
+                {...PLAIN_INPUT}
                 value={email}
                 readOnly={sentTo !== undefined}
                 onChange={(e) => setEmail(e.target.value)}
@@ -292,7 +656,7 @@ export function LoginPage({ onLogin }: { onLogin: (me: MeOut) => void }) {
                   inputMode="numeric"
                   autoComplete="one-time-code"
                   maxLength={12}
-                  {...plain}
+                  {...PLAIN_INPUT}
                   value={code}
                   onChange={(e) => setCode(e.target.value)}
                   required
@@ -329,7 +693,7 @@ export function LoginPage({ onLogin }: { onLogin: (me: MeOut) => void }) {
                   className="input"
                   autoComplete={mode === 'login' && passkeyAvailable ? 'username webauthn' : 'username'}
                   enterKeyHint="next"
-                  {...plain}
+                  {...PLAIN_INPUT}
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   required
@@ -344,7 +708,7 @@ export function LoginPage({ onLogin }: { onLogin: (me: MeOut) => void }) {
                     type={showPassword ? 'text' : 'password'}
                     autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
                     enterKeyHint={newAccount ? 'next' : 'done'}
-                    {...(showPassword ? plain : {})}
+                    {...(showPassword ? PLAIN_INPUT : {})}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     required
@@ -359,6 +723,13 @@ export function LoginPage({ onLogin }: { onLogin: (me: MeOut) => void }) {
                     <Icon name={showPassword ? 'eyeOff' : 'eye'} size={18} />
                   </button>
                 </div>
+                {mode === 'login' && (emailSignup || telegramLogin) && (
+                  <div className="mt-1 flex justify-end">
+                    <button type="button" className="min-h-11 text-sm font-semibold text-accent" onClick={() => switchTo('reset')}>
+                      Забыли пароль?
+                    </button>
+                  </div>
+                )}
               </Field>
               {newAccount && (
                 <Field label="Пароль ещё раз" htmlFor="new-password-confirm">
@@ -369,7 +740,7 @@ export function LoginPage({ onLogin }: { onLogin: (me: MeOut) => void }) {
                     type={showPassword ? 'text' : 'password'}
                     autoComplete="new-password"
                     enterKeyHint="done"
-                    {...(showPassword ? plain : {})}
+                    {...(showPassword ? PLAIN_INPUT : {})}
                     value={password2}
                     onChange={(e) => setPassword2(e.target.value)}
                     required
@@ -384,6 +755,7 @@ export function LoginPage({ onLogin }: { onLogin: (me: MeOut) => void }) {
             {mode === 'login' ? 'Войти' : awaitingLetter ? 'Получить код' : 'Создать аккаунт'}
           </Button>
         </form>
+        )}
         <div className="mt-6 flex flex-col items-center">
           {mode === 'login' ? (
             <>
@@ -398,7 +770,7 @@ export function LoginPage({ onLogin }: { onLogin: (me: MeOut) => void }) {
             </>
           ) : (
             <button type="button" className="min-h-11 text-sm font-semibold text-accent" onClick={() => switchTo('login')}>
-              У меня уже есть аккаунт
+              {mode === 'reset' ? 'Вернуться ко входу' : 'У меня уже есть аккаунт'}
             </button>
           )}
         </div>
@@ -407,9 +779,11 @@ export function LoginPage({ onLogin }: { onLogin: (me: MeOut) => void }) {
             ? emailSignup
               ? 'Аккаунт создаётся по почте или по приглашению администратора. Те же имя и пароль подходят для плеера.'
               : 'Код приглашения выдаёт администратор. С этим же аккаунтом можно войти в плеер.'
-            : awaitingLetter
-              ? 'Пришлём на почту код из 6 цифр: он подтвердит, что адрес ваш.'
-              : 'Имя — латиницей или по-русски, без пробелов; пароль — не короче 6 символов.'}
+            : mode === 'reset'
+              ? 'Код придёт в привязанный Telegram или на почту. Если ничего не привязано, пароль может сбросить администратор.'
+              : awaitingLetter
+                ? 'Пришлём на почту код из 6 цифр: он подтвердит, что адрес ваш.'
+                : 'Имя — латиницей или по-русски, без пробелов; пароль — не короче 6 символов.'}
         </p>
       </div>
     </div>

@@ -86,6 +86,7 @@ class Choice:
     recording: str | None = None  # shared by the catalog addresses of this recording
     path: Path | None = None  # kind "library"
     nd_song_id: str | None = None  # kind "library", once Navidrome has scanned the file
+    bitrate_kbps: int | None = None  # kind "library", known from track_files to avoid probing on tap
     source: StreamSource | None = None  # upstream that opened last (URL after redirects); renewed when it fails
     local: Path | None = None  # "full" from a source without plain HTTP audio: the copy the Hub downloaded
     heard: bool = False  # the user has listened to it

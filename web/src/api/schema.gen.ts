@@ -21,6 +21,176 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/auth/security": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Security */
+        get: operations["get_security_api_auth_security_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/email/bind/code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Email Bind Code */
+        post: operations["email_bind_code_api_auth_email_bind_code_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/email/bind/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Email Bind Verify */
+        post: operations["email_bind_verify_api_auth_email_bind_verify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/email/unbind": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Email Unbind */
+        post: operations["email_unbind_api_auth_email_unbind_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/password/change": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Password Change */
+        post: operations["password_change_api_auth_password_change_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/password/forgot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Password Forgot */
+        post: operations["password_forgot_api_auth_password_forgot_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/password/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Password Reset */
+        post: operations["password_reset_api_auth_password_reset_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/telegram/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Telegram Login Start */
+        post: operations["telegram_login_start_api_auth_telegram_start_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/telegram/poll": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Telegram Login Poll */
+        post: operations["telegram_login_poll_api_auth_telegram_poll_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/sessions/revoke-others": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Revoke Other Sessions */
+        post: operations["revoke_other_sessions_api_auth_sessions_revoke_others_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/login": {
         parameters: {
             query?: never;
@@ -4325,6 +4495,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/users/{user_id}/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reset User Password */
+        post: operations["reset_user_password_api_admin_users__user_id__password_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/invites": {
         parameters: {
             query?: never;
@@ -7875,6 +8062,16 @@ export interface components {
              */
             created_at: string;
         };
+        /** AdminResetPasswordIn */
+        AdminResetPasswordIn: {
+            /** New Password */
+            new_password?: string | null;
+        };
+        /** AdminResetPasswordOut */
+        AdminResetPasswordOut: {
+            /** Temporary Password */
+            temporary_password: string;
+        };
         /** AdminUserDetailOut */
         AdminUserDetailOut: {
             /** Id */
@@ -9106,7 +9303,7 @@ export interface components {
         };
         /**
          * AuthOptionsOut
-         * @description What the sign-in screen offers: registration by invite code, by email (a code in a letter, no invite).
+         * @description What the sign-in screen offers: registration by invite code, by email, and 1-tap Telegram login.
          */
         AuthOptionsOut: {
             /**
@@ -9124,6 +9321,13 @@ export interface components {
              * @default
              */
             music_url: string;
+            /**
+             * Telegram Login
+             * @default false
+             */
+            telegram_login: boolean;
+            /** Telegram Bot Username */
+            telegram_bot_username: string | null;
         };
         /** AuthStageOut */
         AuthStageOut: {
@@ -10471,6 +10675,20 @@ export interface components {
                     unknown
                 ];
             };
+        };
+        /** EmailBindCodeIn */
+        EmailBindCodeIn: {
+            /** Email */
+            email: string;
+            /** Current Password */
+            current_password?: string | null;
+        };
+        /** EmailBindVerifyIn */
+        EmailBindVerifyIn: {
+            /** Email */
+            email: string;
+            /** Code */
+            code: string;
         };
         /** EmailCodeIn */
         EmailCodeIn: {
@@ -15579,6 +15797,68 @@ export interface components {
              */
             diffs: components["schemas"]["PassportDiffOut"][];
         };
+        /** PasswordChangeIn */
+        PasswordChangeIn: {
+            /** Current Password */
+            current_password: string;
+            /** New Password */
+            new_password: string;
+            /**
+             * Revoke Others
+             * @default true
+             */
+            revoke_others?: boolean;
+        };
+        /** PasswordConfirmIn */
+        PasswordConfirmIn: {
+            /** Current Password */
+            current_password: string;
+        };
+        /** PasswordForgotIn */
+        PasswordForgotIn: {
+            /** Identifier */
+            identifier: string;
+            /**
+             * Channel
+             * @default auto
+             * @enum {string}
+             */
+            channel?: "auto" | "email" | "telegram";
+        };
+        /** PasswordForgotOut */
+        PasswordForgotOut: {
+            /**
+             * Sent To
+             * @enum {string}
+             */
+            sent_to: "email" | "telegram" | "none";
+            /** Masked Target */
+            masked_target: string | null;
+            /**
+             * Available Channels
+             * @default []
+             */
+            available_channels: ("email" | "telegram")[];
+            /**
+             * Resend In
+             * @default 60
+             */
+            resend_in: number;
+        };
+        /** PasswordResetIn */
+        PasswordResetIn: {
+            /** Identifier */
+            identifier: string;
+            /**
+             * Channel
+             * @enum {string}
+             */
+            channel: "email" | "telegram";
+            /** Code */
+            code: string;
+            /** New Password */
+            new_password: string;
+        };
         /**
          * PeaksOut
          * @description The loudness of the files along their length — the track's own, the one found, the one it had before — where
@@ -17097,6 +17377,13 @@ export interface components {
             /** Url */
             url?: string | null;
         };
+        /** RevokeSessionsOut */
+        RevokeSessionsOut: {
+            /** Revoked */
+            revoked: number;
+            /** Sessions Count */
+            sessions_count: number;
+        };
         /** SearchArtistOut */
         SearchArtistOut: {
             /** Ref */
@@ -17368,6 +17655,40 @@ export interface components {
             tracks: components["schemas"]["SearchTrackOut"][];
             /** Next Offset */
             next_offset: number | null;
+        };
+        /** SecurityStatusOut */
+        SecurityStatusOut: {
+            /** Email */
+            email: string | null;
+            /**
+             * Email Configured
+             * @default false
+             */
+            email_configured: boolean;
+            /**
+             * Telegram Configured
+             * @default false
+             */
+            telegram_configured: boolean;
+            /**
+             * Telegram Linked
+             * @default false
+             */
+            telegram_linked: boolean;
+            /** Telegram Name */
+            telegram_name: string | null;
+            /** Telegram Bot Username */
+            telegram_bot_username: string | null;
+            /**
+             * Passkeys Count
+             * @default 0
+             */
+            passkeys_count: number;
+            /**
+             * Sessions Count
+             * @default 0
+             */
+            sessions_count: number;
         };
         /** SeenIn */
         SeenIn: {
@@ -18472,6 +18793,31 @@ export interface components {
             max_tracks: number;
             /** Start Url */
             start_url: string | null;
+        };
+        /** TelegramLoginPollIn */
+        TelegramLoginPollIn: {
+            /** Poll Token */
+            poll_token: string;
+        };
+        /** TelegramLoginPollOut */
+        TelegramLoginPollOut: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "approved" | "rejected" | "expired";
+            user: components["schemas"]["MeOut"] | null;
+        };
+        /** TelegramLoginStartOut */
+        TelegramLoginStartOut: {
+            /** Poll Token */
+            poll_token: string;
+            /** Start Url */
+            start_url: string;
+            /** Bot Username */
+            bot_username: string;
+            /** Expires In */
+            expires_in: number;
         };
         /** TelegramOut */
         TelegramOut: {
@@ -20619,6 +20965,297 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuthOptionsOut"];
+                };
+            };
+        };
+    };
+    get_security_api_auth_security_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityStatusOut"];
+                };
+            };
+        };
+    };
+    email_bind_code_api_auth_email_bind_code_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailBindCodeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailCodeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    email_bind_verify_api_auth_email_bind_verify_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailBindVerifyIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityStatusOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    email_unbind_api_auth_email_unbind_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordConfirmIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityStatusOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    password_change_api_auth_password_change_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordChangeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityStatusOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    password_forgot_api_auth_password_forgot_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordForgotIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasswordForgotOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    password_reset_api_auth_password_reset_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordResetIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    telegram_login_start_api_auth_telegram_start_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelegramLoginStartOut"];
+                };
+            };
+        };
+    };
+    telegram_login_poll_api_auth_telegram_poll_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TelegramLoginPollIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelegramLoginPollOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_other_sessions_api_auth_sessions_revoke_others_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevokeSessionsOut"];
                 };
             };
         };
@@ -28705,6 +29342,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminUserDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reset_user_password_api_admin_users__user_id__password_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminResetPasswordIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminResetPasswordOut"];
                 };
             };
             /** @description Validation Error */

@@ -1441,3 +1441,125 @@ async def test_a_tap_does_not_wait_for_the_names_before_it_searches(env, monkeyp
     assert r.status_code == 200 and r.json()["kind"] == "full"
     assert started and started[0] - t0 < 0.5  # searched before the original was known
     assert hm.searched == 2  # and that search was the one kept: the original changed nothing
+
+
+async def test_search_all_hedges_when_preferred_provider_stalls(env, monkeypatch):
+    import time
+
+    from app.listen import resolve
+    from app.providers.base import TrackQuery
+
+    monkeypatch.setattr(resolve, "HEDGED_GRACE_S", 0.15)
+    c1 = cand("1", "https://cdn.test/good.mp3", provider="hitmoz")
+    c2 = cand("2", "https://cdn.test/good.mp3", provider="hitmos_fm")
+
+    async def slow_search(q, limit=10):
+        await asyncio.sleep(1.0)
+        return [c1]
+
+    async def fast_search(q, limit=10):
+        return [c2]
+
+    monkeypatch.setattr(env["hm"], "search", slow_search)
+    monkeypatch.setattr(env["fm"], "search", fast_search)
+    q = TrackQuery(artist="Кино", title="Группа крови", duration_s=245)
+    t0 = time.monotonic()
+    got = await resolve._search_all("dz:100", "dz:100", [env["hm"], env["fm"]], q, [])
+    elapsed = time.monotonic() - t0
+    assert [x.provider for x in got] == ["hitmos_fm"]
+    assert 0.1 <= elapsed < 0.6
+
+
+async def test_search_all_prefers_first_provider_within_grace_window(env, monkeypatch):
+    from app.listen import resolve
+    from app.providers.base import TrackQuery
+
+    monkeypatch.setattr(resolve, "HEDGED_GRACE_S", 0.4)
+    c1 = cand("1", "https://cdn.test/good.mp3", provider="hitmoz")
+    c2 = cand("2", "https://cdn.test/good.mp3", provider="hitmos_fm")
+
+    async def slightly_slow_search(q, limit=10):
+        await asyncio.sleep(0.08)
+        return [c1]
+
+    async def fast_search(q, limit=10):
+        return [c2]
+
+    monkeypatch.setattr(env["hm"], "search", slightly_slow_search)
+    monkeypatch.setattr(env["fm"], "search", fast_search)
+    q = TrackQuery(artist="Кино", title="Группа крови", duration_s=245)
+    got = await resolve._search_all("dz:100", "dz:100", [env["hm"], env["fm"]], q, [])
+    assert [x.provider for x in got] == ["hitmoz"]
+
+
+async def test_resolve_catalog_bounds_name_lookup_after_spec_hit(env, monkeypatch):
+    import time
+
+    from app.listen import resolve
+    from app.services import svc
+
+    svc.deezer.track = svc.deezer.track.model_copy(
+        update={"id": "101", "ref": "dz:101", "artist": "Kino", "title": "Gruppa krovi"}
+    )
+    env["hm"].cands = [cand("1", "https://cdn.test/good.mp3")]
+
+    async def fast_meta(meta):
+        await asyncio.sleep(0.01)
+        return meta
+
+    async def stalled_names(q, upc=None):
+        await asyncio.sleep(2.0)
+        return q, q
+
+    monkeypatch.setattr(resolve, "SPEC_NAME_GRACE_S", 0.15)
+    monkeypatch.setattr(resolve, "NAME_TIMEOUT_S", 3.0)
+    monkeypatch.setattr(resolve, "complete_meta", fast_meta)
+    monkeypatch.setattr(resolve, "russian_original", stalled_names)
+
+    t0 = time.monotonic()
+    r = await env["client"].get("/api/listen", params={"ref": "dz:101"})
+    elapsed = time.monotonic() - t0
+    assert r.status_code == 200 and r.json()["provider"] == "hitmoz"
+    assert env["hm"].searched == 1
+    assert elapsed < 0.8
+
+
+async def test_stream_does_not_block_on_core_listened(env, monkeypatch):
+    import app.imports.core as imports
+    from app.listen import state
+
+    c, hm = env["client"], env["hm"]
+    hm.cands = [cand("1", "https://cdn.test/good.mp3")]
+    started, release = asyncio.Event(), asyncio.Event()
+    calls: list[str] = []
+
+    async def slow_listened(user_id: int, ref: str) -> None:
+        started.set()
+        await release.wait()
+        calls.append(ref)
+
+    monkeypatch.setattr(imports, "listened", slow_listened)
+    url = (await c.get("/api/listen", params={"ref": "dz:100"})).json()["stream_url"]
+    r = await asyncio.wait_for(c.get(url, headers={"Range": "bytes=0-1"}), timeout=1.0)
+    assert r.status_code == 206 and r.content == AUDIO[:2]
+    await asyncio.wait_for(started.wait(), timeout=1.0)
+    assert calls == []
+    release.set()
+    await settled(lambda: calls == ["dz:100"] and not state._tasks)
+
+
+async def test_services_isolates_yt_reupload_semaphore(hub_env, monkeypatch):
+    from app.catalog.spotify import SpotifyCatalog
+    from app.services import Services
+
+    monkeypatch.setattr(SpotifyCatalog, "warm", lambda self: None)
+    s = Services()
+    s.start()
+    try:
+        yt = s.providers["ytdlp"].inner
+        reup = s.providers["yt_reupload"].inner
+        assert reup._youtube is yt._youtube
+        assert reup._sem is not yt._sem
+        assert reup._sem.value == 2
+    finally:
+        await s.stop()

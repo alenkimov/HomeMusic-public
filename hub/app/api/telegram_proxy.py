@@ -27,6 +27,7 @@ _FORWARD_REQ_HEADERS = (
     "user-agent",
     "x-forwarded-for",
     "x-forwarded-proto",
+    "x-homemusic-account",
     "host",
 )
 _DROP_RESP_HEADERS = frozenset({

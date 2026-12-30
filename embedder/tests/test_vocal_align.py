@@ -247,3 +247,43 @@ def test_estimate_mms_window_crops_unscripted_intro_skit_and_guards_forced_jump(
     assert out.forced_aligned is False
     first_t = out.aligned_lines[0]["t"]
     assert isinstance(first_t, int) and first_t >= 29_000
+
+
+def test_transcribe_sync_retries_without_vad_when_silero_drops_singing(settings) -> None:
+    from types import SimpleNamespace
+
+    from app.vocal import VocalEngine
+
+    class _BatchedEmpty:
+        def transcribe(self, *_args, **kwargs):
+            assert kwargs["vad_filter"] is True
+            return [], SimpleNamespace(language="ja")
+
+    class _UnbatchedFull:
+        def __init__(self) -> None:
+            self.called = False
+
+        def transcribe(self, *_args, **kwargs):
+            assert kwargs["vad_filter"] is False
+            self.called = True
+            seg = SimpleNamespace(
+                text="君の名前を呼んでいる",
+                start=1.0,
+                end=4.0,
+                words=[SimpleNamespace(word="君の名前を呼んでいる", start=1.0, end=4.0)],
+            )
+            return [seg], SimpleNamespace(language="ja")
+
+    eng = VocalEngine(settings)
+    eng._device = "cuda"
+    raw_model = _UnbatchedFull()
+    eng._whisper_model = raw_model
+    words, lang = eng._transcribe_sync(
+        np.zeros(16000 * 5, dtype=np.float32),
+        _BatchedEmpty(),
+        "ja",
+        lyrics_lines=["君の名前を呼んでいる"],
+    )
+    assert raw_model.called is True
+    assert lang == "ja"
+    assert len(words) == 1 and words[0].w == "君の名前を呼んでいる"

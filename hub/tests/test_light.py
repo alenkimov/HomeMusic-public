@@ -230,6 +230,8 @@ async def test_copies_are_kept_within_the_limit_least_recently_used_out(env, fak
 
 
 async def test_catalog_track_is_lightened_from_its_server_copy(env, fake_encoder, monkeypatch):
+    from app.listen import state
+
     c, hm = env["client"], env["hm"]
     hm.cands = [cand("1", "https://cdn.test/good.mp3")]
     await search_files(c)
@@ -238,6 +240,12 @@ async def test_catalog_track_is_lightened_from_its_server_copy(env, fake_encoder
         return SimpleNamespace(bitrate_kbps=320)
 
     monkeypatch.setattr(light, "probe", probe)
+    # A live cold tap returns the original immediately while the server copy finishes and encodes in the background.
+    r = await c.get("/api/listen/stream", params={"ref": "file:hitmoz:1", "q": "mobile"})
+    assert r.status_code == 200 and r.headers[VARIANT] == light.PENDING
+    assert r.content == AUDIO
+    await settled(lambda: any(f.suffix == light.SUFFIX for f in root_files(env)) and not state._tasks and not light._jobs)
+    light._served_original.clear()
     r = await c.get("/api/listen/stream", params={"ref": "file:hitmoz:1", "q": "mobile"})
     assert r.status_code == 200 and r.headers[VARIANT] == light.LIGHT
     assert r.content == b"OggS" + AUDIO[: len(AUDIO) // 2]
@@ -250,6 +258,8 @@ async def test_catalog_track_is_lightened_from_its_server_copy(env, fake_encoder
 
 
 async def test_catalog_track_that_is_light_already_is_served_as_it_is(env, fake_encoder, monkeypatch):
+    from app.listen import state
+
     c, hm = env["client"], env["hm"]
     hm.cands = [cand("1", "https://cdn.test/good.mp3")]
     await search_files(c)
@@ -258,6 +268,10 @@ async def test_catalog_track_that_is_light_already_is_served_as_it_is(env, fake_
         return SimpleNamespace(bitrate_kbps=128)  # a YouTube m4a
 
     monkeypatch.setattr(light, "probe", probe)
+    r = await c.get("/api/listen/stream", params={"ref": "file:hitmoz:1", "q": "mobile"}, headers={"Range": "bytes=5-9"})
+    assert r.status_code == 206 and r.content == AUDIO[5:10] and r.headers[VARIANT] == light.PENDING
+    await settled(lambda: not state._tasks and not light._jobs)
+    light._served_original.clear()
     r = await c.get("/api/listen/stream", params={"ref": "file:hitmoz:1", "q": "mobile"}, headers={"Range": "bytes=5-9"})
     assert r.status_code == 206 and r.content == AUDIO[5:10] and r.headers[VARIANT] == light.ORIGINAL
     assert fake_encoder.calls == []
@@ -294,11 +308,81 @@ async def test_warm_makes_the_copies_ahead(env, fake_encoder):
     await song(env, "heavy.mp3", "nd7")
     await song(env, "plain.opus", "nd8")
     listen.warm_light(["nd:nd7", "nd:nd8", "nd:gone"])
-    await settled(lambda: len(fake_encoder.calls) == 1 and not light._jobs)
-    assert len(list(root_files(env))) == 1
+    await settled(lambda: len(fake_encoder.calls) == 2 and not light._jobs)
+    assert fake_encoder.encodings == [light.AAC, light.OPUS]
+    assert sorted(f.suffix for f in root_files(env)) == [".m4a", ".opus"]
     t0 = time.monotonic()
     r = await env["client"].get("/api/listen/stream", params={"ref": "nd:nd7", "q": "mobile"})
-    assert r.headers[VARIANT] == light.LIGHT and time.monotonic() - t0 < 1 and len(fake_encoder.calls) == 1
+    assert r.headers[VARIANT] == light.LIGHT and r.headers["content-type"].startswith("audio/ogg")
+    r_ios = await env["client"].get("/api/listen/stream", params={"ref": "nd:nd7", "q": "mobile", "cant": "ogg"})
+    assert r_ios.headers[VARIANT] == light.LIGHT and r_ios.headers["content-type"] == "audio/mp4"
+    assert time.monotonic() - t0 < 1 and len(fake_encoder.calls) == 2
+
+
+def test_wait_s_and_max_bytes_defaults():
+    assert light.WAIT_S == 0.05
+    assert light.MAX_BYTES == 25 * 2**30
+    assert light.WAIT_AHEAD_S == 25.0
+
+
+async def test_live_tap_on_incomplete_server_copy_does_not_wait(env, fake_encoder, monkeypatch):
+    from app import listen
+    from tests.test_listen import partway
+
+    c, hm, mock = env["client"], env["hm"], env["mock"]
+    gate = asyncio.Event()
+    mock.route(host="nostall.test").mock(side_effect=lambda req: partway(req, 1000, gate=gate))
+    hm.cands = [cand("1", "https://nostall.test/a.mp3")]
+    await search_files(c)
+
+    async def probe(path):
+        return SimpleNamespace(bitrate_kbps=320)
+
+    monkeypatch.setattr(light, "probe", probe)
+    monkeypatch.setattr(light, "WAIT_S", 5.0)
+    t0 = time.monotonic()
+    m = await listen.open_media("file:hitmoz:1", None, quality="mobile")
+    assert time.monotonic() - t0 < 0.5
+    assert m.variant == light.PENDING and m.body is not None
+    assert await anext(m.body) == AUDIO[:1000]
+    gate.set()
+    assert AUDIO[:1000] + b"".join([chunk async for chunk in m.body]) == AUDIO
+    await settled(lambda: any(f.suffix == light.SUFFIX for f in root_files(env)))
+
+
+async def test_load_ahead_whole_warms_light_copy_for_device_encoding(env, fake_encoder):
+    c = env["client"]
+    await song(env, "heavy.mp3", "nd50")
+    await song(env, "heavy2.mp3", "nd51")
+    assert (await c.get("/api/listen", params={"ref": "nd:nd50", "ahead": "whole", "cant": "ogg"})).status_code == 200
+    await settled(lambda: any(f.suffix == ".m4a" for f in root_files(env)) and not light._jobs)
+    assert (await c.get("/api/listen", params={"ref": "nd:nd51", "ahead": "whole"})).status_code == 200
+    await settled(lambda: any(f.suffix == ".opus" for f in root_files(env)) and not light._jobs)
+    assert fake_encoder.encodings == [light.AAC, light.OPUS]
+
+
+async def test_library_bitrate_skips_ffprobe(env, fake_encoder, monkeypatch):
+    from app.db import session_scope
+    from app.matching.normalize import fingerprint
+
+    async def no_probe(path):
+        raise AssertionError("ffprobe must not run when TrackFile.bitrate_kbps is known")
+
+    monkeypatch.setattr(light, "probe", no_probe)
+    for name, uid, kbps in (("lib_heavy.mp3", "nd60", 320), ("lib_light.mp3", "nd61", 128)):
+        rel = f"Artist/Album/{name}"
+        f = env["music"] / "library" / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(AUDIO)
+        async with session_scope() as s:
+            s.add(filed_track(uid=uid, path=rel, artist="Artist", title=name, duration_s=200, nd_song_id=uid,
+                              bitrate_kbps=kbps, fingerprint=fingerprint("Artist", name)))
+    c = env["client"]
+    r_heavy = await c.get("/api/listen/stream", params={"ref": "nd:nd60", "q": "mobile"})
+    assert r_heavy.status_code == 200 and r_heavy.headers[VARIANT] == light.LIGHT
+    r_light = await c.get("/api/listen/stream", params={"ref": "nd:nd61", "q": "mobile"})
+    assert r_light.status_code == 200 and r_light.headers[VARIANT] == light.ORIGINAL
+    assert len(fake_encoder.calls) == 1
 
 
 def root_files(env):

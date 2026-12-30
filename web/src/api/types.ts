@@ -35,6 +35,19 @@ export type EmailCodeOut = Schemas['EmailCodeOut'];
 
 export type EmailRegisterIn = Schemas['EmailRegisterIn'];
 
+export type SecurityStatusOut = Schemas['SecurityStatusOut'];
+export type EmailBindCodeIn = Schemas['EmailBindCodeIn'];
+export type EmailBindVerifyIn = Schemas['EmailBindVerifyIn'];
+export type PasswordConfirmIn = Schemas['PasswordConfirmIn'];
+export type PasswordChangeIn = Schemas['PasswordChangeIn'];
+export type PasswordForgotIn = Schemas['PasswordForgotIn'];
+export type PasswordForgotOut = Schemas['PasswordForgotOut'];
+export type PasswordResetIn = Schemas['PasswordResetIn'];
+export type TelegramLoginStartOut = Schemas['TelegramLoginStartOut'];
+export type TelegramLoginPollOut = Schemas['TelegramLoginPollOut'];
+export type AdminResetPasswordIn = Schemas['AdminResetPasswordIn'];
+export type AdminResetPasswordOut = Schemas['AdminResetPasswordOut'];
+
 export type PasskeyCreationOptionsOut = Schemas['PasskeyCreationOptionsOut'];
 export type PasskeyRequestOptionsOut = Schemas['PasskeyRequestOptionsOut'];
 export type PasskeyRegisterVerifyIn = Schemas['PasskeyRegisterVerifyIn'];

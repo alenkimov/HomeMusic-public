@@ -662,6 +662,7 @@ async def rest(endpoint: str, request: Request) -> Response:
     if user is None:
         guard.wrong(address, name)
         return _error(fmt, 40, "Wrong username or password")
+    guard.right(name)
     if endpoint == "getOpenSubsonicExtensions":
         return _ok(fmt, openSubsonicExtensions=OPEN_SUBSONIC_EXTENSIONS)
     if endpoint == "scrobble":

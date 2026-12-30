@@ -26,6 +26,7 @@ from app.models.base import Base, utcnow
 # The words some columns hold, one of a few each: the API says them as they are
 RecentKind = Literal["query", "track", "album", "artist"]  # a line of the search's «Недавнее»
 UserRole = Literal["admin", "moderator", "user"]
+EmailCodePurpose = Literal["register", "bind", "reset"]
 
 
 class User(Base):
@@ -104,13 +105,15 @@ class Invite(Base):
 
 
 class EmailCode(Base):
-    """A code sent to an email for registration without an invite: whoever reads the letter owns the address."""
+    """A one-time code sent to an email for registration, address binding, or password reset."""
 
     __tablename__ = "email_codes"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     email: Mapped[str] = mapped_column(String(320), index=True)  # lower case
-    code_hash: Mapped[str] = mapped_column(String(64))  # HMAC of the email and the code
+    purpose: Mapped[str] = mapped_column(String(24), default="register", server_default="register")
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    code_hash: Mapped[str] = mapped_column(String(64))  # HMAC of the email, purpose, and the code
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime)
     attempts: Mapped[int] = mapped_column(Integer, default=0)  # wrong codes typed
@@ -162,7 +165,7 @@ class UserPasskey(Base):
 
 
 class AuthChallenge(Base):
-    """Short-lived single-use WebAuthn challenges and native iOS `ASWebAuthenticationSession` handoff codes."""
+    """Short-lived single-use WebAuthn challenges, native iOS handoffs, and Telegram login/reset challenges."""
 
     __tablename__ = "auth_challenges"
 
@@ -171,5 +174,6 @@ class AuthChallenge(Base):
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     rp_id: Mapped[str | None] = mapped_column(String(255))
     origin: Mapped[str | None] = mapped_column(String(512))
+    payload: Mapped[dict[str, object]] = mapped_column(JSONB, default=dict, server_default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)

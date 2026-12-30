@@ -17,7 +17,7 @@ from app.api.playlists import _outs as playlist_outs
 from app.api.schemas.admin import QuotaSummaryOut
 from app.api.schemas.common import OkOut
 from app.api.schemas.playlists import PlaylistOut
-from app.auth import current_user
+from app.auth import current_user, invalidate_auth_cache
 from app.db import get_session
 from app.library.artists import key as artist_name_key
 from app.library.cards import tracks_out
@@ -337,6 +337,7 @@ async def update_my_profile(
     if body.show_online is not None:
         viewer.show_online = body.show_online
     await s.commit()
+    invalidate_auth_cache(user_id=viewer.id)
     return await _build_profile(s, viewer, viewer)
 
 
@@ -346,7 +347,7 @@ async def upload_avatar(
     viewer: User = Depends(current_user),
     s: AsyncSession = Depends(get_session, scope="function"),
 ) -> UserProfileOut:
-    data = await file.read()
+    data = await file.read(social.IMAGE_MAX_BYTES + 1)
     if len(data) > social.IMAGE_MAX_BYTES:
         raise HTTPException(413, "Картинка слишком большая (максимум 10 МБ)")
     try:
@@ -356,6 +357,7 @@ async def upload_avatar(
     viewer.avatar_image = image
     viewer.avatar_key = uuid.uuid4().hex[:12]
     await s.commit()
+    invalidate_auth_cache(user_id=viewer.id)
     return await _build_profile(s, viewer, viewer)
 
 
@@ -367,6 +369,7 @@ async def delete_avatar(
     viewer.avatar_image = None
     viewer.avatar_key = None
     await s.commit()
+    invalidate_auth_cache(user_id=viewer.id)
     return OkOut()
 
 
@@ -376,7 +379,7 @@ async def upload_banner(
     viewer: User = Depends(current_user),
     s: AsyncSession = Depends(get_session, scope="function"),
 ) -> UserProfileOut:
-    data = await file.read()
+    data = await file.read(social.IMAGE_MAX_BYTES + 1)
     if len(data) > social.IMAGE_MAX_BYTES:
         raise HTTPException(413, "Картинка слишком большая (максимум 10 МБ)")
     try:
@@ -386,6 +389,7 @@ async def upload_banner(
     viewer.banner_image = image
     viewer.banner_key = uuid.uuid4().hex[:12]
     await s.commit()
+    invalidate_auth_cache(user_id=viewer.id)
     return await _build_profile(s, viewer, viewer)
 
 
@@ -397,6 +401,7 @@ async def delete_banner(
     viewer.banner_image = None
     viewer.banner_key = None
     await s.commit()
+    invalidate_auth_cache(user_id=viewer.id)
     return OkOut()
 
 

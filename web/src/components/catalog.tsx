@@ -413,6 +413,7 @@ export function TrackRow({
           {searchOnCover ? missingCover(40) : action ? (
             <button
               type="button"
+              onPointerDown={track.owned ? undefined : () => touchTrack(track.ref)}
               onClick={(e) => {
                 e.stopPropagation();
                 action();

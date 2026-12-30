@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import logging
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 
 from sqlalchemy import delete, or_, select
@@ -19,7 +21,29 @@ from app.models.lyrics import Lyrics, LyricsTranslation, LyricsVariant
 log = logging.getLogger(__name__)
 
 _BAD_MODEL_TOKENS = ("gemma", "ollama")
-_locks: dict[tuple[int, str, str], asyncio.Lock] = {}
+_locks: dict[tuple[int, str, str], tuple[asyncio.Lock, int]] = {}
+
+
+@contextlib.asynccontextmanager
+async def _track_lock(key: tuple[int, str, str]) -> AsyncIterator[None]:
+    entry = _locks.get(key)
+    if entry is None:
+        lock = asyncio.Lock()
+        _locks[key] = (lock, 1)
+    else:
+        lock, count = entry
+        _locks[key] = (lock, count + 1)
+    try:
+        async with lock:
+            yield
+    finally:
+        cur = _locks.get(key)
+        if cur is not None:
+            cur_lock, cur_count = cur
+            if cur_count <= 1:
+                _locks.pop(key, None)
+            else:
+                _locks[key] = (cur_lock, cur_count - 1)
 
 
 @dataclass
@@ -309,8 +333,7 @@ async def get(
     previous = await _from_parent(s, variant, lines, lang) if (kept is None and not force) else None
     await s.commit()
 
-    lock = _locks.setdefault(key, asyncio.Lock())
-    async with lock:
+    async with _track_lock(key):
         kept = await s.get(LyricsTranslation, key, populate_existing=True)
         if kept is not None and not is_clean_translation(kept):
             await s.delete(kept)

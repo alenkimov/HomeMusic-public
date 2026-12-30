@@ -66,6 +66,22 @@ def check(address: str | None, name: str) -> None:
         raise HTTPException(429, WAIT)
 
 
+def check_address(address: str | None, scope: str, *, limit: int = PER_ADDRESS) -> None:
+    """Rate-limit unauthenticated action starts per public client IP without a shared global bucket."""
+    if not _outside(address):
+        return
+    if len(_wrong) > 10_000:
+        for key in [k for k in _wrong if not _recent(k)]:
+            del _wrong[key]
+    if len(_recent(f"a:{scope}:{address}")) >= limit:
+        raise HTTPException(429, WAIT)
+
+
+def wrong_address(address: str | None, scope: str) -> None:
+    if _outside(address):
+        _recent(f"a:{scope}:{address}").append(time.monotonic())
+
+
 def wrong(address: str | None, name: str) -> None:
     now = time.monotonic()
     for key, _ in _keys(address, name):

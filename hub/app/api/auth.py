@@ -4,11 +4,13 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Resp
 from PIL import Image
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import accounts, appearance, auth, avatars, events, guard, links, mailer, passkeys
+from app import account_security, accounts, appearance, auth, avatars, events, guard, links, mailer, passkeys
 from app.api.schemas.auth import (
     AppearanceOut,
     AppearanceUpdateIn,
     AuthOptionsOut,
+    EmailBindCodeIn,
+    EmailBindVerifyIn,
     EmailCodeIn,
     EmailCodeOut,
     EmailRegisterIn,
@@ -23,7 +25,17 @@ from app.api.schemas.auth import (
     PasskeyRegisterVerifyIn,
     PasskeyRenameIn,
     PasskeyRequestOptionsOut,
+    PasswordChangeIn,
+    PasswordConfirmIn,
+    PasswordForgotIn,
+    PasswordForgotOut,
+    PasswordResetIn,
     RegisterIn,
+    RevokeSessionsOut,
+    SecurityStatusOut,
+    TelegramLoginPollIn,
+    TelegramLoginPollOut,
+    TelegramLoginStartOut,
 )
 from app.api.schemas.common import OkOut
 from app.config import get_settings
@@ -56,7 +68,159 @@ async def me_out(user: User, s: AsyncSession | None = None) -> MeOut:
 @router.get("/options", response_model=AuthOptionsOut)
 async def options():
     settings = get_settings()
-    return AuthOptionsOut(invites=True, email_signup=mailer.configured(), music_url=settings.public_music_url)
+    tg_info = await account_security.get_telegram_bot_info()
+    return AuthOptionsOut(
+        invites=True,
+        email_signup=mailer.configured(),
+        music_url=settings.public_music_url,
+        telegram_login=tg_info is not None,
+        telegram_bot_username=tg_info[1] if tg_info is not None else None,
+    )
+
+
+def _security_out(status: account_security.SecurityStatus) -> SecurityStatusOut:
+    return SecurityStatusOut(
+        email=status.email,
+        email_configured=status.email_configured,
+        telegram_configured=status.telegram_configured,
+        telegram_linked=status.telegram_linked,
+        telegram_name=status.telegram_name,
+        telegram_bot_username=status.telegram_bot_username,
+        passkeys_count=status.passkeys_count,
+        sessions_count=status.sessions_count,
+    )
+
+
+@router.get("/security", response_model=SecurityStatusOut)
+async def get_security(
+    user: User = Depends(auth.current_user),
+    s: AsyncSession = Depends(get_session, scope="function"),
+) -> SecurityStatusOut:
+    return _security_out(await account_security.security_status(s, user))
+
+
+@router.post("/email/bind/code", response_model=EmailCodeOut)
+async def email_bind_code(
+    body: EmailBindCodeIn,
+    request: Request,
+    user: User = Depends(auth.current_user),
+) -> EmailCodeOut:
+    address = request.client.host if request.client else None
+    resend_in = await account_security.send_bind_email_code(user, body.email, body.current_password, address)
+    return EmailCodeOut(resend_in=resend_in)
+
+
+@router.post("/email/bind/verify", response_model=SecurityStatusOut)
+async def email_bind_verify(
+    body: EmailBindVerifyIn,
+    request: Request,
+    user: User = Depends(auth.current_user),
+    s: AsyncSession = Depends(get_session, scope="function"),
+) -> SecurityStatusOut:
+    address = request.client.host if request.client else None
+    return _security_out(await account_security.verify_bind_email_code(s, user, body.email, body.code, address))
+
+
+@router.post("/email/unbind", response_model=SecurityStatusOut)
+async def email_unbind(
+    body: PasswordConfirmIn,
+    request: Request,
+    user: User = Depends(auth.current_user),
+    s: AsyncSession = Depends(get_session, scope="function"),
+) -> SecurityStatusOut:
+    address = request.client.host if request.client else None
+    return _security_out(await account_security.unbind_email(s, user, body.current_password, address))
+
+
+@router.post("/password/change", response_model=SecurityStatusOut)
+async def password_change(
+    body: PasswordChangeIn,
+    request: Request,
+    user: User = Depends(auth.current_user),
+    s: AsyncSession = Depends(get_session, scope="function"),
+) -> SecurityStatusOut:
+    address = request.client.host if request.client else None
+    status = await account_security.change_password(
+        s,
+        user,
+        body.current_password,
+        body.new_password,
+        revoke_others=body.revoke_others,
+        current_token=request.cookies.get(auth.COOKIE),
+        address=address,
+    )
+    return _security_out(status)
+
+
+@router.post("/password/forgot", response_model=PasswordForgotOut)
+async def password_forgot(body: PasswordForgotIn, request: Request) -> PasswordForgotOut:
+    address = request.client.host if request.client else None
+    res = await account_security.forgot_password(body.identifier, body.channel, address)
+    return PasswordForgotOut(
+        sent_to=res.sent_to,
+        masked_target=res.masked_target,
+        available_channels=res.available_channels,
+        resend_in=res.resend_in,
+    )
+
+
+@router.post("/password/reset", response_model=MeOut)
+async def password_reset(
+    body: PasswordResetIn,
+    request: Request,
+    response: Response,
+    s: AsyncSession = Depends(get_session, scope="function"),
+) -> MeOut:
+    address = request.client.host if request.client else None
+    user, token = await account_security.reset_password(
+        s,
+        body.identifier,
+        body.channel,
+        body.code,
+        body.new_password,
+        address,
+    )
+    auth.set_session_cookie(request, response, token)
+    return await me_out(user, s)
+
+
+@router.post("/telegram/start", response_model=TelegramLoginStartOut)
+async def telegram_login_start(
+    request: Request,
+    s: AsyncSession = Depends(get_session, scope="function"),
+) -> TelegramLoginStartOut:
+    address = request.client.host if request.client else None
+    res = await account_security.start_telegram_login(s, request.headers.get("user-agent", ""), address)
+    return TelegramLoginStartOut(
+        poll_token=res.poll_token,
+        start_url=res.start_url,
+        bot_username=res.bot_username,
+        expires_in=res.expires_in,
+    )
+
+
+@router.post("/telegram/poll", response_model=TelegramLoginPollOut)
+async def telegram_login_poll(
+    body: TelegramLoginPollIn,
+    request: Request,
+    response: Response,
+    s: AsyncSession = Depends(get_session, scope="function"),
+) -> TelegramLoginPollOut:
+    status, user, token = await account_security.poll_telegram_login(s, body.poll_token)
+    if status == "approved" and user is not None and token is not None:
+        auth.set_session_cookie(request, response, token)
+        return TelegramLoginPollOut(status="approved", user=await me_out(user, s))
+    return TelegramLoginPollOut(status=status)
+
+
+@router.post("/sessions/revoke-others", response_model=RevokeSessionsOut)
+async def revoke_other_sessions(
+    request: Request,
+    user: User = Depends(auth.current_user),
+    s: AsyncSession = Depends(get_session, scope="function"),
+) -> RevokeSessionsOut:
+    revoked, count = await account_security.revoke_other_sessions(s, user.id, request.cookies.get(auth.COOKIE))
+    return RevokeSessionsOut(revoked=revoked, sessions_count=count)
 
 
 @router.post("/login", response_model=MeOut)
@@ -159,7 +323,7 @@ async def upload_appearance_icon(
     user: User = Depends(auth.current_user),
     s: AsyncSession = Depends(get_session, scope="function"),
 ) -> AppearanceOut:
-    raw = await file.read()
+    raw = await file.read(appearance.ICON_UPLOAD_MAX_BYTES + 1)
     if not raw:
         raise HTTPException(400, "Файл иконки пустой")
     if len(raw) > appearance.ICON_UPLOAD_MAX_BYTES:

@@ -1,7 +1,6 @@
 import { AppearanceShowcase } from '../components/AppearanceShowcase';
 import { BackgroundPolicyCard } from '../components/BackgroundPolicyCard';
 import { NowPlayingCard } from '../components/NowPlayingCard';
-import { PasskeysCard } from '../components/PasskeysCard';
 import { openTelegramSetup } from '../lib/telegram';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useSession } from '../lib/session';
@@ -196,9 +195,9 @@ export function MorePage() {
           <AppearanceShowcase meId={me.id} />
         ) : <>
           <Group>
+            <Item icon="key" to="/settings/security" title="Безопасность" value="Пароль, почта, Telegram, Passkey" />
             <Item icon="sparkle" to="/more?section=appearance" title="Оформление" value="Цвета, иконка, плеер" />
           </Group>
-          <PasskeysCard />
           <Group title="Воспроизведение">
             {!IOS_BROWSER && (
               <SwitchItem

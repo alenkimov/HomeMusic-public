@@ -79,6 +79,23 @@ wheels = [
 ]
 
 [[package]]
+name = "beat-this"
+version = "1.1.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "einops", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
+    { name = "numpy", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
+    { name = "rotary-embedding-torch", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
+    { name = "soxr", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
+    { name = "torch", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
+    { name = "torchaudio", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/d1/c4/7ce01e047c1e8d99490e95172d710e08901c24fb24e19a5dd4f885177c99/beat_this-1.1.0.tar.gz", hash = "sha256:3017c741f972972a650edcaccfe5760687fe4f5587feaa98896d90f866c2435c", size = 40635, upload-time = "2026-04-14T10:16:39.5Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ce/0e/e23cbbe6e3efcd54e84dec22b6d88954655036a993cc3843ab741bc24de4/beat_this-1.1.0-py3-none-any.whl", hash = "sha256:3f2b2d1e027c6dac380bf80c71555e3c28a4036a7f1af20129a945915a72a645", size = 40060, upload-time = "2026-04-14T10:16:37.955Z" },
+]
+
+[[package]]
 name = "bs-roformer-infer"
 version = "0.1.5"
 source = { registry = "https://pypi.org/simple" }
@@ -418,6 +435,7 @@ dependencies = [
 
 [package.optional-dependencies]
 gpu = [
+    { name = "beat-this", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
     { name = "bs-roformer-infer", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
     { name = "faster-whisper", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
     { name = "huggingface-hub", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
@@ -443,6 +461,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "anyascii", specifier = ">=0.3.3" },
+    { name = "beat-this", marker = "extra == 'gpu'", specifier = ">=1.1.0" },
     { name = "bs-roformer-infer", marker = "extra == 'gpu'", specifier = ">=0.1.5" },
     { name = "fastapi", specifier = "==0.145.0" },
     { name = "faster-whisper", marker = "extra == 'gpu'", specifier = ">=1.1.0" },

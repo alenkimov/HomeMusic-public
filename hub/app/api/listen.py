@@ -46,8 +46,6 @@ async def resolve(ref: str, ahead: Literal["whole", "head"] | None = None, cant:
             bus.publish(user.id, "recording", {"ref": ref, "unavailable": True})
         raise HTTPException(e.status, str(e)) from e
     bus.publish(user.id, "recording", {"ref": ref, "unavailable": False})
-    if ahead:
-        listen_ahead.load_ahead(c, whole=ahead == "whole", cant=listen.parse_cant(cant), can=listen.parse_can(can))
     cand = c.candidate
     async with session_scope() as s:
         track_id = None
@@ -57,6 +55,9 @@ async def resolve(ref: str, ahead: Literal["whole", "head"] | None = None, cant:
             track_id = track.id
         # an own file: what it is and where it came from (a file picked at a source says only its source)
         own = await main_of(s, track_id) if c.kind == "library" and track_id else None
+    if ahead:
+        listen_ahead.load_ahead(c, whole=ahead == "whole", cant=listen.parse_cant(cant), can=listen.parse_can(can),
+                                bitrate_kbps=own.bitrate_kbps if own else c.bitrate_kbps)
     file = file_out(own) if own else None
     return ListenOut(
         ref=c.ref,
@@ -170,7 +171,8 @@ async def stream(ref: str, request: Request, q: str | None = None, cant: str | N
             bus.publish(user.id, "recording", {"ref": ref, "unavailable": True})
         raise HTTPException(e.status, str(e)) from e
     if m.choice.kind == "full" and not ahead and (not rng or rng.startswith("bytes=0-")):
-        await core.listened(user.id, ref)  # a track of an economy import is downloaded once listened to
+        # Run off the response path so Range: bytes=0-1 headers return without waiting on DB writes.
+        state._spawn(core.listened(user.id, ref))
     variant = {"X-HomeMusic-Listen-Kind": m.choice.kind}
     if m.choice.candidate is not None:
         variant["X-HomeMusic-Source"] = m.choice.candidate.provider

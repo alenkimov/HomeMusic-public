@@ -1,12 +1,16 @@
 """Models: audio and text → L2-normalized vectors in one space. MuQ-MuLan (real) and a fake for tests."""
 
 import contextlib
+import ctypes
+import gc
 import hashlib
 import importlib
 import json
 import logging
 import os
 import subprocess
+import types
+import weakref
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
@@ -191,6 +195,15 @@ def _submodels_without_weights():
         yield
 
 
+def trim_process_memory() -> bool:
+    """Ask glibc to return freed heap pages to the OS after unloading large AI models (Linux no-op elsewhere)."""
+    try:
+        libc = ctypes.CDLL("libc.so.6")
+        return bool(libc.malloc_trim(0))
+    except (OSError, AttributeError):
+        return False
+
+
 def _drop_page_cache(path: str) -> None:
     """The checkpoint is read once; its 2.5 GB in the page cache would only swell the WSL VM (vmmem)."""
     with contextlib.suppress(OSError, AttributeError):
@@ -224,10 +237,23 @@ def load_muq_mulan(repo: str, cache_dir: str, device: str):
 
 
 def _without_autocast(fn):
-    """`fn` in fp32 even under autocast. MuQ's input features are the raw (not log) mel power, normalized
-    linearly: on loud music they pass fp16's 65504 in the mel projection and the first convolutions, and the
-    vector comes out NaN (58 of 64 library songs); after those layers values are small."""
+    """`fn` in fp32 even under fp16 autocast. MuQ's input features are raw (not log) mel power, normalized
+    linearly: on loud music they pass fp16's 65504 in the mel projection and first convolutions, producing NaN.
+    Weak-binds methods so wrapping `module.method = _without_autocast(module.method)` creates no reference cycle."""
     import torch
+
+    if isinstance(fn, types.MethodType):
+        func = fn.__func__
+        owner_ref = weakref.ref(fn.__self__)
+
+        def run_bound(*args, **kwargs):
+            owner = owner_ref()
+            if owner is None:
+                raise RuntimeError("wrapped module already collected")
+            with torch.autocast("cuda", enabled=False):
+                return func(owner, *(a.float() if torch.is_tensor(a) and a.is_floating_point() else a for a in args), **kwargs)
+
+        return run_bound
 
     def run(*args, **kwargs):
         with torch.autocast("cuda", enabled=False):
@@ -236,10 +262,19 @@ def _without_autocast(fn):
     return run
 
 
+def _pick_amp_dtype(torch_mod, device: str, precision: str):
+    if device != "cuda":
+        return None
+    if precision == "auto":
+        major = torch_mod.cuda.get_device_properties(torch_mod.device("cuda")).major
+        return torch_mod.bfloat16 if (major >= 8 and torch_mod.cuda.is_bf16_supported()) else torch_mod.float16
+    return {"fp16": torch_mod.float16, "bf16": torch_mod.bfloat16}.get(precision)
+
+
 class MuQMuLan:
     """OpenMuQ/MuQ-MuLan-large, 24 kHz. A song is cut into 10-second clips; clips of the whole batch go through
-    the audio tower together and a song's vector is the mean of its clips. Weights stay fp32 (as the model's README
-    advises); on the GPU the audio tower runs under fp16 autocast (EMBEDDER_PRECISION)."""
+    the audio tower together and a song's vector is the mean of its clips. Weights stay fp32; on Ampere+/Ada/Blackwell
+    GPUs the audio tower defaults to native bf16 autocast (EMBEDDER_PRECISION=auto|bf16|fp16|fp32)."""
 
     dim = 512
     sr = 24000
@@ -252,8 +287,7 @@ class MuQMuLan:
         torch.set_num_threads(max(1, settings.cpu_threads))
         self.name = settings.model_repo
         self.clip_batch = settings.clip_batch
-        # autocast dtype of the audio tower, None — plain fp32
-        self.amp = {"fp16": torch.float16, "bf16": torch.bfloat16}.get(settings.precision) if self.device == "cuda" else None
+        self.amp = _pick_amp_dtype(torch, self.device, settings.precision)
         try:
             self.model = load_muq_mulan(settings.model_repo, str(settings.models_dir / "hf"), self.device)
         except BaseException:
@@ -261,7 +295,8 @@ class MuQMuLan:
                 torch.cuda.empty_cache()
             raise
         self.clip_len = int(self.model.sr * self.model.clip_secs)
-        if self.amp:
+        # Only fp16 overflows raw mel power (>65504); bf16 shares fp32's exponent range and runs faster unwrapped.
+        if self.amp == torch.float16:
             muq = self.model.mulan_module.audio.model.model
             muq.preprocessing = _without_autocast(muq.preprocessing)
             muq.conv.forward = _without_autocast(muq.conv.forward)
@@ -298,9 +333,13 @@ class MuQMuLan:
             return _l2(self.model(texts=texts).float().cpu().numpy())
 
     def close(self) -> None:
-        del self.model
+        if hasattr(self, "model"):
+            del self.model
+        # Collect cyclic module graphs before clearing CUDA cache so PyTorch actually releases reserved VRAM.
+        gc.collect()
         if self.device == "cuda":
             self._torch.cuda.empty_cache()
+        trim_process_memory()
 
 
 def load_model(settings: Settings) -> Model:

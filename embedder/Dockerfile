@@ -2,6 +2,7 @@
 # the driver comes from the host (Docker Desktop + WSL2, `deploy.resources.reservations.devices`).
 FROM python:3.12-slim-bookworm
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
+    MALLOC_ARENA_MAX=2 \
     UV_PROJECT_ENVIRONMENT=/opt/venv UV_LINK_MODE=copy \
     PATH=/opt/venv/bin:$PATH \
     LD_LIBRARY_PATH=/opt/venv/lib/python3.12/site-packages/nvidia/cudnn/lib:/opt/venv/lib/python3.12/site-packages/nvidia/cublas/lib \

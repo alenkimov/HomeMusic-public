@@ -22,6 +22,7 @@ from app.db import session_scope
 from app.errors import EXTERNAL_ERRORS, explain, service_of_ref
 from app.jobs.download_meta import complete_meta, meta_from_catalog, query_from_track
 from app.jobs.source_search import MAX_TRIES_PER_PROVIDER, search_provider
+from app.library.files import main_of
 from app.library.recognize import names_of
 from app.library.tracks import by_ref
 from app.listen.copies import _predownload, _same_file, _uses_local_copy
@@ -159,18 +160,21 @@ async def _resolve_song(ref: str, song_id: str | None = None, *, track_id: int |
     async with session_scope() as s:
         if track_id is not None:
             t = await s.get(Track, track_id)
+            tf = await main_of(s, track_id) if t is not None else None
         else:
-            t = (await s.execute(
-                select(Track)
+            row = (await s.execute(
+                select(Track, TrackFile)
                 .join(TrackFile, (TrackFile.track_id == Track.id) & TrackFile.main)
                 .where(TrackFile.nd_song_id == song_id)
                 .limit(1)
-            )).scalar_one_or_none()
-        found = (t.path, t.artist, t.title, t.duration_s, t.nd_song_id) if t else None
+            )).first()
+            t, tf = row if row is not None else (None, None)
+        found = (t.path, t.artist, t.title, t.duration_s, t.nd_song_id, tf.bitrate_kbps if tf else None) if t else None
     path = get_settings().library_dir / found[0] if found else None
     if not found or not path or not path.is_file():
         raise ListenError(404, "Песни нет в библиотеке")
-    choice = Choice(ref, "library", found[1], found[2], found[3], path=path, nd_song_id=found[4])
+    choice = Choice(ref, "library", found[1], found[2], found[3], path=path, nd_song_id=found[4],
+                    bitrate_kbps=found[5])
     _choices[ref] = choice
     return choice
 
@@ -181,8 +185,10 @@ async def _resolve_catalog(ref: str, probe: bool, *, prefer_original: bool = Fal
     async with session_scope() as s:
         track = await by_ref(s, ref)
         path = get_settings().library_dir / track.path if track and track.path else None
-        if path and path.is_file():
-            return Choice(ref, "library", track.artist, track.title, track.duration_s, path=path, nd_song_id=track.nd_song_id)
+        if track and path and path.is_file():
+            tf = await main_of(s, track.id)
+            return Choice(ref, "library", track.artist, track.title, track.duration_s, path=path,
+                          nd_song_id=track.nd_song_id, bitrate_kbps=tf.bitrate_kbps if tf else None)
     recording = f"lib:{track.id}" if track else ref
     t = None
     if track and track.artist and track.title and track.title != track.ref:
@@ -211,9 +217,10 @@ async def _resolve_catalog(ref: str, probe: bool, *, prefer_original: bool = Fal
     q = query_from_track(t)
     query = {**q.model_dump(), "catalog_ref": t.ref}
     # An owned song never waits for optional album/name metadata from external services.
-    path, nd_song_id = await _library_file(query)
+    path, nd_song_id, bitrate_kbps = await _library_file(query)
     if path:
-        return Choice(ref, "library", q.artist, q.title, q.duration_s, path=path, nd_song_id=nd_song_id, query=query)
+        return Choice(ref, "library", q.artist, q.title, q.duration_s, path=path, nd_song_id=nd_song_id,
+                      bitrate_kbps=bitrate_kbps, query=query)
 
     # the same steps as handle_download_item: Cyrillic original, source order, ranking. A tap does not wait for
     # them before it searches: a name in Cyrillic already is searched as it is (the album's barcode the catalog is
@@ -228,25 +235,15 @@ async def _resolve_catalog(ref: str, probe: bool, *, prefer_original: bool = Fal
     else:
         if not probe:
             spec = asyncio.create_task(_search_all(ref, recording, svc.provider_order(q), q, spec_trouble))
-        q0 = q
-        try:
-            meta = meta_from_catalog(t)
-            if not ref.startswith("lib:"):
-                meta = await asyncio.wait_for(complete_meta(meta), META_TIMEOUT_S)
-        except TimeoutError:
-            meta = {}
-        try:
-            q, pq = await asyncio.wait_for(russian_original(q, meta.get("upc")), NAME_TIMEOUT_S)
-        except TimeoutError:
-            pq = q.model_copy(update={"lang": "ru"}) if cis_release(meta.get("upc"), q.isrc) else q
+        q, pq, spec = await _resolve_names_with_spec(t, q, ref, spec, recording=recording)
         steps["names"] = time.monotonic() - t0
-        if spec is not None and not (q == q0 and pq == q0):
-            spec.cancel()  # the original changed the search: it is made again with it
-            spec = None
     providers = svc.provider_order(pq)
     regular = {p.name for p in providers}
     fallback = [p for p in svc.provider_order(pq, for_download=True) if p.name not in regular]
     if not providers and not fallback:
+        if spec is not None:
+            spec.cancel()
+            spec.add_done_callback(_consume_task)
         raise ListenError(502, "Нет доступных источников для поиска файла")
 
     def full(cands: list[Candidate]) -> Choice:
@@ -292,9 +289,10 @@ async def _resolve_catalog(ref: str, probe: bool, *, prefer_original: bool = Fal
             trouble.append(f"{p.name}: файлы не открываются")
 
     # A queued heart may have finished importing while these sources were being searched.
-    path, nd_song_id = await _library_file(query)
+    path, nd_song_id, bitrate_kbps = await _library_file(query)
     if path:
-        return Choice(ref, "library", q.artist, q.title, q.duration_s, path=path, nd_song_id=nd_song_id, query=query)
+        return Choice(ref, "library", q.artist, q.title, q.duration_s, path=path, nd_song_id=nd_song_id,
+                      bitrate_kbps=bitrate_kbps, query=query)
     if trouble:
         raise ListenError(502, "Источники недоступны: " + "; ".join(trouble))
     raise RecordingUnavailable("Полная версия трека не найдена ни в одном источнике")
@@ -304,6 +302,12 @@ META_TIMEOUT_S = 1.5
 
 
 NAME_TIMEOUT_S = 3.0
+
+
+SPEC_NAME_GRACE_S = 1.0
+
+
+HEDGED_GRACE_S = 1.2
 
 
 SEARCH_TIMEOUT_S = 6.0
@@ -341,22 +345,110 @@ async def _search(ref: str, p, pq: TrackQuery, trouble: list[str], *, timeout_s:
     return ready[:MAX_TRIES_PER_PROVIDER]
 
 
+def _task_candidates(task: asyncio.Task[list[Candidate]]) -> list[Candidate]:
+    if not task.done() or task.cancelled() or task.exception() is not None:
+        return []
+    return task.result()
+
+
+def _consume_task(task: asyncio.Task[object]) -> None:
+    if not task.cancelled() and (exc := task.exception()) is not None:
+        log.warning("listen: background lookup task failed: %r", exc)
+
+
+async def _lookup_names(t: CatalogTrack, q: TrackQuery, ref: str) -> tuple[TrackQuery, TrackQuery]:
+    try:
+        meta = meta_from_catalog(t)
+        if not ref.startswith("lib:"):
+            meta = await asyncio.wait_for(complete_meta(meta), META_TIMEOUT_S)
+    except TimeoutError:
+        meta = {}
+    try:
+        return await asyncio.wait_for(russian_original(q, meta.get("upc")), NAME_TIMEOUT_S)
+    except TimeoutError:
+        return q, q.model_copy(update={"lang": "ru"}) if cis_release(meta.get("upc"), q.isrc) else q
+
+
+async def _resolve_names_with_spec(
+    t: CatalogTrack,
+    q0: TrackQuery,
+    ref: str,
+    spec: asyncio.Task[list[Candidate]] | None,
+    *,
+    recording: str | None = None,
+) -> tuple[TrackQuery, TrackQuery, asyncio.Task[list[Candidate]] | None]:
+    if spec is None:
+        q, pq = await _lookup_names(t, q0, ref)
+        return q, pq, None
+    name_task = asyncio.create_task(_lookup_names(t, q0, ref))
+    try:
+        await asyncio.wait({spec, name_task}, return_when=asyncio.FIRST_COMPLETED)
+        if not name_task.done():
+            if _task_candidates(spec):
+                await asyncio.wait({name_task}, timeout=SPEC_NAME_GRACE_S)
+                if not name_task.done():
+                    name_task.cancel()
+                    name_task.add_done_callback(_consume_task)
+                    return q0, q0, spec
+            else:
+                await asyncio.wait({name_task})
+        q, pq = await name_task
+        if not (q == q0 and pq == q0):
+            spec.cancel()
+            spec.add_done_callback(_consume_task)
+            _cancel_source_lookup(recording)
+            return q, pq, None
+        if spec.done() and (spec.cancelled() or spec.exception() is not None):
+            _consume_task(spec)
+            _cancel_source_lookup(recording)
+            return q, pq, None
+        return q, pq, spec
+    except BaseException:
+        if not name_task.done():
+            name_task.cancel()
+        name_task.add_done_callback(_consume_task)
+        if not spec.done():
+            spec.cancel()
+        spec.add_done_callback(_consume_task)
+        _cancel_source_lookup(recording)
+        raise
+
+
 async def _search_all(ref: str, recording: str, providers: list, pq: TrackQuery, trouble: list[str]) -> list[Candidate]:
-    """Return the preferred source promptly and retain other results for later failures."""
+    """Return the preferred source promptly (bounding waits after a later hit) and retain other results."""
+    if not providers:
+        return []
     tasks = [asyncio.create_task(_search(ref, p, pq, trouble, recording=recording)) for p in providers]
     retained = False
+    deadline: float | None = None
     try:
-        for t in tasks:
-            if cands := await t:
+        while True:
+            pending: list[asyncio.Task[list[Candidate]]] = []
+            winner: list[Candidate] | None = None
+            for t in tasks:
+                if not t.done():
+                    pending.append(t)
+                    continue
+                if cands := _task_candidates(t):
+                    winner = cands
+                    break
+            if winner is not None and (not pending or (deadline is not None and time.monotonic() >= deadline)):
                 if recording not in _source_lookups:
                     retained = True
                     _start_source_lookup(recording, _finish_source_search(recording, pq, tasks))
-                return cands
-        return []
+                return winner
+            if not pending:
+                return []
+            if winner is not None and deadline is None:
+                deadline = time.monotonic() + HEDGED_GRACE_S
+            timeout = None if deadline is None else max(deadline - time.monotonic(), 0.0)
+            await asyncio.wait(pending, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
     finally:
         if not retained:
             for t in tasks:
-                t.cancel()
+                if not t.done():
+                    t.cancel()
+                t.add_done_callback(_consume_task)
 
 
 _source_lookups: dict[str, asyncio.Task] = {}
@@ -365,7 +457,16 @@ _source_lookups: dict[str, asyncio.Task] = {}
 def _start_source_lookup(recording: str, work: Coroutine[Any, Any, None]) -> None:
     task = _spawn(work, background=True)
     _source_lookups[recording] = task
-    task.add_done_callback(lambda _: _source_lookups.pop(recording, None))
+    task.add_done_callback(lambda t: _source_lookups.pop(recording, None) if _source_lookups.get(recording) is t else None)
+
+
+def _cancel_source_lookup(recording: str | None) -> None:
+    if not recording:
+        return
+    task = _source_lookups.pop(recording, None)
+    if task is not None and not task.done():
+        task.cancel()
+        task.add_done_callback(_consume_task)
 
 
 def _ensure_sources(choice: Choice) -> None:
@@ -401,8 +502,14 @@ def _same_recording(query: TrackQuery, candidate: Candidate) -> bool:
 
 
 async def _finish_source_search(recording: str, query: TrackQuery, tasks: list[asyncio.Task[list[Candidate]]]) -> None:
-    found = await asyncio.gather(*tasks)
-    await _remember_sources(recording, query, [cand for group in found for cand in group])
+    found = await asyncio.gather(*tasks, return_exceptions=True)
+    candidates: list[Candidate] = []
+    for res in found:
+        if isinstance(res, list):
+            candidates.extend(res)
+        elif not isinstance(res, asyncio.CancelledError):
+            log.warning("listen %s: source search failed: %r", recording, res)
+    await _remember_sources(recording, query, candidates)
 
 
 async def _remember_sources(recording: str, query: TrackQuery, results: list[Candidate]) -> None:

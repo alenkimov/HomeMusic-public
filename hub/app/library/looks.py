@@ -21,6 +21,7 @@ import io
 import logging
 import secrets
 import time
+from collections import OrderedDict
 from collections.abc import Iterable, Mapping
 from typing import Any, Literal
 from urllib.parse import quote
@@ -46,9 +47,10 @@ log = logging.getLogger(__name__)
 
 PHOTO_PX = 640  # a round photo is small wherever it is shown
 FOUND_FOR_S = 3600  # a wide picture found for a spelling is kept in memory this long, for the window that offers it
+FOUND_MAX = 64
 PHOTO_SOURCE_RANK: dict[str, int] = {"sp": 0, "am": 1, "ym": 2, "dz": 3}
 
-_found: dict[tuple[int, str], tuple[float, bytes | None]] = {}
+_found: OrderedDict[tuple[int, str], tuple[float, bytes | None]] = OrderedDict()
 
 
 def rank_photo_refs(refs: Iterable[str]) -> list[str]:
@@ -264,12 +266,19 @@ async def found_banner(s: AsyncSession, artist: Artist, name: str) -> bytes | No
     if artists.key(name) not in {artists.key(n) for n in await spellings(s, artist)}:
         return None
     k = (artist.id, artists.key(name))
+    now = time.monotonic()
     hit = _found.get(k)
-    if hit and time.monotonic() - hit[0] < FOUND_FOR_S:
+    if hit and now - hit[0] < FOUND_FOR_S:
+        _found.move_to_end(k)
         return hit[1]
     asked = CatalogArtist(ref=f"hub:{artist.id}", source="dz", id=str(artist.id), name=name)
     image = await banners.find(asked, await _titles(s, artist))
-    _found[k] = (time.monotonic(), image)
+    for old_k in [ok for ok, (ts, _) in _found.items() if now - ts >= FOUND_FOR_S]:
+        _found.pop(old_k, None)
+    _found[k] = (now, image)
+    _found.move_to_end(k)
+    while len(_found) > FOUND_MAX:
+        _found.popitem(last=False)
     return image
 
 

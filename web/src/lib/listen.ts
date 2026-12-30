@@ -307,6 +307,7 @@ function nowPlaying() {
   confirmManualPlayback();
   refreshInfo();
   reportStart();
+  prefetchNext();
   const curPlayed = getPlayed();
   if (curPlayed?.started && curPlayed.anchor === null) curPlayed.anchor = performance.now();
 }

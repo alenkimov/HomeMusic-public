@@ -9,7 +9,7 @@ from fastapi.responses import Response
 from pydantic import Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import now_playing, now_playing_svg
+from app import links, now_playing, now_playing_svg
 from app.api.schemas.common import OkOut
 from app.auth import current_user
 from app.db import get_session
@@ -74,8 +74,10 @@ def _settings_out(cfg: now_playing.NowPlayingConfig) -> NowPlayingSettingsOut:
 
 
 def _public_origin(request: Request) -> str:
-    proto = request.headers.get("x-forwarded-proto") or request.url.scheme or "https"
-    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
+    if configured := links.public_origin():
+        return configured.rstrip("/")
+    proto = request.url.scheme or "https"
+    host = request.headers.get("host") or request.url.netloc
     return f"{proto}://{host}".rstrip("/") if host else ""
 
 

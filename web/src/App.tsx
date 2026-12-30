@@ -97,6 +97,7 @@ const NdArtistPage = lazyNamed(() => import('./pages/MediaLibrary'), 'NdArtistPa
 const PlaylistPage = lazyNamed(() => import('./pages/MediaLibrary'), 'PlaylistPage');
 const SelectionPage = lazyNamed(() => import('./pages/MediaLibrary'), 'SelectionPage');
 const MorePage = lazyNamed(() => import('./pages/More'), 'MorePage');
+const SecurityPage = lazyNamed(() => import('./pages/Security'), 'SecurityPage');
 const OfflinePage = lazyNamed(() => import('./pages/Offline'), 'OfflinePage');
 const MobilePlayerSheet = lazyNamed(() => import('./pages/Player'), 'MobilePlayerSheet');
 const PlayerPage = lazyNamed(() => import('./pages/Player'), 'PlayerPage');
@@ -214,6 +215,7 @@ const ROUTES: RouteDef[] = [
   ['/import', 'more', (_, r) => <ImportsPage key={r.query.get('from') ?? ''} from={(['yandex', 'spotify', 'vk'] as const).find((x) => x === r.query.get('from')) ?? null} token={r.query.get('token') === '1'} />, 'text'],
   ['/import/:id', 'more', (p) => <ImportPage key={p.id} id={Number(p.id)} />, 'text'],
   ['/more', 'more', () => <MorePage />, 'text'],
+  ['/settings/security', 'more', () => <SecurityPage />, 'text'],
   ['/users', 'more', () => <UsersPage />],
   ['/user/me', 'more', () => <UserProfilePage key="me" id="me" />],
   ['/user/:id', 'more', (p) => <UserProfilePage key={p.id} id={Number(p.id)} />],

@@ -7,9 +7,11 @@ import asyncio
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import accounts, admin_users, quotas
+from app import account_security, accounts, admin_users, auth, quotas
 from app.api.schemas.admin import (
     AdminDownloadOut,
+    AdminResetPasswordIn,
+    AdminResetPasswordOut,
     AdminUserDetailOut,
     AdminUserOut,
     AdminUsersOut,
@@ -116,7 +118,19 @@ async def update_user_access(
         if "quota_tg_share_tracks" in fields:
             user.quota_tg_share_tracks = body.quotas.quota_tg_share_tracks
     await s.commit()
+    auth.invalidate_auth_cache(user_id=user.id)
     return await user_detail(user_id, admin, s)
+
+
+@router.post("/users/{user_id}/password", response_model=AdminResetPasswordOut)
+async def reset_user_password(
+    user_id: int,
+    body: AdminResetPasswordIn,
+    admin: User = Depends(admin_user),
+    s: AsyncSession = Depends(get_session, scope="function"),
+) -> AdminResetPasswordOut:
+    temp_pw = await account_security.admin_reset_password(s, user_id, body.new_password, actor_id=admin.id)
+    return AdminResetPasswordOut(temporary_password=temp_pw)
 
 
 async def _invite_out(s: AsyncSession, inv: Invite) -> InviteOut:

@@ -89,7 +89,7 @@ def hub_env(db_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Ite
 
 
 def _clear_caches() -> None:
-    from app import accounts, config, security
+    from app import account_security, accounts, auth, config, security
     from app.library.navidrome import NavidromeAdmin, NavidromeHistory
     from app.mixes import playlist_recs, sources, taste_build, wave_pool, wave_state
     from app.providers import ytdlp_media
@@ -97,7 +97,9 @@ def _clear_caches() -> None:
     config.get_settings.cache_clear()
     security._fernet.cache_clear()
     accounts._failures.clear()
-    NavidromeAdmin.forget_token()
+    auth.clear_auth_cache()
+    account_security.clear_telegram_bot_cache()
+    NavidromeAdmin.reset_admin_override()
     from app import playlists_mirror, releases, stats
     from app.api import tags as tags_api
     from app.library import navidrome
