@@ -55,22 +55,89 @@ function StateBadge({ state }: { state: AudioIntelStatusOut['state'] }) {
 }
 
 function MiniProgress({ title, done, total }: { title: string; done: number; total: number }) {
+  const complete = done >= total && total > 0;
   const ratio = total > 0 ? Math.min(1, done / total) : 0;
   return (
     <div className="py-2 sm:px-4 sm:py-0 first:sm:pl-0 last:sm:pr-0">
       <div className="flex items-baseline justify-between gap-2 text-xs">
         <span className="truncate text-muted">{title}</span>
-        <span className="shrink-0 tabular-nums text-fg/90">
-          {num(done)} <span className="text-dim">/ {num(total)}</span>
-          <span className="ml-1.5 text-[11px] text-muted">{pctLabel(done, total)}</span>
+        {complete ? (
+          <span className="shrink-0 tabular-nums text-muted">
+            <span className="text-accent">✓</span> {num(total)}
+          </span>
+        ) : (
+          <span className="shrink-0 tabular-nums text-fg/90">
+            {num(done)} <span className="text-dim">/ {num(total)}</span>
+            <span className="ml-1.5 text-[11px] text-muted">{pctLabel(done, total)}</span>
+          </span>
+        )}
+      </div>
+      {!complete && (
+        <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-fg/10">
+          <div
+            className="h-full rounded-full bg-accent transition-[width] duration-300"
+            style={{ width: `${Math.round(ratio * 1000) / 10}%` }}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AudioDiscoveryChips({ d, onPick }: { d: AudioIntelStatusOut; onPick: (tab: TidyTab, fix: string) => void }) {
+  const hasAny =
+    d.aligned_count > 0 ||
+    d.whisper_count > 0 ||
+    d.instrumental_count > 0 ||
+    d.wrong_lyrics_open > 0 ||
+    d.censored_audio_open > 0 ||
+    d.truncated_audio_open > 0;
+  if (!hasAny) return null;
+  return (
+    <div className="flex flex-wrap gap-1.5 text-xs">
+      {d.aligned_count > 0 && (
+        <span className="inline-flex items-center gap-1 rounded-full bg-fg/8 px-2.5 py-1 text-fg/90">
+          <Icon name="check" size={11} className="text-accent" />
+          Караоке <span className="tabular-nums text-muted">{num(d.aligned_count)}</span>
         </span>
-      </div>
-      <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-fg/10">
-        <div
-          className={cx('h-full rounded-full transition-[width] duration-300', done >= total && total > 0 ? 'bg-accent/70' : 'bg-accent')}
-          style={{ width: `${Math.round(ratio * 1000) / 10}%` }}
-        />
-      </div>
+      )}
+      {d.whisper_count > 0 && (
+        <span className="inline-flex items-center gap-1 rounded-full bg-fg/8 px-2.5 py-1 text-fg/90">
+          Распознано <span className="tabular-nums text-muted">{num(d.whisper_count)}</span>
+        </span>
+      )}
+      {d.instrumental_count > 0 && (
+        <span className="inline-flex items-center gap-1 rounded-full bg-fg/8 px-2.5 py-1 text-fg/90">
+          Без слов <span className="tabular-nums text-muted">{num(d.instrumental_count)}</span>
+        </span>
+      )}
+      {d.wrong_lyrics_open > 0 && (
+        <button
+          type="button"
+          onClick={() => onPick('lyrics', 'wrong_lyrics')}
+          className="inline-flex items-center gap-1 rounded-full bg-warn/15 px-2.5 py-1 font-medium text-warn transition hover:bg-warn/25"
+        >
+          Не тот текст <span className="tabular-nums">{num(d.wrong_lyrics_open)}</span>
+        </button>
+      )}
+      {d.censored_audio_open > 0 && (
+        <button
+          type="button"
+          onClick={() => onPick('tracks', 'censored_audio')}
+          className="inline-flex items-center gap-1 rounded-full bg-danger/15 px-2.5 py-1 font-medium text-danger transition hover:bg-danger/25"
+        >
+          Цензура в аудио <span className="tabular-nums">{num(d.censored_audio_open)}</span>
+        </button>
+      )}
+      {d.truncated_audio_open > 0 && (
+        <button
+          type="button"
+          onClick={() => onPick('tracks', 'truncated_audio')}
+          className="inline-flex items-center gap-1 rounded-full bg-warn/15 px-2.5 py-1 font-medium text-warn transition hover:bg-warn/25"
+        >
+          Обрезанный файл <span className="tabular-nums">{num(d.truncated_audio_open)}</span>
+        </button>
+      )}
     </div>
   );
 }
@@ -161,66 +228,29 @@ export function AudioIntelPanel({ onPick }: { onPick: (tab: TidyTab, fix: string
           <div>
             <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-xs">
               <span className="font-medium text-fg">Распознавание вокала и слов</span>
-              <span className="tabular-nums text-muted">
-                <span className="font-medium text-fg">{num(d.vocal_done)}</span> из {num(d.total_files)}
-                <span className="ml-1.5 text-dim">· {pctLabel(d.vocal_done, d.total_files)}</span>
-                {eta && d.state !== 'done' && <span className="ml-1.5">· осталось {eta}</span>}
-              </span>
+              {d.vocal_done >= d.total_files ? (
+                <span className="inline-flex items-center gap-1.5 tabular-nums text-muted">
+                  <Icon name="check" size={13} className="text-accent" />
+                  Все {num(d.total_files)} разобраны
+                </span>
+              ) : (
+                <span className="tabular-nums text-muted">
+                  <span className="font-medium text-fg">{num(d.vocal_done)}</span> из {num(d.total_files)}
+                  <span className="ml-1.5 text-dim">· {pctLabel(d.vocal_done, d.total_files)}</span>
+                  {eta && d.state !== 'done' && <span className="ml-1.5">· осталось {eta}</span>}
+                </span>
+              )}
             </div>
-            <ProgressBar
-              value={vocalRatio}
-              className="mt-2"
-              label={`Распознавание вокала и слов: ${d.vocal_done} из ${d.total_files}`}
-            />
+            {d.vocal_done < d.total_files && (
+              <ProgressBar
+                value={vocalRatio}
+                className="mt-2"
+                label={`Распознавание вокала и слов: ${d.vocal_done} из ${d.total_files}`}
+              />
+            )}
           </div>
 
-          {(d.aligned_count > 0 || d.whisper_count > 0 || d.instrumental_count > 0 || d.wrong_lyrics_open > 0 || d.censored_audio_open > 0 || d.truncated_audio_open > 0) && (
-            <div className="flex flex-wrap gap-1.5 text-xs">
-              {d.aligned_count > 0 && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-fg/8 px-2.5 py-1 text-fg/90">
-                  <Icon name="check" size={11} className="text-accent" />
-                  Караоке <span className="tabular-nums text-muted">{num(d.aligned_count)}</span>
-                </span>
-              )}
-              {d.whisper_count > 0 && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-fg/8 px-2.5 py-1 text-fg/90">
-                  Распознано <span className="tabular-nums text-muted">{num(d.whisper_count)}</span>
-                </span>
-              )}
-              {d.instrumental_count > 0 && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-fg/8 px-2.5 py-1 text-fg/90">
-                  Без слов <span className="tabular-nums text-muted">{num(d.instrumental_count)}</span>
-                </span>
-              )}
-              {d.wrong_lyrics_open > 0 && (
-                <button
-                  type="button"
-                  onClick={() => onPick('lyrics', 'wrong_lyrics')}
-                  className="inline-flex items-center gap-1 rounded-full bg-warn/15 px-2.5 py-1 font-medium text-warn transition hover:bg-warn/25"
-                >
-                  Не тот текст <span className="tabular-nums">{num(d.wrong_lyrics_open)}</span>
-                </button>
-              )}
-              {d.censored_audio_open > 0 && (
-                <button
-                  type="button"
-                  onClick={() => onPick('tracks', 'censored_audio')}
-                  className="inline-flex items-center gap-1 rounded-full bg-danger/15 px-2.5 py-1 font-medium text-danger transition hover:bg-danger/25"
-                >
-                  Цензура в аудио <span className="tabular-nums">{num(d.censored_audio_open)}</span>
-                </button>
-              )}
-              {d.truncated_audio_open > 0 && (
-                <button
-                  type="button"
-                  onClick={() => onPick('tracks', 'truncated_audio')}
-                  className="inline-flex items-center gap-1 rounded-full bg-warn/15 px-2.5 py-1 font-medium text-warn transition hover:bg-warn/25"
-                >
-                  Обрезанный файл <span className="tabular-nums">{num(d.truncated_audio_open)}</span>
-                </button>
-              )}
-            </div>
-          )}
+          <AudioDiscoveryChips d={d} onPick={onPick} />
 
           <div className="grid divide-y divide-line/50 border-t border-line/50 pt-1 sm:grid-cols-2 sm:divide-x sm:divide-y-0 sm:pt-3">
             <MiniProgress title="Настроения и контекст" done={d.moods_done} total={d.total_files} />

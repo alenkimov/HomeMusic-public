@@ -1,35 +1,106 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import { Icon } from '../components/Icon';
-import { Badge, Button, ChoicePills, Empty, Notice, PageHeader, SectionCard, Spinner, SwitchVisual } from '../components/ui';
+import { Badge, Button, ChoicePills, Empty, Notice, PageHeader, ProgressBar, SectionCard, Spinner, SwitchVisual, cx } from '../components/ui';
 import { fmtSize, plural, tracksWord } from '../lib/format';
-import { api } from '../api/client';
-import { clearHeard, HEARD_LIMITS_GB, setHeardLimit, useHeardUsage } from '../lib/heard';
-import { useHubQuery } from '../lib/query';
-import { qk } from '../lib/queryKeys';
+import { clearHeard, setHeardLimit, useHeardUsage } from '../lib/heard';
 import { estimateDeviceStorage } from '../lib/nativeIosFs';
 import { clearOffline, dropList, keepLiked, offlineSupported, useDeviceRoom, useKeptLists, useLikedKept } from '../lib/offline';
 import {
   auditReasonLabel,
   clearOfflineAudit,
-  OFFLINE_LIMITS_GB,
   setOfflineLimitGb,
   useOfflineAudit,
   useOfflineLimitGb,
 } from '../lib/offlineAudit';
-import { attempt, confirmDialog, toast } from '../lib/ui';
+import { attempt, confirmDialog } from '../lib/ui';
 import { useHubReachable } from '../lib/reach';
 import {
   clampWaveReserveSize,
   estimateWaveReserveBytes,
-  MAX_WAVE_RESERVE,
   refreshWaveReserve,
   setWaveReserveSize,
   useWaveReserve,
-  WAVE_PRESETS,
 } from '../lib/offlineWave';
 import { Link, navigate } from '../lib/router';
 import { hasOfflineWavePool, startOfflineWave } from '../lib/wave';
 import { isDesktop } from '../lib/desktop';
+
+const HEARD_STEPS_GB = [0, 2, 5, 15, 50] as const;
+
+const WAVE_TRAVEL_OPTIONS = [
+  { value: '0', label: 'Выкл' },
+  { value: '30', label: '30 · ≈ 2 ч' },
+  { value: '100', label: '100 · ≈ 6 ч' },
+  { value: '250', label: '250 · в дорогу' },
+] as const;
+
+function nearestHeardStepIndex(gb: number): number {
+  if (gb <= 0) return 0;
+  let bestIdx = 1;
+  let bestDist = Infinity;
+  for (let i = 1; i < HEARD_STEPS_GB.length; i++) {
+    const d = Math.abs(HEARD_STEPS_GB[i] - gb);
+    if (d <= bestDist) {
+      bestDist = d;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
+
+function DeviceStorageMeterCard({
+  keptBytes,
+  heardBytes,
+  reserveBytes,
+  room,
+}: {
+  keptBytes: number;
+  heardBytes: number;
+  reserveBytes: number;
+  room: { usage?: number; quota?: number } | null;
+}) {
+  const totalMusicBytes = keptBytes + heardBytes + reserveBytes;
+  const freeBytes = room?.quota != null ? Math.max(0, room.quota - (room.usage ?? 0)) : null;
+  const denom = Math.max(
+    totalMusicBytes,
+    room?.quota ? Math.min(room.quota, Math.max(totalMusicBytes * 1.35, 2 * 2 ** 30)) : totalMusicBytes || 1,
+  );
+  const segments = [
+    { key: 'kept', label: 'Плейлисты', bytes: keptBytes, barClass: 'bg-accent', dotClass: 'bg-accent' },
+    { key: 'heard', label: 'Авто-кеш', bytes: heardBytes, barClass: 'bg-info', dotClass: 'bg-info' },
+    { key: 'wave', label: 'Волна', bytes: reserveBytes, barClass: 'bg-facet-3', dotClass: 'bg-facet-3' },
+  ] as const;
+
+  return (
+    <SectionCard title="Память устройства" bodyClassName="space-y-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <span className="text-xl font-bold tabular-nums text-fg">{fmtSize(totalMusicBytes)}</span>
+        {freeBytes !== null && (
+          <span className="text-xs tabular-nums text-muted">Свободно ≈ {fmtSize(freeBytes)}</span>
+        )}
+      </div>
+      <div className="flex h-2.5 overflow-hidden rounded-full bg-fg/10" role="img" aria-label="Распределение памяти HomeMusic">
+        {segments.map((seg) =>
+          seg.bytes > 0 ? (
+            <div
+              key={seg.key}
+              className={cx('h-full min-w-1.5 transition-[width] duration-300', seg.barClass)}
+              style={{ width: `${(seg.bytes / denom) * 100}%` }}
+            />
+          ) : null,
+        )}
+      </div>
+      <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs tabular-nums text-muted">
+        {segments.map((seg) => (
+          <span key={seg.key} className="inline-flex items-center gap-1.5">
+            <span className={cx('size-2 shrink-0 rounded-full', seg.dotClass)} aria-hidden="true" />
+            <span>{seg.label} · {fmtSize(seg.bytes)}</span>
+          </span>
+        ))}
+      </div>
+    </SectionCard>
+  );
+}
 
 function formatAuditDetail(
   detail: string | undefined,
@@ -56,6 +127,8 @@ function formatAuditDetail(
 
 function HeardCacheSection() {
   const heard = useHeardUsage();
+  const currentGb = Math.round(heard.limit / 2 ** 30);
+  const stepIdx = nearestHeardStepIndex(currentGb);
 
   const clearCache = async () => {
     if (
@@ -73,19 +146,42 @@ function HeardCacheSection() {
     <SectionCard
       title="Кеш прослушанного"
       subtitle="Дослушанные треки и ♥ остаются на устройстве — включаются мгновенно и без сети."
+      right={
+        <Badge tone={currentGb > 0 ? 'accent' : 'muted'} className="tabular-nums">
+          {currentGb ? `${currentGb} ГБ` : 'Выключено'}
+        </Badge>
+      }
       bodyClassName="space-y-3"
     >
-      <ChoicePills
-        wrap
-        role="group"
-        label="Размер кеша"
-        value={String(Math.round(heard.limit / 2 ** 30))}
-        onChange={(v) => setHeardLimit(Number(v))}
-        options={HEARD_LIMITS_GB.map((gb) => ({
-          value: String(gb),
-          label: gb ? `${gb} ГБ` : 'Выключено',
-        }))}
-      />
+      <div>
+        <input
+          type="range"
+          min={0}
+          max={HEARD_STEPS_GB.length - 1}
+          step={1}
+          value={stepIdx}
+          aria-label="Размер кеша прослушанного"
+          aria-valuetext={currentGb ? `${currentGb} ГБ` : 'Выключено'}
+          style={{ '--p': `${(stepIdx / (HEARD_STEPS_GB.length - 1)) * 100}%` } as CSSProperties}
+          className="hm-range hm-settings-range w-full"
+          onChange={(e) => setHeardLimit(HEARD_STEPS_GB[Number(e.target.value)] ?? 0)}
+        />
+        <div className="grid grid-cols-5 gap-1">
+          {HEARD_STEPS_GB.map((gb) => (
+            <button
+              key={gb}
+              type="button"
+              onClick={() => setHeardLimit(gb)}
+              className={cx(
+                'min-h-8 rounded-lg px-1 text-center text-xs tabular-nums transition-colors pointer-coarse:min-h-11',
+                currentGb === gb ? 'font-semibold text-accent' : 'text-dim hover:text-fg',
+              )}
+            >
+              {gb ? `${gb} ГБ` : 'Выкл'}
+            </button>
+          ))}
+        </div>
+      </div>
       <p className="text-sm tabular-nums text-muted" role="status">
         {heard.count
           ? `${tracksWord(heard.committedCount)}${heard.count > heard.committedCount ? ` (+${heard.count - heard.committedCount} в предзапасе)` : ''} · ${fmtSize(heard.bytes)}${heard.limit ? ` из ${fmtSize(heard.limit)}` : ''}`
@@ -148,70 +244,9 @@ function LikedOfflineSection({ online }: { online: boolean }) {
   );
 }
 
-function OfflineWaveCustomForm({
-  customWaveInput,
-  isCustomReserve,
-  parsedCustom,
-  currentSize,
-  onInputChange,
-  onSubmit,
-}: {
-  customWaveInput: string;
-  isCustomReserve: boolean;
-  parsedCustom: number | null;
-  currentSize: number;
-  onInputChange: (next: string) => void;
-  onSubmit: () => void;
-}) {
-  return (
-    <form
-      className="flex flex-wrap items-center gap-2"
-      onSubmit={(e) => {
-        e.preventDefault();
-        onSubmit();
-      }}
-    >
-      <label className="sr-only" htmlFor="hm-custom-wave-size">
-        Своё число треков офлайн-волны
-      </label>
-      <input
-        id="hm-custom-wave-size"
-        type="text"
-        inputMode="numeric"
-        pattern="[0-9]*"
-        maxLength={3}
-        placeholder={`Своё (1–${MAX_WAVE_RESERVE})`}
-        value={customWaveInput}
-        onChange={(e) => onInputChange(e.target.value.replace(/[^\d]/g, ''))}
-        aria-label="Своё число треков офлайн-волны"
-        className={`min-h-8.5 w-36 rounded-lg px-3 py-1.5 text-[13px] tabular-nums outline-none transition-colors pointer-coarse:min-h-10 ${
-          isCustomReserve
-            ? 'bg-accent/16 font-semibold text-accent ring-1 ring-inset ring-accent/45 placeholder:text-accent/60'
-            : 'bg-raised/90 text-fg ring-1 ring-inset ring-line/60 placeholder:text-dim focus:ring-accent'
-        }`}
-      />
-      {parsedCustom !== null && parsedCustom !== currentSize && (
-        <Button small variant="primary" type="submit">
-          Применить ({parsedCustom ? `${tracksWord(parsedCustom)} · ≈ ${fmtSize(estimateWaveReserveBytes(parsedCustom))}` : 'выключить'})
-        </Button>
-      )}
-    </form>
-  );
-}
-
 function OfflineWaveSection({ online, heardCount, keptTracks }: { online: boolean; heardCount: number; keptTracks: number }) {
   const reserve = useWaveReserve();
-  const isCustomReserve = reserve.size > 0 && !WAVE_PRESETS.some((p) => p === reserve.size);
-  const [customDraft, setCustomDraft] = useState<string | null>(null);
-  const customWaveInput = customDraft ?? (isCustomReserve ? String(reserve.size) : '');
-
-  const parsedCustom = (() => {
-    const trimmed = customWaveInput.trim();
-    if (!trimmed) return null;
-    const n = Number(trimmed);
-    if (!Number.isFinite(n) || n <= 0) return 0;
-    return clampWaveReserveSize(n);
-  })();
+  const selectedPreset = WAVE_TRAVEL_OPTIONS.some((o) => Number(o.value) === reserve.size) ? String(reserve.size) : '';
 
   const applyWaveSize = async (nextSize: number) => {
     const target = clampWaveReserveSize(nextSize);
@@ -235,54 +270,29 @@ function OfflineWaveSection({ online, heardCount, keptTracks }: { online: boolea
     await setWaveReserveSize(target);
   };
 
-  const submitCustomWave = async () => {
-    const trimmed = customWaveInput.trim();
-    if (!trimmed) return;
-    const raw = Number(trimmed);
-    if (!Number.isFinite(raw) || raw < 0) {
-      toast(`Введите число от 1 до ${MAX_WAVE_RESERVE}`, 'info');
-      return;
-    }
-    if (raw > MAX_WAVE_RESERVE) {
-      toast(`Максимум для запаса волны — ${tracksWord(MAX_WAVE_RESERVE)}`, 'info');
-    }
-    const target = clampWaveReserveSize(raw);
-    setCustomDraft(null);
-    await applyWaveSize(target);
-  };
-
   const canPlayOfflineWave = (reserve.ready > 0 || heardCount > 0 || keptTracks > 0) && hasOfflineWavePool();
 
   return (
     <SectionCard
       title="Офлайн-волна"
-      subtitle={`Запас свежих треков для «Моей волны» без сети (до ${MAX_WAVE_RESERVE} треков).`}
+      subtitle="Запас свежих открытий для «Моей волны» в дорогу без интернета."
+      right={
+        reserve.size > 0 && selectedPreset === '' ? (
+          <Badge tone="accent" className="tabular-nums">
+            {tracksWord(reserve.size)}
+          </Badge>
+        ) : undefined
+      }
       bodyClassName="space-y-3"
     >
-      <div className="space-y-2">
-        <ChoicePills
-          wrap
-          role="group"
-          label="Размер запаса"
-          value={isCustomReserve ? '' : String(reserve.size)}
-          onChange={(v) => {
-            setCustomDraft(null);
-            void applyWaveSize(Number(v));
-          }}
-          options={WAVE_PRESETS.map((size) => ({
-            value: String(size),
-            label: size ? tracksWord(size) : 'Выключено',
-          }))}
-        />
-        <OfflineWaveCustomForm
-          customWaveInput={customWaveInput}
-          isCustomReserve={isCustomReserve}
-          parsedCustom={parsedCustom}
-          currentSize={reserve.size}
-          onInputChange={setCustomDraft}
-          onSubmit={() => void submitCustomWave()}
-        />
-      </div>
+      <ChoicePills
+        wrap
+        role="group"
+        label="Размер запаса"
+        value={selectedPreset}
+        onChange={(v) => void applyWaveSize(Number(v))}
+        options={[...WAVE_TRAVEL_OPTIONS]}
+      />
 
       {reserve.size === 0 ? (
         <div className="space-y-2">
@@ -335,16 +345,22 @@ function OfflineWaveSection({ online, heardCount, keptTracks }: { online: boolea
   );
 }
 
-function KeptListsSection({
-  online,
-  room,
-}: {
-  online: boolean;
-  room: { usage?: number; quota?: number } | null;
-}) {
+function KeptListsSection({ online }: { online: boolean }) {
   const kept = useKeptLists();
   const device = useDeviceRoom();
-  const offlineLimitGb = useOfflineLimitGb();
+
+  const removeList = async (l: { key: string; title: string }) => {
+    if (
+      await confirmDialog({
+        title: `Убрать «${l.title}» с устройства?`,
+        body: 'Скачанные файлы удалятся только с этого устройства. В вашей медиатеке список останется.',
+        okLabel: 'Убрать',
+        danger: true,
+      })
+    ) {
+      await dropList(l.key);
+    }
+  };
 
   if (!offlineSupported()) {
     return (
@@ -376,11 +392,6 @@ function KeptListsSection({
           На устройстве кончилось свободное место{device.quota ? ` (${fmtSize(device.quota)})` : ''}. Остальное не скачивается — уберите с устройства список, который не нужен без сети.
         </Notice>
       )}
-      {device.limitReached && !device.full && offlineLimitGb > 0 && (
-        <Notice kind="info">
-          Достигнут ваш лимит скачанного ({offlineLimitGb} ГБ) — новые треки не загружаются. Увеличьте лимит или уберите лишний список.
-        </Notice>
-      )}
       {device.lost > 0 && !device.full && (
         <Notice kind="info">Браузер сам удалил с устройства {tracksWord(device.lost)} — они скачиваются заново.</Notice>
       )}
@@ -398,11 +409,14 @@ function KeptListsSection({
                     {fmtSize(kept.sizeOf(l))}
                     {st.busy ? ' · скачивается' : st.failed ? ` · ${st.failed} не скачалось` : ''}
                   </span>
+                  {st.busy && st.total > 0 && (
+                    <ProgressBar value={st.done / st.total} className="mt-1.5" label={`Загрузка «${l.title}»`} />
+                  )}
                 </Link>
                 {st.busy && <Spinner size={16} className="text-accent" />}
                 <button
                   type="button"
-                  onClick={() => void dropList(l.key)}
+                  onClick={() => void removeList(l)}
                   aria-label={`Убрать «${l.title}» с устройства`}
                   title="Убрать с устройства"
                   className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted hover:text-danger"
@@ -414,11 +428,6 @@ function KeptListsSection({
           })}
         </ul>
       </SectionCard>
-      {room?.quota ? (
-        <p className="px-1 text-xs text-dim">
-          Музыка занимает {fmtSize(room.usage ?? 0)} — свободно ещё около {fmtSize(Math.max(0, room.quota - (room.usage ?? 0)))}.
-        </p>
-      ) : null}
     </div>
   );
 }
@@ -469,18 +478,18 @@ function OfflineAuditSection({ lists }: { lists: readonly { key: string; title: 
   );
 }
 
-/** «Офлайн» (from «Меню»): what is on this device and what the Hub keeps. */
+/** Local device storage breakdown, heard audio cache, offline Wave reserve, and downloaded playlists. */
 export function OfflineContent({ className = 'space-y-5' }: { className?: string }) {
   const kept = useKeptLists();
   const offlineLimitGb = useOfflineLimitGb();
   const heard = useHeardUsage();
-  const server = useHubQuery({
-    queryKey: qk.system.offline('listen-storage'),
-    queryFn: (s) => api.listenStorage(s),
-  });
   const reserve = useWaveReserve();
   const online = useHubReachable();
   const [room, setRoom] = useState<{ usage?: number; quota?: number } | null>(null);
+
+  useEffect(() => {
+    if (offlineLimitGb > 0) setOfflineLimitGb(0);
+  }, [offlineLimitGb]);
 
   useEffect(() => {
     void estimateDeviceStorage().then((est) => {
@@ -491,9 +500,9 @@ export function OfflineContent({ className = 'space-y-5' }: { className?: string
   const clear = async () => {
     if (
       await confirmDialog({
-        title: 'Убрать всё с устройства?',
+        title: 'Удалить скачанные списки и запас волны?',
         body: 'Скачанные плейлисты и запас волны будут удалены с этого устройства.',
-        okLabel: 'Убрать всё',
+        okLabel: 'Удалить',
         danger: true,
       })
     ) {
@@ -505,50 +514,20 @@ export function OfflineContent({ className = 'space-y-5' }: { className?: string
     <div className={className}>
       {offlineSupported() && (
         <>
+          <DeviceStorageMeterCard keptBytes={kept.bytes} heardBytes={heard.bytes} reserveBytes={reserve.bytes} room={room} />
           <HeardCacheSection />
           <LikedOfflineSection online={online} />
           <OfflineWaveSection online={online} heardCount={heard.count} keptTracks={kept.tracks} />
         </>
       )}
 
-      <KeptListsSection online={online} room={room} />
+      <KeptListsSection online={online} />
 
-      {offlineSupported() && (
-        <>
-          <SectionCard
-            title="Лимит скачанных списков"
-            subtitle="Ограничивает объём скачанных плейлистов и «Любимого» на устройстве."
-          >
-            <ChoicePills
-              wrap
-              role="group"
-              label="Лимит скачанных списков"
-              value={String(offlineLimitGb)}
-              onChange={(v) => setOfflineLimitGb(Number(v))}
-              options={OFFLINE_LIMITS_GB.map((gb) => ({
-                value: String(gb),
-                label: gb ? `${gb} ГБ` : 'Без лимита',
-              }))}
-            />
-          </SectionCard>
-          <OfflineAuditSection lists={kept.lists} />
-        </>
-      )}
-
-      {server.data && (
-        <SectionCard
-          title="На сервере"
-          subtitle={`Копии недавних треков хранятся ${server.data.keep_days} дн. для быстрой перемотки и повтора.`}
-        >
-          <p className="text-sm tabular-nums text-muted" role="status">
-            {tracksWord(server.data.count)} · {fmtSize(server.data.bytes)} из {fmtSize(server.data.limit_bytes)}
-          </p>
-        </SectionCard>
-      )}
+      {offlineSupported() && <OfflineAuditSection lists={kept.lists} />}
 
       {(kept.lists.length > 0 || reserve.size > 0) && (
         <Button variant="danger" icon="trash" onClick={() => void clear()}>
-          Убрать всё с устройства
+          Удалить скачанные списки и запас волны
         </Button>
       )}
 

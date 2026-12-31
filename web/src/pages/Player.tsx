@@ -19,8 +19,10 @@ import { QueueList } from '../components/QueueList';
 import { TrackMenuButton, menuTrackOf } from '../components/TrackMenu';
 import { Cover, Empty, IconButton, Sheet, Spinner, cx, playButtonClass } from '../components/ui';
 import { useDesktop } from '../lib/desktop';
+import { activeEqLabel, openEqualizer, useEqualizer } from '../lib/equalizer';
 import { useLasting } from '../lib/hooks';
 import { cycleRepeat, cycleShuffle, downloadRef, hasNext, hasPrev, next, prev, toggle, useListen } from '../lib/listen';
+import { IOS } from '../lib/listenState';
 import type { ListenOut } from '../api/types';
 import { isUpload, type ListenTrack } from '../lib/listenTrack';
 import { meaningfulTranslation } from '../lib/lyrics';
@@ -238,6 +240,7 @@ function MobileTransportSection({
   queueOpen: boolean;
   onToggleQueue: () => void;
 }) {
+  const eq = useEqualizer();
   return (
     <>
       <MobileTimeline />
@@ -280,6 +283,15 @@ function MobileTransportSection({
         <div className="flex items-center">
           {!isUpload(track) && (
             <IconButton icon="share" label="Поделиться" onClick={() => openShare({ title: track.title, artist: track.artist, ref: track.ref, nd_song_id: info?.nd_song_id ?? track.nd_song_id })} className="text-muted hover:text-fg" />
+          )}
+          {!IOS && (
+            <IconButton
+              icon="equalizer"
+              label={eq.enabled ? `Эквалайзер: ${activeEqLabel(eq)}` : 'Эквалайзер'}
+              aria-pressed={eq.enabled}
+              onClick={openEqualizer}
+              className={eq.enabled ? '!text-accent' : 'text-muted hover:text-fg'}
+            />
           )}
           <PlaybackDevicesButton />
           <IconButton icon="queue" label={queueOpen ? 'Скрыть очередь' : 'Очередь'} aria-pressed={queueOpen} onClick={onToggleQueue} className={queueOpen ? '!text-accent' : 'text-muted hover:text-fg'} />

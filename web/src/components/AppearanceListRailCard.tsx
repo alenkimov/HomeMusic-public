@@ -2,7 +2,7 @@ import { LIST_RAIL_STYLES, setListRailStyle, useListRailStyle, type ListRailStyl
 import { Icon } from './Icon';
 import { SectionCard, cx } from './ui';
 
-const LIST_RAIL_OPTIONS: ReadonlyArray<{
+export const LIST_RAIL_OPTIONS: ReadonlyArray<{
   value: ListRailStyle;
   label: string;
   subtitle: string;
@@ -92,54 +92,60 @@ function ListRailMiniPreview({ mode }: { mode: ListRailStyle }) {
 }
 
 /** Account-synced selector for the fast-scroll index rail and top-center HUD card. */
-export function ListRailStyleSection() {
+export function ListRailStyleSection({ bare = false }: { bare?: boolean }) {
   const value = useListRailStyle();
   const options = LIST_RAIL_STYLES.map((id) => LIST_RAIL_OPTIONS.find((opt) => opt.value === id)!);
+
+  const content = (
+    <div
+      role="radiogroup"
+      aria-label="Быстрая шкала справа в списках"
+      className="grid grid-cols-1 gap-2.5 @xl:grid-cols-3"
+    >
+      {options.map((opt) => {
+        const active = value === opt.value;
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            onClick={() => setListRailStyle(opt.value)}
+            className={cx(
+              'flex min-h-11 flex-col gap-2 rounded-xl bg-[#101013] p-2 text-left ring-1 ring-inset transition-colors',
+              active ? 'bg-accent/[0.06] ring-accent' : 'ring-line/50 hover:ring-fg/25',
+            )}
+          >
+            <ListRailMiniPreview mode={opt.value} />
+            <span className="flex w-full items-start justify-between gap-2 px-1 pb-0.5">
+              <span className="min-w-0">
+                <span className="block truncate text-xs font-semibold text-fg">{opt.label}</span>
+                <span className="mt-0.5 block text-[11px] leading-snug text-muted">{opt.subtitle}</span>
+              </span>
+              <span
+                aria-hidden="true"
+                className={cx(
+                  'grid size-5 shrink-0 place-items-center rounded-full border transition-colors',
+                  active ? 'border-accent bg-accent text-on-accent' : 'border-fg/25 bg-transparent text-transparent',
+                )}
+              >
+                <Icon name="check" size={12} stroke={3} />
+              </span>
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  if (bare) return content;
 
   return (
     <SectionCard
       title="Быстрая шкала справа в списках"
       subtitle="Переход по годам и буквам при прокрутке длинных плейлистов и медиатеки"
     >
-      <div
-        role="radiogroup"
-        aria-label="Быстрая шкала справа в списках"
-        className="grid grid-cols-1 gap-2.5 @xl:grid-cols-3"
-      >
-        {options.map((opt) => {
-          const active = value === opt.value;
-          return (
-            <button
-              key={opt.value}
-              type="button"
-              role="radio"
-              aria-checked={active}
-              onClick={() => setListRailStyle(opt.value)}
-              className={cx(
-                'flex min-h-11 flex-col gap-2 rounded-xl bg-[#101013] p-2 text-left ring-1 ring-inset transition-colors',
-                active ? 'bg-accent/[0.06] ring-accent' : 'ring-line/50 hover:ring-fg/25',
-              )}
-            >
-              <ListRailMiniPreview mode={opt.value} />
-              <span className="flex w-full items-start justify-between gap-2 px-1 pb-0.5">
-                <span className="min-w-0">
-                  <span className="block truncate text-xs font-semibold text-fg">{opt.label}</span>
-                  <span className="mt-0.5 block text-[11px] leading-snug text-muted">{opt.subtitle}</span>
-                </span>
-                <span
-                  aria-hidden="true"
-                  className={cx(
-                    'grid size-5 shrink-0 place-items-center rounded-full border transition-colors',
-                    active ? 'border-accent bg-accent text-on-accent' : 'border-fg/25 bg-transparent text-transparent',
-                  )}
-                >
-                  <Icon name="check" size={12} stroke={3} />
-                </span>
-              </span>
-            </button>
-          );
-        })}
-      </div>
+      {content}
     </SectionCard>
   );
 }

@@ -2,7 +2,7 @@ import { setFilterBarStyle, useFilterBarStyle, type FilterBarStyle } from '../li
 import { Icon } from './Icon';
 import { SectionCard, cx } from './ui';
 
-const FILTER_BAR_OPTIONS: ReadonlyArray<{
+export const FILTER_BAR_OPTIONS: ReadonlyArray<{
   value: FilterBarStyle;
   label: string;
   subtitle: string;
@@ -87,56 +87,62 @@ function FilterBarMiniPreview({ mode }: { mode: FilterBarStyle }) {
 }
 
 /** Visual selector for how search & tag filters appear inside track lists («ribbon» vs compact header «icon»). */
-export function FilterBarStyleSection() {
+export function FilterBarStyleSection({ bare = false }: { bare?: boolean }) {
   const value = useFilterBarStyle();
+
+  const content = (
+    <div
+      role="radiogroup"
+      aria-label="Поиск и теги в списках"
+      className="grid grid-cols-1 gap-2.5 @sm:grid-cols-2"
+    >
+      {FILTER_BAR_OPTIONS.map((opt) => {
+        const active = value === opt.value;
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            onClick={() => setFilterBarStyle(opt.value)}
+            className={cx(
+              'flex min-h-11 flex-col gap-2 rounded-xl bg-[#101013] p-2 text-left ring-1 ring-inset transition-colors',
+              active ? 'bg-accent/[0.06] ring-accent' : 'ring-line/50 hover:ring-fg/25',
+            )}
+          >
+            <FilterBarMiniPreview mode={opt.value} />
+            <span className="flex w-full items-start justify-between gap-2 px-1 pb-0.5">
+              <span className="min-w-0">
+                <span className="block truncate text-xs font-semibold text-fg">{opt.label}</span>
+                <span className="mt-0.5 block text-[11px] leading-snug text-muted">{opt.subtitle}</span>
+                {opt.note && (
+                  <span className="mt-0.5 block text-[10px] leading-snug text-dim">{opt.note}</span>
+                )}
+              </span>
+              <span
+                aria-hidden="true"
+                className={cx(
+                  'grid size-5 shrink-0 place-items-center rounded-full border transition-colors',
+                  active ? 'border-accent bg-accent text-on-accent' : 'border-fg/25 bg-transparent text-transparent',
+                )}
+              >
+                <Icon name="check" size={12} stroke={3} />
+              </span>
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  if (bare) return content;
 
   return (
     <SectionCard
       title="Поиск и теги в списках"
       subtitle="Всегда показывать ленту фильтров или оставить только кнопку поиска в шапке"
     >
-      <div
-        role="radiogroup"
-        aria-label="Поиск и теги в списках"
-        className="grid grid-cols-1 gap-2.5 @sm:grid-cols-2"
-      >
-        {FILTER_BAR_OPTIONS.map((opt) => {
-          const active = value === opt.value;
-          return (
-            <button
-              key={opt.value}
-              type="button"
-              role="radio"
-              aria-checked={active}
-              onClick={() => setFilterBarStyle(opt.value)}
-              className={cx(
-                'flex min-h-11 flex-col gap-2 rounded-xl bg-[#101013] p-2 text-left ring-1 ring-inset transition-colors',
-                active ? 'bg-accent/[0.06] ring-accent' : 'ring-line/50 hover:ring-fg/25',
-              )}
-            >
-              <FilterBarMiniPreview mode={opt.value} />
-              <span className="flex w-full items-start justify-between gap-2 px-1 pb-0.5">
-                <span className="min-w-0">
-                  <span className="block truncate text-xs font-semibold text-fg">{opt.label}</span>
-                  <span className="mt-0.5 block text-[11px] leading-snug text-muted">{opt.subtitle}</span>
-                  {opt.note && (
-                    <span className="mt-0.5 block text-[10px] leading-snug text-dim">{opt.note}</span>
-                  )}
-                </span>
-                <span
-                  aria-hidden="true"
-                  className={cx(
-                    'grid size-5 shrink-0 place-items-center rounded-full border transition-colors',
-                    active ? 'border-accent bg-accent text-on-accent' : 'border-fg/25 bg-transparent text-transparent',
-                  )}
-                >
-                  <Icon name="check" size={12} stroke={3} />
-                </span>
-              </span>
-            </button>
-          );
-        })}
-      </div>
+      {content}
     </SectionCard>
   );
 }

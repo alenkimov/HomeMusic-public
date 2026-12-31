@@ -161,11 +161,11 @@ afterEach(() => {
 });
 
 describe('ApiTokensCard', () => {
-  it('renders empty state and Russian heading', () => {
+  it('renders collapsed empty state with Russian heading and on-demand trigger', () => {
     const html = renderToStaticMarkup(<ApiTokensCard />);
     expect(html).toContain('Ключи доступа для приложений и ботов');
     expect(html).toContain('Выпустить ключ');
-    expect(html).toContain('Активных ключей пока нет.');
+    expect(html).not.toContain('token_name');
     expect(formatTokenDate(null)).toBe('не использовался');
     expect(formatTokenDate('invalid')).toBe('—');
   });
@@ -204,6 +204,16 @@ describe('ApiTokensCard', () => {
     state.createApiToken.mockResolvedValue(created);
 
     let tree = renderWithHarness(() => <ApiTokensCard />);
+    expect(findElements(tree, (el) => el.type === 'input')).toHaveLength(0);
+    const openFormBtn = findElements(
+      tree,
+      (el) => el.type === 'button' && JSON.stringify(el.props).includes('Выпустить ключ'),
+    )[0];
+    expect(openFormBtn).toBeDefined();
+    (openFormBtn.props as { onClick: () => void }).onClick();
+
+    tree = renderWithHarness(() => <ApiTokensCard />);
+    expect(JSON.stringify(tree)).toContain('Активных ключей пока нет.');
     const input = findElements(tree, (el) => el.type === 'input')[0];
     expect(input).toBeDefined();
     (input.props as { onChange: (e: { target: { value: string } }) => void }).onChange({

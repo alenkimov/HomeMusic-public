@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { api } from '../api/client';
 import type { TidyLevel, TidyTrustOut } from '../api/types';
-import { ChoicePills, ErrorState, PageHeader, SectionCard } from '../components/ui';
+import { Button, ChoicePills, ErrorState, PageHeader, SectionCard } from '../components/ui';
 import { SettingsCardsSkeleton, cascadeProps, useCascadeOnce } from '../components/Skeletons';
 import { useHubQuery } from '../lib/query';
+import { queryClient } from '../lib/queryClient';
 import { qk } from '../lib/queryKeys';
 import { attempt } from '../lib/ui';
 
@@ -21,7 +22,19 @@ const ABOUT: Record<string, string> = {
   doubles: 'одна запись в двух треках: играет лучший файл, без цензуры',
   versions: 'Sped Up, Live, Remix — к оригиналу',
   lyrics: 'ссылки и «подписывайтесь» в тексте, слова под цензурой',
-  album_attachments: 'Deluxe к альбому — у каждого трека своя пара; сингл или EP к альбому — та же запись (ID, ISRC или название и длина до секунды), ремиксы и Sped Up — к своей песне',
+  album_attachments: 'Deluxe, синглы и EP присоединяются к основному альбому, а ремиксы и Sped Up — к своей песне',
+};
+
+const RECOMMENDED_LEVELS: Record<string, TidyLevel> = {
+  titles: 'auto',
+  cyrillic: 'auto',
+  lyrics: 'auto',
+  versions: 'auto',
+  doubles: 'ask',
+  artists: 'ask',
+  censored_audio: 'ask',
+  broken_files: 'ask',
+  album_attachments: 'ask',
 };
 
 /** «Доверие» of «Наведение порядка»: by area, whether what the Hub is sure of is done by itself («Сам»: a rule, or
@@ -30,14 +43,25 @@ const ABOUT: Record<string, string> = {
 export function TidyTrustPage() {
   const res = useHubQuery({ queryKey: qk.tidy.trust(), queryFn: (s) => api.tidyTrust(s) });
   const [saved, setSaved] = useState<TidyTrustOut | null>(null);
+  const [saving, setSaving] = useState(false);
   const trust = saved ?? res.data ?? null;
   const cascade = useCascadeOnce(Boolean(trust?.areas.length));
 
   const save = async (levels: Record<string, TidyLevel>) => {
+    setSaving(true);
     const next = await attempt(() => api.tidySetTrust({ levels }));
-    if (next) setSaved(next);
+    setSaving(false);
+    if (next) {
+      setSaved(next);
+      queryClient.setQueryData(qk.tidy.trust(), next);
+    }
   };
   const levelsOf = (t: TidyTrustOut) => Object.fromEntries(t.areas.map((a) => [a.id, a.level]));
+  const currentLevels = trust ? levelsOf(trust) : {};
+  const isRecommended = Boolean(
+    trust?.areas.length &&
+      trust.areas.every((a) => RECOMMENDED_LEVELS[a.id] == null || a.level === RECOMMENDED_LEVELS[a.id]),
+  );
 
   return (
     <div className="pb-10">
@@ -50,6 +74,25 @@ export function TidyTrustPage() {
             «Сам» — правило делает то, в чём уверено, ИИ решает спорное, а вас спрашивают, только если сомневается и ИИ.
             Всё сделанное — в журнале и откатывается.{!trust.can_edit && ' Менять доверие может администратор.'}
           </p>
+          {trust.can_edit && (
+            <div className="flex flex-wrap items-center gap-2">
+              {isRecommended ? (
+                <span className="inline-flex items-center gap-1.5 rounded-xl bg-raised/70 px-3 py-1.5 text-xs font-medium text-muted ring-1 ring-inset ring-line/50">
+                  <span className="text-accent">✓</span>
+                  Выбран рекомендуемый баланс
+                </span>
+              ) : (
+                <Button
+                  variant="secondary"
+                  small
+                  busy={saving}
+                  onClick={() => void save({ ...currentLevels, ...RECOMMENDED_LEVELS })}
+                >
+                  Рекомендуемый баланс
+                </Button>
+              )}
+            </div>
+          )}
           <SectionCard flush>
             <ul className="divide-y divide-line/50">
               {trust.areas.map((a, i) => {
@@ -63,8 +106,8 @@ export function TidyTrustPage() {
                     <ChoicePills<TidyLevel>
                       label={a.title}
                       value={a.level}
-                      options={LEVELS}
-                      onChange={(level) => { if (trust.can_edit && level !== a.level) void save({ ...levelsOf(trust), [a.id]: level }); }}
+                      options={LEVELS.map((l) => ({ ...l, disabled: saving || !trust.can_edit }))}
+                      onChange={(level) => { if (trust.can_edit && !saving && level !== a.level) void save({ ...currentLevels, [a.id]: level }); }}
                     />
                   </li>
                 );

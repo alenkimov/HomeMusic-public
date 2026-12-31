@@ -104,14 +104,8 @@ function AdminInfraTab({ backupWord }: { backupWord: string | undefined }) {
         <SettingsItem
           icon="lyrics"
           title="Источники текстов и караоке"
-          subtitle="Порядок парсеров, ИИ-перевод и фоновый поиск"
+          subtitle="Парсеры, автоэталон караоке, стенд и ИИ-перевод"
           to="/lyrics-sources"
-        />
-        <SettingsItem
-          icon="lyrics"
-          title="Стенд проверки караоке (Было ↔ Стало)"
-          subtitle="Сравнение разметки по вокалу"
-          to="/lyrics-lab"
         />
       </SettingsGroup>
     </div>
@@ -181,7 +175,7 @@ function AdminCuratorTab({
             icon="ban"
             title="Скрытые из поиска артисты и тёзки"
             subtitle="Общие правила скрытия профилей и чужих релизов"
-            to="/hidden"
+            to="/hidden?scope=server"
           />
         )}
       </SettingsGroup>

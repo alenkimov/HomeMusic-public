@@ -1,5 +1,6 @@
 import type { MeOut } from '../api/types';
 import type { IconName } from '../components/Icon';
+import { isDesktop } from './desktop';
 import { effectiveRole, hasAnyPerm, isStaff, type PermissionKey } from './permissions';
 
 export type SettingsTabId =
@@ -79,6 +80,8 @@ export interface SettingsSearchItem {
   requireAdmin?: boolean;
   requireStaff?: boolean;
   requirePerms?: readonly PermissionKey[];
+  desktopOnly?: boolean;
+  mobileOnly?: boolean;
 }
 
 export const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
@@ -165,12 +168,12 @@ export const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
   },
   {
     id: 'lyrics-reading',
-    title: 'Фуригана, произношение латиницей и размытие',
-    subtitle: 'Чтение каной, ромадзи и фокус на активной строке',
+    title: 'Транскрипция азиатских песен и размытие строк',
+    subtitle: 'Фуригана, произношение латиницей и фокус на активной строке караоке',
     section: 'Тексты и караоке',
     to: '/settings?tab=lyrics',
     icon: 'lyrics',
-    keywords: ['фуригана', 'латиница', 'ромадзи', 'транскрипция', 'размытие', 'японский', 'корейский'],
+    keywords: ['караоке', 'фуригана', 'латиница', 'ромадзи', 'транскрипция', 'размытие', 'японский', 'корейский'],
   },
   {
     id: 'lyrics-karaoke-dock',
@@ -180,6 +183,7 @@ export const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     to: '/settings?tab=lyrics',
     icon: 'lyrics',
     keywords: ['караоке', 'лента', 'барабан', 'перемотка', 'плеер', 'строка'],
+    desktopOnly: true,
   },
   {
     id: 'appearance-theme',
@@ -192,21 +196,31 @@ export const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
   },
   {
     id: 'appearance-glass',
-    title: 'Стекло карточек плеера и детали интерфейса',
-    subtitle: 'Liquid Glass, тёмное стекло, свайп очереди и фильтры',
+    title: 'Стекло карточек плеера, списки и шкала годов',
+    subtitle: 'Светлое и тёмное стекло, раздел «Для вас», фильтры и быстрая шкала справа',
     section: 'Оформление',
     to: '/settings?tab=appearance',
     icon: 'palette',
-    keywords: ['стекло', 'liquid', 'glass', 'карточки', 'свайп', 'фильтры', 'для вас', 'плитки'],
+    keywords: ['стекло', 'liquid', 'glass', 'карточки', 'фильтры', 'для вас', 'плитки', 'шкала', 'годы'],
+  },
+  {
+    id: 'appearance-mobile-gestures',
+    title: 'Анимация свайпа в очередь и живая лента фильтров',
+    subtitle: 'Отклик нижнего плеера при свайпе и инерция тегов на телефоне',
+    section: 'Оформление',
+    to: '/settings?tab=appearance',
+    icon: 'queueNext',
+    keywords: ['свайп', 'жесты', 'очередь', 'живая лента', 'волна тегов'],
+    mobileOnly: true,
   },
   {
     id: 'storage-offline',
     title: 'Кеш прослушанного, «Любимое» и офлайн-волна',
-    subtitle: 'Лимиты памяти, скачанные списки и журнал сохранности',
+    subtitle: 'Шкала памяти устройства, авто-кеш и скачанные списки',
     section: 'Память и офлайн',
     to: '/settings?tab=storage',
     icon: 'hardDrive',
-    keywords: ['кэш', 'кеш', 'память', 'офлайн', 'без сети', 'место', 'гб', 'скачанное', 'хранилище', 'лимит', 'волна'],
+    keywords: ['кэш', 'кеш', 'память', 'офлайн', 'без сети', 'место', 'гб', 'скачанное', 'хранилище', 'волна'],
   },
   {
     id: 'storage-downloads',
@@ -416,6 +430,9 @@ export function canSeeSettingsItem(item: SettingsSearchItem, me: Pick<MeOut, 'is
   if (item.requireAdmin && effectiveRole(me) !== 'admin') return false;
   if (item.requireStaff && !isStaff(me)) return false;
   if (item.requirePerms && item.requirePerms.length > 0 && !hasAnyPerm(me, ...item.requirePerms)) return false;
+  const desktop = isDesktop();
+  if (item.desktopOnly && !desktop) return false;
+  if (item.mobileOnly && desktop) return false;
   return true;
 }
 

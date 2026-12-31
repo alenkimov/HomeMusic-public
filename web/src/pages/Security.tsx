@@ -5,14 +5,14 @@ import { ApiTokensCard } from '../components/ApiTokensCard';
 import { BrandIcon } from '../components/BrandIcon';
 import { Icon } from '../components/Icon';
 import { PasskeysCard } from '../components/PasskeysCard';
-import { Badge, Button, ErrorState, Field, Notice, PageHeader, PasswordInput, SectionCard, buttonClass } from '../components/ui';
+import { Badge, Button, Checkbox, ErrorState, Field, Notice, PageHeader, PasswordInput, SectionCard, buttonClass } from '../components/ui';
 import { CascadeItem, SettingsCardsSkeleton } from '../components/Skeletons';
 import { useInterval } from '../lib/hooks';
 import { useHubQuery } from '../lib/query';
 import { invalidateTelegramLink, queryClient } from '../lib/queryClient';
 import { qk } from '../lib/queryKeys';
 import { useSession } from '../lib/session';
-import { openTelegramSetup, useTelegramSetup } from '../lib/telegram';
+import { useTelegramSetup } from '../lib/telegram';
 import { attempt, confirmDialog, toast } from '../lib/ui';
 
 const PLAIN_INPUT = { autoCapitalize: 'none', autoCorrect: 'off', spellCheck: false } as const;
@@ -205,9 +205,8 @@ function TelegramSecuritySection({
         {error && <Notice kind="error">{error}</Notice>}
         {sec.telegram_linked ? (
           <>
-            <p className="text-sm text-muted">Можно входить в аккаунт в 1 касание, сбрасывать пароль и отправлять треки в чаты.</p>
+            <p className="text-sm text-muted">Можно входить в аккаунт в 1 касание и сбрасывать пароль через бота.</p>
             <div className="flex flex-wrap gap-2">
-              <Button type="button" variant="secondary" small icon="send" onClick={() => openTelegramSetup()}>Настроить отправку треков</Button>
               <Button type="button" variant="danger" small busy={unlinkBusy} onClick={() => void disconnect()}>Отвязать</Button>
             </div>
           </>
@@ -658,10 +657,15 @@ function PasswordSecuritySection({
               </Field>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-xl px-1 text-sm text-fg">
-                <input type="checkbox" name="revoke_others" checked={revokeOthers} onChange={(e) => setRevokeOthers(e.target.checked)} className="size-5 shrink-0 accent-accent" />
-                <span>Выйти на остальных устройствах</span>
-              </label>
+              <div className="flex items-center gap-1">
+                <Checkbox checked={revokeOthers} onChange={setRevokeOthers} label="Выйти на остальных устройствах" />
+                <span
+                  onClick={() => setRevokeOthers((v) => !v)}
+                  className="flex min-h-11 cursor-pointer select-none items-center pr-2 text-sm text-fg"
+                >
+                  Выйти на остальных устройствах
+                </span>
+              </div>
               {canRecover && (
                 <button type="button" disabled={forgotBusy} onClick={() => void startForgot()} className="min-h-11 px-1 text-sm font-semibold text-accent hover:underline disabled:text-dim">
                   {forgotBusy ? 'Отправляю код…' : 'Не помню текущий пароль'}
@@ -693,23 +697,28 @@ function SessionsSecuritySection({ sec, onUpdated }: { sec: SecurityStatusOut; o
     if (next) onUpdated(next);
   };
 
+  if (sec.sessions_count <= 1) {
+    return (
+      <div className="flex items-center gap-2.5 rounded-2xl border border-line/60 bg-surface/60 px-4 py-3 text-xs text-muted">
+        <Icon name="lock" size={14} className="shrink-0 text-dim" />
+        <span>Сейчас открыта только текущая сессия на этом устройстве</span>
+      </div>
+    );
+  }
+
   return (
     <SectionCard title="Активные сессии" bodyClassName="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="text-sm text-fg">
-            Активных сессий: <span className="font-semibold tabular-nums">{sec.sessions_count}</span>
-          </div>
-          {sec.sessions_count > 1 && (
-            <Button type="button" variant="danger" small className="min-h-11" busy={busy} onClick={() => void revokeOthers()}>
-              Выйти на всех других устройствах
-            </Button>
-          )}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="text-sm text-fg">
+          Активных сессий: <span className="font-semibold tabular-nums">{sec.sessions_count}</span>
         </div>
-        <p className="text-xs text-muted">
-          {sec.sessions_count <= 1
-            ? 'Сейчас открыта только текущая сессия на этом устройстве.'
-            : 'Если вы входили на чужом устройстве или потеряли телефон, завершите все остальные сессии.'}
-        </p>
+        <Button type="button" variant="danger" small className="min-h-11" busy={busy} onClick={() => void revokeOthers()}>
+          Выйти на всех других устройствах
+        </Button>
+      </div>
+      <p className="text-xs text-muted">
+        Если вы входили на чужом устройстве или потеряли телефон, завершите все остальные сессии.
+      </p>
     </SectionCard>
   );
 }

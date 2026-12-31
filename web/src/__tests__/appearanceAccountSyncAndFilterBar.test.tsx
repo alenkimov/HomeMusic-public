@@ -138,9 +138,12 @@ vi.mock('../lib/tags', async (importOriginal) => {
   };
 });
 
+import { QueryClientProvider } from '@tanstack/react-query';
 import { setApiAccount } from '../api/http';
+import { AppearanceShowcase } from '../components/AppearanceShowcase';
 import { FilterBarStyleSection } from '../components/AppearanceFilterBarCard';
 import { ListRailStyleSection } from '../components/AppearanceListRailCard';
+import { LyricsPrefsCard } from '../components/LyricsPrefsCard';
 import { setForYouStyle, useForYouStyle } from '../components/ForYouTiles';
 import { setPlayerCardStyle, setPlayerCardUnified } from '../components/PlayerDetails';
 import { FilterSearchHeaderButton, PlaylistFilterBar } from '../components/PlaylistControls';
@@ -587,5 +590,49 @@ describe('account-synced appearance UI preferences & filter_bar_style', () => {
     );
     expect(desktopOpen).toContain('aria-label="Поиск и фильтры"');
     expect(desktopOpen).toContain('Теги');
+  });
+
+  it('renders AppearanceShowcase and LyricsPrefsCard with all visual previews collapsed initially and gated by platform', () => {
+    // Mobile viewport: shows mobile gesture group, hides desktop lyrics-dock cross-link & desktop karaoke dock card.
+    desktopFlag.value = false;
+    const mobileAppearanceHtml = renderToStaticMarkup(createElement(AppearanceShowcase, { meId: 1 }));
+    expect(mobileAppearanceHtml).toContain('Иконка приложения');
+    expect(mobileAppearanceHtml).toContain('Живая иконка под бит');
+    expect(mobileAppearanceHtml).toContain('Фон карточек в плеере');
+    expect(mobileAppearanceHtml).toContain('Раздел «Для вас»');
+    expect(mobileAppearanceHtml).toContain('Поиск и теги в списках');
+    expect(mobileAppearanceHtml).toContain('Быстрая шкала справа в списках');
+    expect(mobileAppearanceHtml).toContain('Жесты на телефоне');
+    expect(mobileAppearanceHtml).toContain('Анимация свайпа в очередь');
+    expect(mobileAppearanceHtml).toContain('Живая лента фильтров');
+    expect(mobileAppearanceHtml).not.toContain('Тексты и караоке →');
+    expect(mobileAppearanceHtml).not.toContain('Windows');
+    // Zero previews open on initial load:
+    expect(mobileAppearanceHtml).not.toContain('aria-expanded="true"');
+    expect(mobileAppearanceHtml).not.toContain('role="radiogroup"');
+
+    const mobileLyricsHtml = renderToStaticMarkup(
+      createElement(QueryClientProvider, { client: queryClient }, createElement(LyricsPrefsCard)),
+    );
+    expect(mobileLyricsHtml).toContain('Транскрипция азиатских песен');
+    expect(mobileLyricsHtml).not.toContain('Панель плеера на компьютере');
+    expect(mobileLyricsHtml).not.toContain('Подсказка текста при перемотке');
+
+    // Desktop viewport: hides mobile gesture group, shows desktop lyrics-dock cross-link & collapsed desktop karaoke dock card.
+    desktopFlag.value = true;
+    const desktopAppearanceHtml = renderToStaticMarkup(createElement(AppearanceShowcase, { meId: 1 }));
+    expect(desktopAppearanceHtml).not.toContain('Жесты на телефоне');
+    expect(desktopAppearanceHtml).not.toContain('Анимация свайпа в очередь');
+    expect(desktopAppearanceHtml).toContain('Тексты и караоке →');
+    expect(desktopAppearanceHtml).not.toContain('aria-expanded="true"');
+
+    const desktopLyricsHtml = renderToStaticMarkup(
+      createElement(QueryClientProvider, { client: queryClient }, createElement(LyricsPrefsCard)),
+    );
+    expect(desktopLyricsHtml).toContain('Панель плеера на компьютере');
+    expect(desktopLyricsHtml).toContain('Караоке вместо кнопок плеера');
+    expect(desktopLyricsHtml).toContain('Подсказка текста при перемотке');
+    expect(desktopLyricsHtml).not.toContain('aria-expanded="true"');
+    expect(desktopLyricsHtml).not.toContain('Демонстрационная полоса перемотки');
   });
 });

@@ -1,6 +1,7 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { api } from '../api/client';
 import { openAndroidUpdate } from '../lib/androidUpdate';
+import { useDesktop } from '../lib/desktop';
 import { useDislikes } from '../lib/dislikes';
 import { activeEqLabel, openEqualizer, useEqualizer } from '../lib/equalizer';
 import { isIosUpdateAvailable, openIosUpdate } from '../lib/iosUpdate';
@@ -9,7 +10,6 @@ import { getNativeAndroid, isAndroidBrowser } from '../lib/nativeAndroid';
 import { getNativeIos, iosNativeVersionName, openIosServerPrompt } from '../lib/nativeIos';
 import { getNativeWindows, isWindowsBrowser, openWindowsServerPrompt } from '../lib/nativeWindows';
 import {
-  CROSSFADE_STEPS,
   updatePlaybackSettings,
   usePlaybackSettings,
   type CrossfadeSec,
@@ -25,7 +25,7 @@ import { openWindowsUpdate } from '../lib/windowsUpdate';
 import { BrandIcon } from './BrandIcon';
 import { Icon, type IconName } from './Icon';
 import { NowPlayingCard } from './NowPlayingCard';
-import { Badge, ChoicePills, SwitchVisual, cx } from './ui';
+import { Badge, SwitchVisual, cx } from './ui';
 
 interface InstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -226,30 +226,49 @@ export function AudioSettingsSection() {
           <SettingsItem
             icon="equalizer"
             title="Эквалайзер"
-            subtitle="10 полос, профили для наушников и свои пресеты"
+            subtitle="10 полос, свои пресеты и память для каждого выхода"
             value={activeEqLabel(eq)}
             onClick={openEqualizer}
           />
         )}
         {!IOS_BROWSER && (
-          <SettingsControlItem
-            icon="crossfade"
-            title="Плавный переход между треками"
-            subtitle="Следующая песня мягко вступает до затухания текущей"
-            stack
-            control={
-              <ChoicePills
-                wrap
-                label="Длительность плавного перехода"
-                value={String(playback.crossfadeSec)}
-                onChange={(v) => updatePlaybackSettings({ crossfadeSec: Number(v) as CrossfadeSec })}
-                options={CROSSFADE_STEPS.map((sec) => ({
-                  value: String(sec),
-                  label: sec === 0 ? 'Выкл' : `${sec} с`,
-                }))}
+          <li className="px-4 py-3 text-sm">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex min-w-0 flex-1 items-center gap-3">
+                <SettingsIconTile icon="crossfade" />
+                <div className="min-w-0 flex-1">
+                  <div className="font-semibold text-fg">Плавный переход между треками</div>
+                  <div className="mt-0.5 text-xs leading-snug text-muted">
+                    Следующая песня мягко вступает до затухания текущей
+                  </div>
+                </div>
+              </div>
+              <Badge
+                tone={playback.crossfadeSec > 0 ? 'accent' : 'muted'}
+                className="tabular-nums"
+              >
+                {playback.crossfadeSec === 0 ? 'Выкл' : `${playback.crossfadeSec} с`}
+              </Badge>
+            </div>
+            <div className="mt-2.5 pl-11">
+              <input
+                type="range"
+                min={0}
+                max={12}
+                step={1}
+                value={playback.crossfadeSec}
+                aria-label="Длительность плавного перехода"
+                aria-valuetext={playback.crossfadeSec === 0 ? 'Выключено' : `${playback.crossfadeSec} сек.`}
+                style={{ '--p': `${(playback.crossfadeSec / 12) * 100}%` } as CSSProperties}
+                className="hm-range hm-settings-range w-full"
+                onChange={(e) => updatePlaybackSettings({ crossfadeSec: Number(e.target.value) as CrossfadeSec })}
               />
-            }
-          />
+              <div className="flex justify-between text-[11px] tabular-nums text-dim">
+                <span>Выкл</span>
+                <span>12 с</span>
+              </div>
+            </div>
+          </li>
         )}
         <SettingsSwitchItem
           icon="wave"
@@ -409,6 +428,7 @@ const fmtMb = (bytes?: number | null) =>
 
 export function DeviceSettingsSection() {
   const version = useVersion();
+  const desktop = useDesktop();
   const d = useDeviceInstallState();
   const hasPlatformControls = Boolean(
     d.nativeApp || d.nativeIos || d.nativeWin
@@ -509,6 +529,23 @@ export function DeviceSettingsSection() {
               onClick={() => void applyUpdateNow()}
             />
           )}
+        </SettingsGroup>
+      )}
+
+      {!hasPlatformControls && desktop && (
+        <SettingsGroup title="Горячие клавиши">
+          <li className="flex min-h-12 items-center justify-between gap-3 px-4 py-2.5 text-sm">
+            <span className="text-fg">Быстрый поиск музыки</span>
+            <kbd className="shrink-0 rounded-md border border-line/70 bg-raised px-2 py-0.5 font-mono text-xs font-medium text-muted">
+              {typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.userAgent) ? '⌘ K' : 'Ctrl + K'}
+            </kbd>
+          </li>
+          <li className="flex min-h-12 items-center justify-between gap-3 px-4 py-2.5 text-sm">
+            <span className="text-fg">Настройки и поиск по ним</span>
+            <kbd className="shrink-0 rounded-md border border-line/70 bg-raised px-2 py-0.5 font-mono text-xs font-medium text-muted">
+              {typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.userAgent) ? '⌘ ,' : 'Ctrl + ,'}
+            </kbd>
+          </li>
         </SettingsGroup>
       )}
 

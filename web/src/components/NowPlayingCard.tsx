@@ -29,6 +29,7 @@ export function NowPlayingCard() {
   const [theme, setTheme] = useState<BannerTheme>('dark');
   const [compact, setCompact] = useState(false);
   const [previewTick, setPreviewTick] = useState(0);
+  const [bannerOpen, setBannerOpen] = useState(false);
 
   const data = query.data;
   const origin = window.location.origin;
@@ -89,53 +90,69 @@ export function NowPlayingCard() {
 
         {data?.enabled && (
           <div className="space-y-3 p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <Segmented<BannerTheme>
-                label="Тема баннера"
-                value={theme}
-                onChange={setTheme}
-                options={[
-                  { value: 'dark', label: 'Тёмный' },
-                  { value: 'light', label: 'Светлый' },
-                ]}
-              />
-              <Segmented<'full' | 'compact'>
-                label="Размер баннера"
-                value={compact ? 'compact' : 'full'}
-                onChange={(v) => setCompact(v === 'compact')}
-                options={[
-                  { value: 'full', label: 'Обычный' },
-                  { value: 'compact', label: 'Компактный' },
-                ]}
-              />
-            </div>
-
-            <div className="overflow-hidden rounded-xl bg-bg/50 p-2">
-              <img
-                src={previewUrl}
-                alt="Предпросмотр баннера «Сейчас играет»"
-                className="mx-auto block max-w-full"
-              />
-            </div>
-
             <div className="flex flex-wrap gap-2">
-              <Button small variant="secondary" onClick={() => void copyText(jsonUrl, 'Ссылка на JSON скопирована')}>
-                Скопировать JSON
+              <Button small variant="secondary" icon="copy" onClick={() => void copyText(jsonUrl, 'Ссылка на JSON скопирована')}>
+                Скопировать ссылку статуса (JSON)
               </Button>
-              <Button small variant="secondary" onClick={() => void copyText(svgUrl, 'Ссылка на SVG-баннер скопирована')}>
+              <Button small variant="secondary" icon="copy" onClick={() => void copyText(svgUrl, 'Ссылка на SVG-баннер скопирована')}>
                 Скопировать баннер (SVG)
               </Button>
-              <Button
-                small
-                variant="secondary"
-                onClick={() => void copyText(`![Сейчас играет](${svgUrl})`, 'Markdown-код скопирован')}
-              >
-                Markdown
-              </Button>
-              <Button small variant="ghost" disabled={busy} onClick={() => void regenerate()}>
-                Перевыпустить токен
-              </Button>
             </div>
+
+            <details
+              className="group border-t border-line/50 pt-2.5"
+              onToggle={(e) => setBannerOpen(e.currentTarget.open)}
+            >
+              <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between gap-2 text-xs font-semibold text-muted transition-colors hover:text-fg [&::-webkit-details-marker]:hidden">
+                <span>Настроить баннер для сайта и GitHub</span>
+                <Icon name="chevron" size={15} className="shrink-0 text-dim transition-transform duration-150 group-open:rotate-90" />
+              </summary>
+              <div className="space-y-3 pt-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <Segmented<BannerTheme>
+                    label="Тема баннера"
+                    value={theme}
+                    onChange={setTheme}
+                    options={[
+                      { value: 'dark', label: 'Тёмный' },
+                      { value: 'light', label: 'Светлый' },
+                    ]}
+                  />
+                  <Segmented<'full' | 'compact'>
+                    label="Размер баннера"
+                    value={compact ? 'compact' : 'full'}
+                    onChange={(v) => setCompact(v === 'compact')}
+                    options={[
+                      { value: 'full', label: 'Обычный' },
+                      { value: 'compact', label: 'Компактный' },
+                    ]}
+                  />
+                </div>
+
+                {bannerOpen && (
+                  <div className="overflow-hidden rounded-xl bg-bg/50 p-2">
+                    <img
+                      src={previewUrl}
+                      alt="Предпросмотр баннера «Сейчас играет»"
+                      className="mx-auto block max-w-full"
+                    />
+                  </div>
+                )}
+
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    small
+                    variant="secondary"
+                    onClick={() => void copyText(`![Сейчас играет](${svgUrl})`, 'Markdown-код скопирован')}
+                  >
+                    Markdown
+                  </Button>
+                  <Button small variant="ghost" disabled={busy} onClick={() => void regenerate()}>
+                    Перевыпустить токен
+                  </Button>
+                </div>
+              </div>
+            </details>
           </div>
         )}
       </div>

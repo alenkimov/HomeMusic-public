@@ -47,6 +47,211 @@ function syncUserCaches(userId: number, updated: AdminUserDetailOut) {
   void queryClient.invalidateQueries({ queryKey: qk.system.adminUsers() });
 }
 
+interface QuotaDraft {
+  tracks: string;
+  dlGb: string;
+  upGb: string;
+  upFiles: string;
+  tgTracks: string;
+}
+
+type QuotasPayload = {
+  quota_tracks: number | null;
+  quota_download_gb: number | null;
+  quota_upload_gb: number | null;
+  quota_upload_files: number | null;
+  quota_tg_share_tracks: number | null;
+};
+
+function draftFromOverrides(ov: NonNullable<AdminUserDetailOut['quotas']>['overrides'] | undefined): QuotaDraft {
+  return {
+    tracks: ov?.quota_tracks != null ? String(ov.quota_tracks) : '',
+    dlGb: ov?.quota_download_gb != null ? String(ov.quota_download_gb) : '',
+    upGb: ov?.quota_upload_gb != null ? String(ov.quota_upload_gb) : '',
+    upFiles: ov?.quota_upload_files != null ? String(ov.quota_upload_files) : '',
+    tgTracks: ov?.quota_tg_share_tracks != null ? String(ov.quota_tg_share_tracks) : '',
+  };
+}
+
+function draftsEqual(a: QuotaDraft, b: QuotaDraft): boolean {
+  return (
+    a.tracks === b.tracks &&
+    a.dlGb === b.dlGb &&
+    a.upGb === b.upGb &&
+    a.upFiles === b.upFiles &&
+    a.tgTracks === b.tgTracks
+  );
+}
+
+function parseQuotaDraft(draft: QuotaDraft): QuotasPayload | null {
+  const tracks = parseIntQuota(draft.tracks, 500_000);
+  const dlGb = parseFloatQuota(draft.dlGb, 5000);
+  const upGb = parseFloatQuota(draft.upGb, 1000);
+  const upFiles = parseIntQuota(draft.upFiles, 100_000);
+  const tgTracks = parseRangeIntQuota(draft.tgTracks, 5, 100);
+  if (!tracks.ok || !dlGb.ok || !upGb.ok || !upFiles.ok || !tgTracks.ok) {
+    return null;
+  }
+  return {
+    quota_tracks: tracks.value,
+    quota_download_gb: dlGb.value,
+    quota_upload_gb: upGb.value,
+    quota_upload_files: upFiles.value,
+    quota_tg_share_tracks: tgTracks.value,
+  };
+}
+
+const QUOTA_PRESETS: ReadonlyArray<{ label: string; values: QuotaDraft }> = [
+  {
+    label: 'По умолчанию для роли',
+    values: { tracks: '', dlGb: '', upGb: '', upFiles: '', tgTracks: '' },
+  },
+  {
+    label: 'Без лимитов',
+    values: { tracks: '0', dlGb: '0', upGb: '0', upFiles: '0', tgTracks: '100' },
+  },
+  {
+    label: 'Гость',
+    values: { tracks: '500', dlGb: '5', upGb: '1', upFiles: '100', tgTracks: '10' },
+  },
+];
+
+function ModeratorPermList({
+  specs,
+  perms,
+  onToggle,
+}: {
+  specs: NonNullable<AdminUserDetailOut['available_permissions']>;
+  perms: string[];
+  onToggle: (key: string) => void;
+}) {
+  return (
+    <div className="border-t border-line/50 pt-3.5">
+      <div className="mb-1.5 flex items-center justify-between">
+        <span className="text-[13px] font-semibold tracking-tight text-accent">Права модератора</span>
+        <span className="text-xs tabular-nums text-muted">
+          {perms.length} из {specs.length}
+        </span>
+      </div>
+      <ul className="divide-y divide-line/40">
+        {specs.map((sp) => {
+          const on = perms.includes(sp.key);
+          return (
+            <li key={sp.key}>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={on}
+                onClick={() => onToggle(sp.key)}
+                className="flex w-full items-center gap-3 py-2.5 text-left transition hover:opacity-90"
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-medium">{sp.title}</span>
+                  <span className="block text-xs text-muted">{sp.description}</span>
+                </span>
+                <SwitchVisual checked={on} />
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+function QuotaOverrideFields({
+  draft,
+  tgLimit,
+  onChange,
+  onApplyPreset,
+}: {
+  draft: QuotaDraft;
+  tgLimit: number;
+  onChange: (patch: Partial<QuotaDraft>) => void;
+  onApplyPreset: (values: QuotaDraft) => void;
+}) {
+  return (
+    <div className="space-y-2.5 pt-1 text-xs">
+      <div className="flex flex-wrap gap-1.5">
+        {QUOTA_PRESETS.map((preset) => (
+          <Button
+            key={preset.label}
+            type="button"
+            variant="secondary"
+            small
+            onClick={() => onApplyPreset(preset.values)}
+          >
+            {preset.label}
+          </Button>
+        ))}
+      </div>
+      <div className="grid grid-cols-2 gap-2.5">
+        <label className="space-y-1">
+          <span className="block text-muted">Треков (0 = безлимит)</span>
+          <input
+            type="number"
+            min={0}
+            step={1}
+            className="input h-9 text-sm"
+            placeholder="по умолчанию"
+            value={draft.tracks}
+            onChange={(e) => onChange({ tracks: e.target.value })}
+          />
+        </label>
+        <label className="space-y-1">
+          <span className="block text-muted">Скачиваний (ГБ)</span>
+          <input
+            type="number"
+            min={0}
+            step="any"
+            className="input h-9 text-sm"
+            placeholder="по умолчанию"
+            value={draft.dlGb}
+            onChange={(e) => onChange({ dlGb: e.target.value })}
+          />
+        </label>
+        <label className="space-y-1">
+          <span className="block text-muted">Свои загрузки (ГБ)</span>
+          <input
+            type="number"
+            min={0}
+            step="any"
+            className="input h-9 text-sm"
+            placeholder="по умолчанию"
+            value={draft.upGb}
+            onChange={(e) => onChange({ upGb: e.target.value })}
+          />
+        </label>
+        <label className="space-y-1">
+          <span className="block text-muted">Свои загрузки (файлов)</span>
+          <input
+            type="number"
+            min={0}
+            step={1}
+            className="input h-9 text-sm"
+            placeholder="по умолчанию"
+            value={draft.upFiles}
+            onChange={(e) => onChange({ upFiles: e.target.value })}
+          />
+        </label>
+        <label className="col-span-2 space-y-1">
+          <span className="block text-muted">Отправка в Telegram за раз (5–100 треков, сейчас {tgLimit})</span>
+          <input
+            type="number"
+            min={5}
+            max={100}
+            step={1}
+            className="input h-9 text-sm"
+            placeholder="по умолчанию для роли"
+            value={draft.tgTracks}
+            onChange={(e) => onChange({ tgTracks: e.target.value })}
+          />
+        </label>
+      </div>
+    </div>
+  );
+}
+
 /**
  * Reusable Role + Telegram-style Moderator Permission Switches + Immich Quota editor
  * (inspired by `seerr` `PermissionEdit`, `element-web` member inspector, and `immich` quotas).
@@ -62,17 +267,16 @@ export function UserAccessEditor({
 }) {
   const { me, refresh: refreshSession } = useSession();
   const isSelf = u.id === me.id;
+
   const [role, setRole] = useState<UserRole>(effectiveRole(u));
   const [perms, setPerms] = useState<string[]>(() => [...(u.permissions ?? [])]);
   const [editQuotas, setEditQuotas] = useState(false);
-  const [qTracks, setQTracks] = useState(() => (u.quotas?.overrides.quota_tracks != null ? String(u.quotas.overrides.quota_tracks) : ''));
-  const [qDlGb, setQDlGb] = useState(() => (u.quotas?.overrides.quota_download_gb != null ? String(u.quotas.overrides.quota_download_gb) : ''));
-  const [qUpGb, setQUpGb] = useState(() => (u.quotas?.overrides.quota_upload_gb != null ? String(u.quotas.overrides.quota_upload_gb) : ''));
-  const [qUpFiles, setQUpFiles] = useState(() => (u.quotas?.overrides.quota_upload_files != null ? String(u.quotas.overrides.quota_upload_files) : ''));
-  const [qTgTracks, setQTgTracks] = useState(() => (u.quotas?.overrides.quota_tg_share_tracks != null ? String(u.quotas.overrides.quota_tg_share_tracks) : ''));
+  const [savedDraft, setSavedDraft] = useState<QuotaDraft>(() => draftFromOverrides(u.quotas?.overrides));
+  const [draft, setDraft] = useState<QuotaDraft>(() => draftFromOverrides(u.quotas?.overrides));
   const [saving, setSaving] = useState(false);
 
   const specs = u.available_permissions ?? [];
+  const quotasDirty = !draftsEqual(draft, savedDraft);
 
   const handleRoleChange = (nextRole: UserRole) => {
     setRole(nextRole);
@@ -85,33 +289,18 @@ export function UserAccessEditor({
     setPerms((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
   };
 
+  const patchDraft = (patch: Partial<QuotaDraft>) => setDraft((prev) => ({ ...prev, ...patch }));
+
   const saveAccess = async () => {
     if (u.id == null) return;
-    let quotasPayload: {
-      quota_tracks: number | null;
-      quota_download_gb: number | null;
-      quota_upload_gb: number | null;
-      quota_upload_files: number | null;
-      quota_tg_share_tracks: number | null;
-    } | null = null;
-
-    if (editQuotas) {
-      const tracks = parseIntQuota(qTracks, 500_000);
-      const dlGb = parseFloatQuota(qDlGb, 5000);
-      const upGb = parseFloatQuota(qUpGb, 1000);
-      const upFiles = parseIntQuota(qUpFiles, 100_000);
-      const tgTracks = parseRangeIntQuota(qTgTracks, 5, 100);
-      if (!tracks.ok || !dlGb.ok || !upGb.ok || !upFiles.ok || !tgTracks.ok) {
+    let quotasPayload: QuotasPayload | null = null;
+    if (editQuotas || quotasDirty) {
+      quotasPayload = parseQuotaDraft(draft);
+      if (!quotasPayload) {
+        setEditQuotas(true);
         toast('Проверьте значения лимитов: в Telegram допустимо от 5 до 100 треков, остальные числа неотрицательные', 'error');
         return;
       }
-      quotasPayload = {
-        quota_tracks: tracks.value,
-        quota_download_gb: dlGb.value,
-        quota_upload_gb: upGb.value,
-        quota_upload_files: upFiles.value,
-        quota_tg_share_tracks: tgTracks.value,
-      };
     }
 
     setSaving(true);
@@ -128,12 +317,9 @@ export function UserAccessEditor({
     if (updated) {
       setRole(effectiveRole(updated));
       setPerms([...(updated.permissions ?? [])]);
-      const ov = updated.quotas?.overrides;
-      setQTracks(ov?.quota_tracks != null ? String(ov.quota_tracks) : '');
-      setQDlGb(ov?.quota_download_gb != null ? String(ov.quota_download_gb) : '');
-      setQUpGb(ov?.quota_upload_gb != null ? String(ov.quota_upload_gb) : '');
-      setQUpFiles(ov?.quota_upload_files != null ? String(ov.quota_upload_files) : '');
-      setQTgTracks(ov?.quota_tg_share_tracks != null ? String(ov.quota_tg_share_tracks) : '');
+      const nextDraft = draftFromOverrides(updated.quotas?.overrides);
+      setSavedDraft(nextDraft);
+      setDraft(nextDraft);
       syncUserCaches(u.id, updated);
       if (isSelf) {
         void queryClient.invalidateQueries({ queryKey: qk.system.telegram() });
@@ -147,7 +333,6 @@ export function UserAccessEditor({
 
   return (
     <div className={cx('space-y-4', !compact && 'rounded-2xl border border-line/60 bg-surface/80 p-4 sm:p-5')}>
-      {/* Role selector */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <div className="text-sm font-semibold">Роль в сервисе</div>
@@ -175,43 +360,10 @@ export function UserAccessEditor({
         )}
       </div>
 
-      {/* Telegram-style granular moderator switches */}
       {role === 'moderator' && !isSelf && specs.length > 0 && (
-        <div className="border-t border-line/50 pt-3.5">
-          <div className="mb-1.5 flex items-center justify-between">
-            <span className="text-[13px] font-semibold tracking-tight text-accent">
-              Права модератора
-            </span>
-            <span className="text-xs tabular-nums text-muted">
-              {perms.length} из {specs.length}
-            </span>
-          </div>
-          <ul className="divide-y divide-line/40">
-            {specs.map((sp) => {
-              const on = perms.includes(sp.key);
-              return (
-                <li key={sp.key}>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={on}
-                    onClick={() => togglePerm(sp.key)}
-                    className="flex w-full items-center gap-3 py-2.5 text-left transition hover:opacity-90"
-                  >
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-sm font-medium">{sp.title}</span>
-                      <span className="block text-xs text-muted">{sp.description}</span>
-                    </span>
-                    <SwitchVisual checked={on} />
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
+        <ModeratorPermList specs={specs} perms={perms} onToggle={togglePerm} />
       )}
 
-      {/* Immich-style Quota bars & optional overrides */}
       {q && (
         <div className="space-y-3 border-t border-line/50 pt-3.5">
           <div className="flex items-center justify-between gap-2">
@@ -228,74 +380,17 @@ export function UserAccessEditor({
           </div>
           <QuotaMetersList q={q} compact />
           {editQuotas && (
-            <div className="grid grid-cols-2 gap-2.5 pt-1 text-xs">
-              <label className="space-y-1">
-                <span className="block text-muted">Треков (0 = безлимит)</span>
-                <input
-                  type="number"
-                  min={0}
-                  step={1}
-                  className="input h-9 text-sm"
-                  placeholder="по умолчанию"
-                  value={qTracks}
-                  onChange={(e) => setQTracks(e.target.value)}
-                />
-              </label>
-              <label className="space-y-1">
-                <span className="block text-muted">Скачиваний (ГБ)</span>
-                <input
-                  type="number"
-                  min={0}
-                  step="any"
-                  className="input h-9 text-sm"
-                  placeholder="по умолчанию"
-                  value={qDlGb}
-                  onChange={(e) => setQDlGb(e.target.value)}
-                />
-              </label>
-              <label className="space-y-1">
-                <span className="block text-muted">Свои загрузки (ГБ)</span>
-                <input
-                  type="number"
-                  min={0}
-                  step="any"
-                  className="input h-9 text-sm"
-                  placeholder="по умолчанию"
-                  value={qUpGb}
-                  onChange={(e) => setQUpGb(e.target.value)}
-                />
-              </label>
-              <label className="space-y-1">
-                <span className="block text-muted">Свои загрузки (файлов)</span>
-                <input
-                  type="number"
-                  min={0}
-                  step={1}
-                  className="input h-9 text-sm"
-                  placeholder="по умолчанию"
-                  value={qUpFiles}
-                  onChange={(e) => setQUpFiles(e.target.value)}
-                />
-              </label>
-              <label className="col-span-2 space-y-1">
-                <span className="block text-muted">Отправка в Telegram за раз (5–100 треков, сейчас {q.tg_share_tracks_limit ?? 10})</span>
-                <input
-                  type="number"
-                  min={5}
-                  max={100}
-                  step={1}
-                  className="input h-9 text-sm"
-                  placeholder="по умолчанию для роли"
-                  value={qTgTracks}
-                  onChange={(e) => setQTgTracks(e.target.value)}
-                />
-              </label>
-            </div>
+            <QuotaOverrideFields
+              draft={draft}
+              tgLimit={q.tg_share_tracks_limit ?? 10}
+              onChange={patchDraft}
+              onApplyPreset={setDraft}
+            />
           )}
         </div>
       )}
 
-      {(!isSelf || editQuotas) && (
+      {(!isSelf || editQuotas || quotasDirty) && (
         <div className="flex justify-end pt-1">
           <Button variant="primary" small busy={saving} onClick={() => void saveAccess()}>
             Сохранить изменения

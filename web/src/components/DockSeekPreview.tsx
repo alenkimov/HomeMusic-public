@@ -608,7 +608,7 @@ const DEMO_LINES: readonly LyricsLine[] = buildTimedDemoLines([
   [90, 'Музыка остаётся с нами до утра'],
 ]);
 
-const SEEK_PREVIEW_OPTIONS: ReadonlyArray<{ value: SeekPreviewStyle; label: string; subtitle: string }> = [
+export const SEEK_PREVIEW_OPTIONS: ReadonlyArray<{ value: SeekPreviewStyle; label: string; subtitle: string }> = [
   { value: 'tape', label: 'Длинная лента', subtitle: 'Плавная лента слов с магнитной остановкой' },
   { value: 'drum', label: 'Барабан ↑↓', subtitle: 'Строки перещёлкиваются вверх и вниз' },
 ];
@@ -802,16 +802,10 @@ function SeekPreviewDemoDock({ selectedStyle }: { selectedStyle: SeekPreviewStyl
 }
 
 /** Appearance section letting listeners pick and test how seek-hover lyric previews animate in the desktop dock. */
-export function SeekPreviewStyleSection() {
+export function SeekPreviewStyleSection({ bare = false }: { bare?: boolean }) {
   const value = useSeekPreviewStyle();
-  return (
-    <section className="space-y-2.5">
-      <div>
-        <h2 className="font-semibold">Подсказка текста при перемотке</h2>
-        <p className="text-xs text-muted">
-          Как двигается текст на месте кнопок плеера при ведении мыши по полосе проигрывания на ПК
-        </p>
-      </div>
+  const body = (
+    <div className="space-y-2.5">
       <div
         role="radiogroup"
         aria-label="Подсказка текста при перемотке"
@@ -844,6 +838,20 @@ export function SeekPreviewStyleSection() {
         })}
       </div>
       <SeekPreviewDemoDock selectedStyle={value} />
+    </div>
+  );
+
+  if (bare) return body;
+
+  return (
+    <section className="space-y-2.5">
+      <div>
+        <h2 className="font-semibold">Подсказка текста при перемотке</h2>
+        <p className="text-xs text-muted">
+          Как двигается текст на месте кнопок плеера при ведении мыши по полосе проигрывания на ПК
+        </p>
+      </div>
+      {body}
     </section>
   );
 }

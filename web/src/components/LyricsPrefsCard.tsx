@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
 import { api } from '../api/client';
+import { useDesktop } from '../lib/desktop';
 import {
   setLyricsLook,
   setTranslatePrefs,
@@ -9,7 +10,8 @@ import {
 } from '../lib/lyrics';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
-import { SeekPreviewStyleSection } from './DockSeekPreview';
+import { PreviewDisclosureRow } from './AppearanceShowcase';
+import { SEEK_PREVIEW_OPTIONS, SeekPreviewStyleSection, useSeekPreviewStyle } from './DockSeekPreview';
 import { Icon } from './Icon';
 import { setDockLyricEnabled, useDockLyricEnabled } from './SeekLine';
 import {
@@ -25,58 +27,90 @@ const LANG_FALLBACK = [
   { code: 'en', title: 'English' },
 ];
 
-function DockLyricCard() {
-  const enabled = useDockLyricEnabled();
+function DockLyricPreview({ enabled }: { enabled: boolean }) {
   return (
-    <SettingsGroup title="Караоке на компьютере">
-      <SettingsSwitchItem
+    <div className="group rounded-xl bg-[#0e0e11] px-3.5 py-2.5">
+      <div className="relative flex h-8 items-center justify-center">
+        <div
+          aria-hidden={enabled}
+          className={cx(
+            'flex items-center gap-3 transition-opacity duration-150',
+            enabled ? 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100' : 'opacity-100',
+          )}
+        >
+          <Icon name="shuffle" size={13} className="text-muted" />
+          <Icon name="prev" size={13} className="text-fg" />
+          <span className="grid size-6 place-items-center rounded-full bg-fg text-bg">
+            <Icon name="pause" size={11} stroke={2.8} />
+          </span>
+          <Icon name="next" size={13} className="text-fg" />
+          <Icon name="repeat" size={13} className="text-muted" />
+        </div>
+        <span
+          aria-hidden={!enabled}
+          className={cx(
+            'pointer-events-none absolute inset-0 flex items-center justify-center px-2 text-[13.5px] font-bold tracking-tight transition-opacity duration-150',
+            enabled ? 'opacity-100 group-hover:opacity-0 group-focus-within:opacity-0' : 'opacity-0',
+          )}
+        >
+          <span className="truncate">
+            <span className="text-fg">Только я гулял в ней, </span>
+            <span className="text-fg/35">будто бы в Нью-Йорке</span>
+          </span>
+        </span>
+      </div>
+      <div className="mt-1 flex items-center gap-2.5">
+        <span className="text-[11px] tabular-nums text-muted">1:24</span>
+        <div className="relative h-1.5 flex-1 rounded-full bg-fg/15">
+          <div className="h-full w-[42%] rounded-full bg-accent" />
+          <span className="absolute left-[42%] top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-fg shadow" />
+        </div>
+        <span className="text-[11px] tabular-nums text-muted">3:18</span>
+      </div>
+    </div>
+  );
+}
+
+function DesktopDockCard({
+  openKey,
+  onToggleKey,
+  onOpenKey,
+}: {
+  openKey: string | null;
+  onToggleKey: (key: string) => void;
+  onOpenKey: (key: string) => void;
+}) {
+  const dockLyric = useDockLyricEnabled();
+  const seekStyle = useSeekPreviewStyle();
+  const seekLabel = SEEK_PREVIEW_OPTIONS.find((opt) => opt.value === seekStyle)?.label ?? 'Длинная лента';
+
+  return (
+    <SettingsGroup title="Панель плеера на компьютере">
+      <PreviewDisclosureRow
         icon="lyrics"
         title="Караоке вместо кнопок плеера"
-        subtitle="Полная строка караоке на месте кнопок управления на ПК (когда текст не открыт на экране)"
-        checked={enabled}
-        onToggle={() => setDockLyricEnabled(!enabled)}
-      />
-      <li className="p-3.5">
-        <div className="group rounded-xl bg-[#0e0e11] px-3.5 py-2.5">
-          <div className="relative flex h-8 items-center justify-center">
-            <div
-              aria-hidden={enabled}
-              className={cx(
-                'flex items-center gap-3 transition-opacity duration-150',
-                enabled ? 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100' : 'opacity-100',
-              )}
-            >
-              <Icon name="shuffle" size={13} className="text-muted" />
-              <Icon name="prev" size={13} className="text-fg" />
-              <span className="grid size-6 place-items-center rounded-full bg-fg text-bg">
-                <Icon name="pause" size={11} stroke={2.8} />
-              </span>
-              <Icon name="next" size={13} className="text-fg" />
-              <Icon name="repeat" size={13} className="text-muted" />
-            </div>
-            <span
-              aria-hidden={!enabled}
-              className={cx(
-                'pointer-events-none absolute inset-0 flex items-center justify-center px-2 text-[13.5px] font-bold tracking-tight transition-opacity duration-150',
-                enabled ? 'opacity-100 group-hover:opacity-0 group-focus-within:opacity-0' : 'opacity-0',
-              )}
-            >
-              <span className="truncate">
-                <span className="text-fg">Только я гулял в ней, </span>
-                <span className="text-fg/35">будто бы в Нью-Йорке</span>
-              </span>
-            </span>
-          </div>
-          <div className="mt-1 flex items-center gap-2.5">
-            <span className="text-[11px] tabular-nums text-muted">1:24</span>
-            <div className="relative h-1.5 flex-1 rounded-full bg-fg/15">
-              <div className="h-full w-[42%] rounded-full bg-accent" />
-              <span className="absolute left-[42%] top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-fg shadow" />
-            </div>
-            <span className="text-[11px] tabular-nums text-muted">3:18</span>
-          </div>
-        </div>
-      </li>
+        subtitle="Строка песни на месте кнопок управления, когда текст закрыт"
+        open={openKey === 'dock-lyric'}
+        onToggleOpen={() => onToggleKey('dock-lyric')}
+        switchControl={{
+          checked: dockLyric,
+          onChange: (next) => {
+            setDockLyricEnabled(next);
+            if (next) onOpenKey('dock-lyric');
+          },
+        }}
+      >
+        <DockLyricPreview enabled={dockLyric} />
+      </PreviewDisclosureRow>
+      <PreviewDisclosureRow
+        icon="wave"
+        title="Подсказка текста при перемотке"
+        value={seekLabel}
+        open={openKey === 'seek-preview'}
+        onToggleOpen={() => onToggleKey('seek-preview')}
+      >
+        <SeekPreviewStyleSection bare />
+      </PreviewDisclosureRow>
     </SettingsGroup>
   );
 }
@@ -205,8 +239,16 @@ function LyricsTranslateCard() {
   );
 }
 
-function LyricsDisplayCard() {
+function LyricsDisplayCard({ open, onToggleOpen }: { open: boolean; onToggleOpen: () => void }) {
   const look = useLyricsLook();
+  const scriptSummary = look.furigana && look.reading
+    ? 'Фуригана и латиница'
+    : look.furigana
+      ? 'Фуригана'
+      : look.reading
+        ? 'Латиница'
+        : 'Выкл';
+
   return (
     <SettingsGroup title="Отображение текста">
       <SettingsSwitchItem
@@ -216,32 +258,52 @@ function LyricsDisplayCard() {
         checked={look.blur}
         onToggle={() => setLyricsLook({ blur: !look.blur })}
       />
-      <SettingsSwitchItem
-        icon="lyrics"
-        title="Фуригана над иероглифами"
-        subtitle="Чтение каной над кандзи в японских песнях"
-        checked={look.furigana}
-        onToggle={() => setLyricsLook({ furigana: !look.furigana })}
-      />
-      <SettingsSwitchItem
+      <PreviewDisclosureRow
         icon="globe"
-        title="Произношение латиницей"
-        subtitle="Транскрипция под строками для японских, корейских и китайских песен"
-        checked={look.reading}
-        onToggle={() => setLyricsLook({ reading: !look.reading })}
-      />
+        title="Транскрипция азиатских песен"
+        value={scriptSummary}
+        open={open}
+        onToggleOpen={onToggleOpen}
+        bodyClassName="p-0"
+      >
+        <ul className="divide-y divide-line/50">
+          <SettingsSwitchItem
+            icon="lyrics"
+            title="Фуригана над иероглифами"
+            subtitle="Чтение каной над кандзи в японских песнях"
+            checked={look.furigana}
+            onToggle={() => setLyricsLook({ furigana: !look.furigana })}
+          />
+          <SettingsSwitchItem
+            icon="globe"
+            title="Произношение латиницей"
+            subtitle="Транскрипция под строками для японских, корейских и китайских песен"
+            checked={look.reading}
+            onToggle={() => setLyricsLook({ reading: !look.reading })}
+          />
+        </ul>
+      </PreviewDisclosureRow>
     </SettingsGroup>
   );
 }
 
 /** Personal listener preferences for lyrics translation, reading guides, and desktop karaoke preview. */
 export function LyricsPrefsCard() {
+  const desktop = useDesktop();
+  const [openKey, setOpenKey] = useState<string | null>(null);
+  const toggleKey = (key: string) => setOpenKey((prev) => (prev === key ? null : key));
+
   return (
     <div className="space-y-6">
       <LyricsTranslateCard />
-      <LyricsDisplayCard />
-      <DockLyricCard />
-      <SeekPreviewStyleSection />
+      <LyricsDisplayCard open={openKey === 'script'} onToggleOpen={() => toggleKey('script')} />
+      {desktop && (
+        <DesktopDockCard
+          openKey={openKey}
+          onToggleKey={toggleKey}
+          onOpenKey={setOpenKey}
+        />
+      )}
     </div>
   );
 }

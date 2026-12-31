@@ -365,7 +365,7 @@ function SettingsDesktopView({
   );
 }
 
-function SettingsMobileHeaderCards() {
+function SettingsMobileHeaderCards({ downloads, review }: { downloads: number; review: number }) {
   const { me } = useSession();
   const { showOffline } = useOfflineBannerState();
   const device = useDeviceInstallState();
@@ -383,6 +383,29 @@ function SettingsMobileHeaderCards() {
           <Icon name="wifiOff" size={18} className="shrink-0 text-info" />
           <span className="min-w-0 flex-1 truncate font-medium">Без сети · доступны скачанные треки</span>
           <Icon name="chevron" size={16} className="shrink-0 text-info/75" />
+        </Link>
+      )}
+
+      {(downloads > 0 || review > 0) && (
+        <Link
+          to="/downloads"
+          className={cx(
+            'flex min-h-11 items-center gap-3 rounded-xl border px-3.5 py-2.5 text-sm text-fg transition-colors',
+            downloads > 0
+              ? 'border-accent/30 bg-accent/10 hover:bg-accent/16'
+              : 'border-warn/30 bg-warn/10 hover:bg-warn/16',
+          )}
+        >
+          <Icon name="download" size={18} className={cx('shrink-0', downloads > 0 ? 'text-accent' : 'text-warn')} />
+          <span className="min-w-0 flex-1 truncate font-medium">
+            {downloads > 0
+              ? `Очередь загрузок · качается ${downloads > 99 ? '99+' : downloads}`
+              : `Очередь загрузок · ждут выбора ${review > 999 ? '999+' : review}`}
+          </span>
+          <Badge solid tone={downloads > 0 ? 'accent' : 'warn'}>
+            {downloads > 0 ? (downloads > 99 ? '99+' : String(downloads)) : (review > 999 ? '999+' : String(review))}
+          </Badge>
+          <Icon name="chevron" size={16} className="shrink-0 text-dim" />
         </Link>
       )}
 
@@ -457,18 +480,10 @@ function SettingsMobileOverview({
   const device = useDeviceInstallState();
   const searching = searchQuery.trim().length > 0;
 
-  const quickStrip: Array<{ to: string; icon: IconName; label: string; badge?: string; tone?: 'accent' | 'warn' }> = [
-    {
-      to: '/downloads',
-      icon: 'download',
-      label: 'Загрузки',
-      badge: downloads > 0 ? (downloads > 99 ? '99+' : String(downloads)) : badges.review > 0 ? String(badges.review) : undefined,
-      tone: downloads > 0 ? 'accent' : 'warn',
-    },
+  const quickStrip: Array<{ to: string; icon: IconName; label: string }> = [
     { to: '/history', icon: 'history', label: 'История' },
     { to: '/users', icon: 'users', label: 'Люди' },
     { to: '/taste', icon: 'mix', label: 'Настройка вкуса' },
-    { to: '/hidden', icon: 'ban', label: 'Скрытое' },
   ];
 
   return (
@@ -476,7 +491,7 @@ function SettingsMobileOverview({
       <h1 className="hm-page-title flex min-h-16 items-center">Настройки</h1>
 
       <div className="space-y-5">
-        <SettingsMobileHeaderCards />
+        <SettingsMobileHeaderCards downloads={downloads} review={badges.review} />
 
         <SettingsSearchField value={searchQuery} onChange={setSearchQuery} onClear={() => setSearchQuery('')} />
 
@@ -493,7 +508,6 @@ function SettingsMobileOverview({
                 >
                   <Icon name={q.icon} size={16} className="shrink-0 text-muted" />
                   <span>{q.label}</span>
-                  {q.badge && <Badge solid tone={q.tone ?? 'accent'}>{q.badge}</Badge>}
                 </Link>
               ))}
             </nav>
@@ -503,6 +517,14 @@ function SettingsMobileOverview({
                 const storageValue =
                   t.id === 'storage' && offlineSupported() && kept.tracks
                     ? `${tracksWord(kept.tracks)} · ${fmtSize(kept.bytes)}`
+                    : undefined;
+                const storageBadge =
+                  t.id === 'storage'
+                    ? downloads > 0
+                      ? (downloads > 99 ? '99+' : String(downloads))
+                      : badges.review > 0
+                        ? (badges.review > 999 ? '999+' : String(badges.review))
+                        : undefined
                     : undefined;
                 const deviceBadge =
                   t.id === 'device' && (device.hasNativeUpdate || device.webUpdate.available)
@@ -514,7 +536,8 @@ function SettingsMobileOverview({
                     icon={t.icon}
                     title={t.title}
                     subtitle={storageValue ?? t.subtitle}
-                    badge={deviceBadge}
+                    badge={storageBadge ?? deviceBadge}
+                    badgeTone={t.id === 'storage' && downloads === 0 && badges.review > 0 ? 'warn' : 'accent'}
                     dot={t.id === 'device' && !deviceBadge && version.fresh}
                     to={`/settings?tab=${t.id}`}
                   />

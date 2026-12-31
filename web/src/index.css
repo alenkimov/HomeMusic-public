@@ -251,6 +251,51 @@ html[data-index-rail='1'] [data-row-more] {
     cursor: default;
     opacity: 0.5;
   }
+  .hm-settings-range {
+    height: 2.5rem;
+  }
+  @media (pointer: coarse) {
+    .hm-settings-range {
+      height: 2.75rem;
+    }
+  }
+  .hm-settings-range::-webkit-slider-runnable-track {
+    height: 6px;
+    border-radius: 9999px;
+    background: linear-gradient(to right, var(--color-accent) var(--p, 0%), var(--track, var(--color-track)) var(--p, 0%));
+  }
+  .hm-settings-range::-webkit-slider-thumb {
+    appearance: none;
+    width: 18px;
+    height: 18px;
+    margin-top: -6px;
+    border-radius: 9999px;
+    background: var(--color-fg);
+    box-shadow: 0 1px 4px rgb(0 0 0 / 0.45);
+  }
+  .hm-settings-range::-moz-range-track {
+    height: 6px;
+    border-radius: 9999px;
+    background: var(--track, var(--color-track));
+  }
+  .hm-settings-range::-moz-range-progress {
+    height: 6px;
+    border-radius: 9999px;
+    background: var(--color-accent);
+  }
+  .hm-settings-range::-moz-range-thumb {
+    width: 18px;
+    height: 18px;
+    border: 0;
+    border-radius: 9999px;
+    background: var(--color-fg);
+    box-shadow: 0 1px 4px rgb(0 0 0 / 0.45);
+  }
+  .hm-settings-range:focus-visible,
+  html[data-kbd='1'] .hm-settings-range:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 4px;
+  }
   .hm-switch {
     appearance: none;
     position: relative;

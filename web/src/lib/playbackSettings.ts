@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 import type { AudioLoudnessFields } from '../api/types';
 import type { ListenTrack } from './listenTrack';
 
-export const CROSSFADE_STEPS = [0, 2, 4, 6, 8, 12] as const;
+export const CROSSFADE_STEPS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
 export type CrossfadeSec = (typeof CROSSFADE_STEPS)[number];
 
 export interface PlaybackSettings {
@@ -28,8 +28,10 @@ const DEFAULT_SETTINGS: PlaybackSettings = {
 };
 
 function clampCrossfade(v: unknown): CrossfadeSec {
+  if (typeof v === 'boolean' || v === null || v === undefined || v === '') return 0;
   const n = Number(v);
-  return (CROSSFADE_STEPS as readonly number[]).includes(n) ? (n as CrossfadeSec) : 0;
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.min(12, Math.round(n)) as CrossfadeSec;
 }
 
 export interface SettingsStorage {

@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, useId, useMemo, useState } from 'react';
 import { api } from '../api/client';
 import type { OutboundFilter, OutboundRequestOut, OutboundSummaryRow, ProxiesOut, ProxyOut } from '../api/types';
 import { Badge, Button, ChoicePills, Empty, ErrorState, Field, PageHeader, SectionCard, UnderlineTabs, cx } from '../components/ui';
@@ -43,6 +43,7 @@ const proxyLabel = (p: ProxyOut) => p.name || `${p.host}:${p.port}`;
 const proxyAddress = (p: ProxyOut) => `${p.protocol}://${p.login ? `${p.login}${p.has_password ? ':••••' : ''}@` : ''}${p.host}:${p.port}`;
 
 function Proxies({ res }: { res: HubQueryState<ProxiesOut> }) {
+  const formId = useId();
   const d = res.data;
   const [url, setUrl] = useState('');
   const [name, setName] = useState('');
@@ -84,7 +85,14 @@ function Proxies({ res }: { res: HubQueryState<ProxiesOut> }) {
   const choose = (value: number | null, onChange: (id: number | null) => void, label: string) => (
     <select className="input min-w-0 max-w-56 text-sm" aria-label={label} value={value ?? ''} onChange={(e) => onChange(e.target.value ? Number(e.target.value) : null)}>
       <option value="">Напрямую</option>
-      {d.proxies.map((p) => <option key={p.id} value={p.id}>{proxyLabel(p)}{p.country_code ? ` · ${p.country_code}` : ''}</option>)}
+      {d.proxies.map((p) => (
+        <option key={p.id} value={p.id}>
+          {p.check_ok === false ? '⚠ ' : ''}
+          {proxyLabel(p)}
+          {p.country_code ? ` · ${p.country_code}` : ''}
+          {p.check_ok === false ? ' (не отвечает)' : ''}
+        </option>
+      ))}
     </select>
   );
   const usedBy = (id: number) => d.services.filter((s) => s.proxy_id === id).length + d.accounts.filter((a) => a.proxy_id === id).length;
@@ -97,11 +105,18 @@ function Proxies({ res }: { res: HubQueryState<ProxiesOut> }) {
       <SectionCard title={editing != null ? 'Редактировать прокси' : 'Добавить прокси'}>
         <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); if (url.trim()) void add(); }}>
           <div className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-            <Field label="Адрес">
-              <input className="input font-mono text-sm" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="socks5://логин:пароль@хост:порт" autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} />
-            </Field>
-            <Field label="Название">
-              <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Например, RU" maxLength={100} />
+            <div>
+              <Field label="Адрес" htmlFor={`${formId}-url`}>
+                <input id={`${formId}-url`} className="input font-mono text-sm" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="socks5://логин:пароль@хост:порт" autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} />
+              </Field>
+              {editing != null && (
+                <p className="mt-1.5 text-xs text-dim">
+                  Пароль оставьте пустым, чтобы сохранить текущий; если убрать логин, пароль сотрётся.
+                </p>
+              )}
+            </div>
+            <Field label="Название" htmlFor={`${formId}-name`}>
+              <input id={`${formId}-name`} className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Например, RU" maxLength={100} />
             </Field>
           </div>
           <p className="text-xs text-dim">Протоколы: http, https, socks5, socks5h. Без протокола — http. Пароль хранится зашифрованным и обратно не показывается.</p>
@@ -133,7 +148,6 @@ function Proxies({ res }: { res: HubQueryState<ProxiesOut> }) {
               ))}
             </ul>
           </SectionCard>
-          {editing != null && <p className="px-1 text-xs text-dim">Пароль оставьте пустым, чтобы не менять его; без логина пароль стирается.</p>}
         </div>
       )}
 

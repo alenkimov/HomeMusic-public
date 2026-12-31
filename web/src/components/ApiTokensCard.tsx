@@ -112,6 +112,7 @@ export function ApiTokensCard() {
     queryFn: (s) => api.apiTokens(s),
   });
   const [name, setName] = useState('');
+  const [formOpen, setFormOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [revealed, setRevealed] = useState<ApiTokenCreatedOut | null>(null);
   const [copied, setCopied] = useState(false);
@@ -125,6 +126,7 @@ export function ApiTokensCard() {
   }, [copied]);
 
   const list = query.data ?? [];
+  const showForm = formOpen || list.length > 0 || Boolean(revealed);
 
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
@@ -182,12 +184,22 @@ export function ApiTokensCard() {
   };
 
   return (
-    <SectionCard title="Ключи доступа для приложений и ботов" bodyClassName="space-y-4">
-        <p className="text-sm text-muted">
-          Выпустите отдельный ключ для Telegram-бота или скрипта вместо пароля. Ключ даёт только чтение аудио и поиска
-          и не влияет на вашу историю прослушиваний и статус в сети.
-        </p>
+    <SectionCard
+      title="Ключи доступа для приложений и ботов"
+      right={
+        !showForm && !query.loading ? (
+          <Button small variant="secondary" icon="key" onClick={() => setFormOpen(true)}>
+            Выпустить ключ
+          </Button>
+        ) : undefined
+      }
+      bodyClassName="space-y-4"
+    >
+      <p className="text-sm text-muted">
+        Отдельный ключ для Telegram-бота или скрипта вместо пароля — даёт доступ только к аудио и поиску.
+      </p>
 
+      {showForm && (
         <form onSubmit={handleCreate} className="flex flex-col gap-2.5 sm:flex-row sm:items-end">
           <Field label="Название ключа" htmlFor={nameId} className="min-w-0 flex-1">
             <input
@@ -206,24 +218,27 @@ export function ApiTokensCard() {
             Выпустить ключ
           </Button>
         </form>
+      )}
 
-        {error && <Notice kind="error">{error}</Notice>}
+      {error && <Notice kind="error">{error}</Notice>}
 
-        {revealed && (
-          <TokenRevealBanner
-            revealed={revealed}
-            copied={copied}
-            onCopy={() => void handleCopy()}
-            onHide={() => setRevealed(null)}
-          />
-        )}
+      {revealed && (
+        <TokenRevealBanner
+          revealed={revealed}
+          copied={copied}
+          onCopy={() => void handleCopy()}
+          onHide={() => setRevealed(null)}
+        />
+      )}
 
+      {(showForm || query.loading) && (
         <ApiTokenList
           tokens={list}
           loading={query.loading}
           busyId={busyId}
           onRevoke={(tok) => void handleRevoke(tok)}
         />
+      )}
     </SectionCard>
   );
 }

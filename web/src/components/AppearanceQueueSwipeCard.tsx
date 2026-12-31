@@ -5,7 +5,7 @@ import { Icon } from './Icon';
 import { SwipeRow, type SwipeActionContext } from './SwipeRow';
 import { SectionCard, cx } from './ui';
 
-const SWIPE_STYLE_OPTIONS: ReadonlyArray<{ value: QueueSwipeStyle; label: string; subtitle: string }> = [
+export const SWIPE_STYLE_OPTIONS: ReadonlyArray<{ value: QueueSwipeStyle; label: string; subtitle: string }> = [
   { value: 'fly', label: 'Полёт в ⏭', subtitle: 'Обложка летит дугой в кнопку ⏭ со счётчиком' },
   { value: 'stack', label: 'Стопка у ⏭', subtitle: 'Полёт обложки и живой корешок очереди у ⏭' },
   { value: 'undo', label: 'Отклик с отменой', subtitle: 'Улёт строки и кнопка «Отменить» в плеере' },
@@ -280,14 +280,10 @@ function QueueSwipeLiveStand({ style }: { style: QueueSwipeStyle }) {
 }
 
 /** Interactive selector and isolated live stand for mobile swipe-to-queue MiniPlayer feedback. */
-export function QueueSwipeStyleSection() {
+export function QueueSwipeStyleSection({ bare = false }: { bare?: boolean }) {
   const value = useQueueSwipeStyle();
-  return (
-    <SectionCard
-      title="Анимация свайпа в очередь"
-      subtitle="Отклик нижнего плеера при смахивании песни влево («Следующим») или вправо («В конец»)"
-      bodyClassName="space-y-3"
-    >
+  const content = (
+    <>
       <div role="radiogroup" aria-label="Анимация свайпа в очередь" className="grid grid-cols-1 gap-2.5 @xl:grid-cols-3">
         {SWIPE_STYLE_OPTIONS.map((opt) => {
           const active = value === opt.value;
@@ -318,6 +314,18 @@ export function QueueSwipeStyleSection() {
         })}
       </div>
       <QueueSwipeLiveStand style={value} />
+    </>
+  );
+
+  if (bare) return <div className="space-y-3">{content}</div>;
+
+  return (
+    <SectionCard
+      title="Анимация свайпа в очередь"
+      subtitle="Отклик нижнего плеера при смахивании песни влево («Следующим») или вправо («В конец»)"
+      bodyClassName="space-y-3"
+    >
+      {content}
     </SectionCard>
   );
 }

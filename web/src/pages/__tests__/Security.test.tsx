@@ -357,7 +357,8 @@ describe('Security & Auth UI', () => {
     expect(html).toContain('autoComplete="current-password"');
     expect(html).toContain('autoComplete="new-password"');
     expect(html).toContain('Выйти на остальных устройствах');
-    expect(html).toContain('Активных сессий:');
+    expect(html).toContain('Сейчас открыта только текущая сессия на этом устройстве');
+    expect(html).not.toContain('Активных сессий:');
     expect(html).not.toContain('Выйти на всех других устройствах');
     expect(html).not.toContain('Не помню текущий пароль');
 
@@ -375,9 +376,11 @@ describe('Security & Auth UI', () => {
     expect(linkedHtml).not.toContain('Привяжите Telegram или почту');
     expect(linkedHtml).toContain('Привязан');
     expect(linkedHtml).toContain('Алиса');
+    expect(linkedHtml).not.toContain('Настроить отправку треков');
     expect(linkedHtml).toContain('alice@example.com');
     expect(linkedHtml).toContain('Отвязать почту');
     expect(linkedHtml).toContain('Не помню текущий пароль');
+    expect(linkedHtml).toContain('Активных сессий:');
     expect(linkedHtml).toContain('Выйти на всех других устройствах');
     expect(linkedHtml).toContain('Отправка писем на этом сервере пока не настроена администратором');
   });
@@ -569,6 +572,151 @@ describe('Security & Auth UI', () => {
       const html = JSON.stringify(renderEditor());
       expect(html).toContain('Tmp-Pass-9876');
       expect(html).toContain('Скопировать');
+    });
+  });
+
+  it('retains edited quota overrides when collapsed before saving in UserAccessEditor', async () => {
+    const setAccessSpy = vi.spyOn(api, 'adminSetUserAccess').mockImplementation(async (_id, payload) => ({
+      id: 2,
+      username: 'friend',
+      name: 'Friend',
+      is_admin: false,
+      role: payload.role,
+      permissions: payload.permissions ?? [],
+      avatar_url: null,
+      in_hub: true,
+      created_at: null,
+      last_seen_at: null,
+      player_seen_at: null,
+      email: null,
+      invite_note: null,
+      ai_cost_usd: 0,
+      ai_cost_30d_usd: 0,
+      ai_requests: 0,
+      ai_last_at: null,
+      downloads_done: 0,
+      downloads_failed: 0,
+      downloads_active: 0,
+      tracks_added: 0,
+      uploads: 0,
+      starred_songs: 0,
+      playlists: 0,
+      ai_months: [],
+      ai_recent: [],
+      recent_downloads: [],
+      quotas: {
+        tracks_used: 10,
+        tracks_limit: payload.quotas?.quota_tracks ?? 0,
+        download_gb_used: 0,
+        download_gb_limit: payload.quotas?.quota_download_gb ?? 0,
+        upload_gb_used: 0,
+        upload_gb_limit: payload.quotas?.quota_upload_gb ?? 0,
+        upload_files_used: 0,
+        upload_files_limit: payload.quotas?.quota_upload_files ?? 0,
+        tg_share_tracks_limit: payload.quotas?.quota_tg_share_tracks ?? 10,
+        overrides: {
+          quota_tracks: payload.quotas?.quota_tracks ?? null,
+          quota_download_gb: payload.quotas?.quota_download_gb ?? null,
+          quota_upload_gb: payload.quotas?.quota_upload_gb ?? null,
+          quota_upload_files: payload.quotas?.quota_upload_files ?? null,
+          quota_tg_share_tracks: payload.quotas?.quota_tg_share_tracks ?? null,
+        },
+      },
+      available_permissions: [],
+    }));
+
+    harness.active = true;
+    const renderEditor = () => {
+      harness.cursors.clear();
+      return collectElements(
+        createElement(UserAccessEditor, {
+          u: {
+            id: 2,
+            username: 'friend',
+            name: 'Friend',
+            is_admin: false,
+            role: 'user',
+            permissions: [],
+            avatar_url: null,
+            in_hub: true,
+            created_at: null,
+            last_seen_at: null,
+            player_seen_at: null,
+            email: null,
+            invite_note: null,
+            ai_cost_usd: 0,
+            ai_cost_30d_usd: 0,
+            ai_requests: 0,
+            ai_last_at: null,
+            downloads_done: 0,
+            downloads_failed: 0,
+            downloads_active: 0,
+            tracks_added: 0,
+            uploads: 0,
+            starred_songs: 0,
+            playlists: 0,
+            ai_months: [],
+            ai_recent: [],
+            recent_downloads: [],
+            quotas: {
+              tracks_used: 10,
+              tracks_limit: 0,
+              download_gb_used: 0,
+              download_gb_limit: 0,
+              upload_gb_used: 0,
+              upload_gb_limit: 0,
+              upload_files_used: 0,
+              upload_files_limit: 0,
+              tg_share_tracks_limit: 10,
+              overrides: {
+                quota_tracks: null,
+                quota_download_gb: null,
+                quota_upload_gb: null,
+                quota_upload_files: null,
+                quota_tg_share_tracks: null,
+              },
+            },
+            available_permissions: [],
+          },
+        }),
+      );
+    };
+
+    // Expand quotas, click "Гость" preset, collapse quotas, and click "Сохранить изменения"
+    const toggleBtn = renderEditor().find(
+      (e) => e.type === 'button' && JSON.stringify(e.props.children).includes('Изменить лимиты'),
+    );
+    expect(toggleBtn).toBeDefined();
+    (toggleBtn!.props.onClick as () => void)();
+
+    const guestPresetBtn = renderEditor().find(
+      (e) => e.type === 'button' && JSON.stringify(e.props.children).includes('Гость'),
+    );
+    expect(guestPresetBtn).toBeDefined();
+    (guestPresetBtn!.props.onClick as () => void)();
+
+    const hideBtn = renderEditor().find(
+      (e) => e.type === 'button' && JSON.stringify(e.props.children).includes('Скрыть лимиты'),
+    );
+    expect(hideBtn).toBeDefined();
+    (hideBtn!.props.onClick as () => void)();
+
+    const saveBtn = renderEditor().find(
+      (e) => e.type === 'button' && JSON.stringify(e.props.children).includes('Сохранить изменения'),
+    );
+    expect(saveBtn).toBeDefined();
+    await (saveBtn!.props.onClick as () => Promise<void>)();
+
+    expect(setAccessSpy).toHaveBeenCalledWith(2, {
+      role: 'user',
+      permissions: null,
+      quotas: {
+        quota_tracks: 500,
+        quota_download_gb: 5,
+        quota_upload_gb: 1,
+        quota_upload_files: 100,
+        quota_tg_share_tracks: 10,
+      },
     });
   });
 });

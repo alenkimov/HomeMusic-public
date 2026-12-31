@@ -7,6 +7,8 @@ import { Badge, Button, ChoicePills, Cover, Loading, Spinner, cx } from './ui';
 import { pctLabel } from '../lib/format';
 import { toggle } from '../lib/listen';
 import { KIND_LABEL, type LabSearchHit, type LabVerdict, type LyricLabItem, type LyricLabOverview } from '../lib/lyrics';
+import { queryClient } from '../lib/queryClient';
+import { qk } from '../lib/queryKeys';
 import { invalidateLyrics } from '../lib/trackLyrics';
 import { attempt, confirmDialog, toast } from '../lib/ui';
 
@@ -142,6 +144,7 @@ export function useLyricsLabActions({
     }))) return;
     await runAction('auto-v2', () => api.lyricsLabAutoV2(enabled), (r) => {
       invalidateLyrics();
+      void queryClient.invalidateQueries({ queryKey: qk.system.lyricsSettings() });
       setData(r);
       toast(enabled ? 'Автоэталон v2 включён — фоновое обновление караоке запущено' : 'Автоэталон v2 переведён обратно в теневой режим', 'success');
     });

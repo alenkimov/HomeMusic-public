@@ -1,13 +1,15 @@
 import { useState } from 'react';
 import { api } from '../api/client';
-import { Badge, Button, ErrorState, IconButton, Loading, PageHeader, Switch, cx } from '../components/ui';
+import { Badge, Button, ChoicePills, ErrorState, IconButton, Loading, Notice, PageHeader, Switch, cx } from '../components/ui';
 import { pctLabel } from '../lib/format';
 import { useInterval } from '../lib/hooks';
 import { useHubQuery } from '../lib/query';
+import { queryClient } from '../lib/queryClient';
 import { qk } from '../lib/queryKeys';
 import type { LyricsSettings } from '../lib/lyrics';
 import { Link } from '../lib/router';
-import { attempt, toast } from '../lib/ui';
+import { invalidateLyrics } from '../lib/trackLyrics';
+import { attempt, confirmDialog, toast } from '../lib/ui';
 import { ServiceBadge } from '../components/ServiceBadge';
 
 /** The admin's «Тексты песен»: which sources the Hub asks for lyrics and in what order (the first that has a text
@@ -26,6 +28,43 @@ const HINTS: Record<string, { text: string; tag: string; warn?: boolean }> = {
   genius: { text: 'Обычный текст без таймингов — лучший для русского, андерграунда и нецензурных версий; GPU подтянет караоке', tag: 'без таймингов' },
 };
 
+function LyricsLabBanner({
+  autoV2,
+  busy,
+  onToggleAutoV2,
+}: {
+  autoV2: boolean;
+  busy: boolean;
+  onToggleAutoV2: (next: boolean) => void;
+}) {
+  return (
+    <div className="px-4 pb-4">
+      <div className="card flex flex-wrap items-center justify-between gap-3 border border-accent/35 bg-accent/[0.07] p-3.5">
+        <div className="min-w-0 flex-1 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-sm font-bold">Стенд проверки текстов и караоке (Было ↔ Стало)</span>
+            <Badge tone={autoV2 ? 'accent' : 'muted'}>
+              {autoV2 ? 'Автоэталон v2 включён' : 'Теневой режим'}
+            </Badge>
+          </div>
+          <p className="text-xs text-muted">
+            Живое сравнение по голосу: разделение слов и таймингов, срезка краевой рекламы и обновление построчных треков до караоке по словам.
+          </p>
+        </div>
+        <div className="flex shrink-0 flex-wrap items-center gap-3">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-medium text-muted">Автоэталон v2</span>
+            <Switch checked={autoV2} label="Автоэталон караоке v2" disabled={busy} onChange={onToggleAutoV2} />
+          </div>
+          <Link to="/lyrics-lab" className="inline-flex min-h-9 shrink-0 items-center justify-center rounded-full bg-accent px-4 text-sm font-semibold text-on-accent hover:brightness-105">
+            Открыть стенд
+          </Link>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function LyricsSettingsPage() {
   const res = useHubQuery({ queryKey: qk.system.lyricsSettings(), queryFn: (s) => api.lyricsSettings(s) });
   const [busy, setBusy] = useState(false);
@@ -42,6 +81,23 @@ export function LyricsSettingsPage() {
     setBusy(false);
     if (r) res.setData(r);
     else res.reload(true);
+  };
+  const toggleAutoV2 = async (next: boolean) => {
+    if (!v) return;
+    if (next && !(await confirmDialog({
+      title: 'Включить автоэталон v2 для всей медиатеки?',
+      body: 'Новые треки будут сразу проходить через судью текстов и очистку рекламы, фоновый анализ на видеокарте обновит построчные треки до караоке по словам, а у слушателей в плеере останется лаконичное окно «Свой текст».',
+      okLabel: 'Включить для всех',
+    }))) return;
+    setBusy(true);
+    const r = await attempt(() => api.lyricsLabAutoV2(next));
+    setBusy(false);
+    if (r) {
+      invalidateLyrics();
+      void queryClient.invalidateQueries({ queryKey: qk.system.lyricsLab() });
+      res.reload(true);
+      toast(next ? 'Автоэталон v2 включён — фоновое обновление караоке запущено' : 'Автоэталон v2 переведён обратно в теневой режим', 'success');
+    }
   };
   const move = (i: number, by: number) => {
     if (!v) return;
@@ -60,6 +116,10 @@ export function LyricsSettingsPage() {
     }
   };
 
+  const retryValue: '7' | '30' | '0' | '' = v
+    ? (v.retry_days === 7 ? '7' : v.retry_days === 30 ? '30' : v.retry_days === 0 ? '0' : '')
+    : '';
+
   return (
     <div className="mx-auto max-w-3xl pb-8">
       <PageHeader title="Тексты и перевод" back="/admin?tab=infra" />
@@ -69,24 +129,7 @@ export function LyricsSettingsPage() {
         <ErrorState text={res.error ?? 'Не удалось загрузить'} onRetry={() => res.reload()} />
       ) : (
         <>
-          <div className="px-4 pb-4">
-            <div className="card flex flex-wrap items-center justify-between gap-3 border border-accent/35 bg-accent/[0.07] p-3.5">
-              <div className="min-w-0 flex-1 space-y-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm font-bold">Стенд проверки текстов и караоке (Было ↔ Стало)</span>
-                  <Badge tone={v.auto_v2 ? 'accent' : 'muted'}>
-                    {v.auto_v2 ? 'Автоэталон v2 включён' : 'Теневой режим'}
-                  </Badge>
-                </div>
-                <p className="text-xs text-muted">
-                  Живое сравнение по голосу: разделение слов и таймингов, срезка краевой рекламы и обновление построчных треков до караоке по словам.
-                </p>
-              </div>
-              <Link to="/lyrics-lab" className="inline-flex min-h-9 shrink-0 items-center justify-center rounded-full bg-accent px-4 text-sm font-semibold text-on-accent hover:brightness-105">
-                Открыть стенд
-              </Link>
-            </div>
-          </div>
+          <LyricsLabBanner autoV2={v.auto_v2} busy={busy} onToggleAutoV2={(next) => void toggleAutoV2(next)} />
 
           <p className="px-4 pb-3 text-sm text-muted">
             {v.auto_v2
@@ -110,15 +153,32 @@ export function LyricsSettingsPage() {
                     </div>
                     {h && <div className="text-xs text-muted">{h.text}</div>}
                   </div>
-                  <IconButton icon="back" size={18} label={`Выше: ${s.title}`} disabled={busy || i === 0} onClick={() => move(i, -1)} className="!h-9 !w-9 rotate-90 text-muted" />
-                  <IconButton icon="back" size={18} label={`Ниже: ${s.title}`} disabled={busy || i === v.sources.length - 1} onClick={() => move(i, 1)} className="!h-9 !w-9 -rotate-90 text-muted" />
+                  {!v.auto_v2 && (
+                    <>
+                      <IconButton icon="back" size={18} label={`Выше: ${s.title}`} disabled={busy || i === 0} onClick={() => move(i, -1)} className="!h-9 !w-9 rotate-90 text-muted" />
+                      <IconButton icon="back" size={18} label={`Ниже: ${s.title}`} disabled={busy || i === v.sources.length - 1} onClick={() => move(i, 1)} className="!h-9 !w-9 -rotate-90 text-muted" />
+                    </>
+                  )}
                   <Switch checked={s.on} label={`Источник ${s.title}`} disabled={busy} onChange={(on) => void save({ ...v, sources: v.sources.map((x) => (x.id === s.id ? { ...x, on } : x)) })} />
                 </li>
               );
             })}
           </ul>
 
-          <div className="grid gap-2 px-4 pt-4 md:grid-cols-3">
+          {!v.on_add && (
+            <div className="px-4 pt-3">
+              <Notice kind="warn">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span>Автопоиск текстов при добавлении новых треков выключен.</span>
+                  <Button small variant="secondary" disabled={busy} onClick={() => void save({ ...v, on_add: true })}>
+                    Включить
+                  </Button>
+                </div>
+              </Notice>
+            </div>
+          )}
+
+          <div className="grid gap-2 px-4 pt-4 md:grid-cols-2">
             <div className="card p-3">
               <div className="text-xs text-muted">В базе Хаба</div>
               <div className="text-xl font-bold">
@@ -130,20 +190,20 @@ export function LyricsSettingsPage() {
                 не найдено {v.stats.none} · не проверено {v.stats.unchecked}
               </div>
             </div>
-            <div className="card p-3">
+            <div className="card space-y-2 p-3">
               <div className="text-xs text-muted">Повторять поиск ненайденных</div>
-              <select className="input mt-2" value={v.retry_days} disabled={busy} onChange={(e) => void save({ ...v, retry_days: Number(e.target.value) })} aria-label="Как часто повторять поиск">
-                <option value={7}>раз в неделю</option>
-                <option value={30}>раз в месяц</option>
-                <option value={0}>никогда</option>
-              </select>
-            </div>
-            <div className="card flex items-center justify-between gap-3 p-3">
-              <div>
-                <div className="text-xs text-muted">Искать при добавлении трека</div>
-                <div className="text-sm">{v.on_add ? 'включено' : 'выключено'}</div>
-              </div>
-              <Switch checked={v.on_add} label="Искать текст при добавлении трека" disabled={busy} onChange={(on_add) => void save({ ...v, on_add })} />
+              <ChoicePills<'7' | '30' | '0'>
+                wrap
+                role="radiogroup"
+                label="Как часто повторять поиск"
+                value={retryValue}
+                onChange={(next) => void save({ ...v, retry_days: Number(next) })}
+                options={[
+                  { value: '7', label: 'Раз в неделю', disabled: busy },
+                  { value: '30', label: 'Раз в месяц', disabled: busy },
+                  { value: '0', label: 'Никогда', disabled: busy },
+                ]}
+              />
             </div>
           </div>
 
@@ -198,6 +258,7 @@ function Translators() {
   if (!v) return null;
 
   const barPct = v.total > 0 ? Math.min(100, (v.fresh / v.total) * 100) : 0;
+  const allTranslated = (v.fresh >= v.total && v.total > 0) || v.state === 'done';
   const eta = formatEta(v.eta_minutes);
   const meta = BG_STATE_META[v.state] ?? BG_STATE_META.idle;
   const cloudModelShort = v.model ? (v.model.split('/').pop() ?? v.model) : '';
@@ -230,7 +291,7 @@ function Translators() {
             <div className="flex items-center gap-2.5">
               <Badge tone={meta.tone}>{meta.label}</Badge>
               {v.configured && (
-                <Switch checked={v.enabled} label="Фоновый поиск Amalgama-Lab" disabled={toggling} onChange={(on) => void onToggle(on)} />
+                <Switch checked={v.enabled} label="Фоновый перевод текстов" disabled={toggling} onChange={(on) => void onToggle(on)} />
               )}
             </div>
           </div>
@@ -252,14 +313,22 @@ function Translators() {
             <div className="space-y-2">
               <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
                 <span className="font-medium text-fg">Переведено ({v.target.toUpperCase()})</span>
-                <span className="text-muted tabular-nums">
-                  {v.fresh.toLocaleString('ru-RU')} из {v.total.toLocaleString('ru-RU')} · {pctLabel(v.fresh, v.total)}
-                  {eta ? ` · осталось ${eta}` : ''}
-                </span>
+                {allTranslated ? (
+                  <span className="tabular-nums text-muted">
+                    <span className="text-accent">✓</span> Переведены все {v.total.toLocaleString('ru-RU')}
+                  </span>
+                ) : (
+                  <span className="text-muted tabular-nums">
+                    {v.fresh.toLocaleString('ru-RU')} из {v.total.toLocaleString('ru-RU')} · {pctLabel(v.fresh, v.total)}
+                    {eta ? ` · осталось ${eta}` : ''}
+                  </span>
+                )}
               </div>
-              <div className="h-2 overflow-hidden rounded-full bg-fg/10">
-                <div className="h-full rounded-full bg-accent transition-[width] duration-500" style={{ width: `${barPct}%` }} />
-              </div>
+              {!allTranslated && (
+                <div className="h-2 overflow-hidden rounded-full bg-fg/10">
+                  <div className="h-full rounded-full bg-accent transition-[width] duration-500" style={{ width: `${barPct}%` }} />
+                </div>
+              )}
               <div className="flex flex-wrap gap-1.5 text-[11px]">
                 <span className="rounded-full bg-accent/15 px-2.5 py-0.5 text-accent tabular-nums">
                   Amalgama-Lab (люди): {v.human_amalgama.toLocaleString('ru-RU')}
@@ -275,9 +344,11 @@ function Translators() {
                     По запросу (облако): {v.cloud.toLocaleString('ru-RU')}
                   </span>
                 )}
-                <span className="rounded-full bg-fg/10 px-2.5 py-0.5 text-muted tabular-nums">
-                  Осталось перевести: {v.untranslated.toLocaleString('ru-RU')}
-                </span>
+                {!allTranslated && (
+                  <span className="rounded-full bg-fg/10 px-2.5 py-0.5 text-muted tabular-nums">
+                    Осталось перевести: {v.untranslated.toLocaleString('ru-RU')}
+                  </span>
+                )}
               </div>
             </div>
           )}

@@ -532,7 +532,7 @@ export function CustomIconDialog({
   );
 }
 
-export function AppIconPicker({ id }: { id: number }) {
+export function AppIconPicker({ id, bare = false }: { id: number; bare?: boolean }) {
   const appearance = useAppearance(id);
   const current = appearance.icon;
   const [busy, setBusy] = useState(false);
@@ -561,15 +561,10 @@ export function AppIconPicker({ id }: { id: number }) {
     }
   };
 
-  return (
-    <section className="@container">
-      <div className="mb-2 flex items-center justify-between gap-2 px-1">
-        <h2 className="text-[13px] font-semibold tracking-tight text-muted">Иконка приложения</h2>
-      </div>
-      <div className="overflow-hidden rounded-2xl border border-line/70 bg-surface p-4">
-        <fieldset disabled={busy}>
-          <legend className="sr-only">Иконка приложения</legend>
-          <div className="grid grid-cols-2 gap-2.5 @lg:grid-cols-4">
+  const pickerBody = (
+    <fieldset disabled={busy}>
+      <legend className="sr-only">Иконка приложения</legend>
+      <div className="grid grid-cols-2 gap-2.5 @lg:grid-cols-4">
         {APP_ICONS.map((item) => {
           const active = item.id === current;
           return (
@@ -651,7 +646,18 @@ export function AppIconPicker({ id }: { id: number }) {
         onUploaded={() => setDialogOpen(false)}
         uid={id}
       />
-        </fieldset>
+    </fieldset>
+  );
+
+  if (bare) return <div className="@container">{pickerBody}</div>;
+
+  return (
+    <section className="@container">
+      <div className="mb-2 flex items-center justify-between gap-2 px-1">
+        <h2 className="text-[13px] font-semibold tracking-tight text-muted">Иконка приложения</h2>
+      </div>
+      <div className="overflow-hidden rounded-2xl border border-line/70 bg-surface p-4">
+        {pickerBody}
       </div>
     </section>
   );

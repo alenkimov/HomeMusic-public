@@ -11,6 +11,11 @@ import { attempt, toast } from '../lib/ui';
 
 const HOURS = Array.from({ length: 24 }, (_, h) => h);
 
+const SCHEDULE_PRESETS = [
+  { label: 'Ночью 01:00–08:00', start_hour: 1, end_hour: 8 },
+  { label: 'Днём 10:00–18:00', start_hour: 10, end_hour: 18 },
+] as const;
+
 function fmtHour(h: number): string {
   return `${String(h).padStart(2, '0')}:00`;
 }
@@ -100,6 +105,31 @@ export function BackgroundPolicyCard() {
               ))}
             </select>
           </label>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {SCHEDULE_PRESETS.map((preset) => {
+              const active = v.start_hour === preset.start_hour && v.end_hour === preset.end_hour;
+              return (
+                <button
+                  key={preset.label}
+                  type="button"
+                  aria-pressed={active}
+                  disabled={saving}
+                  onClick={() => {
+                    if (!saving && !active) {
+                      void update({ mode: 'scheduled', start_hour: preset.start_hour, end_hour: preset.end_hour });
+                    }
+                  }}
+                  className={
+                    active
+                      ? 'inline-flex min-h-8 items-center rounded-lg bg-accent/16 px-2.5 text-xs font-semibold text-accent ring-1 ring-inset ring-accent/45 transition active:scale-[0.98] disabled:pointer-events-none disabled:opacity-45 pointer-coarse:min-h-11'
+                      : 'inline-flex min-h-8 items-center rounded-lg bg-raised/90 px-2.5 text-xs text-muted ring-1 ring-inset ring-line/60 transition hover:bg-hover hover:text-fg active:scale-[0.98] disabled:pointer-events-none disabled:opacity-45 pointer-coarse:min-h-11'
+                  }
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
           <span className="text-xs text-dim">({v.timezone})</span>
         </div>
       )}
