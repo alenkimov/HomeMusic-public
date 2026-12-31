@@ -17,13 +17,15 @@ router = APIRouter(prefix="/api/ext/v1", tags=["external"])
 
 @router.get("/search", response_model=external_api.ExtSearchOut)
 async def ext_search(
+    request: Request,
     q: str = Query(min_length=1, max_length=512),
     limit: int = Query(10, ge=1, le=30),
     user: User = Depends(ext_audio_user),
     s: AsyncSession = Depends(get_session, scope="function"),
 ) -> external_api.ExtSearchOut:
     """Search the library and configured external catalogs without listener side-effects."""
-    return await external_api.search_tracks(s, user, q, limit=limit)
+    is_pat = bool(getattr(request.state, "is_pat", False))
+    return await external_api.search_tracks(s, user, q, limit=limit, include_personal=not is_pat)
 
 
 @router.get("/resolve", response_model=external_api.ExtResolvedTrackOut)

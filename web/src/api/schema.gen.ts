@@ -8189,6 +8189,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ext/v1/social/send-track": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ext Send Track
+         * @description Delegate single-track Telegram audio delivery to the Hub's shared bot (or return clean fallback reason).
+         */
+        post: operations["ext_send_track_api_ext_v1_social_send_track_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -11231,6 +11251,54 @@ export interface components {
              * @default []
              */
             errors: string[];
+        };
+        /** ExtSendTrackIn */
+        ExtSendTrackIn: {
+            /** Chat Id */
+            chat_id: number | string;
+            /** Ref */
+            ref?: string | null;
+            /** Q */
+            q?: string | null;
+            /**
+             * Anonymous
+             * @default true
+             */
+            anonymous?: boolean;
+            /**
+             * With Lyrics
+             * @default false
+             */
+            with_lyrics?: boolean;
+            /** Sender Telegram Id */
+            sender_telegram_id?: number | null;
+            /** Reply To Message Id */
+            reply_to_message_id?: number | null;
+            /**
+             * Record Share Log
+             * @default false
+             */
+            record_share_log?: boolean;
+        };
+        /** ExtSendTrackOut */
+        ExtSendTrackOut: {
+            /** Ok */
+            ok: boolean;
+            /** Sent Via Bot */
+            sent_via_bot: boolean;
+            /**
+             * Queued
+             * @default false
+             */
+            queued: boolean;
+            /** Reason */
+            reason: ("bot_not_configured" | "bot_not_in_chat") | null;
+            /** Ref */
+            ref: string | null;
+            /** Artist */
+            artist: string | null;
+            /** Title */
+            title: string | null;
         };
         /** ExtServiceLinkOut */
         ExtServiceLinkOut: {
@@ -36570,6 +36638,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ExtRecentSharesOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ext_send_track_api_ext_v1_social_send_track_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExtSendTrackIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtSendTrackOut"];
                 };
             };
             /** @description Validation Error */

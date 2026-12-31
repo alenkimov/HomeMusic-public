@@ -15,6 +15,7 @@ from aiogram import Bot
 from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.exceptions import (
     TelegramAPIError,
+    TelegramBadRequest,
     TelegramConflictError,
     TelegramEntityTooLarge,
     TelegramForbiddenError,
@@ -41,8 +42,39 @@ MESSAGE_MAX = 4096
 LYRICS_MESSAGES = 3  # a longer text is cut: nobody reads a wall of messages
 
 
+_CHAT_INACCESSIBLE_HINTS = (
+    "chat not found",
+    "not enough rights",
+    "have no rights",
+    "bot was kicked",
+    "bot is not a member",
+    "need administrator rights",
+    "topic_closed",
+    "chat_write_forbidden",
+    "chat_send_media_forbidden",
+    "chat_send_audios_forbidden",
+    "chat_admin_required",
+    "channel_private",
+    "peer_id_invalid",
+    "upgraded to a supergroup",
+)
+
+
+def is_chat_inaccessible_error(exc: Exception) -> bool:
+    if isinstance(exc, TelegramForbiddenError):
+        return True
+    if isinstance(exc, TelegramBadRequest | TelegramNotFound):
+        msg_low = (exc.message or "").lower()
+        return any(hint in msg_low for hint in _CHAT_INACCESSIBLE_HINTS)
+    return False
+
+
 class TelegramError(ExternalError):
     """Telegram refused or did not answer (the message is user-facing, Russian)."""
+
+    def __init__(self, message: str, *, chat_inaccessible: bool = False) -> None:
+        super().__init__(message)
+        self.chat_inaccessible = chat_inaccessible
 
 
 @dataclass(frozen=True)
@@ -77,11 +109,19 @@ def make_bot(token: str, wait_s: float = 30) -> Bot:
 
 def _explain(e: Exception) -> TelegramError:
     # never str(e) of a network error: it may carry the URL with the token
-    if isinstance(e, TelegramUnauthorizedError | TelegramNotFound):
+    if isinstance(e, TelegramUnauthorizedError):
         return TelegramError("Telegram не принял ключ бота — проверьте его или получите новый у @BotFather")
     if isinstance(e, TelegramForbiddenError):
-        return TelegramError("Бот не может написать в этот чат: в личном чате нажмите Start, "
-                             "в группе или канале проверьте, что бот там есть и ему можно писать")
+        return TelegramError(
+            "Бот не может написать в этот чат: в личном чате нажмите Start, "
+            "в группе или канале проверьте, что бот там есть и ему можно писать",
+            chat_inaccessible=True,
+        )
+    if isinstance(e, TelegramNotFound):
+        msg_low = (e.message or "").lower()
+        if any(hint in msg_low for hint in _CHAT_INACCESSIBLE_HINTS):
+            return TelegramError(f"Telegram: {e.message}"[:300], chat_inaccessible=True)
+        return TelegramError("Telegram не принял ключ бота — проверьте его или получите новый у @BotFather")
     if isinstance(e, TelegramConflictError):
         return TelegramError("У бота включён webhook или его опрашивает другая программа — нужен отдельный бот")
     if isinstance(e, TelegramEntityTooLarge):
@@ -90,6 +130,10 @@ def _explain(e: Exception) -> TelegramError:
         return TelegramError("Telegram просит подождать — попробуйте через минуту")
     if isinstance(e, TelegramNetworkError | TimeoutError):
         return TelegramError(f"Telegram не отвечает ({type(e).__name__})")
+    if isinstance(e, TelegramBadRequest):
+        msg_low = (e.message or "").lower()
+        inaccessible = any(hint in msg_low for hint in _CHAT_INACCESSIBLE_HINTS)
+        return TelegramError(f"Telegram: {e.message}"[:300], chat_inaccessible=inaccessible)
     if isinstance(e, TelegramAPIError):
         return TelegramError(f"Telegram: {e.message}"[:300])
     return TelegramError(f"Не удалось связаться с Telegram ({type(e).__name__})")
@@ -188,7 +232,8 @@ async def send_audio(token: str, chat_id: str, path: Path, *, filename: str, tit
                      duration_s: int | None = None, cover: bytes | None = None, lyrics: str | None = None,
                      service_links: list[tuple[str, str]] | None = None,
                      open_url: str | None = None,
-                     sender_id: int | None = None) -> None:
+                     sender_id: int | None = None,
+                     reply_to_message_id: int | None = None) -> None:
     thumb = thumbnail(cover)
     rows: list[list[InlineKeyboardButton]] = [[
         InlineKeyboardButton(text="В очередь", callback_data=queue_data),
@@ -201,9 +246,18 @@ async def send_audio(token: str, chat_id: str, path: Path, *, filename: str, tit
     async with bot_of(token, SEND_WAIT_S) as bot:
         signature_plain = ""
         if sender_id is not None:
-            sender = await bot.get_chat(chat_id=sender_id, request_timeout=10)
-            if sender.username:
-                signature_plain = f"От @{sender.username}"
+            sender_username: str | None = None
+            try:
+                sender = await bot.get_chat(chat_id=sender_id, request_timeout=10)
+                sender_username = getattr(sender, "username", None)
+            except TelegramAPIError:
+                try:
+                    member = await bot.get_chat_member(chat_id=chat, user_id=sender_id)
+                    sender_username = getattr(getattr(member, "user", None), "username", None)
+                except TelegramAPIError:
+                    sender_username = None
+            if sender_username:
+                signature_plain = f"От @{sender_username}"
         header_html_parts: list[str] = []
         header_plain_parts: list[str] = []
         if signature_plain:
@@ -233,11 +287,21 @@ async def send_audio(token: str, chat_id: str, path: Path, *, filename: str, tit
             caption=caption,
             parse_mode="HTML" if caption else None,
             reply_markup=markup,
+            reply_to_message_id=reply_to_message_id,
+            allow_sending_without_reply=True if reply_to_message_id is not None else None,
             request_timeout=SEND_WAIT_S,
         )
         for text in after:
-            await bot.send_message(chat_id=chat, text=text, parse_mode="HTML",
-                                   reply_to_message_id=getattr(sent, "message_id", None))
+            try:
+                await bot.send_message(
+                    chat_id=chat,
+                    text=text,
+                    parse_mode="HTML",
+                    reply_to_message_id=getattr(sent, "message_id", None),
+                )
+            except TelegramAPIError as exc:
+                log.warning("telegram: follow-up lyrics message skipped in %s: %r", chat_id, exc)
+                break
 
 
 @dataclass(frozen=True)

@@ -15,13 +15,19 @@ from app import listen
 from app import version as hub_version
 from app.api.app_common import mount_http, start_common, stop_common
 from app.api.core_routers import CORE_ROUTERS, TELEGRAM_ROUTER_INDEX
+from app.api.telegram_proxy import ext_router as external_telegram_proxy_router
 from app.api.telegram_proxy import router as telegram_proxy_router
 from app.config import get_settings
 from app.mixes import smart, wave
 
 log = logging.getLogger("app")
 
-API_ROUTERS = (*CORE_ROUTERS[:TELEGRAM_ROUTER_INDEX], telegram_proxy_router, *CORE_ROUTERS[TELEGRAM_ROUTER_INDEX:])
+API_ROUTERS = (
+    *CORE_ROUTERS[:TELEGRAM_ROUTER_INDEX],
+    telegram_proxy_router,
+    *CORE_ROUTERS[TELEGRAM_ROUTER_INDEX:],
+    external_telegram_proxy_router,
+)
 
 
 @asynccontextmanager

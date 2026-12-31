@@ -22639,6 +22639,48 @@
      }
     }
    }
+  },
+  "/api/ext/v1/social/send-track": {
+   "post": {
+    "tags": [
+     "external"
+    ],
+    "summary": "Ext Send Track",
+    "description": "Delegate single-track Telegram audio delivery to the Hub's shared bot (or return clean fallback reason).",
+    "operationId": "ext_send_track_api_ext_v1_social_send_track_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ExtSendTrackIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ExtSendTrackOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -31220,6 +31262,167 @@
      "errors"
     ],
     "title": "ExtSearchOut"
+   },
+   "ExtSendTrackIn": {
+    "properties": {
+     "chat_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       }
+      ],
+      "title": "Chat Id"
+     },
+     "ref": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 255
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ref"
+     },
+     "q": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 512
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Q"
+     },
+     "anonymous": {
+      "type": "boolean",
+      "title": "Anonymous",
+      "default": true
+     },
+     "with_lyrics": {
+      "type": "boolean",
+      "title": "With Lyrics",
+      "default": false
+     },
+     "sender_telegram_id": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "maximum": 9.223372036854776e+18,
+        "exclusiveMinimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Sender Telegram Id"
+     },
+     "reply_to_message_id": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "maximum": 2147483647.0,
+        "exclusiveMinimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Reply To Message Id"
+     },
+     "record_share_log": {
+      "type": "boolean",
+      "title": "Record Share Log",
+      "default": false
+     }
+    },
+    "type": "object",
+    "required": [
+     "chat_id"
+    ],
+    "title": "ExtSendTrackIn"
+   },
+   "ExtSendTrackOut": {
+    "properties": {
+     "ok": {
+      "type": "boolean",
+      "title": "Ok"
+     },
+     "sent_via_bot": {
+      "type": "boolean",
+      "title": "Sent Via Bot"
+     },
+     "queued": {
+      "type": "boolean",
+      "title": "Queued",
+      "default": false
+     },
+     "reason": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "bot_not_configured",
+         "bot_not_in_chat"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Reason"
+     },
+     "ref": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ref"
+     },
+     "artist": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Artist"
+     },
+     "title": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Title"
+     }
+    },
+    "type": "object",
+    "required": [
+     "ok",
+     "sent_via_bot",
+     "queued",
+     "reason",
+     "ref",
+     "artist",
+     "title"
+    ],
+    "title": "ExtSendTrackOut"
    },
    "ExtServiceLinkOut": {
     "properties": {

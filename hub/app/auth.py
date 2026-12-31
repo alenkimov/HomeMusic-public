@@ -322,6 +322,18 @@ async def ext_social_user(request: Request, s: AsyncSession = Depends(get_sessio
     return await _fresh_rbac_user(await _cookie_user(request, s), s)
 
 
+async def ext_bot_user(request: Request, s: AsyncSession = Depends(get_session, scope="function")) -> User:
+    """Allow a Bearer PAT with `ext:social` or `ext:audio` scope, or an interactive cookie session, with fresh RBAC."""
+    if bearer := _extract_bearer_pat(request):
+        user, scopes = await _authenticate_pat(request, s, bearer)
+        if "ext:social" not in scopes and "ext:audio" not in scopes:
+            raise HTTPException(403, "Ключ доступа не имеет прав ext:audio или ext:social")
+        return await _fresh_rbac_user(user, s)
+    if _has_bearer_header(request):
+        raise HTTPException(401, "Неверный ключ доступа")
+    return await _fresh_rbac_user(await _cookie_user(request, s), s)
+
+
 async def _fresh_rbac_user(user: User, s: AsyncSession) -> User:
     fresh = await s.get(User, user.id)
     if fresh is None:
@@ -388,6 +400,7 @@ __all__ = [
     "current_user",
     "ensure_perm",
     "ext_audio_user",
+    "ext_bot_user",
     "ext_social_user",
     "has_perm",
     "invalidate_auth_cache",

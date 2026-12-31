@@ -166,9 +166,12 @@ def normalize_ref(raw: str) -> str:
         if tid is None:
             raise HTTPException(400, "Неверный идентификатор трека")
         return f"lib:{tid}"
-    if ref.startswith("hitmoz:") and ref[7:]:
-        return f"hm:{ref[7:]}"
-    return ref
+    if ref.startswith("hitmoz:") and ref[7:].strip():
+        return f"hm:{ref[7:].strip()}"
+    src, sep, ident = ref.partition(":")
+    if not sep or not src.strip() or not ident.strip():
+        raise HTTPException(400, "Неверный идентификатор трека")
+    return f"{src.strip()}:{ident.strip()}"
 
 
 def safe_filename(artist: str, title: str, suffix: str) -> str:
@@ -279,11 +282,22 @@ def telegram_thumbnail(cover: bytes | None) -> bytes | None:
         return None
 
 
-async def search_tracks(s: AsyncSession, user: User, q: str, limit: int = 10) -> ExtSearchOut:
+async def search_tracks(
+    s: AsyncSession,
+    user: User,
+    q: str,
+    limit: int = 10,
+    *,
+    include_personal: bool = True,
+) -> ExtSearchOut:
     cleaned = q.strip()
     if not cleaned:
         raise HTTPException(400, "Пустой поисковый запрос")
-    result = await catalog_search(cleaned, user, s)
+    result = (
+        await catalog_search(cleaned, user, s)
+        if include_personal
+        else await catalog_search(cleaned, user, s, include_personal=False)
+    )
     items: list[ExtSearchItemOut] = []
     for t in result.tracks[:limit]:
         audio_url, resolve_url, thumb_url = audio_urls(t.ref)

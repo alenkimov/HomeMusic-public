@@ -7,9 +7,12 @@ import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
+from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
+from aiogram.methods import GetChatMember
 from PIL import Image
 from sqlalchemy import func, select
 
@@ -19,11 +22,13 @@ from app import (
     auth,
     covers,
     external_api,
+    external_telegram,
     light,
     listen,
     song_facts,
     telegram,
     telegram_chats,
+    telegram_deferred,
 )
 from app.api import listen as listen_api
 from app.catalog.models import CatalogNotFound, CatalogTrack
@@ -47,6 +52,7 @@ from app.models.lyrics import Lyrics, LyricsTranslation
 from app.models.mixes import DiscoveryIssue, Mix, MixItem
 from app.models.playlists import Playlist, PlaylistItem
 from app.models.plays import Dislike, PlayEvent
+from app.models.system import Job
 from app.providers.base import Candidate
 from app.search_schemas import SearchOut, SearchTrackOut
 from app.security import encrypt, hash_token
@@ -460,7 +466,8 @@ async def test_audio_transcode_accel_search_and_thumb_guarantees(ext_env: dict) 
         choice = listen_state.Choice(ref=ref, kind="library", artist=artist, title=title, duration_s=180, path=path)
         return choice, path, f"lib:{path}", mime
 
-    async def fake_search(q: str, user: User, s):
+    async def fake_search(q: str, user: User, s, *, include_personal: bool = True):
+        assert include_personal is False
         return SearchOut(
             tracks=[
                 SearchTrackOut(
@@ -1450,3 +1457,332 @@ async def test_ext_track_context_and_pat_song_facts_zero_side_effects(ext_env: d
     assert tracks_after == tracks_before
     assert plays_after == plays_before
     assert user_after is not None and user_after.last_seen_at == ext_env["old_last_seen"]
+
+
+async def test_ext_social_send_track_delegated_bot_delivery_queued_fallbacks_and_share_log(ext_env: dict) -> None:
+    cookie = ext_env["cookie"]
+    anon = ext_env["anon"]
+    mp = ext_env["monkeypatch"]
+
+    mp.setattr(get_settings(), "public_hub_url", "https://music.example.com")
+    track_id, _ = await _add_library_track(
+        ext_env["music"],
+        filename="delegated_send.mp3",
+        title="Спокойная ночь",
+        artist="Кино",
+        album="Группа крови",
+    )
+    personal_id, _ = await _add_library_track(
+        ext_env["music"],
+        filename="delegated_private.mp3",
+        title="Личный черновик",
+        artist="Секрет",
+    )
+    queued_ready_id, _ = await _add_library_track(
+        ext_env["music"],
+        filename="deferred_downloaded.mp3",
+        title="Digital Bath",
+        artist="Deftones",
+    )
+    async with session_scope() as s:
+        p_tr = await s.get(Track, personal_id)
+        assert p_tr is not None
+        p_tr.personal_only = True
+        q_tr = await s.get(Track, queued_ready_id)
+        assert q_tr is not None
+        q_tr.ref = "sp:deferred_bath"
+        bob = User(nd_username="bob_member", nd_password_enc=encrypt("pw"), is_admin=False, role="user")
+        s.add(bob)
+        await s.flush()
+        bob_id = bob.id
+        bob_cookie = await auth.create_session(s, bob_id)
+        await s.commit()
+
+    r_audio_tok = await cookie.post("/api/auth/tokens", json={"name": "SendAudioScopeBot"})
+    assert r_audio_tok.status_code == 201
+    audio_bearer = {"Authorization": f"Bearer {r_audio_tok.json()['token']}"}
+
+    r_social_tok = await cookie.post(
+        "/api/auth/tokens",
+        json={"name": "SendSocialScopeBot", "scopes": ["ext:social"]},
+    )
+    assert r_social_tok.status_code == 201
+    social_bearer = {"Authorization": f"Bearer {r_social_tok.json()['token']}"}
+
+    r_bob_tok = await anon.post(
+        "/api/auth/tokens",
+        json={"name": "BobSendKey", "scopes": ["ext:audio"]},
+        cookies={auth.COOKIE: bob_cookie},
+    )
+    assert r_bob_tok.status_code == 201
+    bob_bearer = {"Authorization": f"Bearer {r_bob_tok.json()['token']}"}
+
+    # 1. Bot not configured -> HTTP 200 with reason="bot_not_configured"
+    async def no_bot():
+        return None
+
+    mp.setattr(telegram, "shared_bot", no_bot)
+    r_unconf = await anon.post(
+        "/api/ext/v1/social/send-track",
+        headers=audio_bearer,
+        json={"chat_id": -100555111222, "ref": f"lib:{track_id}"},
+    )
+    assert r_unconf.status_code == 200, r_unconf.text
+    assert r_unconf.json() == {
+        "ok": False,
+        "sent_via_bot": False,
+        "queued": False,
+        "reason": "bot_not_configured",
+        "ref": None,
+        "artist": None,
+        "title": None,
+    }
+
+    # Configure shared bot + fake aiogram client
+    bot_id_str = "777000111"
+    good_chat_id = -100555111222
+    foreign_chat_id = -100999888777
+    kicked_chat_id = -100444333222
+    sent_calls: list[dict] = []
+
+    class FakeMemberBot:
+        def __init__(self) -> None:
+            self.session = SimpleNamespace(close=self._close)
+
+        async def _close(self) -> None:
+            return None
+
+        async def get_chat_member(self, chat_id, user_id):
+            method = GetChatMember(chat_id=1, user_id=int(user_id))
+            if str(chat_id) == "@public_music_chan":
+                if int(user_id) == int(bot_id_str):
+                    return SimpleNamespace(status="administrator", can_post_messages=True)
+                if int(user_id) == 2002:
+                    return SimpleNamespace(status="member")
+            if int(chat_id) == good_chat_id and int(user_id) == int(bot_id_str):
+                return SimpleNamespace(status="administrator", can_post_messages=True)
+            if int(chat_id) == kicked_chat_id and int(user_id) == int(bot_id_str):
+                raise TelegramForbiddenError(method=method, message="Forbidden: bot was kicked from the supergroup chat")
+            raise TelegramBadRequest(method=method, message="Bad Request: chat not found")
+
+        async def get_chat(self, chat_id, **kw):
+            if str(chat_id) == "@public_music_chan":
+                return SimpleNamespace(id=-100888111000, type="channel", title="Канал", permissions=None)
+            return SimpleNamespace(
+                id=int(chat_id),
+                type="supergroup",
+                title="Чат друзей",
+                permissions=None,
+                username="friend_nick",
+            )
+
+    async def active_shared_bot():
+        return telegram.SharedBot(id=bot_id_str, username="hm_shared_bot", token="777000111:TEST_KEY")
+
+    async def capture_send_audio(token: str, chat_id: str, path: Path, **kw) -> None:
+        sent_calls.append({"token": token, "chat_id": chat_id, "path": path, **kw})
+
+    mp.setattr(telegram, "shared_bot", active_shared_bot)
+    mp.setattr(telegram, "make_bot", lambda token, wait_s=30: FakeMemberBot())
+    mp.setattr(telegram, "send_audio", capture_send_audio)
+    external_telegram.clear_bot_chat_cache()
+
+    # 2. Bot not in chat (positive DM chat_id, foreign group, or kicked group) -> HTTP 200 reason="bot_not_in_chat"
+    for absent_chat in (4815162342, foreign_chat_id, str(kicked_chat_id)):
+        r_absent = await anon.post(
+            "/api/ext/v1/social/send-track",
+            headers=audio_bearer,
+            json={"chat_id": absent_chat, "ref": f"lib:{track_id}"},
+        )
+        assert r_absent.status_code == 200, r_absent.text
+        assert r_absent.json() == {
+            "ok": False,
+            "sent_via_bot": False,
+            "queued": False,
+            "reason": "bot_not_in_chat",
+            "ref": None,
+            "artist": None,
+            "title": None,
+        }
+    assert sent_calls == []
+
+    # Non-admin without linked Telegram / group membership cannot delegate drops into admin groups
+    r_bob_denied = await anon.post(
+        "/api/ext/v1/social/send-track",
+        headers=bob_bearer,
+        json={"chat_id": good_chat_id, "ref": f"lib:{track_id}"},
+    )
+    assert r_bob_denied.status_code == 403
+
+    # Even with linked Telegram, a non-admin ordinary channel subscriber ("member") cannot post into a channel
+    async with session_scope() as s:
+        s.add(TelegramAccount(user_id=bob_id, bot_id=bot_id_str, telegram_id="2002", name="Боб"))
+        await s.commit()
+    r_bob_chan = await anon.post(
+        "/api/ext/v1/social/send-track",
+        headers=bob_bearer,
+        json={"chat_id": "@public_music_chan", "ref": f"lib:{track_id}"},
+    )
+    assert r_bob_chan.status_code == 403
+
+    # Malformed refs and boolean IDs return 400/422 (never 500)
+    for bad_ref in ("not_a_ref", "sp:", "nd:"):
+        r_bad_ref = await anon.post(
+            "/api/ext/v1/social/send-track",
+            headers=audio_bearer,
+            json={"chat_id": good_chat_id, "ref": bad_ref},
+        )
+        assert r_bad_ref.status_code == 400, f"{bad_ref} -> {r_bad_ref.status_code}"
+    r_bool_id = await anon.post(
+        "/api/ext/v1/social/send-track",
+        headers=audio_bearer,
+        json={"chat_id": good_chat_id, "ref": f"lib:{track_id}", "reply_to_message_id": True},
+    )
+    assert r_bool_id.status_code == 422
+
+    # PAT GET /api/ext/v1/search never leaks owner's personal_only uploads
+    r_search_pat = await anon.get("/api/ext/v1/search?q=Личный+черновик", headers=audio_bearer)
+    assert r_search_pat.status_code == 200
+    assert all(it["ref"] != f"lib:{personal_id}" for it in r_search_pat.json()["items"])
+
+    # Private personal_only upload cannot be broadcast via send-track
+    r_priv_denied = await anon.post(
+        "/api/ext/v1/social/send-track",
+        headers=audio_bearer,
+        json={"chat_id": good_chat_id, "ref": f"lib:{personal_id}"},
+    )
+    assert r_priv_denied.status_code == 404
+
+    # 3. Immediate delivery (queued=False) with default record_share_log=False, anonymous=True, reply_to_message_id, and ext:social scope
+    r_ok = await anon.post(
+        "/api/ext/v1/social/send-track",
+        headers=social_bearer,
+        json={
+            "chat_id": str(good_chat_id),
+            "ref": f"lib:{track_id}",
+            "reply_to_message_id": 918,
+        },
+    )
+    assert r_ok.status_code == 200, r_ok.text
+    assert r_ok.json() == {
+        "ok": True,
+        "sent_via_bot": True,
+        "queued": False,
+        "reason": None,
+        "ref": f"lib:{track_id}",
+        "artist": "Кино",
+        "title": "Спокойная ночь",
+    }
+    assert len(sent_calls) == 1
+    assert sent_calls[0]["chat_id"] == str(good_chat_id)
+    assert sent_calls[0]["reply_to_message_id"] == 918
+    assert sent_calls[0]["sender_id"] is None
+    assert sent_calls[0]["favorite_data"].startswith(f"like:{track_id}:")
+    assert sent_calls[0]["queue_data"].startswith(f"queue:{track_id}:")
+
+    # Verify record_share_log=False left TelegramRecentShare completely empty!
+    r_recent_empty = await anon.get(
+        f"/api/ext/v1/social/recent-shares?chat_id={good_chat_id}&since_minutes=60",
+        headers=social_bearer,
+    )
+    assert r_recent_empty.status_code == 200
+    assert r_recent_empty.json()["items"] == []
+
+    # 4. Query resolution via `q` + explicit record_share_log=True writes to recent-shares
+    async def fake_search_tracks(s, user, q: str, limit: int = 10, *, include_personal: bool = True):
+        audio_u, res_u, th_u = external_api.audio_urls(f"lib:{track_id}")
+        return external_api.ExtSearchOut(
+            query=q,
+            items=[
+                external_api.ExtSearchItemOut(
+                    ref=f"lib:{track_id}",
+                    title="Спокойная ночь",
+                    artist="Кино",
+                    owned=True,
+                    audio_url=audio_u,
+                    resolve_url=res_u,
+                    thumb_url=th_u,
+                )
+            ],
+        )
+
+    mp.setattr(external_api, "search_tracks", fake_search_tracks)
+    r_q = await anon.post(
+        "/api/ext/v1/social/send-track",
+        headers=audio_bearer,
+        json={
+            "chat_id": good_chat_id,
+            "q": "Кино - Спокойная ночь",
+            "record_share_log": True,
+        },
+    )
+    assert r_q.status_code == 200, r_q.text
+    assert r_q.json()["queued"] is False
+    assert r_q.json()["ref"] == f"lib:{track_id}"
+    assert len(sent_calls) == 2
+
+    r_recent_one = await anon.get(
+        f"/api/ext/v1/social/recent-shares?chat_id={good_chat_id}&since_minutes=60",
+        headers=social_bearer,
+    )
+    assert len(r_recent_one.json()["items"]) == 1
+    assert r_recent_one.json()["items"][0]["title"] == "Спокойная ночь"
+
+    # 5. External unowned catalog track queues deferred send (queued=True) and respects record_share_log=False in worker job
+    class FakeCatalogSvc:
+        async def track(self, ref: str) -> CatalogTrack:
+            if ref == "sp:new_unowned_song":
+                return CatalogTrack(
+                    ref=ref,
+                    source="sp",
+                    id="new_unowned_song",
+                    title="Be Quiet and Drive",
+                    artist="Deftones",
+                )
+            raise CatalogNotFound(ref)
+
+    mp.setattr(telegram_deferred, "svc", FakeCatalogSvc())
+    r_queued = await anon.post(
+        "/api/ext/v1/social/send-track",
+        headers=audio_bearer,
+        json={
+            "chat_id": good_chat_id,
+            "ref": "sp:new_unowned_song",
+            "reply_to_message_id": 1024,
+            "record_share_log": False,
+        },
+    )
+    assert r_queued.status_code == 200, r_queued.text
+    assert r_queued.json() == {
+        "ok": True,
+        "sent_via_bot": True,
+        "queued": True,
+        "reason": None,
+        "ref": "sp:new_unowned_song",
+        "artist": "Deftones",
+        "title": "Be Quiet and Drive",
+    }
+
+    # Execute the queued `telegram_deferred_send` job after binding the downloaded track and verify share log stays untouched
+    async with session_scope() as s:
+        job = await s.scalar(
+            select(Job).where(Job.kind == "telegram_deferred_send").order_by(Job.id.desc()).limit(1)
+        )
+        assert job is not None
+        assert job.payload_json["record_share_log"] is False
+        assert job.payload_json["reply_to_message_id"] == 1024
+        assert job.payload_json["notify_sender_on_fail"] is False
+        q_tr2 = await s.get(Track, queued_ready_id)
+        assert q_tr2 is not None
+        q_tr2.ref = "sp:new_unowned_song"
+        await s.commit()
+
+    await telegram_deferred.handle_deferred_telegram_send(job)
+    assert len(sent_calls) == 3
+    assert sent_calls[2]["reply_to_message_id"] == 1024
+
+    r_recent_still_one = await anon.get(
+        f"/api/ext/v1/social/recent-shares?chat_id={good_chat_id}&since_minutes=60",
+        headers=social_bearer,
+    )
+    assert len(r_recent_still_one.json()["items"]) == 1

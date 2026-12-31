@@ -158,6 +158,29 @@ async def test_telegram_proxy_forwards_and_handles_worker_unavailable(monkeypatc
             r_err = await client.post("/api/telegram/send", json={"nd_song_id": "nd1"})
             assert r_err.status_code == 502
 
+            mock.post("http://worker.internal:8080/api/ext/v1/social/send-track").mock(
+                return_value=httpx.Response(
+                    200,
+                    json={
+                        "ok": True,
+                        "sent_via_bot": True,
+                        "queued": False,
+                        "reason": None,
+                        "ref": "lib:7",
+                        "artist": "Кино",
+                        "title": "Группа крови",
+                    },
+                )
+            )
+            r_ext = await client.post(
+                "/api/ext/v1/social/send-track",
+                headers={"Authorization": "Bearer hm_pat_testtoken"},
+                json={"chat_id": -100123456, "ref": "lib:7"},
+            )
+            assert r_ext.status_code == 200
+            assert r_ext.json()["sent_via_bot"] is True
+            assert mock.calls[-1].request.headers.get("authorization") == "Bearer hm_pat_testtoken"
+
 
 def test_lyrics_search_tsv_compiles_literal_yo_for_generic_plan_index_match() -> None:
     """`LYRICS_SEARCH_TSV` must embed `'ё'`/`'е'` as SQL literals so PostgreSQL generic plans use `ix_lyrics_search_text_tsv`."""

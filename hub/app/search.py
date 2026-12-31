@@ -118,9 +118,9 @@ async def search_library(s: AsyncSession, q: str, limit: int = 20) -> list[Track
     return [t for t, _ in await song_search.found(s, q, limit)]
 
 
-async def _library_results(q: str, user: User) -> SearchOut:
+async def _library_results(q: str, user: User, *, include_personal: bool = True) -> SearchOut:
     async with session_scope() as s:
-        owned = await song_search.found(s, q, viewer_id=user.id)
+        owned = await song_search.found(s, q, viewer_id=user.id if include_personal else None)
         files = await mains(s, [t.id for t, _ in owned])
         owned = await versions.once(s, owned, lambda x: x[0].id)
         many = await versions.counts(s, [t.id for t, _ in owned])
@@ -300,7 +300,14 @@ async def catalog_matches(
     )
 
 
-async def catalog_search(q: str, user: User, s: AsyncSession, emit: EmitProgress | None = None) -> SearchOut:
+async def catalog_search(
+    q: str,
+    user: User,
+    s: AsyncSession,
+    emit: EmitProgress | None = None,
+    *,
+    include_personal: bool = True,
+) -> SearchOut:
     if not q:
         return SearchOut()
     deezer_next = None
@@ -352,7 +359,13 @@ async def catalog_search(q: str, user: User, s: AsyncSession, emit: EmitProgress
             )) else "empty"})
         return result
 
-    calls: dict[str, Callable[[], Awaitable]] = {"library": lambda: _library_results(q, user)}
+    calls: dict[str, Callable[[], Awaitable]] = {
+        "library": (
+            (lambda: _library_results(q, user))
+            if include_personal
+            else (lambda: _library_results(q, user, include_personal=False))
+        )
+    }
     if svc.yandex is not None:
         yandex = svc.yandex
         calls["yandex"] = lambda: yandex.search(q)

@@ -100,11 +100,14 @@ def _clear_caches() -> None:
     auth.clear_auth_cache()
     account_security.clear_telegram_bot_cache()
     NavidromeAdmin.reset_admin_override()
-    from app import links, playlists_mirror, releases, social, stats
+    from app import external_telegram, links, playlists_mirror, releases, social, stats, telegram, telegram_chats
     from app.api import tags as tags_api
     from app.library import navidrome
     from app.tidy import page as tidy_page
 
+    telegram._shared = None
+    telegram_chats.clear_access_cache()
+    external_telegram.clear_bot_chat_cache()
     links._collected_at.clear()
     social.invalidate_taste_cache()
     navidrome._starred.clear()

@@ -16,6 +16,7 @@ from fastapi import APIRouter, FastAPI, Response
 from app import db, playlists_mirror, telegram_chats, telegram_deferred
 from app import tags as track_tags
 from app import version as hub_version
+from app.api import external_telegram as external_telegram_router_mod
 from app.api import telegram as telegram_router_mod
 from app.api.app_common import mount_http, start_common, stop_common
 from app.artist_pages import loop as artist_pages_loop
@@ -187,7 +188,11 @@ def create_worker_app() -> FastAPI:
         openapi_url=None,
         redoc_url=None,
     )
-    mount_http(application, (_ping_router, telegram_router_mod.router), with_spa=False)
+    mount_http(
+        application,
+        (_ping_router, telegram_router_mod.router, external_telegram_router_mod.router),
+        with_spa=False,
+    )
     return application
 
 
