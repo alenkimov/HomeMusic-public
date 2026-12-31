@@ -7,7 +7,7 @@ import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
 import { confirmDialog } from '../lib/ui';
 import { Icon } from './Icon';
-import { Button, IconButton, Notice, Spinner } from './ui';
+import { Button, IconButton, Notice, SectionCard, Spinner } from './ui';
 
 function formatDay(iso: string | null | undefined): string {
   if (!iso) return 'не использовался';
@@ -120,64 +120,65 @@ export function PasskeysCard() {
   };
 
   return (
-    <section>
-      <div className="flex items-center justify-between gap-3 px-2 pb-1">
-        <h2 className="text-[17px] font-semibold tracking-tight">Вход и ключи доступа</h2>
+    <SectionCard
+      title="Вход и ключи доступа (Passkey)"
+      right={
         <Button
           small
-          variant={list.length === 0 ? 'primary' : 'secondary'}
+          variant="secondary"
           icon={justAdded ? 'check' : 'key'}
           busy={adding}
           onClick={() => void handleAdd()}
         >
           {justAdded ? 'Добавлено' : nativeIos ? 'Подключить Face ID' : 'Добавить Passkey'}
         </Button>
-      </div>
-      {error && (
-        <div className="px-2 py-1.5">
-          <Notice kind="error">{error}</Notice>
-        </div>
-      )}
+      }
+      bodyClassName="space-y-2.5"
+    >
+      {error && <Notice kind="error">{error}</Notice>}
       {query.loading ? (
-        <div className="flex items-center gap-2 px-2 py-3 text-sm text-muted">
+        <div className="flex items-center gap-2 py-1 text-sm text-muted">
           <Spinner size={16} />
           <span>Проверяем ключи…</span>
         </div>
       ) : list.length === 0 ? (
-        <p className="px-2 py-1.5 text-[13px] text-muted">
+        <p className="text-[13px] text-muted">
           Подключите Face ID, Touch ID или Windows Hello, чтобы входить в одно касание без ввода логина и пароля.
         </p>
       ) : (
-        <ul className="space-y-0.5">
+        <ul className="-my-1 divide-y divide-line/50">
           {list.map((pk) => {
             const editing = editingId === pk.id;
             const rowBusy = busyId === pk.id;
             return (
-              <li key={pk.id} className="flex items-center gap-3 rounded-lg px-2 py-2 text-[15px]">
-                <span className="grid size-6 shrink-0 place-items-center text-accent">
+              <li key={pk.id} className="flex items-center gap-3 py-2.5 text-[15px]">
+                <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-fg/[0.05] text-accent">
                   <Icon name="key" size={17} />
                 </span>
                 {editing ? (
                   <form
-                    className="flex min-w-0 flex-1 items-center gap-2"
+                    className="flex min-w-0 flex-1 flex-wrap items-center gap-2"
                     onSubmit={(e) => {
                       e.preventDefault();
                       void handleRename(pk);
                     }}
                   >
                     <input
-                      className="input h-9 min-w-0 flex-1 py-1 text-sm"
+                      aria-label="Новое название ключа"
+                      className="input h-10 min-w-44 flex-1 py-1 text-sm"
                       value={draftName}
                       maxLength={128}
                       autoFocus
                       onChange={(e) => setDraftName(e.target.value)}
                     />
-                    <Button small type="submit" variant="primary" busy={rowBusy}>
-                      Сохранить
-                    </Button>
-                    <Button small variant="ghost" onClick={() => setEditingId(null)}>
-                      Отмена
-                    </Button>
+                    <div className="flex items-center gap-1.5">
+                      <Button small type="submit" variant="primary" busy={rowBusy}>
+                        Сохранить
+                      </Button>
+                      <Button small variant="ghost" onClick={() => setEditingId(null)}>
+                        Отмена
+                      </Button>
+                    </div>
                   </form>
                 ) : (
                   <>
@@ -214,7 +215,7 @@ export function PasskeysCard() {
           })}
         </ul>
       )}
-    </section>
+    </SectionCard>
   );
 }
 

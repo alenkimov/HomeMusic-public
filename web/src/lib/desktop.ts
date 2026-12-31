@@ -10,7 +10,9 @@ function media(query: string) {
   const get = () => !!match?.matches;
   return { get, useMatch: () => useSyncExternalStore(subscribe, get, () => false) };
 }
-const pointer = media('(hover: hover) and (pointer: fine)');
-export const isDesktop = pointer.get;
-export const useDesktop = pointer.useMatch;
+const finePointer = media('(hover: hover) and (pointer: fine)');
+const desktopShell = media('(min-width: 720px) and (hover: hover) and (pointer: fine)');
+export const hasFinePointer = finePointer.get;
+export const isDesktop = desktopShell.get;
+export const useDesktop = desktopShell.useMatch;
 export const useWideTable = media('(min-width: 800px) and (hover: hover) and (pointer: fine)').useMatch;

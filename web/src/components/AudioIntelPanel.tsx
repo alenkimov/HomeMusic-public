@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { api } from '../api/client';
 import type { AudioIntelStatusOut, TidyTab } from '../api/types';
 import { useHubEvent } from '../lib/events';
-import { fmtWhen } from '../lib/format';
+import { fmtWhen, pctLabel } from '../lib/format';
 import { useInterval } from '../lib/hooks';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
@@ -10,13 +10,6 @@ import { Icon } from './Icon';
 import { ProgressBar, Spinner, cx } from './ui';
 
 const num = (n: number) => n.toLocaleString('ru-RU');
-
-function pctLabel(done: number, total: number): string {
-  if (!total) return '0%';
-  const p = (done / total) * 100;
-  if (p >= 99.95) return '100%';
-  return p >= 10 ? `${p.toFixed(0)}%` : `${p.toFixed(1)}%`;
-}
 
 function etaLabel(minutes: number | null | undefined): string | null {
   if (!minutes || minutes <= 0) return null;
@@ -64,7 +57,7 @@ function StateBadge({ state }: { state: AudioIntelStatusOut['state'] }) {
 function MiniProgress({ title, done, total }: { title: string; done: number; total: number }) {
   const ratio = total > 0 ? Math.min(1, done / total) : 0;
   return (
-    <div className="rounded-xl bg-fg/[0.04] px-3 py-2">
+    <div className="py-2 sm:px-4 sm:py-0 first:sm:pl-0 last:sm:pr-0">
       <div className="flex items-baseline justify-between gap-2 text-xs">
         <span className="truncate text-muted">{title}</span>
         <span className="shrink-0 tabular-nums text-fg/90">
@@ -74,7 +67,7 @@ function MiniProgress({ title, done, total }: { title: string; done: number; tot
       </div>
       <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-fg/10">
         <div
-          className={cx('h-full rounded-full transition-[width] duration-300', ratio >= 0.999 ? 'bg-accent/70' : 'bg-accent')}
+          className={cx('h-full rounded-full transition-[width] duration-300', done >= total && total > 0 ? 'bg-accent/70' : 'bg-accent')}
           style={{ width: `${Math.round(ratio * 1000) / 10}%` }}
         />
       </div>
@@ -107,8 +100,8 @@ export function AudioIntelPanel({ onPick }: { onPick: (tab: TidyTab, fix: string
 
   return (
     <section
-      aria-label="Анализ аудио на GPU"
-      className="mt-3 max-w-2xl rounded-2xl border border-line/70 bg-surface px-4 py-3"
+      aria-label="Анализ медиатеки на видеокарте"
+      className="mt-3 rounded-2xl border border-line/70 bg-surface px-4 py-3"
     >
       <button
         type="button"
@@ -117,7 +110,7 @@ export function AudioIntelPanel({ onPick }: { onPick: (tab: TidyTab, fix: string
         className="flex w-full items-center gap-2 text-left"
       >
         <Icon name="sparkle" size={16} className={cx('shrink-0', d.state === 'working' ? 'text-accent' : 'text-muted')} />
-        <span className="min-w-0 flex-1 truncate text-[14px] font-semibold">Анализ аудио на GPU</span>
+        <span className="min-w-0 flex-1 truncate text-[14px] font-semibold">Анализ медиатеки на видеокарте</span>
         {!isOpen && (
           <span className="hidden text-xs tabular-nums text-muted sm:inline">
             {num(d.vocal_done)} / {num(d.total_files)}
@@ -167,7 +160,7 @@ export function AudioIntelPanel({ onPick }: { onPick: (tab: TidyTab, fix: string
 
           <div>
             <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-xs">
-              <span className="font-medium text-fg">Вокал и слова (BS-RoFormer + Whisper + MMS)</span>
+              <span className="font-medium text-fg">Распознавание вокала и слов</span>
               <span className="tabular-nums text-muted">
                 <span className="font-medium text-fg">{num(d.vocal_done)}</span> из {num(d.total_files)}
                 <span className="ml-1.5 text-dim">· {pctLabel(d.vocal_done, d.total_files)}</span>
@@ -177,7 +170,7 @@ export function AudioIntelPanel({ onPick }: { onPick: (tab: TidyTab, fix: string
             <ProgressBar
               value={vocalRatio}
               className="mt-2"
-              label={`Вокал и слова: ${d.vocal_done} из ${d.total_files}`}
+              label={`Распознавание вокала и слов: ${d.vocal_done} из ${d.total_files}`}
             />
           </div>
 
@@ -229,7 +222,7 @@ export function AudioIntelPanel({ onPick }: { onPick: (tab: TidyTab, fix: string
             </div>
           )}
 
-          <div className="grid gap-2 sm:grid-cols-2">
+          <div className="grid divide-y divide-line/50 border-t border-line/50 pt-1 sm:grid-cols-2 sm:divide-x sm:divide-y-0 sm:pt-3">
             <MiniProgress title="Настроения и контекст" done={d.moods_done} total={d.total_files} />
             <MiniProgress title="BPM и тональность" done={d.bpm_done} total={d.total_files} />
           </div>

@@ -117,7 +117,7 @@ pub fn open_container_logs(settings: &MonitorSettings, container_name: &str) -> 
         .args([
             "new-tab",
             "--title",
-            &format!("Logs · {container_name}"),
+            &format!("Журнал · {container_name}"),
             "wsl.exe",
             "-d",
             &settings.wsl_distro,

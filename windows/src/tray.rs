@@ -1,7 +1,7 @@
 use crate::app_icon;
 use crate::{
-    dispatch_js_action, persist_window_geometry, show_and_focus_main, sync_discord_state,
-    PlaybackSnapshot, PlayerState,
+    dispatch_js_action, open_web_route, persist_window_geometry, show_and_focus_main,
+    sync_discord_state, PlaybackSnapshot, PlayerState,
 };
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -31,6 +31,16 @@ fn truncate_chars(s: &str, max_chars: usize) -> String {
     }
 }
 
+fn play_pause_label(playing: bool, has_track: bool) -> &'static str {
+    if playing {
+        "Пауза"
+    } else if has_track {
+        "Продолжить"
+    } else {
+        "Воспроизвести"
+    }
+}
+
 pub(crate) fn sync_tray_items(
     app: &AppHandle,
     state: &PlayerState,
@@ -56,7 +66,7 @@ pub(crate) fn sync_tray_items(
             let _ = items.now_playing.set_text(np_label);
             let _ = items
                 .play_pause
-                .set_text(if snap.playing { "Пауза" } else { "Продолжить" });
+                .set_text(play_pause_label(snap.playing, snap.has_track));
             let _ = items.play_pause.set_enabled(snap.has_track);
             let _ = items.next_track.set_enabled(snap.has_track);
             let _ = items.prev_track.set_enabled(snap.has_track);
@@ -197,6 +207,9 @@ fn handle_tray_menu_event(app: &AppHandle, state: &PlayerState, id: &str) {
                 sync_discord_state(state, &snap);
             }
         }
+        "open_settings" => {
+            open_web_route(app, state, "/settings");
+        }
         "server" => {
             show_and_focus_main(app, state);
             if let Some(win) = app.get_webview_window("main") {
@@ -242,7 +255,13 @@ pub(crate) fn build_tray(app: &AppHandle, state: &Arc<PlayerState>) -> tauri::Re
     let open_item = MenuItem::with_id(app, "open", "Открыть HomeMusic", true, None::<&str>)?;
     let now_playing = MenuItem::with_id(app, "np", "HomeMusic — ничего не играет", false, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
-    let play_pause = MenuItem::with_id(app, "play_pause", "Продолжить", false, None::<&str>)?;
+    let play_pause = MenuItem::with_id(
+        app,
+        "play_pause",
+        play_pause_label(false, false),
+        false,
+        None::<&str>,
+    )?;
     let next_track = MenuItem::with_id(app, "next", "Следующий трек", false, None::<&str>)?;
     let prev_track = MenuItem::with_id(app, "prev", "Предыдущий трек", false, None::<&str>)?;
     let like_toggle = MenuItem::with_id(app, "like", "Добавить в «Любимое»", false, None::<&str>)?;
@@ -264,9 +283,10 @@ pub(crate) fn build_tray(app: &AppHandle, state: &Arc<PlayerState>) -> tauri::Re
         discord_checked,
         None::<&str>,
     )?;
+    let settings_item = MenuItem::with_id(app, "open_settings", "Настройки…", true, None::<&str>)?;
     let change_srv = MenuItem::with_id(app, "server", "Адрес сервера…", true, None::<&str>)?;
     let check_upd = MenuItem::with_id(app, "check_update", "Проверить обновления…", true, None::<&str>)?;
-    let reload_item = MenuItem::with_id(app, "reload", "Перезагрузить страницу", true, None::<&str>)?;
+    let reload_item = MenuItem::with_id(app, "reload", "Обновить окно", true, None::<&str>)?;
     let sep3 = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, "quit", "Выход", true, None::<&str>)?;
 
@@ -285,6 +305,7 @@ pub(crate) fn build_tray(app: &AppHandle, state: &Arc<PlayerState>) -> tauri::Re
             &accent_submenu,
             &close_to_tray,
             &discord_rpc,
+            &settings_item,
             &change_srv,
             &check_upd,
             &reload_item,
@@ -337,4 +358,17 @@ pub(crate) fn build_tray(app: &AppHandle, state: &Arc<PlayerState>) -> tauri::Re
     }
     builder.build(app)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::play_pause_label;
+
+    #[test]
+    fn play_pause_label_reflects_track_and_playback_state() {
+        assert_eq!(play_pause_label(false, false), "Воспроизвести");
+        assert_eq!(play_pause_label(false, true), "Продолжить");
+        assert_eq!(play_pause_label(true, true), "Пауза");
+        assert_eq!(play_pause_label(true, false), "Пауза");
+    }
 }

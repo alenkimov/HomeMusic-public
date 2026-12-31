@@ -25,7 +25,7 @@ import { openWindowsUpdate } from '../lib/windowsUpdate';
 import { BrandIcon } from './BrandIcon';
 import { Icon, type IconName } from './Icon';
 import { NowPlayingCard } from './NowPlayingCard';
-import { Badge, Segmented, cx } from './ui';
+import { Badge, ChoicePills, SwitchVisual, cx } from './ui';
 
 interface InstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -40,26 +40,51 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
   });
 }
 
-export function SettingsGroup({ title, children }: { title?: string; children: ReactNode }) {
+export function SettingsGroup({
+  title,
+  right,
+  children,
+}: {
+  title?: string;
+  right?: ReactNode;
+  children: ReactNode;
+}) {
   return (
-    <section>
-      {title && <h2 className="px-2 pb-1.5 text-[17px] font-semibold tracking-tight">{title}</h2>}
+    <section className="@container">
+      {(title || right) && (
+        <div className="mb-2 flex items-center justify-between gap-2 px-1">
+          {title && <h2 className="text-[13px] font-semibold tracking-tight text-muted">{title}</h2>}
+          {right}
+        </div>
+      )}
       <ul className="divide-y divide-line/50 overflow-hidden rounded-2xl border border-line/70 bg-surface">{children}</ul>
     </section>
   );
 }
 
+export function SettingsIconTile({ icon, brand }: { icon: IconName; brand?: string }) {
+  return (
+    <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-fg/[0.05] text-muted">
+      {brand ? <BrandIcon service={brand} size={18} /> : <Icon name={icon} size={17} />}
+    </span>
+  );
+}
+
 export function SettingsSwitchItem({
   icon,
+  brand,
   title,
   subtitle,
   checked,
+  disabled,
   onToggle,
 }: {
   icon: IconName;
+  brand?: string;
   title: string;
-  subtitle: string;
+  subtitle?: string;
   checked: boolean;
+  disabled?: boolean;
   onToggle: () => void;
 }) {
   return (
@@ -68,20 +93,53 @@ export function SettingsSwitchItem({
         type="button"
         role="switch"
         aria-checked={checked}
+        disabled={disabled}
         onClick={onToggle}
-        className="flex min-h-12 w-full items-center gap-3 px-3.5 py-2.5 text-left text-[15px] transition-colors duration-150 hover:bg-fg/[0.05] active:bg-fg/[0.1]"
+        className="flex min-h-13.5 w-full items-center gap-3 px-4 py-2.5 text-left text-sm transition-colors duration-150 hover:bg-fg/[0.04] active:bg-fg/[0.08] disabled:pointer-events-none disabled:opacity-50"
       >
-        <span className="grid size-6 shrink-0 place-items-center text-muted">
-          <Icon name={icon} size={17} />
-        </span>
+        <SettingsIconTile icon={icon} brand={brand} />
         <span className="min-w-0 flex-1">
-          <span className="block truncate font-medium text-fg">{title}</span>
-          <span className="block text-xs text-muted">{subtitle}</span>
+          <span className="block font-semibold text-fg">{title}</span>
+          {subtitle && <span className="mt-0.5 block text-xs leading-snug text-muted">{subtitle}</span>}
         </span>
-        <span className={cx('relative h-6 w-10 shrink-0 rounded-full transition-colors', checked ? 'bg-accent' : 'bg-fg/20')}>
-          <span className={cx('absolute top-0.5 h-5 w-5 rounded-full bg-bg transition-[left]', checked ? 'left-[18px]' : 'left-0.5')} />
-        </span>
+        <SwitchVisual checked={checked} disabled={disabled} />
       </button>
+    </li>
+  );
+}
+
+export function SettingsControlItem({
+  icon,
+  brand,
+  title,
+  subtitle,
+  control,
+  stack = false,
+}: {
+  icon?: IconName;
+  brand?: string;
+  title: string;
+  subtitle?: string;
+  control: ReactNode;
+  stack?: boolean;
+}) {
+  return (
+    <li
+      className={cx(
+        'px-4 py-3 text-sm',
+        stack
+          ? 'flex flex-col gap-2.5 @xl:flex-row @xl:items-center @xl:justify-between'
+          : 'flex flex-wrap items-center justify-between gap-3',
+      )}
+    >
+      <div className="flex min-w-0 flex-1 items-center gap-3">
+        {icon && <SettingsIconTile icon={icon} brand={brand} />}
+        <div className="min-w-0 flex-1">
+          <div className="font-semibold text-fg">{title}</div>
+          {subtitle && <div className="mt-0.5 text-xs leading-snug text-muted">{subtitle}</div>}
+        </div>
+      </div>
+      <div className={cx('shrink-0', stack && icon && 'pl-11 @xl:pl-0')}>{control}</div>
     </li>
   );
 }
@@ -97,6 +155,7 @@ export function SettingsItem({
   to,
   href,
   onClick,
+  right,
   brand,
 }: {
   brand?: string;
@@ -105,32 +164,32 @@ export function SettingsItem({
   subtitle?: string;
   value?: string;
   badge?: string;
-  badgeTone?: 'accent' | 'warn';
+  badgeTone?: 'accent' | 'warn' | 'muted';
   dot?: boolean;
   to?: string;
   href?: string;
   onClick?: () => void;
+  right?: ReactNode;
 }) {
   const interactive = Boolean(to || href || onClick);
   const inner = (
     <>
-      <span className="grid size-6 shrink-0 place-items-center text-muted">
-        {brand ? <BrandIcon service={brand} size={19} /> : <Icon name={icon} size={17} />}
-      </span>
-      <span className="flex min-h-12 min-w-0 flex-1 items-center gap-2 py-2">
+      <SettingsIconTile icon={icon} brand={brand} />
+      <span className="flex min-h-12 min-w-0 flex-1 items-center gap-2.5 py-2">
         <span className="min-w-0 flex-1">
-          <span className="block truncate font-medium text-fg">{title}</span>
-          {subtitle && <span className="block truncate text-xs text-muted">{subtitle}</span>}
+          <span className="block truncate font-semibold text-fg">{title}</span>
+          {subtitle && <span className="mt-0.5 block truncate text-xs text-muted">{subtitle}</span>}
         </span>
         {value && <span className="max-w-[42%] shrink-0 truncate text-[13px] text-muted">{value}</span>}
-        {badge && <Badge solid size="md" tone={badgeTone}>{badge}</Badge>}
+        {badge && <Badge solid={badgeTone !== 'muted'} size="sm" tone={badgeTone}>{badge}</Badge>}
         {!badge && dot && <span className="size-2 shrink-0 rounded-full bg-accent" aria-hidden="true" />}
+        {right}
         {interactive && <Icon name={href ? 'external' : 'chevron'} size={16} className="shrink-0 text-dim" />}
       </span>
     </>
   );
-  const baseCls = 'flex w-full items-center gap-3 px-3.5 text-left text-[15px]';
-  const interactiveCls = cx(baseCls, 'transition-colors duration-150 hover:bg-fg/[0.05] active:bg-fg/[0.1]');
+  const baseCls = 'flex w-full items-center gap-3 px-4 text-left text-sm';
+  const interactiveCls = cx(baseCls, 'transition-colors duration-150 hover:bg-fg/[0.04] active:bg-fg/[0.08]');
   return (
     <li>
       {to ? (
@@ -153,12 +212,12 @@ export function AudioSettingsSection() {
 
   return (
     <div className="space-y-6">
-      <SettingsGroup title="Звук и воспроизведение">
+      <SettingsGroup title="Громкость и переходы">
         {!IOS_BROWSER && (
           <SettingsSwitchItem
             icon="volume"
             title="Выравнивание громкости"
-            subtitle="Единый уровень −14 LUFS без перегруза по пикам"
+            subtitle="Одинаковая громкость тихих и громких записей (−14 LUFS)"
             checked={playback.normalizeLoudness}
             onToggle={() => updatePlaybackSettings({ normalizeLoudness: !playback.normalizeLoudness })}
           />
@@ -167,30 +226,30 @@ export function AudioSettingsSection() {
           <SettingsItem
             icon="equalizer"
             title="Эквалайзер"
-            subtitle="10 полос, профили для устройств и свои пресеты"
+            subtitle="10 полос, профили для наушников и свои пресеты"
             value={activeEqLabel(eq)}
             onClick={openEqualizer}
           />
         )}
         {!IOS_BROWSER && (
-          <li className="flex flex-wrap items-center gap-3 px-3.5 py-2.5 text-[15px]">
-            <span className="grid size-6 shrink-0 place-items-center text-muted">
-              <Icon name="crossfade" size={17} />
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block truncate font-medium text-fg">Плавный переход</span>
-              <span className="block text-xs text-muted">Наложение треков между собой</span>
-            </span>
-            <Segmented
-              label="Длительность плавного перехода"
-              value={String(playback.crossfadeSec)}
-              onChange={(v) => updatePlaybackSettings({ crossfadeSec: Number(v) as CrossfadeSec })}
-              options={CROSSFADE_STEPS.map((sec) => ({
-                value: String(sec),
-                label: sec === 0 ? 'Выкл' : `${sec} с`,
-              }))}
-            />
-          </li>
+          <SettingsControlItem
+            icon="crossfade"
+            title="Плавный переход между треками"
+            subtitle="Следующая песня мягко вступает до затухания текущей"
+            stack
+            control={
+              <ChoicePills
+                wrap
+                label="Длительность плавного перехода"
+                value={String(playback.crossfadeSec)}
+                onChange={(v) => updatePlaybackSettings({ crossfadeSec: Number(v) as CrossfadeSec })}
+                options={CROSSFADE_STEPS.map((sec) => ({
+                  value: String(sec),
+                  label: sec === 0 ? 'Выкл' : `${sec} с`,
+                }))}
+              />
+            }
+          />
         )}
         <SettingsSwitchItem
           icon="wave"

@@ -116,12 +116,12 @@ function executeAppAction(action: string, arg?: string) {
       break;
     case 'openCustomIconDialog': {
       const notPrevented = window.dispatchEvent(new CustomEvent('hm:open-custom-icon', { cancelable: true }));
-      if (notPrevented) appCallbacks?.onOpenRoute('/more?section=appearance');
+      if (notPrevented) appCallbacks?.onOpenRoute('/settings?tab=appearance');
       break;
     }
     case 'openCustomAccentDialog': {
       const notPrevented = window.dispatchEvent(new CustomEvent('hm:open-custom-accent', { cancelable: true }));
-      if (notPrevented) appCallbacks?.onOpenRoute('/more?section=appearance');
+      if (notPrevented) appCallbacks?.onOpenRoute('/settings?tab=appearance');
       break;
     }
   }

@@ -4,7 +4,7 @@ import type { TidyOverviewOut, TidyProgressOut, TidyProposalOut, TidyTab } from 
 import { EditionDetails, EditionPreview, EditionSources } from '../components/AlbumEditions';
 import { Icon } from '../components/Icon';
 import { KIND_TITLE } from '../components/TidyMark';
-import { Button, Empty, ErrorState, IconButton, PageHeader, ProgressBar, Segmented, Spinner, cx } from '../components/ui';
+import { Button, ChoicePills, Empty, ErrorState, IconButton, PageHeader, ProgressBar, Spinner, UnderlineTabs, cx } from '../components/ui';
 import { SettingsCardsSkeleton, cascadeProps, useCascadeOnce } from '../components/Skeletons';
 import { useHubEvent } from '../lib/events';
 import { fmtWhen, parseTime, plural } from '../lib/format';
@@ -93,7 +93,7 @@ function TidyProgress({ o, onOver }: { o: TidyOverviewOut; onOver: () => void })
   // the rest of the step at the pace it went so far: said once there is pace enough to tell
   const left = total > live.done && live.done > 0 && stepFor > 20_000 ? (total - live.done) * (stepFor / live.done) : null;
   return (
-    <section aria-label="Ход проверки" className="mt-2 max-w-xl rounded-2xl bg-surface px-4 py-3">
+    <section aria-label="Ход проверки" className="mt-3 rounded-2xl border border-line/70 bg-surface px-4 py-3">
       <p className="flex min-w-0 items-center gap-2 text-[14px]">
         <Spinner size={14} className="shrink-0 text-accent" />
         <span className="font-semibold">Проверка</span>
@@ -181,20 +181,25 @@ export function TidyPage() {
         }
       />
       {!o ? (
-        overview.error ? <ErrorState text={overview.error} onRetry={() => overview.reload()} /> : <SettingsCardsSkeleton cards={4} className="max-w-4xl px-4 pt-3 lg:px-6" />
+        overview.error ? <ErrorState text={overview.error} onRetry={() => overview.reload()} /> : <SettingsCardsSkeleton cards={4} className="px-4 pt-3 lg:px-6" />
       ) : (
         <>
-          <div className="px-4 pt-4 lg:px-6">
-            <Segmented<View> label="Состояние проверки" value={view} onChange={setView} options={[
-              { value: 'decide', label: 'Нужно решение', count: o.total || null },
-              ...(((o.no_clean_audio ?? 0) > 0 || view === 'no_clean')
-                ? [{ value: 'no_clean' as View, label: 'Чистой версии не нашлось', count: o.no_clean_audio || null }]
-                : []),
-              { value: 'waiting', label: 'Ждём данных' },
-              { value: 'fixed', label: 'Исправлено' },
-            ]} />
+          <div className="px-4 pt-3 lg:px-6">
+            <UnderlineTabs<View>
+              label="Состояние проверки"
+              value={view}
+              onChange={setView}
+              options={[
+                { value: 'decide', label: 'Нужно решение', count: o.total || null, urgent: true },
+                ...(((o.no_clean_audio ?? 0) > 0 || view === 'no_clean')
+                  ? [{ value: 'no_clean' as View, label: 'Чистой версии не нашлось', count: o.no_clean_audio || null }]
+                  : []),
+                { value: 'waiting', label: 'Ждём данных' },
+                { value: 'fixed', label: 'Исправлено' },
+              ]}
+            />
             {o.running ? <TidyProgress o={o} onOver={() => overview.reload(true)} />
-              : <p className="pt-2 text-xs text-muted">{statusLine(o)}</p>}
+              : <p className="pt-2.5 text-xs text-muted">{statusLine(o)}</p>}
             {o.reading_texts > 0 && (
               <p className="pt-1 text-xs text-muted">Сверяю тексты с другими источниками · осталось {count(o.reading_texts)}</p>
             )}
@@ -214,8 +219,9 @@ export function TidyPage() {
           {view === 'waiting' && <WaitingForEvidence />}
           {view === 'fixed' && <TidyHistory applied />}
           {view === 'decide' && <>
-          <div className="px-4 pt-3 lg:px-6">
-            <Segmented<Tab>
+          <div className="space-y-2 px-4 pt-3 lg:px-6">
+            <ChoicePills<Tab>
+              wrap
               label="О чём вопросы"
               value={tab}
               onChange={(id) => pick(id)}
@@ -227,16 +233,17 @@ export function TidyPage() {
               ]}
             />
             {shownTab && shownTab.fixes.length > 1 && (
-              <div role="group" aria-label="Что сделать" className="mt-2 flex flex-wrap gap-1.5">
-                {[{ id: null as string | null, title: 'Всё', count: shownTab.count }, ...shownTab.fixes].map((f) => (
-                  <button key={f.id ?? 'all'} type="button" aria-pressed={(shownFix?.id ?? null) === f.id}
-                    onClick={() => pick(shownTab.id, f.id)}
-                    className={cx('min-h-8 rounded-full px-3 text-[13px] font-medium transition',
-                      (shownFix?.id ?? null) === f.id ? 'bg-fg text-bg' : 'bg-fg/8 text-muted hover:bg-fg/15 hover:text-fg')}>
-                    {f.title}{f.count ? <span className="ml-1.5 tabular-nums opacity-70">{f.count}</span> : null}
-                  </button>
-                ))}
-              </div>
+              <ChoicePills<string>
+                wrap
+                role="group"
+                label="Что сделать"
+                value={shownFix?.id ?? '__all__'}
+                onChange={(id) => pick(shownTab.id, id === '__all__' ? null : id)}
+                options={[
+                  { value: '__all__', label: 'Всё', count: shownTab.count || null },
+                  ...shownTab.fixes.map((f) => ({ value: f.id, label: f.title, count: f.count || null })),
+                ]}
+              />
             )}
           </div>
           {focus && (
@@ -424,7 +431,7 @@ function Proposals({ tab, fix, sure, focus, checked, onChange }: { tab: TidyTab 
   const waiting = (shown ?? []).filter((p) => p.state === 'open' && p.sure).length;
   if (tab === 'albums' && !fix && shown?.length === 0) return null;
   return (
-    <div className="max-w-4xl">
+    <div>
       <div className="flex flex-wrap items-center gap-3 px-4 pt-3 lg:px-6">
         {tab && <p className="min-w-0 flex-1 text-[13px] leading-snug text-muted max-sm:basis-full">{(fix && FIX_ABOUT[fix]) || ABOUT[tab]}</p>}
         {sure > 0 && waiting > 0 && (
@@ -434,14 +441,14 @@ function Proposals({ tab, fix, sure, focus, checked, onChange }: { tab: TidyTab 
         )}
       </div>
       {!shown ? (
-        res.error ? <ErrorState text={res.error} onRetry={() => res.reload()} /> : <SettingsCardsSkeleton cards={4} className="px-2 pt-3 lg:px-4" />
+        res.error ? <ErrorState text={res.error} onRetry={() => res.reload()} /> : <SettingsCardsSkeleton cards={4} className="px-4 pt-3 lg:px-6" />
       ) : shown.length === 0 ? (
         <Empty icon="check" title={tab ? 'Здесь всё в порядке' : 'Вопросов нет'}
           text={checked ? `Последняя проверка ${fmtWhen(checked)}` : undefined} />
       ) : (
         <>
           <CardsFailed cards={tracks} />
-          <ul className="mt-3 space-y-2 px-2 lg:px-4">
+          <ul className="mt-3 space-y-2 px-4 lg:px-6">
             {proposalCards(shown).map((group, i) => {
               const proposal = group[0];
               const active = group.some((p) => p.id === focus);
@@ -570,22 +577,22 @@ function TidyHistory({ applied = false }: { applied?: boolean }) {
   };
 
   return (
-    <div className="max-w-4xl">
+    <div>
       {applied && <AlbumEvidencePanel />}
       {!rows ? (
-        first.error ? <ErrorState text={first.error} onRetry={() => first.reload()} /> : <SettingsCardsSkeleton cards={4} className="px-2 pt-3 lg:px-4" />
+        first.error ? <ErrorState text={first.error} onRetry={() => first.reload()} /> : <SettingsCardsSkeleton cards={4} className="px-4 pt-3 lg:px-6" />
       ) : rows.length === 0 ? (
         <Empty icon="history" title={applied ? 'В журнале пока нет применённых правок' : 'Пока ничего не решено'} />
       ) : (
-        <div className="max-w-4xl">
+        <div>
           <Runs canUndo={!!trust.data?.can_edit} onUndone={() => first.reload(true)} />
           <div className="px-4 pt-4 lg:px-6">
-            <Segmented<Who> label="Кто решил" value={who} onChange={setWho}
+            <ChoicePills<Who> label="Кто решил" value={who} onChange={setWho}
               options={WHO.map((w) => ({ value: w.value, label: w.label, count: w.value === 'all' ? null : rows.filter(w.test).length || null }))} />
           </div>
           <p className="px-4 pt-3 text-[13px] text-muted lg:px-6">{rows.length} {plural(rows.length, ['изменение', 'изменения', 'изменений'])}{more ? ' и раньше' : ''}</p>
           <CardsFailed cards={tracks} />
-          <ul className="mt-3 space-y-2 px-2 lg:px-4">
+          <ul className="mt-3 space-y-2 px-4 lg:px-6">
             {rows.filter(WHO.find((w) => w.value === who)!.test).map((p) => (
               <li key={p.id}><ProposalCard p={p} journal busy={busy === p.id} onDecide={(what) => void decide(p, what)}
                 cards={tracks} /></li>

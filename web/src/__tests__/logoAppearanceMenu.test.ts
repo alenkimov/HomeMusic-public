@@ -79,8 +79,8 @@ describe('native tray appearance actions in __hmNativeAction', () => {
     win.__hmNativeAction?.('openCustomIconDialog');
     win.__hmNativeAction?.('openCustomAccentDialog');
     expect(onOpenRoute).toHaveBeenCalledTimes(2);
-    expect(onOpenRoute).toHaveBeenNthCalledWith(1, '/more?section=appearance');
-    expect(onOpenRoute).toHaveBeenNthCalledWith(2, '/more?section=appearance');
+    expect(onOpenRoute).toHaveBeenNthCalledWith(1, '/settings?tab=appearance');
+    expect(onOpenRoute).toHaveBeenNthCalledWith(2, '/settings?tab=appearance');
 
     // When LogoAppearanceMenu handles and cancels the custom event, skips route navigation.
     onOpenRoute.mockClear();

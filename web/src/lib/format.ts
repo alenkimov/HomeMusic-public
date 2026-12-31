@@ -148,6 +148,20 @@ export function warningText(w: unknown): string {
   return String(w);
 }
 
+/** Honest progress percentage label in Russian format: never rounds < 100% up to 100%. */
+export function pctLabel(done: number, total: number): string {
+  if (!total || done <= 0) return '0%';
+  const raw = (done / total) * 100;
+  const shown = done >= total
+    ? '100'
+    : raw >= 99.9
+      ? '99,9'
+      : raw >= 99
+        ? (Math.floor(raw * 10) / 10).toFixed(1).replace('.', ',')
+        : String(Math.floor(raw));
+  return `${shown}%`;
+}
+
 /** progress is 0..1 (or 0..100 — both tolerated). */
 export function percent(progress: number): number {
   if (!Number.isFinite(progress)) return 0;

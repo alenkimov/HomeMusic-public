@@ -13,7 +13,7 @@ import {
 } from '../components/SettingsSections';
 import { Badge, Button, PageHeader, cx } from '../components/ui';
 import { useActiveDownloads } from '../lib/activeDownloads';
-import { useDesktop } from '../lib/desktop';
+import { useWideTable } from '../lib/desktop';
 import { fmtSize, tracksWord } from '../lib/format';
 import { imageUrl } from '../lib/img';
 import { useOfflineBannerState } from '../lib/netNotice';
@@ -92,7 +92,7 @@ function SettingsSearchResults({
   }
   return (
     <section aria-label="Результаты поиска в настройках" className="space-y-2">
-      <div className="px-1 text-xs font-semibold uppercase tracking-wide text-muted">
+      <div className="px-1 text-[13px] font-semibold tracking-tight text-muted">
         Найдено: {hits.length}
       </div>
       <ul className="divide-y divide-line/50 overflow-hidden rounded-2xl border border-line/70 bg-surface">
@@ -135,7 +135,7 @@ function StorageTabContent({ downloads, review }: { downloads: number; review: n
           to="/downloads"
         />
       </SettingsGroup>
-      <OfflineContent className="space-y-3" />
+      <OfflineContent className="space-y-6" />
     </div>
   );
 }
@@ -572,7 +572,7 @@ function SettingsMobileOverview({
 }
 
 export function SettingsPage({ forcedTab }: { forcedTab?: SettingsTabId }) {
-  const desktop = useDesktop();
+  const desktop = useWideTable();
   const route = useRoute();
   const { me, logout } = useSession();
   const version = useVersion();

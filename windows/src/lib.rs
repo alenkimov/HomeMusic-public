@@ -205,6 +205,37 @@ pub(crate) fn show_and_focus_main(app: &AppHandle, state: &PlayerState) {
     taskbar::notify_window_shown(app, thumb);
 }
 
+pub(crate) fn open_web_route(app: &AppHandle, state: &PlayerState, route: &str) {
+    show_and_focus_main(app, state);
+    let clean = if route.starts_with('/') {
+        route.to_string()
+    } else {
+        format!("/{route}")
+    };
+    let Some(win) = app.get_webview_window("main") else {
+        return;
+    };
+    let on_setup = win
+        .url()
+        .ok()
+        .and_then(|u| u.host_str().map(|h| h.eq_ignore_ascii_case("tauri.localhost")))
+        .unwrap_or(false);
+    if on_setup {
+        let srv = state
+            .config
+            .lock()
+            .map(|c| c.effective_server_url())
+            .unwrap_or_default();
+        if !srv.is_empty() {
+            if let Ok(url) = tauri::Url::parse(&format!("{srv}/#{clean}")) {
+                let _ = win.navigate(url);
+            }
+        }
+        return;
+    }
+    dispatch_js_action(&win, "openRoute", Some(&clean));
+}
+
 fn current_thumb_state(state: &PlayerState) -> ThumbState {
     state
         .playback
@@ -642,13 +673,13 @@ fn handle_rpc(app: &AppHandle, state: &Arc<PlayerState>, req: RpcRequest) -> Val
         }
         "openExternal" => {
             let Some(raw) = req.url else {
-                return json!({ "ok": false, "error": "unsupported url" });
+                return json!({ "ok": false, "error": "Неподдерживаемый адрес ссылки" });
             };
             let Ok(parsed) = tauri::Url::parse(&raw) else {
-                return json!({ "ok": false, "error": "unsupported url" });
+                return json!({ "ok": false, "error": "Неподдерживаемый адрес ссылки" });
             };
             if !matches!(parsed.scheme(), "http" | "https") {
-                return json!({ "ok": false, "error": "unsupported url" });
+                return json!({ "ok": false, "error": "Неподдерживаемый адрес ссылки" });
             }
             match app.opener().open_url(parsed.as_str(), None::<&str>) {
                 Ok(()) => json!({ "ok": true }),
@@ -810,8 +841,8 @@ fn build_main_window(app: &tauri::App, state: &Arc<PlayerState>) -> tauri::Resul
         .decorations(false)
         .resizable(true)
         .shadow(true)
-        .inner_size(cfg.window_width.max(780.0), cfg.window_height.max(540.0))
-        .min_inner_size(760.0, 520.0)
+        .inner_size(cfg.window_width.max(800.0), cfg.window_height.max(540.0))
+        .min_inner_size(800.0, 540.0)
         .theme(Some(tauri::Theme::Dark))
         .background_color(tauri::window::Color(0, 0, 0, 255))
         .use_https_scheme(true)

@@ -1,5 +1,5 @@
 /* The document scrolls under the desktop chrome. Keep the four corners crisp at the viewport edges (Spotify-grade 8px). */
-@media (hover: hover) and (pointer: fine) {
+@media (min-width: 720px) and (hover: hover) and (pointer: fine) {
   .hm-page { border-radius: var(--radius-lg); }
   .hm-page header.sticky,
   .hm-page .hm-artist-wide,

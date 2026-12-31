@@ -6,7 +6,7 @@ import { queryClient } from '../lib/queryClient';
 import { qk } from '../lib/queryKeys';
 import { confirmDialog, toast } from '../lib/ui';
 import { Icon } from './Icon';
-import { Button, Segmented, cx } from './ui';
+import { Button, SectionCard, Segmented, SwitchVisual } from './ui';
 
 type BannerTheme = 'dark' | 'light';
 
@@ -65,33 +65,30 @@ export function NowPlayingCard() {
   };
 
   return (
-    <section>
-      <h2 className="px-2 pb-1 text-[17px] font-semibold tracking-tight">Статус «Сейчас играет» и баннер</h2>
-      <div className="space-y-3 rounded-xl bg-fg/[0.04] p-3">
+    <SectionCard title="Статус прослушивания" flush>
+      <div className="divide-y divide-line/50">
         <button
           type="button"
           role="switch"
           aria-checked={Boolean(data?.enabled)}
           disabled={busy || !data}
           onClick={() => data && void applyUpdate({ enabled: !data.enabled })}
-          className="flex w-full items-center gap-3 rounded-lg px-1 py-1 text-left text-[15px] transition-colors duration-150 hover:bg-fg/[0.05] disabled:opacity-50"
+          className="flex min-h-13.5 w-full items-center gap-3 px-4 py-2.5 text-left text-sm transition-colors duration-150 hover:bg-fg/[0.04] active:bg-fg/[0.08] disabled:pointer-events-none disabled:opacity-50"
         >
-          <span className="grid size-6 shrink-0 place-items-center text-muted">
+          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-fg/[0.05] text-muted">
             <Icon name="wave" size={17} />
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block truncate font-medium">Публичная ссылка статуса</span>
-            <span className="block text-xs text-muted">
-              JSON для Discord RPC, Telegram и виджетов + SVG-баннер для GitHub README и сайтов
+            <span className="block font-semibold text-fg">Публичная ссылка «Сейчас играет»</span>
+            <span className="mt-0.5 block text-xs leading-snug text-muted">
+              Живая карточка текущего трека для Discord, профиля Telegram и сайтов
             </span>
           </span>
-          <span className={cx('relative h-6 w-10 shrink-0 rounded-full transition-colors', data?.enabled ? 'bg-accent' : 'bg-fg/20')}>
-            <span className={cx('absolute top-0.5 h-5 w-5 rounded-full bg-bg transition-[left]', data?.enabled ? 'left-[18px]' : 'left-0.5')} />
-          </span>
+          <SwitchVisual checked={Boolean(data?.enabled)} disabled={busy || !data} />
         </button>
 
         {data?.enabled && (
-          <div className="space-y-3 border-t border-fg/[0.07] pt-3">
+          <div className="space-y-3 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <Segmented<BannerTheme>
                 label="Тема баннера"
@@ -113,7 +110,7 @@ export function NowPlayingCard() {
               />
             </div>
 
-            <div className="overflow-hidden rounded-xl bg-bg/40 p-2">
+            <div className="overflow-hidden rounded-xl bg-bg/50 p-2">
               <img
                 src={previewUrl}
                 alt="Предпросмотр баннера «Сейчас играет»"
@@ -122,15 +119,15 @@ export function NowPlayingCard() {
             </div>
 
             <div className="flex flex-wrap gap-2">
-              <Button small variant="ghost" onClick={() => void copyText(jsonUrl, 'Ссылка на JSON скопирована')}>
+              <Button small variant="secondary" onClick={() => void copyText(jsonUrl, 'Ссылка на JSON скопирована')}>
                 Скопировать JSON
               </Button>
-              <Button small variant="ghost" onClick={() => void copyText(svgUrl, 'Ссылка на SVG-баннер скопирована')}>
+              <Button small variant="secondary" onClick={() => void copyText(svgUrl, 'Ссылка на SVG-баннер скопирована')}>
                 Скопировать баннер (SVG)
               </Button>
               <Button
                 small
-                variant="ghost"
+                variant="secondary"
                 onClick={() => void copyText(`![Сейчас играет](${svgUrl})`, 'Markdown-код скопирован')}
               >
                 Markdown
@@ -142,6 +139,6 @@ export function NowPlayingCard() {
           </div>
         )}
       </div>
-    </section>
+    </SectionCard>
   );
 }

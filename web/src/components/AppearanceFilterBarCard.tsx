@@ -1,6 +1,6 @@
 import { setFilterBarStyle, useFilterBarStyle, type FilterBarStyle } from '../lib/appearance';
 import { Icon } from './Icon';
-import { cx } from './ui';
+import { SectionCard, cx } from './ui';
 
 const FILTER_BAR_OPTIONS: ReadonlyArray<{
   value: FilterBarStyle;
@@ -29,7 +29,7 @@ function FilterBarMiniPreview({ mode }: { mode: FilterBarStyle }) {
   ];
 
   return (
-    <div className="flex h-28 w-full flex-col justify-between rounded-xl border border-line/50 bg-[#0e0e11] p-2">
+    <div className="flex h-28 w-full flex-col justify-between rounded-lg bg-[#0e0e11] p-2">
       <div className="flex items-center justify-between px-1">
         <span className="flex items-center gap-1 text-muted">
           <Icon name="back" size={10} />
@@ -91,17 +91,14 @@ export function FilterBarStyleSection() {
   const value = useFilterBarStyle();
 
   return (
-    <div className="space-y-2.5 rounded-2xl border border-line/70 bg-surface p-3.5">
-      <div>
-        <div className="text-[15px] font-semibold leading-snug text-fg">Поиск и теги в списках</div>
-        <p className="text-xs text-muted">
-          Всегда показывать ленту фильтров или оставить только кнопку поиска в шапке
-        </p>
-      </div>
+    <SectionCard
+      title="Поиск и теги в списках"
+      subtitle="Всегда показывать ленту фильтров или оставить только кнопку поиска в шапке"
+    >
       <div
         role="radiogroup"
         aria-label="Поиск и теги в списках"
-        className="grid grid-cols-1 gap-2.5 sm:grid-cols-2"
+        className="grid grid-cols-1 gap-2.5 @sm:grid-cols-2"
       >
         {FILTER_BAR_OPTIONS.map((opt) => {
           const active = value === opt.value;
@@ -113,8 +110,8 @@ export function FilterBarStyleSection() {
               aria-checked={active}
               onClick={() => setFilterBarStyle(opt.value)}
               className={cx(
-                'flex min-h-11 flex-col gap-2 rounded-xl border bg-[#101013] p-2 text-left transition-colors',
-                active ? 'border-accent ring-1 ring-accent/40' : 'border-line/60 hover:border-fg/30',
+                'flex min-h-11 flex-col gap-2 rounded-xl bg-[#101013] p-2 text-left ring-1 ring-inset transition-colors',
+                active ? 'bg-accent/[0.06] ring-accent' : 'ring-line/50 hover:ring-fg/25',
               )}
             >
               <FilterBarMiniPreview mode={opt.value} />
@@ -140,6 +137,6 @@ export function FilterBarStyleSection() {
           );
         })}
       </div>
-    </div>
+    </SectionCard>
   );
 }

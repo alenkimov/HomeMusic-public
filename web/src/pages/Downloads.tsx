@@ -10,8 +10,8 @@ import { Icon, type IconName } from '../components/Icon';
 import { ServiceBadge, ServiceIcon, ServiceText } from '../components/ServiceBadge';
 import { ListBar } from '../components/ListBar';
 import { useSearchField } from '../components/ListSearch';
-import { Button, Checkbox, Cover, Empty, ErrorState, IconButton, ProgressBar, Segmented, SkeletonRows, StatusChip, cx } from '../components/ui';
-import { useDesktop } from '../lib/desktop';
+import { Button, Checkbox, Cover, Empty, ErrorState, IconButton, ProgressBar, SkeletonRows, StatusChip, UnderlineTabs, buttonClass, cx } from '../components/ui';
+import { useWideTable } from '../lib/desktop';
 import { SOURCES } from './Import';
 import { useHubConnected, useHubEvent } from '../lib/events';
 import { DOWNLOAD_ACTIVE, fmtWhen, plural, warningText } from '../lib/format';
@@ -46,7 +46,7 @@ function reason(item: DownloadItemOut): string {
  * on a computer and compact rows on a phone, with ticks for several at once. `?import=<id>` shows one transfer's group
  * alone (its page links here), `?tab=` opens a section. */
 export function DownloadsPage() {
-  const desktop = useDesktop();
+  const desktop = useWideTable();
   const route = useRoute();
   const onlyImport = Number(route.query.get('import')) || null;
   const asked = route.query.get('tab');
@@ -228,19 +228,25 @@ export function DownloadsPage() {
       <ListBar plain title="Загрузки" back="/settings" search={onlyImport ? undefined : { found: null, open: sf.open, alone: sf.alone, show: sf.show, close: sf.close, field: sf.field(needle ? total : null) }} />
       {/* the list keeps itself up to date over a live line; said only when the line is down */}
       {!connected && !res.error && !res.loading && <p className="px-4 pb-2 text-xs text-muted lg:px-6">Нет связи с сервером — переподключаюсь, список может отставать.</p>}
-      <div className="hm-filter-bar mb-3 flex flex-wrap items-center gap-2 px-4 lg:px-6 max-[360px]:[&_[role=tab]]:text-[13px] max-[360px]:[&_[role=tablist]]:gap-2!">
-        <Segmented<Tab> label="Раздел" value={at} onChange={choose} options={tabs} />
-        {onlyImport && (
-          <button
-            type="button"
-            onClick={() => navigate(`/downloads?tab=${at}`, { replace: true })}
-            className="flex min-h-9 items-center gap-1.5 rounded-full border border-line px-3.5 text-sm hover:bg-hover"
-            title="Показать все загрузки"
-          >
-            Только {groupTitle(filteredGroup ?? null).toLocaleLowerCase('ru')}
-            <Icon name="x" size={16} />
-          </button>
-        )}
+      <div className="mb-4 px-4 lg:px-6">
+        <UnderlineTabs<Tab>
+          label="Раздел"
+          value={at}
+          onChange={choose}
+          options={tabs.map((t) => ({ ...t, urgent: t.value === 'review' }))}
+          right={onlyImport ? (
+            <Button
+              small
+              variant="secondary"
+              onClick={() => navigate(`/downloads?tab=${at}`, { replace: true })}
+              title="Показать все загрузки"
+              className="max-w-52"
+            >
+              <span className="truncate">Только {groupTitle(filteredGroup ?? null).toLocaleLowerCase('ru')}</span>
+              <Icon name="x" size={14} className="shrink-0" />
+            </Button>
+          ) : undefined}
+        />
       </div>
 
 
@@ -252,13 +258,13 @@ export function DownloadsPage() {
       ) : shown.length === 0 && !shownGroups.length ? (
         <Empty icon="download" title={empty[at][0]} text={empty[at][1]}>
           {at === 'now' && !total && !onlyImport && (
-            <Link to="/search" className="mt-2 rounded-full bg-fg px-5 py-2.5 font-semibold text-bg">
+            <Link to="/search" className={buttonClass('primary', false, 'mt-2')}>
               Перейти к поиску
             </Link>
           )}
         </Empty>
       ) : (
-        <div className="space-y-3">
+        <div className="space-y-4">
           {shownGroups.map((g) => (
             <Group
               key={`${at}:${g.key}`}
@@ -271,29 +277,37 @@ export function DownloadsPage() {
             />
           ))}
           {shown.length > 0 && (
-            <section aria-label="Мои загрузки">
-              <div className="flex flex-wrap items-center justify-end gap-1 px-4 pb-2 lg:px-6">
-                {shownGroups.length > 0 && <h2 className="mr-auto font-semibold max-sm:w-full">Мои загрузки</h2>}
+            <section aria-label="Мои загрузки" className="mx-4 lg:mx-6">
+              <div className="mb-2 flex flex-wrap items-center justify-end gap-2 px-1">
+                {shownGroups.length > 0 && <h2 className="mr-auto text-[13px] font-semibold tracking-tight text-muted max-sm:w-full">Мои загрузки</h2>}
                 {at === 'review' && (
-                  <Button small variant="ghost" className="min-h-11 max-sm:px-1!" icon="refresh" busy={busy === 'retry:all'} onClick={() => void retry(shown, 'retry:all')}>
+                  <Button small variant="ghost" icon="refresh" busy={busy === 'retry:all'} onClick={() => void retry(shown, 'retry:all')}>
                     Повторить все
                   </Button>
                 )}
                 {at !== 'now' && (
-                  <Button small variant="ghost" className="min-h-11 max-sm:px-1!" icon="trash" busy={busy === 'remove:all'} onClick={() => void remove(shown, 'remove:all')}>
+                  <Button small variant="ghost" icon="trash" busy={busy === 'remove:all'} onClick={() => void remove(shown, 'remove:all')}>
                     Убрать все
                   </Button>
                 )}
               </div>
-              <DownloadRows items={shown} desktop={desktop} label="Мои загрузки" row={(item) => rowFor(item, merge, true)}
-                header={<div className={cx(GRID, 'text-xs text-muted')}>
-                  <Checkbox checked={chosen.length === shown.length} onChange={(v) => setPicked(v ? new Set(shown.map((x) => x.id)) : new Set())} label="Выбрать все" />
-                  <span>Трек</span>
-                  <span className="hidden @[64rem]:block">Альбом</span>
-                  <span className="hidden @[54rem]:block">Источник</span>
-                  <span>{at === 'now' ? 'Состояние' : 'Когда'}</span>
-                  <span />
-                </div>} />
+              <div className="overflow-hidden rounded-2xl border border-line/70 bg-surface">
+                <DownloadRows
+                  items={shown}
+                  desktop={desktop}
+                  contained
+                  label="Мои загрузки"
+                  row={(item) => rowFor(item, merge, true)}
+                  header={<div className={cx(GRID, 'border-b border-line/50 bg-fg/[0.02] py-1.5 text-xs text-muted')}>
+                    <Checkbox checked={chosen.length === shown.length} onChange={(v) => setPicked(v ? new Set(shown.map((x) => x.id)) : new Set())} label="Выбрать все" />
+                    <span>Трек</span>
+                    <span className="hidden @[64rem]:block">Альбом</span>
+                    <span className="hidden @[54rem]:block">Источник</span>
+                    <span>{at === 'now' ? 'Состояние' : 'Когда'}</span>
+                    <span />
+                  </div>}
+                />
+              </div>
             </section>
           )}
         </div>
@@ -409,8 +423,8 @@ function Group({ group, tab, desktop, rowFor, retrying, onRetryAll }: {
   const left = total - (rows?.length ?? 0);
 
   return (
-    <section aria-label={groupTitle(group)} className="border-b border-line/60 pb-2">
-      <div className="flex flex-wrap items-center gap-3 px-4 py-2 lg:px-6">
+    <section aria-label={groupTitle(group)} className="mx-4 overflow-hidden rounded-2xl border border-line/70 bg-surface lg:mx-6">
+      <div className="flex flex-wrap items-center gap-3 border-b border-line/50 bg-fg/[0.02] px-4 py-3">
         <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="flex min-w-0 flex-1 basis-60 items-center gap-3 text-left">
           <span className={cx('flex h-11 w-11 shrink-0 items-center justify-center rounded-xl', group.origin === 'import' ? 'bg-accent/15 text-accent' : 'bg-fg/10 text-muted')}>
             {group.origin === 'import' && group.source ? <ServiceIcon service={group.source} size={22} /> : <Icon name={GROUP_ICON[group.origin ?? 'mix'] ?? 'download'} size={22} />}
@@ -441,13 +455,13 @@ function Group({ group, tab, desktop, rowFor, retrying, onRetryAll }: {
         )}
       </div>
       {open && (
-        <div className="mt-1">
+        <div>
           {failed && <ErrorState text="Не удалось обновить группу" onRetry={() => { setLoading(true); setAttemptNo((n) => n + 1); }} />}
           {rows === null ? (!failed && <SkeletonRows n={3} />) : (
-            <DownloadRows desktop={desktop} label={groupTitle(group)} items={rows} row={(item) => rowFor(item, update, false)} />
+            <DownloadRows desktop={desktop} contained label={groupTitle(group)} items={rows} row={(item) => rowFor(item, update, false)} />
           )}
           {rows !== null && left > 0 && (
-            <div className="flex items-center gap-3 px-4 pb-3 pt-1 text-sm text-muted">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line/50 bg-fg/[0.02] px-4 py-2.5 text-sm text-muted">
               <span>Ещё {left.toLocaleString('ru')}{tab === 'now' && group.origin === 'import' ? ' — пойдут по порядку' : ''}</span>
               <Button small busy={loading} onClick={() => void more()}>
                 Показать ещё
@@ -461,10 +475,10 @@ function Group({ group, tab, desktop, rowFor, retrying, onRetryAll }: {
 }
 
 // The sidebar takes space even on a wide monitor. Size columns against the list itself.
-const GRID = 'grid grid-cols-[2.75rem_minmax(0,1fr)_8rem_8.5rem] @[54rem]:grid-cols-[2.75rem_minmax(0,1fr)_7rem_8rem_8.5rem] @[64rem]:grid-cols-[2.75rem_minmax(0,2fr)_minmax(0,1fr)_7rem_8rem_8.5rem] items-center gap-2 pr-2';
+const GRID = 'grid grid-cols-[2.75rem_minmax(0,1fr)_7.5rem_12.5rem] @[54rem]:grid-cols-[2.75rem_minmax(0,1fr)_6.5rem_7.5rem_12.5rem] @[64rem]:grid-cols-[2.75rem_minmax(0,2fr)_minmax(0,1fr)_6.5rem_7.5rem_12.5rem] items-center gap-2 pr-3';
 
-function DownloadRows({ items, row, desktop, label, header }: {
-  items: DownloadItemOut[]; row: (item: DownloadItemOut) => RowProps; desktop: boolean; label: string; header?: ReactNode;
+function DownloadRows({ items, row, desktop, label, header, contained }: {
+  items: DownloadItemOut[]; row: (item: DownloadItemOut) => RowProps; desktop: boolean; label: string; header?: ReactNode; contained?: boolean;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const [wide, setWide] = useState(false);
@@ -479,7 +493,7 @@ function DownloadRows({ items, row, desktop, label, header }: {
   }, [desktop]);
   const table = desktop && wide;
   return (
-    <div ref={container} className="@container lg:mx-3" role="group" aria-label={label}>
+    <div ref={container} className={cx('@container', !contained && 'lg:mx-3')} role="group" aria-label={label}>
       {table && header}
       <VirtualRows items={items} estimate={table ? 64 : 84} rowKey={(item) => String(item.id)}
         render={(item) => table ? <TableRow {...row(item)} /> : <CompactRow {...row(item)} />} />
@@ -508,7 +522,7 @@ function Why({ item, open, onOpen }: { item: DownloadItemOut; open: boolean; onO
   return (
     <div className="min-w-0 text-xs">
       {full ? (
-        <button type="button" onClick={onOpen} aria-expanded={open} title={open ? 'Скрыть подробности' : 'Показать подробности'} className="flex min-h-11 max-w-full items-center gap-1 text-left text-warn hover:underline">
+        <button type="button" onClick={onOpen} aria-expanded={open} title={open ? 'Скрыть подробности' : 'Показать подробности'} className="inline-flex max-w-full items-center gap-1 py-0.5 text-left text-warn hover:underline pointer-coarse:min-h-11">
           <span className="truncate"><ServiceText text={short} /></span>
           <Icon name={open ? 'down' : 'chevron'} size={12} className="shrink-0" />
         </button>
@@ -525,8 +539,12 @@ function Actions({ item, busy, onRetry, onCancel, onRemove }: RowProps) {
   if (DOWNLOAD_ACTIVE.includes(item.status)) return <IconButton icon="x" size={18} label="Отменить" busy={busy === 'cancel'} onClick={onCancel} className={cls} />;
   return (
     <>
+      {isProblem(item) && (
+        <Button small variant="secondary" onClick={() => navigate(`/downloads/${item.id}`)} className="mr-1 whitespace-nowrap">
+          Выбрать файл…
+        </Button>
+      )}
       {item.status !== 'done' && <IconButton icon="refresh" size={18} label="Повторить поиск" busy={busy === 'retry'} onClick={onRetry} className={cls} />}
-      {isProblem(item) && <IconButton icon="search" size={18} label="Выбрать файл или вставить ссылку" onClick={() => navigate(`/downloads/${item.id}`)} className={cls} />}
       <IconButton icon="trash" size={18} label={item.status === 'done' ? 'Убрать из списка' : 'Убрать: не скачивать'} busy={busy === 'remove'} onClick={onRemove} className={cls} />
     </>
   );
@@ -557,29 +575,32 @@ const name = (item: DownloadItemOut): ReactNode => (
 function TableRow(p: RowProps) {
   const { item } = p;
   const active = DOWNLOAD_ACTIVE.includes(item.status);
+  const hasNotes = isProblem(item) || item.status === 'downloading' || (item.warnings ?? []).length > 0;
   return (
-    <div className={cx('py-1.5 hover:bg-hover', p.picked && 'bg-accent/10')}>
+    <div className={cx('border-b border-line/40 py-2 last:border-0 hover:bg-hover/60', p.picked && 'bg-accent/10')}>
       <div className={GRID}>
         {p.onPick ? <Checkbox checked={!!p.picked} onChange={p.onPick} label={`Выбрать «${item.title}»`} /> : <span />}
-        <Link to={`/downloads/${item.id}`} className="flex min-w-0 items-center gap-3" aria-label={`Подробности: ${item.artist} — ${item.title}`}>
-          <TrackCell track={{ title: item.title, artist: item.artist, cover: item.chosen?.cover_url, identity: { ...item, page_url: item.chosen?.page_url } }} size={40} />
-        </Link>
-        <span className="hidden truncate text-sm text-muted @[64rem]:block">{item.album}</span>
-        <span className="hidden truncate text-xs text-muted @[54rem]:block">{item.provider ? <ServiceBadge service={item.provider} /> : '—'}</span>
+        <div className="min-w-0">
+          <Link to={`/downloads/${item.id}`} className="flex min-w-0 items-center gap-3" aria-label={`Подробности: ${item.artist} — ${item.title}`}>
+            <TrackCell track={{ title: item.title, artist: item.artist, cover: item.chosen?.cover_url, identity: { ...item, page_url: item.chosen?.page_url } }} size={40} />
+          </Link>
+          {hasNotes && (
+            <div className="mt-1 space-y-1 pl-[3.25rem]">
+              {item.status === 'downloading' && <ProgressBar value={item.progress} className="max-w-md" />}
+              <Notes item={item} />
+              {isProblem(item) && <Why item={item} open={p.open} onOpen={p.onOpen} />}
+            </div>
+          )}
+        </div>
+        <span className="hidden truncate text-sm text-muted @[64rem]:block">{item.album || null}</span>
+        <span className="hidden truncate text-xs text-muted @[54rem]:block">{item.provider ? <ServiceBadge service={item.provider} /> : null}</span>
         <span className="min-w-0 text-xs text-dim">
           {active || item.status === 'cancelled' ? <StatusChip status={item.status} progress={item.progress} /> : fmtWhen(item.updated_at)}
         </span>
-        <span className="flex items-center justify-end">
+        <span className="flex items-center justify-end gap-0.5">
           <Actions {...p} />
         </span>
       </div>
-      {(isProblem(item) || item.status === 'downloading' || (item.warnings ?? []).length > 0) && (
-        <div className="space-y-1 pb-1 pl-[6.25rem] pr-4">
-          {item.status === 'downloading' && <ProgressBar value={item.progress} className="max-w-md" />}
-          <Notes item={item} />
-          {isProblem(item) && <Why item={item} open={p.open} onOpen={p.onOpen} />}
-        </div>
-      )}
     </div>
   );
 }
@@ -589,7 +610,7 @@ function CompactRow(p: RowProps) {
   const active = DOWNLOAD_ACTIVE.includes(item.status);
   const problem = isProblem(item);
   return (
-    <div className={cx('py-2 pl-4 pr-1 hover:bg-hover', p.picked && 'bg-accent/10')}>
+    <div className={cx('border-b border-line/40 py-2.5 pl-4 pr-2 last:border-0 hover:bg-hover/60', p.picked && 'bg-accent/10')}>
       <div className="flex items-center">
         <Link to={`/downloads/${item.id}`} className="flex min-w-0 flex-1 items-center gap-3" aria-label={`Подробности: ${item.artist} — ${item.title}`}>
           <Cover src={item.chosen?.cover_url} size={44} alt="" />
@@ -606,13 +627,15 @@ function CompactRow(p: RowProps) {
         {!problem && <Actions {...p} />}
       </div>
       {item.status === 'downloading' && <ProgressBar value={item.progress} className="mt-2 mr-3" />}
-      <div className="mr-3 mt-1 space-y-1 empty:hidden">
+      <div className="mr-3 mt-1 space-y-1 pl-[3.5rem] empty:hidden">
         <Notes item={item} />
         {problem && <Why item={item} open={p.open} onOpen={p.onOpen} />}
       </div>
       {problem && (
-        <div className="flex items-center">
-          <Link className="mr-auto inline-flex min-h-11 items-center text-sm font-medium text-accent" to={'/downloads/' + item.id}>Выбрать файл</Link>
+        <div className="mt-1.5 flex items-center gap-1 pl-[3.5rem]">
+          <Button small variant="secondary" onClick={() => navigate(`/downloads/${item.id}`)} className="mr-auto">
+            Выбрать файл…
+          </Button>
           <IconButton icon="refresh" size={18} label="Повторить поиск" busy={p.busy === 'retry'} onClick={p.onRetry} className="text-muted" />
           <IconButton icon="trash" size={18} label="Убрать из списка" busy={p.busy === 'remove'} onClick={p.onRemove} className="text-muted" />
         </div>

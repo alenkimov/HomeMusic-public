@@ -13,7 +13,7 @@ import {
 } from '../lib/appearance';
 import { toastError } from '../lib/ui';
 import { Icon } from './Icon';
-import { Button, IconButton, cx } from './ui';
+import { Button, IconButton, SectionCard, cx } from './ui';
 
 export type Accent = PresetAccent | (string & {});
 
@@ -284,9 +284,10 @@ export function AccentPicker({ id }: { id: number }) {
   };
 
   return (
-    <fieldset disabled={busy}>
-      <legend className="mb-2 font-semibold">Цвет оформления</legend>
-      <div className="flex flex-wrap items-center">
+    <SectionCard title="Цвет оформления">
+      <fieldset disabled={busy}>
+        <legend className="sr-only">Цвет оформления</legend>
+        <div className="flex flex-wrap items-center">
         {(Object.keys(PRESET_ACCENTS) as PresetAccent[]).map((name) => {
           const [label, hex] = PRESET_ACCENTS[name];
           const active = name === current;
@@ -377,6 +378,7 @@ export function AccentPicker({ id }: { id: number }) {
           if (await removeCustomAccent(hex)) setDialogOpen(false);
         }}
       />
-    </fieldset>
+      </fieldset>
+    </SectionCard>
   );
 }

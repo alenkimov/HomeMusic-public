@@ -166,8 +166,8 @@ export function LibrarySearchPage() {
           <>
             {d.artists.length > 0 && (
               <section aria-label="Исполнители">
-                <SectionTitle>Исполнители</SectionTitle>
-                <div className="no-scrollbar flex gap-3 overflow-x-auto px-4 pb-1">
+                <SectionTitle page>Исполнители</SectionTitle>
+                <div className="no-scrollbar flex gap-3 overflow-x-auto px-4 pb-1 lg:px-6">
                   {d.artists.map((a) => (
                     <ArtistBubble key={a.ref} artist={a} />
                   ))}
@@ -176,7 +176,7 @@ export function LibrarySearchPage() {
             )}
             {tracks.length > 0 && (
               <section aria-label="Треки">
-                <SectionTitle>Треки</SectionTitle>
+                <SectionTitle page>Треки</SectionTitle>
                 <TrackTable tracks={tracks} numbered album>
                   <TrackTableHeader numbered album />
                   {tracks.map((t, i) => (

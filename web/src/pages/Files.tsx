@@ -202,10 +202,10 @@ export function FilesPage({ trash = false }: { trash?: boolean }) {
         {canTrash && (deleted.length > 0 || inTrash) && (
           <>
             <span className="mx-1 my-1.5 w-px shrink-0 self-stretch bg-line" aria-hidden="true" />
-            <button type="button" aria-pressed={inTrash} onClick={() => setOnly(inTrash ? 'all' : 'trash')} title="Удалённые файлы: 30 дней их можно вернуть" className={cx('flex min-h-9 shrink-0 items-center gap-1.5 rounded-full px-4 text-sm transition', inTrash ? 'bg-danger font-semibold text-white' : 'bg-raised text-fg hover:bg-hover')}>
+            <button type="button" aria-pressed={inTrash} onClick={() => setOnly(inTrash ? 'all' : 'trash')} title="Удалённые файлы: 30 дней их можно вернуть" className={cx('inline-flex min-h-8.5 shrink-0 items-center gap-1.5 rounded-lg px-3 text-[13px] transition-[background-color,color,box-shadow,transform] duration-150 active:scale-[0.98] pointer-coarse:min-h-10', inTrash ? 'bg-danger/18 font-semibold text-danger ring-1 ring-inset ring-danger/50' : 'bg-raised/90 text-muted ring-1 ring-inset ring-line/60 hover:bg-hover hover:text-fg')}>
               <Icon name="trash" size={14} />
               Корзина
-              <span className={cx('tabular-nums', !inTrash && 'text-dim')}>{deleted.length}</span>
+              <span className={cx('text-[11.5px] tabular-nums', inTrash ? 'opacity-85' : 'text-dim')}>{deleted.length}</span>
             </button>
           </>
         )}

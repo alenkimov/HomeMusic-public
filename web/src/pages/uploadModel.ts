@@ -51,7 +51,7 @@ export interface Columns {
 export const COLUMNS: [keyof Columns, string][] = [['file', 'Файл'], ['size', 'Размер'], ['quality', 'Качество']];
 export const COLS_KEY = 'hm-upload-cols';
 export const grid = (c: Columns) => ({
-  gridTemplateColumns: ['3.75rem', '2.5rem', 'minmax(0,1.6fr)', c.file ? 'minmax(0,1.1fr)' : null, c.size ? '4.5rem' : null, c.quality ? '5.5rem' : null, '3rem', '2.5rem']
+  gridTemplateColumns: ['3.75rem', '2.5rem', 'minmax(0,1.6fr)', c.file ? 'minmax(0,1.1fr)' : null, c.size ? '4.5rem' : null, c.quality ? '7.25rem' : null, '3rem', '2.5rem']
     .filter(Boolean)
     .join(' '),
 });
@@ -145,7 +145,7 @@ export function savedForm(): SavedForm {
   }
 }
 
-export const fileWords = (codec?: string | null, kbps?: number | null) => [codec ? codec.toUpperCase() : null, kbps ? String(kbps) : null].filter(Boolean).join(' ');
+export const fileWords = (codec?: string | null, kbps?: number | null) => [codec ? codec.toUpperCase() : null, kbps ? `${Math.round(kbps)} кбит/с` : null].filter(Boolean).join(' ');
 /** The record's release as the file is filed by it: no album for a single. */
 export const catAlbum = (u: UploadOut): string | null => (u.match?.record_type === 'single' || !u.match?.album ? null : u.match.album);
 export const usesCatalog = (u: UploadOut, r: RowState) => r.catalog && !!u.match?.ref;

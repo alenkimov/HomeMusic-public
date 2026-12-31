@@ -145,7 +145,7 @@ export function DownloadDetailPage({ id }: { id: number }) {
           onPick={(i) => void pickFile(i)}
         />
       )}
-      <div className="px-4 py-2">
+      <div className="px-4 py-3 lg:px-6">
         <section className="space-y-3">
           {!choosing && (
             <div className="flex items-center gap-3" role="status">
@@ -217,7 +217,7 @@ export function DownloadDetailPage({ id }: { id: number }) {
         </section>
       </div>
 
-      {!!item.log?.length && <details className="group px-4">
+      {!!item.log?.length && <details className="group px-4 lg:px-6">
         <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 text-sm text-muted hover:text-fg [&::-webkit-details-marker]:hidden">
           Журнал загрузки · {item.log.length}<Icon name="down" size={16} className="group-open:rotate-180" />
         </summary>

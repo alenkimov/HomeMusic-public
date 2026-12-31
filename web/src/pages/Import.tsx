@@ -5,7 +5,7 @@ import { ServiceBadge, ServiceIcon, ServiceText } from '../components/ServiceBad
 import { PlaylistsPick } from '../components/PlaylistsButton';
 import { AfterImport } from './Upload';
 import { Icon, type IconName } from '../components/Icon';
-import { Button, Checkbox, ErrorState, IconButton, Loading, Notice, PageHeader, ProgressBar, Radio, SectionTitle, SkeletonRows, Spinner, cx, Badge } from '../components/ui';
+import { Button, Checkbox, ErrorState, IconButton, Loading, Notice, PageHeader, ProgressBar, Radio, SectionTitle, SkeletonRows, Spinner, buttonClass, cx, Badge } from '../components/ui';
 import { LIKED_MARK, PlaylistRow, playlistLook } from '../components/Playlist';
 import { useSession } from '../lib/session';
 import { useHubEvent } from '../lib/events';
@@ -418,7 +418,7 @@ function AuthStep({ imp }: { imp: ImportOut }) {
 }
 
 /** VK asked for more at the sign-in: the code it sent (an SMS, a call, the authenticator), or its captcha — a page
- * of VK's to pass, whose answer (`success_token`) is given here. The Hub signs in again with what is typed. */
+ * of VK's to pass, whose confirmation token is given here. The Hub signs in again with what is typed. */
 function VkAuthStep({ imp, onChange }: { imp: ImportOut; onChange: (r: ImportOut) => void }) {
   const auth = imp.auth!;
   const captcha = auth.kind === 'captcha';
@@ -447,7 +447,7 @@ function VkAuthStep({ imp, onChange }: { imp: ImportOut; onChange: (r: ImportOut
           <ol className="list-decimal space-y-1 pl-5 text-sm text-muted">
             <li>Откройте страницу проверки ВК и пройдите её.</li>
             <li>
-              Проверка отвечает ключом <span className="font-mono text-fg">success_token</span>: он виден в инструментах разработчика браузера (вкладка «Сеть», ответ запроса <span className="font-mono text-fg">captchaNotRobot.check</span>).
+              Скопируйте токен из адресной строки (параметр после #) или из ответа проверки в браузере (вкладка «Сеть»).
             </li>
             <li>Вставьте ключ сюда.</li>
           </ol>
@@ -455,7 +455,7 @@ function VkAuthStep({ imp, onChange }: { imp: ImportOut; onChange: (r: ImportOut
             <Icon name="external" size={18} />
             Открыть проверку ВК
           </a>
-          <input className="input" value={value} onChange={(e) => setValue(e.target.value)} placeholder="success_token" aria-label="Ключ проверки" autoComplete="off" autoCapitalize="off" autoCorrect="off" />
+          <input className="input" value={value} onChange={(e) => setValue(e.target.value)} placeholder="Токен из адресной строки (параметр после #)" aria-label="Ключ проверки" autoComplete="off" autoCapitalize="off" autoCorrect="off" />
           <p className="text-xs text-dim">Это неудобно, и проще подождать: капчу ВК обычно показывает после нескольких входов подряд. Через час-другой её может не быть — тогда начните перенос заново.</p>
         </div>
       ) : (
@@ -618,7 +618,7 @@ function collectionSub(c: ImportCollectionOut): string {
 
 function ModeCard({ on, onClick, title, badge, children }: { on: boolean; onClick: () => void; title: string; badge?: string; children: ReactNode }) {
   return (
-    <button type="button" onClick={onClick} aria-pressed={on} className={cx('card flex w-full items-start gap-3 p-4 text-left ring-1 transition', on ? 'ring-accent' : 'ring-transparent')}>
+    <button type="button" onClick={onClick} aria-pressed={on} className={cx('card flex w-full items-start gap-3 p-4 text-left transition-colors', on ? 'border-accent bg-accent/[0.06]' : 'hover:border-fg/30')}>
       <span className="pt-0.5">
         <Radio checked={on} />
       </span>
@@ -688,7 +688,7 @@ function Progress({ imp, onChange }: { imp: ImportOut; onChange: (r: ImportOut) 
               {st.failed.toLocaleString('ru')} {plural(st.failed, ['трек', 'трека', 'треков'])} без вас не скачается: хаб не нашёл подходящий файл.
               {running ? ' Перенос закончится и без них, а разобрать их можно в любой момент.' : ' Разобрать их можно в любой момент.'}
             </span>
-            <Link to={`/downloads?import=${imp.id}&tab=review`} className="flex min-h-10 items-center rounded-full bg-fg px-4 text-sm font-semibold text-bg max-sm:w-full max-sm:justify-center">
+            <Link to={`/downloads?import=${imp.id}&tab=review`} className={buttonClass('primary', true, 'max-sm:w-full')}>
               Разобрать в «Загрузках»
             </Link>
           </div>

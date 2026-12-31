@@ -2,7 +2,7 @@ import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { api } from '../api/client';
 import type { UserProfileOut } from '../api/types';
 import { attempt } from '../lib/ui';
-import { Button, IconButton, Sheet, cx } from './ui';
+import { Button, IconButton, Sheet, SwitchVisual } from './ui';
 
 export function EditProfileSheet({
   u,
@@ -184,9 +184,7 @@ function PrivacySwitch({
         <span className="block text-sm font-medium">{label}</span>
         <span className="block text-xs text-muted">{sub}</span>
       </span>
-      <span className={cx('relative h-6 w-10 shrink-0 rounded-full transition-colors', checked ? 'bg-accent' : 'bg-fg/20')}>
-        <span className={cx('absolute top-0.5 h-5 w-5 rounded-full bg-bg transition-[left]', checked ? 'left-[18px]' : 'left-0.5')} />
-      </span>
+      <SwitchVisual checked={checked} />
     </button>
   );
 }

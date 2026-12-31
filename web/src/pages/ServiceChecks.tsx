@@ -3,7 +3,7 @@ import { api } from '../api/client';
 import type { CheckState, ServiceCheckOut, ServiceStateOut } from '../api/types';
 import { Icon } from '../components/Icon';
 import { ServiceIcon } from '../components/ServiceBadge';
-import { Button, ErrorState, PageHeader, cx } from '../components/ui';
+import { Button, ErrorState, IconButton, PageHeader, cx } from '../components/ui';
 import { SettingsCardsSkeleton, cascadeProps, useCascadeOnce } from '../components/Skeletons';
 import { fmtWhen } from '../lib/format';
 import { useHubQuery } from '../lib/query';
@@ -43,7 +43,20 @@ export function ServiceChecksPage() {
         title="Проверка сервисов"
         back="/admin"
         sub={d ? `Каждую ночь в 4:00${d.checked_at ? ` · последняя ${fmtWhen(d.checked_at)}${d.took_s != null ? `, шла ${fmtTook(d.took_s)}` : ''}` : ''}` : undefined}
-        right={<Button small icon="refresh" busy={running} onClick={() => void run()}>{running ? 'Проверяю…' : 'Проверить сейчас'}</Button>}
+        right={
+          <>
+            <Button small icon="refresh" busy={running} onClick={() => void run()} className="mr-1 max-sm:hidden">
+              {running ? 'Проверяю…' : 'Проверить сейчас'}
+            </Button>
+            <IconButton
+              icon="refresh"
+              label={running ? 'Проверяю…' : 'Проверить сейчас'}
+              busy={running}
+              onClick={() => void run()}
+              className="mr-1 sm:hidden"
+            />
+          </>
+        }
       />
       <div className="max-w-4xl px-4 lg:px-6">
         {!d ? (

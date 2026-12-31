@@ -3,7 +3,7 @@ import { api } from '../api/client';
 import type { IntegrationConnection, IntegrationGrant, IntegrationProvider } from '../api/types';
 import { Icon } from '../components/Icon';
 import { ServiceBadge, ServiceIcon, serviceName } from '../components/ServiceBadge';
-import { Button, ErrorState, Field, IconButton, Notice, PageHeader, Sheet, cx } from '../components/ui';
+import { Button, ErrorState, Field, IconButton, Notice, PageHeader, SectionCard, Sheet, cx } from '../components/ui';
 import { SettingsCardsSkeleton, cascadeProps, useCascadeOnce } from '../components/Skeletons';
 import { parseTime } from '../lib/format';
 import { isSafeHttpUrl, openExternalUrl } from '../lib/musicVideo';
@@ -47,16 +47,15 @@ function Rows({ title, rows, username, onOpen }: {
   const cascade = useCascadeOnce(rows.length > 0);
   if (!rows.length) return null;
   return (
-    <section className="space-y-2">
-      <h2 className="px-1 font-semibold">{title}</h2>
-      <ul className="overflow-hidden rounded-2xl bg-surface">
+    <SectionCard title={title} flush>
+      <ul className="divide-y divide-line/50">
         {rows.map((row, i) => {
           const cp = cascadeProps(i, cascade);
           const tariff = plan(row);
           const owner = row.owner === username ? 'Вы' : row.owner || 'Хаб';
           const access = row.provider === 'lastfm' ? 'Для всего Хаба' : row.shared ? 'Общие запросы' : 'Личный аккаунт';
           return (
-            <li key={row.id} style={cp.style} className={cx(GRID, 'relative min-h-15 border-b border-line/60 py-2.5 pl-3 pr-12 last:border-0 lg:pr-3', cp.className)}>
+            <li key={row.id} style={cp.style} className={cx(GRID, 'relative min-h-15 py-2.5 pl-4 pr-12 lg:pr-4', cp.className)}>
               <div className="flex min-w-0 items-center gap-2.5">
                 <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-fg/5">
                   <ServiceIcon service={row.provider} size={20} />
@@ -83,7 +82,7 @@ function Rows({ title, rows, username, onOpen }: {
           );
         })}
       </ul>
-    </section>
+    </SectionCard>
   );
 }
 
@@ -346,14 +345,18 @@ export function IntegrationsPage() {
   return <div className="pb-6">
     <PageHeader title="Сторонние сервисы" back="/settings?tab=services" right={<Button variant="primary" icon="plus" small onClick={() => open('picker')}>Подключить</Button>} />
     {response.error ? <ErrorState text={response.error} onRetry={() => reload()} /> : !response.data ? <SettingsCardsSkeleton cards={3} className="px-4 lg:px-6" /> : (
-      <div className="space-y-4 px-4 lg:px-6">
+      <div className="space-y-5 px-4 lg:px-6">
         {accounts.length ? <>
-          <div className={cx(GRID, 'hidden px-3 text-xs text-muted')}>
+          <div className={cx(GRID, 'hidden px-4 text-xs text-muted')}>
             <span>Сервис</span><span>Пользователь</span><span>Добавлен</span><span>Состояние</span><span />
           </div>
           <Rows title="Мои подключения" username={me.username} rows={accounts.filter((row) => !row.shared)} onOpen={(row) => open(row.provider, row)} />
           <Rows title="Доступно всем в Хабе" username={me.username} rows={accounts.filter((row) => row.shared)} onOpen={(row) => open(row.provider, row)} />
-        </> : <p className="rounded-2xl bg-surface px-4 py-6 text-center text-sm text-muted">Подключённых сервисов пока нет.</p>}
+        </> : (
+          <SectionCard>
+            <p className="py-2 text-center text-sm text-muted">Подключённых сервисов пока нет.</p>
+          </SectionCard>
+        )}
       </div>
     )}
     <Sheet open={panel !== null} onClose={() => open(null)}

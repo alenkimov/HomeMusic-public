@@ -194,7 +194,7 @@ export function SearchPage({ initialQuery, initialTab }: { initialQuery: string;
       )}
 
       {publicLink ? (
-        <div className="p-4"><Button icon="link" disabled={!online} onClick={() => navigate(`/open?url=${enc(publicLink)}`)}>Открыть ссылку Spotify</Button></div>
+        <div className="px-4 py-4 lg:px-6"><Button icon="link" disabled={!online} onClick={() => navigate(`/open?url=${enc(publicLink)}`)}>Открыть ссылку Spotify</Button></div>
       ) : !q.trim() ? (
         <RecentSearches onPick={pickRecent} />
       ) : !online && !search.data ? (
@@ -365,7 +365,7 @@ const CatalogResults = memo(function CatalogResults({ q, search, onSearchFiles }
     <div className="pb-4">
       {search.error && <ErrorState text={search.error} onRetry={search.reload} />}
       {data.errors.length > 0 && (
-        <div className="px-4 pt-2">
+        <div className="px-4 pt-2 lg:px-6">
           <Notice><ServiceText text={data.errors.join('. ')} /></Notice>
         </div>
       )}
@@ -405,7 +405,7 @@ const CatalogResults = memo(function CatalogResults({ q, search, onSearchFiles }
 
       {more.tracks.length > 0 && (
         <section aria-label="Треки">
-          <SectionTitle>Треки</SectionTitle>
+          <SectionTitle page>Треки</SectionTitle>
           <TrackTable tracks={more.tracks} numbered album>
             <TrackTableHeader numbered album />
             <VirtualRows items={more.tracks} rowKey={(t) => t.ref} render={(t, i) => (
@@ -421,7 +421,7 @@ const CatalogResults = memo(function CatalogResults({ q, search, onSearchFiles }
             </div>
           )}
           {more.failed && (
-            <div className="flex items-center justify-center gap-3 px-4 py-3 text-sm text-muted">
+            <div className="flex items-center justify-center gap-3 px-4 py-3 text-sm text-muted lg:px-6">
               Не удалось загрузить ещё
               <Button small variant="ghost" onClick={more.loadMore}>
                 Повторить
@@ -433,8 +433,8 @@ const CatalogResults = memo(function CatalogResults({ q, search, onSearchFiles }
 
       {playlists.length > 0 && (
         <section aria-label="Плейлисты">
-          <SectionTitle>Плейлисты</SectionTitle>
-          <ul className="space-y-1 px-4">
+          <SectionTitle page>Плейлисты</SectionTitle>
+          <ul className="space-y-1 px-2 lg:px-4">
             {playlists.slice(0, 6).map((p, i) => {
               const cp = cascadeProps(i, cascade);
               return (
@@ -448,7 +448,7 @@ const CatalogResults = memo(function CatalogResults({ q, search, onSearchFiles }
       )}
 
       {!empty && !search.loading && (
-        <div className="mt-4 flex flex-col items-center gap-2 border-t border-line/60 px-4 pt-5 text-center">
+        <div className="mt-4 flex flex-col items-center gap-2 border-t border-line/60 px-4 pt-5 text-center lg:px-6">
           <p className="text-xs text-muted">Не нашлась нужная версия, ремикс или бутлег?</p>
           <Button small variant="ghost" icon="search" onClick={onSearchFiles}>
             Искать в файлах
@@ -569,15 +569,17 @@ const FileResults = memo(function FileResults({ search, reuploads, onToggleReupl
 
   return (
     <div className="pb-4">
-      <div className="hm-filter-bar mb-2 px-4 lg:px-6">
-        <Segmented label="Тип файлов" value={reuploads ? 'reuploads' : 'all'}
-          onChange={(v) => onToggleReuploads(v === 'reuploads')}
-          options={[{ value: 'all', label: 'Все файлы' }, { value: 'reuploads', label: 'Перезаливы без цензуры' }]} />
+      <div className="mb-2 px-4 lg:px-6">
+        <div className="hm-filter-bar">
+          <Segmented label="Тип файлов" value={reuploads ? 'reuploads' : 'all'}
+            onChange={(v) => onToggleReuploads(v === 'reuploads')}
+            options={[{ value: 'all', label: 'Все файлы' }, { value: 'reuploads', label: 'Перезаливы без цензуры' }]} />
+        </div>
       </div>
       {search.loading && !data?.candidates.length && <SkeletonRows n={reuploads ? 4 : 6} />}
       {search.error && <ErrorState text={search.error} onRetry={search.reload} />}
       {!!data?.errors.length && (
-        <div className="px-4 pt-2">
+        <div className="px-4 pt-2 lg:px-6">
           <Notice><ServiceText text={data.errors.join('. ')} /></Notice>
         </div>
       )}
@@ -631,7 +633,7 @@ const LocalMatches = memo(function LocalMatches({ query, offline = false }: { qu
   if (matches.length) {
     return (
       <section>
-        <SectionTitle>{offline ? 'На устройстве и в библиотеке' : 'Из любимого'}</SectionTitle>
+        <SectionTitle page>{offline ? 'На устройстве и в библиотеке' : 'Из любимого'}</SectionTitle>
         <TrackTable tracks={matches}>{matches.map((t) => <TrackRow key={t.ref} track={t} queue={matches} />)}</TrackTable>
       </section>
     );
@@ -645,5 +647,5 @@ const LocalMatches = memo(function LocalMatches({ query, offline = false }: { qu
       />
     );
   }
-  return <div className="px-4 py-2 text-sm text-muted" role="status">Ищем «{query}»…</div>;
+  return <div className="px-4 py-2 text-sm text-muted lg:px-6" role="status">Ищем «{query}»…</div>;
 });

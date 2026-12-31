@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode, type Ref } from 'react';
+import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type Ref } from 'react';
 import { createPortal } from 'react-dom';
 import { directImageFallback, imageUrl } from '../lib/img';
 import { useKeptImage } from '../lib/deviceFiles';
@@ -20,10 +20,10 @@ type Variant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'danger-solid' | '
 
 const VARIANTS: Record<Variant, string> = {
   primary: 'bg-accent text-on-accent hover:brightness-[1.08] font-semibold disabled:bg-raised disabled:text-dim disabled:opacity-100',
-  secondary: 'bg-raised text-fg hover:bg-[#2d2d31]',
+  secondary: 'border border-line/70 bg-raised text-fg hover:bg-hover',
   ghost: 'text-fg hover:bg-fg/[0.08]',
   danger: 'bg-danger/15 text-danger border border-danger/30 hover:bg-danger/25 hover:border-danger/50',
-  'danger-solid': 'bg-[#c5342f] text-white hover:bg-[#d63d37] font-semibold',
+  'danger-solid': 'bg-danger-solid text-white hover:brightness-110 font-semibold',
   // the light buttons of a page's head (an artist's «Подписаться», «Все треки»)
   outline: 'border border-fg/35 text-fg font-semibold hover:border-fg/75 hover:bg-fg/[0.06]',
 };
@@ -31,8 +31,10 @@ const VARIANTS: Record<Variant, string> = {
 /** A link drawn as a `Button`: the same look (`variant`, `small`), for what leads somewhere rather than does. */
 export function buttonClass(variant: Variant = 'secondary', small = false, className?: string): string {
   return cx(
-    'inline-flex select-none items-center justify-center gap-2 rounded-full transition-[background-color,border-color,color,transform,opacity,filter] duration-150 active:scale-[0.975]',
-    small ? 'min-h-9 px-3.5 text-sm' : 'min-h-12 px-5 text-[15px]',
+    'inline-flex select-none items-center justify-center gap-2 rounded-xl transition-[background-color,border-color,color,transform,opacity,filter] duration-150 active:scale-[0.98]',
+    small
+      ? 'min-h-8.5 px-3 text-[13px] pointer-coarse:min-h-10'
+      : 'min-h-10 px-4 text-sm pointer-coarse:min-h-11',
     VARIANTS[variant],
     className,
   );
@@ -309,6 +311,43 @@ export function SectionTitle({ children, right, note, page, id }: { children: Re
   );
 }
 
+export function SectionCard({
+  title,
+  subtitle,
+  right,
+  flush = false,
+  className,
+  bodyClassName,
+  id,
+  children,
+}: {
+  title?: ReactNode;
+  subtitle?: ReactNode;
+  right?: ReactNode;
+  flush?: boolean;
+  className?: string;
+  bodyClassName?: string;
+  id?: string;
+  children: ReactNode;
+}) {
+  return (
+    <section id={id} className={cx('@container', className)}>
+      {(title || right || subtitle) && (
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2 px-1">
+          <div className="min-w-0">
+            {title && <h2 className="text-[13px] font-semibold tracking-tight text-muted">{title}</h2>}
+            {subtitle && <p className="mt-0.5 text-xs text-dim">{subtitle}</p>}
+          </div>
+          {right}
+        </div>
+      )}
+      <div className={cx('overflow-hidden rounded-2xl border border-line/70 bg-surface', !flush && 'p-4', bodyClassName)}>
+        {children}
+      </div>
+    </section>
+  );
+}
+
 // --- badges -----------------------------------------------------------------------------------
 
 /** The mark of the track that is playing now: three bars that move while it plays and stand while it is paused. */
@@ -454,12 +493,226 @@ export function Field({ label, htmlFor, children, className }: { label: string; 
   );
 }
 
+export interface UnderlineTabOption<T extends string> {
+  value: T;
+  label: string;
+  count?: number | null;
+  countSuffix?: string;
+  dot?: boolean;
+  accentCount?: boolean;
+  urgent?: boolean;
+}
+
+export function UnderlineTabs<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+  right,
+  className,
+  idPrefix,
+  panelIdPrefix,
+}: {
+  label: string;
+  value: T;
+  options: ReadonlyArray<UnderlineTabOption<T>>;
+  onChange: (v: T) => void;
+  right?: ReactNode;
+  className?: string;
+  idPrefix?: string;
+  panelIdPrefix?: string;
+}) {
+  const listRef = useRef<HTMLDivElement>(null);
+
+  const select = (v: T, el: HTMLButtonElement | null) => {
+    onChange(v);
+    el?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  };
+
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!options.length) return;
+    const idx = Math.max(0, options.findIndex((o) => o.value === value));
+    let nextIdx = -1;
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % options.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + options.length) % options.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = options.length - 1;
+    if (nextIdx < 0) return;
+    e.preventDefault();
+    const next = options[nextIdx];
+    const buttons = listRef.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+    const btn = buttons?.[nextIdx] ?? null;
+    btn?.focus();
+    select(next.value, btn);
+  };
+
+  return (
+    <div className={cx('flex items-center gap-3 border-b border-line/70', className)}>
+      <div
+        ref={listRef}
+        role="tablist"
+        aria-label={label}
+        onKeyDown={onKeyDown}
+        className="no-scrollbar flex min-w-0 flex-1 items-center gap-5 overflow-x-auto overscroll-x-contain sm:gap-7"
+      >
+        {options.map((opt, idx) => {
+          const active = value === opt.value || (!options.some((o) => o.value === value) && idx === 0);
+          return (
+            <button
+              key={opt.value}
+              id={idPrefix ? `${idPrefix}-${opt.value}` : undefined}
+              type="button"
+              role="tab"
+              tabIndex={active ? 0 : -1}
+              aria-selected={active}
+              aria-controls={panelIdPrefix ? `${panelIdPrefix}-${opt.value}` : undefined}
+              onClick={(e) => select(opt.value, e.currentTarget)}
+              className={cx(
+                'relative inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap text-sm font-medium transition-colors duration-150',
+                'after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:border-b-2 after:content-[""]',
+                active
+                  ? 'text-fg after:border-accent'
+                  : 'text-muted after:border-transparent hover:text-fg/90',
+              )}
+            >
+              {opt.dot && <span className="h-2 w-2 rounded-full bg-accent" aria-hidden="true" />}
+              <span>{opt.label}</span>
+              {opt.count != null && (
+                <span
+                  className={cx(
+                    'rounded-full px-1.5 py-0.5 text-[11px] font-semibold leading-none tabular-nums',
+                    opt.urgent && opt.count > 0
+                      ? 'bg-warn/16 text-warn'
+                      : opt.accentCount && opt.count > 0
+                        ? 'bg-accent/15 text-accent'
+                        : active
+                          ? 'bg-fg/12 text-fg'
+                          : 'bg-fg/[0.06] text-muted',
+                  )}
+                >
+                  {opt.count}
+                  {opt.countSuffix}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+      {right && <div className="shrink-0 pb-1">{right}</div>}
+    </div>
+  );
+}
+
+export interface ChoiceOption<T extends string> {
+  value: T;
+  label: ReactNode;
+  count?: number | null;
+  urgent?: boolean;
+  disabled?: boolean;
+}
+
+export function ChoicePills<T extends string>({
+  value,
+  options,
+  onChange,
+  label,
+  after,
+  wrap = false,
+  role = 'group',
+  className,
+}: {
+  value: T | null | '';
+  options: ReadonlyArray<ChoiceOption<T>>;
+  onChange: (v: T) => void;
+  label: string;
+  after?: ReactNode;
+  wrap?: boolean;
+  role?: 'tablist' | 'radiogroup' | 'group';
+  className?: string;
+}) {
+  const listRef = useRef<HTMLDivElement>(null);
+  const itemRole = role === 'tablist' ? 'tab' : role === 'radiogroup' ? 'radio' : undefined;
+  const roving = itemRole === 'tab' || itemRole === 'radio';
+  const enabledOptions = options.filter((o) => !o.disabled);
+
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!roving || !enabledOptions.length) return;
+    const cur = Math.max(0, enabledOptions.findIndex((o) => o.value === value));
+    let nextIdx = -1;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') nextIdx = (cur + 1) % enabledOptions.length;
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') nextIdx = (cur - 1 + enabledOptions.length) % enabledOptions.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = enabledOptions.length - 1;
+    if (nextIdx < 0) return;
+    e.preventDefault();
+    const target = enabledOptions[nextIdx];
+    const domIdx = options.findIndex((o) => o.value === target.value);
+    const buttons = listRef.current?.querySelectorAll<HTMLButtonElement>(`[role="${itemRole}"]`);
+    buttons?.[domIdx]?.focus();
+    onChange(target.value);
+  };
+
+  const hasActive = options.some((o) => !o.disabled && o.value === value);
+  const firstEnabledIdx = options.findIndex((o) => !o.disabled);
+
+  return (
+    <div
+      ref={listRef}
+      role={role}
+      aria-label={label}
+      onKeyDown={roving ? onKeyDown : undefined}
+      className={cx(
+        'flex min-w-0 max-w-full gap-1.5',
+        wrap ? 'flex-wrap' : 'no-scrollbar overflow-x-auto overscroll-x-contain',
+        className,
+      )}
+    >
+      {options.map((o, idx) => {
+        const active = value === o.value;
+        const tabStop = !roving ? undefined : active || (!hasActive && idx === firstEnabledIdx) ? 0 : -1;
+        return (
+          <button
+            key={o.value}
+            type="button"
+            role={itemRole}
+            tabIndex={tabStop}
+            aria-selected={itemRole === 'tab' ? active : undefined}
+            aria-checked={itemRole === 'radio' ? active : undefined}
+            aria-pressed={!itemRole ? active : undefined}
+            disabled={o.disabled}
+            onClick={() => onChange(o.value)}
+            className={cx(
+              'inline-flex min-h-8.5 shrink-0 items-center justify-center gap-1.5 rounded-lg px-3 text-[13px] transition-[background-color,color,box-shadow,transform] duration-150 active:scale-[0.98] disabled:pointer-events-none disabled:opacity-45 pointer-coarse:min-h-10',
+              active
+                ? o.urgent
+                  ? 'bg-danger/18 font-semibold text-danger ring-1 ring-inset ring-danger/50'
+                  : 'bg-accent/16 font-semibold text-accent ring-1 ring-inset ring-accent/45'
+                : o.urgent
+                  ? 'bg-danger/10 text-danger ring-1 ring-inset ring-danger/30 hover:bg-danger/18'
+                  : 'bg-raised/90 text-muted ring-1 ring-inset ring-line/60 hover:bg-hover hover:text-fg',
+            )}
+          >
+            <span>{o.label}</span>
+            {o.count != null && (
+              <span className={cx('text-[11.5px] tabular-nums', active || o.urgent ? 'opacity-85' : 'text-dim')}>
+                {o.count}
+              </span>
+            )}
+          </button>
+        );
+      })}
+      {after}
+    </div>
+  );
+}
+
 export function Segmented<T extends string>({
   value,
   options,
   onChange,
   label,
   after,
+  wrap = false,
 }: {
   value: T;
   /** `count`: a number after the name; `urgent`: what needs doing at once, in red */
@@ -469,29 +722,63 @@ export function Segmented<T extends string>({
   label: string;
   /** one more thing in the row, after the choices (it scrolls with them) */
   after?: ReactNode;
+  wrap?: boolean;
+}) {
+  return <ChoicePills value={value} options={options} onChange={onChange} label={label} after={after} wrap={wrap} />;
+}
+
+export function SwitchVisual({ checked, disabled, className }: { checked: boolean; disabled?: boolean; className?: string }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={cx(
+        'relative inline-flex h-6 w-10 shrink-0 rounded-full border transition-colors duration-150',
+        checked ? 'border-accent bg-accent' : 'border-line/80 bg-raised',
+        disabled && 'opacity-45',
+        className,
+      )}
+    >
+      <span
+        className={cx(
+          'pointer-events-none absolute top-0.5 size-4.5 rounded-full transition-transform duration-150',
+          checked ? 'translate-x-[17px] bg-on-accent' : 'translate-x-0.5 bg-fg/85',
+        )}
+      />
+    </span>
+  );
+}
+
+export function Switch({
+  checked,
+  onChange,
+  label,
+  disabled,
+  id,
+  className,
+}: {
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  label?: string;
+  disabled?: boolean;
+  id?: string;
+  className?: string;
 }) {
   return (
-    <div role="tablist" aria-label={label} className="no-scrollbar flex min-w-0 max-w-full gap-2 overflow-x-auto overscroll-x-contain">
-      {options.map((o) => (
-        <button
-          key={o.value}
-          type="button"
-          role="tab"
-          aria-selected={value === o.value}
-          onClick={() => onChange(o.value)}
-          className={cx(
-            'min-h-9 shrink-0 rounded-full px-4 text-sm transition-[background-color,color,transform,filter] duration-150 active:scale-[0.97]',
-            value === o.value
-              ? o.urgent ? 'bg-danger font-semibold text-white hover:brightness-[1.08]' : 'bg-accent font-semibold text-on-accent hover:brightness-[1.08]'
-              : o.urgent ? 'bg-danger/15 text-danger hover:bg-danger/25' : 'bg-raised text-fg hover:bg-[#2d2d31]',
-          )}
-        >
-          {o.label}
-          {o.count != null && <span className={cx('pl-1.5 tabular-nums', value === o.value || o.urgent ? 'opacity-75' : 'text-dim')}>{o.count}</span>}
-        </button>
-      ))}
-      {after}
-    </div>
+    <button
+      id={id}
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={cx(
+        'inline-flex shrink-0 items-center justify-center rounded-full py-1 disabled:pointer-events-none pointer-coarse:min-h-11 pointer-coarse:min-w-11',
+        className,
+      )}
+    >
+      <SwitchVisual checked={checked} disabled={disabled} />
+    </button>
   );
 }
 

@@ -8,7 +8,7 @@ import { api } from '../api/client';
 import type { QualityRow } from '../api/types';
 import { fileTaken } from '../lib/listen';
 import { Icon } from '../components/Icon';
-import { Button, Empty, ErrorState, PageHeader, ProgressBar, SkeletonRows, cx, Segmented } from '../components/ui';
+import { Button, Empty, ErrorState, PageHeader, ProgressBar, SkeletonRows, UnderlineTabs, cx } from '../components/ui';
 import { fmtDuration, tracksWord } from '../lib/format';
 import { ServiceBadge, ServiceText, serviceName } from '../components/ServiceBadge';
 import { SourceStatuses } from '../components/SourceStatuses';
@@ -44,7 +44,7 @@ const TABS: [Tab, string][] = [
   ['queue', 'В очереди'],
 ];
 const tabOf = (r: QualityRow): Tab => (r.state === 'found' ? 'found' : r.state === 'replaced' ? 'replaced' : r.state === 'queued' || r.state === 'searching' ? 'queue' : 'none');
-const fileWords = (codec?: string | null, kbps?: number | null) => [codec ? codec.toUpperCase() : null, kbps ? String(kbps) : null].filter(Boolean).join(' ') || '—';
+const fileWords = (codec?: string | null, kbps?: number | null) => [codec ? codec.toUpperCase() : null, kbps ? `${Math.round(kbps)} кбит/с` : null].filter(Boolean).join(' ') || '—';
 
 export function QualityPage() {
   const res = useHubQuery({ queryKey: qk.system.quality(), queryFn: (s) => api.quality(s) });
@@ -172,15 +172,23 @@ export function QualityPage() {
             weak === 0 && <Empty icon="check" title="Слабых файлов нет" text="Здесь появляются треки, файл которых слышно: MP3 ниже 192 кбит/с и подобные." />
           ) : (
             <>
-              <div className="flex flex-wrap items-center gap-2 px-4 pb-3 lg:px-6">
-                <div className="hm-filter-bar min-w-0 flex-1 basis-96">
-                  <Segmented<Tab> label="Раздел" value={at} onChange={(next) => { setOpen(undefined); setTab(next); }} options={TABS.map(([id, label]) => ({ value: id, label, count: byTab[id].length }))} />
-                </div>
-                {at === 'found' && shown.length > 1 && (
-                  <Button small busy={busy === 'all'} onClick={takeAll}>
-                    Заменить все {shown.length}
-                  </Button>
-                )}
+              <div className="mb-3 px-4 lg:px-6">
+                <UnderlineTabs<Tab>
+                  label="Раздел"
+                  value={at}
+                  onChange={(next) => { setOpen(undefined); setTab(next); }}
+                  options={TABS.map(([id, label]) => ({
+                    value: id,
+                    label,
+                    count: byTab[id].length,
+                    urgent: id === 'found',
+                  }))}
+                  right={at === 'found' && shown.length > 1 ? (
+                    <Button small busy={busy === 'all'} onClick={takeAll}>
+                      Заменить все {shown.length}
+                    </Button>
+                  ) : undefined}
+                />
               </div>
               {at === 'found' && shown.length > 0 && (
                 <p className="px-4 pb-2 text-xs text-muted lg:px-6">Переключайте A и B на одном месте песни. Через неделю останется ваш файл, если ничего не выбрать.</p>

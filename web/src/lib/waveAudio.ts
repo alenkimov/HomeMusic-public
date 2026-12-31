@@ -1,5 +1,5 @@
 import { isAudioGraphAttached, readAudioGraphRms } from './audioGraph';
-import { isDesktop } from './desktop';
+import { hasFinePointer } from './desktop';
 
 /** Smoothed-loudness source for the «Моя волна» glow (`components/WaveGlow.tsx`): an
  * `AnalyserNode` on the page player's audio elements (`createMediaElementSource`). Once connected, the sound of an element
@@ -14,7 +14,7 @@ import { isDesktop } from './desktop';
 const FLAG = 'hm-wave-audio';
 
 export function loudnessEnabled(): boolean {
-  if (!isDesktop() || typeof AudioContext === 'undefined') return false;
+  if (!hasFinePointer() || typeof AudioContext === 'undefined') return false;
   try {
     if (localStorage.getItem(FLAG) === '0') return false;
   } catch { /* storage unavailable: the default below */ }

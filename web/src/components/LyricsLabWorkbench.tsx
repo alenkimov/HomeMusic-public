@@ -3,7 +3,8 @@ import { api } from '../api/client';
 import { Icon } from './Icon';
 import { KaraokeCompareColumn, LabTimingLayersBar, fmtClockMs } from './LyricsLabStage';
 import { ServiceBadge } from './ServiceBadge';
-import { Badge, Button, Cover, Loading, Segmented, Spinner, cx } from './ui';
+import { Badge, Button, ChoicePills, Cover, Loading, Spinner, cx } from './ui';
+import { pctLabel } from '../lib/format';
 import { toggle } from '../lib/listen';
 import { KIND_LABEL, type LabSearchHit, type LabVerdict, type LyricLabItem, type LyricLabOverview } from '../lib/lyrics';
 import { invalidateLyrics } from '../lib/trackLyrics';
@@ -136,7 +137,7 @@ export function useLyricsLabActions({
   const toggleAutoV2 = async (enabled: boolean) => {
     if (enabled && !(await confirmDialog({
       title: 'Включить автоэталон v2 для всей медиатеки?',
-      body: 'Новые треки будут сразу проходить через судью текстов и очистку рекламы, фоновый GPU-анализ разблокирует обновление построчных треков до пословного караоке MMS_FA, а у обычных слушателей в плеере останется лаконичное окно «Свой текст».',
+      body: 'Новые треки будут сразу проходить через судью текстов и очистку рекламы, фоновый анализ на видеокарте обновит построчные треки до караоке по словам, а у слушателей в плеере останется лаконичное окно «Свой текст».',
       okLabel: 'Включить для всех',
     }))) return;
     await runAction('auto-v2', () => api.lyricsLabAutoV2(enabled), (r) => {
@@ -160,9 +161,9 @@ export function LabSummaryCards({
   busyAction: string | null;
   onToggleAutoV2: (enabled: boolean) => void;
 }) {
-  const wordPct = data.stats.total_filed > 0 ? Math.round((data.stats.word_count / data.stats.total_filed) * 100) : 0;
+  const wordPct = pctLabel(data.stats.word_count, data.stats.total_filed);
   const totalLab = data.items.length;
-  const donePct = totalLab > 0 ? Math.round((data.ready_count / totalLab) * 100) : 0;
+  const donePct = pctLabel(data.ready_count, totalLab);
 
   return (
     <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
@@ -171,7 +172,7 @@ export function LabSummaryCards({
         <div className="mt-1 text-xl font-bold tabular-nums">
           {data.stats.word_count.toLocaleString('ru-RU')}{' '}
           <span className="text-sm font-normal text-muted">
-            из {data.stats.total_filed.toLocaleString('ru-RU')} ({wordPct}%)
+            из {data.stats.total_filed.toLocaleString('ru-RU')} ({wordPct})
           </span>
         </div>
         <div className="mt-1 text-xs tabular-nums text-dim">
@@ -180,7 +181,7 @@ export function LabSummaryCards({
       </div>
 
       <div className="card p-3.5">
-        <div className="text-xs text-muted">Готовы к доразметке MMS_FA</div>
+        <div className="text-xs text-muted">Готовы к пословной разметке</div>
         <div className="mt-1 text-xl font-bold tabular-nums text-accent">
           {data.stats.locked_synced_count.toLocaleString('ru-RU')} <span className="text-sm font-normal text-muted">треков</span>
         </div>
@@ -198,7 +199,7 @@ export function LabSummaryCards({
           {(data.both_bad_count ?? 0) > 0 && <Badge tone="warn">Оба мимо: {data.both_bad_count}</Badge>}
         </div>
         <div className="mt-1 text-xs text-dim">
-          {isRunning ? `В очереди: ${data.queued_count} (${donePct}%)` : 'Фоновая очередь свободна'}
+          {isRunning ? `В очереди: ${data.queued_count} (${donePct})` : 'Фоновая очередь свободна'}
         </div>
       </div>
 
@@ -254,7 +255,7 @@ export function LabStandToolbar({
   onAddCustomTrack: (hit: LabSearchHit) => void;
 }) {
   const totalLab = data.items.length;
-  const donePct = totalLab > 0 ? Math.round((data.ready_count / totalLab) * 100) : 0;
+  const barPct = totalLab > 0 ? Math.min(100, (data.ready_count / totalLab) * 100) : 0;
 
   return (
     <div className="card space-y-3 p-3.5">
@@ -321,39 +322,27 @@ export function LabStandToolbar({
         <div className="space-y-1.5 rounded-xl bg-accent/10 px-3 py-2 text-xs">
           <div className="flex items-center justify-between gap-2">
             <span className="flex items-center gap-2 font-medium text-fg">
-              <Spinner size={14} /> Идёт теневая сверка сервисов и пословная разметка MMS_FA на видеокарте…
+              <Spinner size={14} /> Идёт теневая сверка сервисов и пословная разметка по вокалу на видеокарте…
             </span>
             <span className="tabular-nums text-accent">{data.ready_count} / {totalLab}</span>
           </div>
           <div className="h-1.5 overflow-hidden rounded-full bg-fg/10">
-            <div className="h-full rounded-full bg-accent transition-[width] duration-300" style={{ width: `${donePct}%` }} />
+            <div className="h-full rounded-full bg-accent transition-[width] duration-300" style={{ width: `${barPct}%` }} />
           </div>
         </div>
       )}
 
-      <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Корзины проблем">
-        {BUCKET_CHIPS.map(([id, label]) => {
-          const count = id === 'all' ? data.items.length : data.items.filter((x: LyricLabItem) => x.bucket === id).length;
-          if (id === 'custom' && count === 0) return null;
-          const on = bucket === id;
-          return (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={on}
-              onClick={() => onBucketChange(id)}
-              className={cx(
-                'inline-flex min-h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium transition-colors',
-                on ? 'bg-fg text-bg' : 'bg-fg/[0.07] text-muted hover:bg-fg/12 hover:text-fg',
-              )}
-            >
-              <span>{label}</span>
-              <span className={cx('tabular-nums', on ? 'text-bg/75' : 'text-dim')}>{count}</span>
-            </button>
-          );
-        })}
-      </div>
+      <ChoicePills<BucketFilter>
+        wrap
+        label="Корзины проблем"
+        value={bucket}
+        onChange={onBucketChange}
+        options={BUCKET_CHIPS.map(([id, label]) => ({
+          value: id,
+          label,
+          count: id === 'all' ? data.items.length : data.items.filter((x: LyricLabItem) => x.bucket === id).length,
+        })).filter((o) => o.value !== 'custom' || (o.count ?? 0) > 0)}
+      />
     </div>
   );
 }
@@ -536,7 +525,7 @@ export function LabTrackInspector({
       </div>
 
       {!desktop && (
-        <Segmented
+        <ChoicePills
           label="Режим сравнения"
           value={mobileSide}
           onChange={onMobileSideChange}

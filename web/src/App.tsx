@@ -171,7 +171,7 @@ const LISTENING_ROUTES: RouteDef[] = [
   ['/stats', 'more', () => <StatsPage />, 'text'],
   ['/history', 'more', () => <HistoryPage />],
   ['/hidden', 'more', () => <HiddenPage />, 'text'],
-  ['/trash', 'more', () => <FilesPage key="trash" trash />],
+  ['/trash', 'more', () => <FilesPage key="trash" trash />, 'wide'],
   ['/offline', 'more', () => <OfflinePage />, 'text'],
   ['/subscriptions', 'library', () => <SubscriptionsPage />],
   ['/discoveries', 'library', () => <ForYouPage key="weekly" kind="weekly" />],
@@ -199,16 +199,16 @@ const ROUTES: RouteDef[] = [
   ['/taste', 'search', () => <TastePage />, 'text'],
   ['/map/:ref', 'search', (p) => <ArtistMapPage refId={p.ref} />],
   ['/map', 'search', () => <ArtistMapPage />],
-  ['/downloads', 'downloads', () => <DownloadsPage />],
+  ['/downloads', 'downloads', () => <DownloadsPage />, 'wide'],
   ['/downloads/:id', 'downloads', (p) => <DownloadDetailPage key={p.id} id={Number(p.id)} />, 'wide'],
   ['/library/search', 'library', () => <LibrarySearchPage />],
   ['/library', 'library', () => <LibraryPage />],
-  ['/files', 'more', () => <FilesPage key="files" />],
-  ['/tidy/journal', 'more', () => <TidyJournalPage />],
-  ['/tidy/trust', 'more', () => <TidyTrustPage />],
-  ['/tidy', 'more', () => <TidyPage />],
-  ['/quality', 'more', () => <QualityPage />],
-  ['/upload', 'more', () => <UploadPage />],
+  ['/files', 'more', () => <FilesPage key="files" />, 'wide'],
+  ['/tidy/journal', 'more', () => <TidyJournalPage />, 'wide'],
+  ['/tidy/trust', 'more', () => <TidyTrustPage />, 'wide'],
+  ['/tidy', 'more', () => <TidyPage />, 'wide'],
+  ['/quality', 'more', () => <QualityPage />, 'wide'],
+  ['/upload', 'more', () => <UploadPage />, 'wide'],
   ['/playlists', 'library', () => <PlaylistsPage />],
   ['/file/:id', 'library', (p) => <EntityHistoryPage key={`track:${p.id}`} kind="track" id={Number(p.id)} />, 'text'],
   ['/history/:kind/:id', 'library', (p) => {
@@ -661,7 +661,7 @@ export function App() {
   const panel = desktop && !playerPage;
   const viewKey = (background ?? route).path;
   // a computer's page fills the panel unless its route says otherwise (`Width`); a phone's is a phone's column
-  const width = playerPage ? '' : !panel ? 'max-w-(--app-w)' : resolved?.width === 'text' ? 'max-w-(--app-w)' : resolved?.width === 'wide' ? 'max-w-6xl' : '';
+  const width = playerPage ? '' : !panel ? 'max-w-(--app-w)' : resolved?.width === 'text' ? 'max-w-(--text-w)' : resolved?.width === 'wide' ? 'max-w-6xl' : '';
   return (
     <SessionContext.Provider key={me.id} value={{ me, logout, refresh }}>
       <LibraryVisits />

@@ -51,6 +51,114 @@ function dayTitle(day: string): string {
 /** What a row plays: the library's track, a catalog one by its ref, or nothing (a line of another service's history
  * the library has not got). */
 const playable = (x: HistoryItem): ListenTrack | null => (x.track ? listenTrack(x.track) : x.ref ? { ref: x.ref, title: x.title, artist: x.artist } : null);
+const DESKTOP_COLS = 'grid grid-cols-[3rem_minmax(0,1.5fr)_minmax(0,1fr)_7.5rem_7rem] items-center gap-3';
+
+function groupByDay(items: readonly HistoryItem[]): Array<{ day: string; rows: Array<{ item: HistoryItem; index: number }> }> {
+  const groups: Array<{ day: string; rows: Array<{ item: HistoryItem; index: number }> }> = [];
+  items.forEach((item, index) => {
+    const last = groups[groups.length - 1];
+    if (last && last.day === item.day) last.rows.push({ item, index });
+    else groups.push({ day: item.day, rows: [{ item, index }] });
+  });
+  return groups;
+}
+
+function HistoryRow({
+  item: x,
+  desktop,
+  playing,
+  cascade,
+  onPlay,
+  onForget,
+}: {
+  item: HistoryItem;
+  desktop: boolean;
+  playing: string | null;
+  cascade: ReturnType<typeof cascadeProps>;
+  onPlay: (item: HistoryItem) => void;
+  onForget: (item: HistoryItem) => Promise<void>;
+}) {
+  const t = playable(x);
+  const on = !!t && t.ref === playing;
+  const share = x.duration_ms ? Math.min(1, x.ms / x.duration_ms) : x.finished ? 1 : 0;
+  const from = x.from ? (
+    x.from_to ? (
+      <Link to={x.from_to} onClick={(e) => e.stopPropagation()} className="hover:text-fg hover:underline">
+        {x.from}
+      </Link>
+    ) : (
+      x.from
+    )
+  ) : null;
+  const sub = desktop ? x.artist : (
+    <>
+      {x.artist && <>{x.artist} · </>}
+      <span className="tabular-nums">{clock(x.ts)}</span>
+      {!x.finished && (
+        <> · <span className="text-warn" title="Пропущен на этой секунде">{fmtDuration(Math.round(x.ms / 1000))}</span></>
+      )}
+      {x.from && !x.from_to && <> · {x.from}</>}
+    </>
+  );
+  const name = (
+    <TrackCell
+      track={{ title: x.title, cover: x.track?.cover_small_url || x.track?.cover_url, identity: x.track ?? x, mark: x.track?.owned ? x.track.library_track_id : null }}
+      size={desktop ? 40 : 48}
+      playing={on}
+      sub={sub}
+    />
+  );
+  // the track's own menu, with «Убрать из истории» among its lines
+  const menu = x.track ? menuTrackOfOut(x.track) : t ? menuTrackOf(t) : null;
+  const extra = [{ icon: 'x' as const, label: 'Убрать из истории', shortcut: 'Del', onClick: () => void onForget(x) }];
+  const tools = (
+    <span className="flex shrink-0 items-center justify-end" onClick={(e) => e.stopPropagation()}>
+      {!desktop && x.from && x.from_to && (
+        <Link to={x.from_to} className="mr-1 max-w-28 truncate rounded-md bg-fg/[0.06] px-2 py-1 text-[11px] text-muted hover:text-fg">
+          {x.from}
+        </Link>
+      )}
+      {x.track && <SaveButton songId={x.track.nd_song_id} refId={x.track.ref} listKey={tagKey(x.track)} title={x.title} data={{ ...x.track }} className="!w-9" />}
+      {(desktop || !menu) && <IconButton icon="x" size={16} label="Убрать из истории" onClick={() => void onForget(x)} className="!w-9 text-dim hover:text-danger" />}
+      {menu && <TrackMenuButton track={menu} extra={extra} className="!w-9" />}
+    </span>
+  );
+  return (
+    <div className={cascade.className} style={cascade.style}>
+      <div
+        {...(menu ? menuPressProps((at) => openTrackMenu({ track: menu, extra, at })) : {})}
+        onClick={(e) => {
+          if (t && !(e.target instanceof Element && e.target.closest('a, button'))) onPlay(x);
+        }}
+        title={t ? undefined : 'Этого трека нет в библиотеке'}
+        className={cx('mx-2 rounded-lg px-2 lg:px-4', t && 'cursor-pointer hover:bg-fg/5', !x.finished && 'opacity-55', desktop ? cx(DESKTOP_COLS, 'min-h-12') : 'flex min-h-14 items-center gap-2')}
+      >
+        {desktop && <span className="shrink-0 text-xs tabular-nums text-dim">{clock(x.ts)}</span>}
+        {t ? (
+          <button
+            type="button"
+            onClick={() => onPlay(x)}
+            className={cx('min-w-0 text-left', !desktop && 'flex-1')}
+          >
+            {name}
+          </button>
+        ) : (
+          desktop ? name : <span className="min-w-0 flex-1">{name}</span>
+        )}
+        {desktop && <span className="truncate text-sm text-muted">{from}</span>}
+        {desktop && (
+          <span className="flex items-center gap-2 text-xs tabular-nums text-muted" title={x.finished ? 'Дослушан' : 'Пропущен'}>
+            <span className="relative h-1 flex-1 overflow-hidden rounded-full bg-fg/15">
+              <span className={cx('absolute inset-y-0 left-0 rounded-full', x.finished ? 'bg-accent' : 'bg-warn')} style={{ width: `${Math.round(share * 100)}%` }} />
+            </span>
+            {fmtDuration(Math.round(x.ms / 1000))}
+          </span>
+        )}
+        {tools}
+      </div>
+    </div>
+  );
+}
 
 export function HistoryPage() {
   const desktop = useWideTable();
@@ -116,7 +224,7 @@ export function HistoryPage() {
     const t = playable(x);
     if (t) listen(t, tracks, 'history');
   };
-  const cols = 'grid grid-cols-[3rem_minmax(0,1.5fr)_minmax(0,1fr)_7.5rem_7rem] items-center gap-3';
+  const dayGroups = groupByDay(items);
 
   return (
     <div>
@@ -134,84 +242,37 @@ export function HistoryPage() {
         <Empty icon="history" title={dq || show !== 'all' ? 'Ничего не нашлось' : 'Истории пока нет'} text={dq || show !== 'all' ? 'Попробуйте другой запрос или фильтр.' : 'Здесь появится всё, что вы слушаете, по порядку.'} />
       ) : (
         <div className="pb-4">
-          {items.map((x, i) => {
-            const head = i === 0 || items[i - 1].day !== x.day;
-            const total = data.days[x.day];
-            const t = playable(x);
-            const on = !!t && t.ref === playing;
-            const share = x.duration_ms ? Math.min(1, x.ms / x.duration_ms) : x.finished ? 1 : 0;
-            const from = x.from ? (
-              x.from_to ? (
-                <Link to={x.from_to} onClick={(e) => e.stopPropagation()} className="hover:text-fg hover:underline">
-                  {x.from}
-                </Link>
-              ) : (
-                x.from
-              )
-            ) : null;
-            const name = (
-              <TrackCell
-                track={{ title: x.title, cover: x.track?.cover_small_url || x.track?.cover_url, identity: x.track ?? x, mark: x.track?.owned ? x.track.library_track_id : null }}
-                size={desktop ? 40 : 48}
-                playing={on}
-                sub={<>{x.artist}{!desktop && from && <> · {from}</>}</>}
-              />
-            );
-            // the track's own menu, with «Убрать из истории» among its lines
-            const menu = x.track ? menuTrackOfOut(x.track) : t ? menuTrackOf(t) : null;
-            const extra = [{ icon: 'x' as const, label: 'Убрать из истории', shortcut: 'Del', onClick: () => void forget(x) }];
-            const tools = (
-              <span className="flex shrink-0 items-center justify-end" onClick={(e) => e.stopPropagation()}>
-                {x.track && <SaveButton songId={x.track.nd_song_id} refId={x.track.ref} listKey={tagKey(x.track)} title={x.title} data={{ ...x.track }} className="!w-9" />}
-                <IconButton icon="x" size={16} label="Убрать из истории" onClick={() => void forget(x)} className="!w-9 text-dim hover:text-danger" />
-                {menu && <TrackMenuButton track={menu} extra={extra} className="!w-9" />}
-              </span>
-            );
-            const cp = cascadeProps(i, cascade);
+          {dayGroups.map((group) => {
+            const total = data.days[group.day];
             return (
-              <div key={x.uid} className={cp.className} style={cp.style}>
-                {head && (
-                  <>
-                    <div className="flex items-baseline justify-between px-4 pb-1.5 pt-5 lg:px-6">
-                      <h2 className="text-[13px] font-semibold uppercase tracking-wide text-muted">{dayTitle(x.day)}</h2>
-                      {total && <span className="text-xs text-dim">{tracksWord(total.count)} · {fmtLength(Math.round(total.ms / 1000))}</span>}
+              <section key={group.day}>
+                <div className="sticky top-[calc(var(--page-top)+var(--hm-page-bar-height))] z-10 bg-bg pb-1">
+                  <div className="flex items-baseline justify-between px-4 pb-1.5 pt-5 lg:px-6">
+                    <h2 className="text-[13px] font-semibold uppercase tracking-wide text-muted">{dayTitle(group.day)}</h2>
+                    {total && <span className="text-xs text-dim">{tracksWord(total.count)} · {fmtLength(Math.round(total.ms / 1000))}</span>}
+                  </div>
+                  {desktop && (
+                    <div className={cx(DESKTOP_COLS, 'mx-2 h-8 border-b border-line/60 px-4 text-xs text-dim')}>
+                      <span>Время</span>
+                      <span>Название</span>
+                      <span>Откуда</span>
+                      <span>Слушал</span>
+                      <span />
                     </div>
-                    {desktop && (
-                      <div className={cx(cols, 'mx-2 mb-1 h-8 border-b border-line/60 px-4 text-xs text-dim')}>
-                        <span>Время</span>
-                        <span>Название</span>
-                        <span>Откуда</span>
-                        <span>Слушал</span>
-                        <span />
-                      </div>
-                    )}
-                  </>
-                )}
-                <div
-                  {...(menu ? menuPressProps((at) => openTrackMenu({ track: menu, extra, at })) : {})}
-                  role={t ? 'button' : undefined}
-                  tabIndex={t ? 0 : undefined}
-                  onClick={() => play(x)}
-                  onKeyDown={(e) => e.key === 'Enter' && play(x)}
-                  title={t ? undefined : 'Этого трека нет в библиотеке'}
-                  className={cx('mx-2 rounded-lg px-2 lg:px-4', t && 'cursor-pointer hover:bg-fg/5', !x.finished && 'opacity-55', desktop ? cx(cols, 'min-h-12') : 'flex min-h-14 items-center gap-3')}
-                >
-                  <span className={cx('shrink-0 text-xs tabular-nums text-dim', !desktop && 'w-9')}>{clock(x.ts)}</span>
-                  {desktop ? name : <span className="min-w-0 flex-1">{name}</span>}
-                  {desktop && <span className="truncate text-sm text-muted">{from}</span>}
-                  {desktop ? (
-                    <span className="flex items-center gap-2 text-xs tabular-nums text-muted" title={x.finished ? 'Дослушан' : 'Пропущен'}>
-                      <span className="relative h-1 flex-1 overflow-hidden rounded-full bg-fg/15">
-                        <span className={cx('absolute inset-y-0 left-0 rounded-full', x.finished ? 'bg-accent' : 'bg-warn')} style={{ width: `${Math.round(share * 100)}%` }} />
-                      </span>
-                      {fmtDuration(Math.round(x.ms / 1000))}
-                    </span>
-                  ) : (
-                    !x.finished && <span className="shrink-0 text-[11px] tabular-nums text-warn" title="Пропущен на этой секунде">{fmtDuration(Math.round(x.ms / 1000))}</span>
                   )}
-                  {tools}
                 </div>
-              </div>
+                {group.rows.map(({ item, index }) => (
+                  <HistoryRow
+                    key={item.uid}
+                    item={item}
+                    desktop={desktop}
+                    playing={playing}
+                    cascade={cascadeProps(index, cascade)}
+                    onPlay={play}
+                    onForget={forget}
+                  />
+                ))}
+              </section>
             );
           })}
           <div ref={end} className="flex h-12 items-center justify-center text-muted">

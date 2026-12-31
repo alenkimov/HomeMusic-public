@@ -89,11 +89,7 @@ export function TastePage() {
   const toggle = (a: { ref: string; name: string }) => {
     const existingRef = findPickedArtistRef(picked, a);
     if (existingRef !== undefined) {
-      if (picked.size >= PICK_MAX) {
-      toast(`Можно отметить не более ${PICK_MAX} исполнителей`, 'info');
-      return;
-    }
-    const targetKey = artistIdentityKey(a.name);
+      const targetKey = artistIdentityKey(a.name);
       setPicked((prev) => {
         const next = new Map(prev);
         next.delete(existingRef);

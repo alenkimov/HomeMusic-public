@@ -1,6 +1,6 @@
 import { LIST_RAIL_STYLES, setListRailStyle, useListRailStyle, type ListRailStyle } from '../lib/appearance';
 import { Icon } from './Icon';
-import { cx } from './ui';
+import { SectionCard, cx } from './ui';
 
 const LIST_RAIL_OPTIONS: ReadonlyArray<{
   value: ListRailStyle;
@@ -33,7 +33,7 @@ function ListRailMiniPreview({ mode }: { mode: ListRailStyle }) {
   ];
 
   return (
-    <div className="relative flex h-28 w-full flex-col justify-between overflow-hidden rounded-xl border border-line/50 bg-[#0e0e11] p-2">
+    <div className="relative flex h-28 w-full flex-col justify-between overflow-hidden rounded-lg bg-[#0e0e11] p-2">
       <div className="flex items-center justify-between px-1">
         <span className="flex items-center gap-1 text-muted">
           <Icon name="back" size={10} />
@@ -97,17 +97,14 @@ export function ListRailStyleSection() {
   const options = LIST_RAIL_STYLES.map((id) => LIST_RAIL_OPTIONS.find((opt) => opt.value === id)!);
 
   return (
-    <div className="space-y-2.5 rounded-2xl border border-line/70 bg-surface p-3.5">
-      <div>
-        <div className="text-[15px] font-semibold leading-snug text-fg">Быстрая шкала справа в списках</div>
-        <p className="text-xs text-muted">
-          Переход по годам и буквам при прокрутке длинных плейлистов и медиатеки
-        </p>
-      </div>
+    <SectionCard
+      title="Быстрая шкала справа в списках"
+      subtitle="Переход по годам и буквам при прокрутке длинных плейлистов и медиатеки"
+    >
       <div
         role="radiogroup"
         aria-label="Быстрая шкала справа в списках"
-        className="grid grid-cols-1 gap-2.5 sm:grid-cols-3"
+        className="grid grid-cols-1 gap-2.5 @xl:grid-cols-3"
       >
         {options.map((opt) => {
           const active = value === opt.value;
@@ -119,8 +116,8 @@ export function ListRailStyleSection() {
               aria-checked={active}
               onClick={() => setListRailStyle(opt.value)}
               className={cx(
-                'flex min-h-11 flex-col gap-2 rounded-xl border bg-[#101013] p-2 text-left transition-colors',
-                active ? 'border-accent ring-1 ring-accent/40' : 'border-line/60 hover:border-fg/30',
+                'flex min-h-11 flex-col gap-2 rounded-xl bg-[#101013] p-2 text-left ring-1 ring-inset transition-colors',
+                active ? 'bg-accent/[0.06] ring-accent' : 'ring-line/50 hover:ring-fg/25',
               )}
             >
               <ListRailMiniPreview mode={opt.value} />
@@ -143,6 +140,6 @@ export function ListRailStyleSection() {
           );
         })}
       </div>
-    </div>
+    </SectionCard>
   );
 }

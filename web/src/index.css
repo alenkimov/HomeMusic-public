@@ -17,6 +17,8 @@
   --color-info: #5aa9f0;
   --color-ai: #5aa9f0; /* what «Наведение порядка» offers to put right: its mark on the pages */
   --color-hover: #262629; /* hover / pressed surface of buttons and chips */
+  --color-track: #3a3a40;
+  --color-danger-solid: #c5342f;
   --color-on-accent: #000000; /* text on accent backgrounds */
   /* taste facets and chart series (admin insights): apart from each other and from the background */
   --color-facet-1: #5ab8ff;
@@ -195,13 +197,19 @@ html[data-index-rail='1'] [data-row-more] {
 
 @layer components {
   .input {
-    @apply w-full rounded-xl border border-line bg-raised px-3 py-2.5 text-fg placeholder:text-dim outline-none transition-colors focus:border-accent;
+    @apply min-h-10 w-full rounded-xl border border-line bg-raised/90 px-3.5 py-2 text-sm text-fg placeholder:text-dim outline-none transition-colors focus:border-accent;
+  }
+  @media (pointer: coarse) {
+    .input {
+      min-height: 2.75rem;
+      font-size: 16px;
+    }
   }
   .label {
-    @apply mb-1 block text-[13px] font-medium text-muted;
+    @apply mb-1.5 block text-xs font-medium text-muted;
   }
   .card {
-    @apply rounded-2xl bg-surface;
+    @apply rounded-2xl border border-line/70 bg-surface;
   }
   .hm-range {
     appearance: none;
@@ -212,7 +220,7 @@ html[data-index-rail='1'] [data-row-more] {
   .hm-range::-webkit-slider-runnable-track {
     height: 4px;
     border-radius: 2px;
-    background: linear-gradient(to right, var(--color-fg) var(--p, 0%), var(--track, #4a4a4a) var(--p, 0%));
+    background: linear-gradient(to right, var(--color-fg) var(--p, 0%), var(--track, var(--color-track)) var(--p, 0%));
   }
   .hm-range::-webkit-slider-thumb {
     appearance: none;
@@ -225,7 +233,7 @@ html[data-index-rail='1'] [data-row-more] {
   .hm-range::-moz-range-track {
     height: 4px;
     border-radius: 2px;
-    background: var(--track, #4a4a4a);
+    background: var(--track, var(--color-track));
   }
   .hm-range::-moz-range-progress {
     height: 4px;
@@ -250,7 +258,7 @@ html[data-index-rail='1'] [data-row-more] {
     width: 34px;
     height: 20px;
     border-radius: 9999px;
-    background: var(--track, #4a4a4a);
+    background: var(--track, var(--color-track));
     accent-color: var(--color-accent);
     cursor: pointer;
     transition: background-color 150ms ease;
@@ -532,6 +540,7 @@ html[data-index-rail='1'] [data-row-more] {
  * test as `lib/desktop.ts`) the pages, the tab bar and the mini player use the room of a wide window. */
 :root {
   --app-w: 100%;
+  --text-w: 100%;
   --side-w: 0px; /* the left panel of a computer (`Sidebar`); a phone has none */
   --page-top: 0px; /* where the page starts, and its bars stick: a computer's page is a panel with room around it */
   --hm-safe-top: env(safe-area-inset-top, 0px);
@@ -572,11 +581,12 @@ html[data-index-rail='1'] [data-row-more] {
   will-change: transform;
 }
 
-@media (hover: hover) and (pointer: fine) {
+@media (min-width: 720px) and (hover: hover) and (pointer: fine) {
   /* :root, as the phone's values above: the later rule of the same weight is the one that holds */
   :root {
     --color-bg: #000000; /* Spotify-style pure black outer window canvas (seamless with bottom player dock) */
-    --app-w: 72rem;
+    --app-w: 68rem;
+    --text-w: 50rem;
     --side-w: clamp(14rem, 18vw, 18rem);
     --tabbar-h: 72px; /* Spotify-proportioned desktop player dock */
     --page-top: 8px;
@@ -887,7 +897,7 @@ html[data-kbd='1'] .hm-stage .hm-art-trigger:focus-visible,
   .hm-stage:not(.hm-art-focus) .hm-stage-col { max-height: none; overflow: visible; padding-block: 0.5rem 0; }
   .hm-stage:not(.hm-art-focus) .hm-panel { height: auto; min-height: 14rem; }
 }
-@media (hover: hover) and (pointer: fine) {
+@media (min-width: 720px) and (hover: hover) and (pointer: fine) {
   @media (width < 1000px) {
     .hm-dock > .grid { gap: 10px; padding-inline: 12px; }
     .hm-dock-tools button,

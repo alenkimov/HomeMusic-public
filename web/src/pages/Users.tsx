@@ -106,26 +106,30 @@ export function UsersPage({ defaultTab = 'all' }: { defaultTab?: UsersTab }) {
         sub={all.length > 0 ? `${all.length} ${plural(all.length, ['участник', 'участника', 'участников'])} · ${onlineCount} в сети` : undefined}
         back="/home"
         right={
-          <div className="mr-2 flex items-center gap-1.5">
+          <div className="mr-1 flex items-center gap-1">
             {!desktop && (
               <IconButton icon="search" size={19} label={tab === 'invites' ? 'Поиск приглашений' : 'Поиск людей'}
                 onClick={() => { primeMobileSearchFocus(); setMobileSearchOpen(true); setMobileSearchSeq((n) => n + 1); }}
                 className={mobileSearchOpen || query.trim() ? '!text-accent' : 'text-muted hover:text-fg'} />
             )}
-            <Button small variant="outline" icon="nodes" onClick={() => navigate('/community/map')}>
-              <span className="hidden sm:inline">Карта вкусов</span><span className="sm:hidden">Карта</span>
+            <Button small variant="outline" icon="nodes" onClick={() => navigate('/community/map')} className="max-sm:hidden">
+              Карта вкусов
             </Button>
+            <IconButton icon="nodes" size={19} label="Карта вкусов" onClick={() => navigate('/community/map')} className="text-muted hover:text-fg sm:hidden" />
             {canInvite && (
-              <Button small variant="primary" icon="plus" aria-label="Пригласить" title="Пригласить" onClick={() => setCreatingInvite(true)}>
-                <span className="hidden sm:inline">Пригласить</span>
-              </Button>
+              <>
+                <Button small variant="primary" icon="plus" onClick={() => setCreatingInvite(true)} className="max-sm:hidden">
+                  Пригласить
+                </Button>
+                <IconButton icon="plus" size={20} label="Пригласить" onClick={() => setCreatingInvite(true)} className="!text-accent sm:hidden" />
+              </>
             )}
             {me.is_admin && <IconButton icon="chart" size={19} label="Аналитика и отчёты" onClick={analyticsMenu.fromButton} className="text-muted hover:text-fg" />}
           </div>
         }
       />
 
-      <div className="space-y-4 px-4 pt-1 sm:px-6">
+      <div className="space-y-4 px-4 pt-1 lg:px-6">
         <UnderlineTabs label="Разделы списка людей" value={tab} options={tabs} onChange={(next) => setUrlQuery({ tab: next === defaultTab ? null : next })} />
         <UsersFilterBar
           desktop={desktop} isAdmin={me.is_admin} tab={tab} query={query} roleFilter={roleFilter}

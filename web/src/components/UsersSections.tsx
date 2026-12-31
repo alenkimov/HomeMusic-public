@@ -3,7 +3,7 @@ import { ContextMenu, menuPressProps, useContextMenu, type MenuEntry } from './C
 import { Icon } from './Icon';
 import { MobileSearchDock } from './MobileSearchDock';
 import { SearchPill } from './SearchPill';
-import { Badge, Button, Empty, ErrorState, IconButton, SkeletonRows, cx } from './ui';
+import { Badge, Button, ChoicePills, Empty, ErrorState, IconButton, SectionCard, SkeletonRows, cx } from './ui';
 import { fmtDate, fmtUsd, fmtWhen } from '../lib/format';
 import { imageUrl } from '../lib/img';
 import { ROLE_LABELS, type UserRole } from '../lib/permissions';
@@ -53,19 +53,18 @@ export function UsersFilterBar({
           )}
 
           {isAdmin && tab !== 'invites' && (
-            <div className="no-scrollbar flex max-w-full items-center gap-1 overflow-x-auto rounded-xl bg-surface p-1 text-xs" role="group" aria-label="Фильтр по роли">
-              {([['all', 'Все роли'], ['admin', 'Админы'], ['moderator', 'Модеры'], ['user', 'Участники']] as const).map(([val, lbl]) => (
-                <button
-                  key={val}
-                  type="button"
-                  aria-pressed={roleFilter === val}
-                  onClick={() => onRoleFilterChange(val)}
-                  className={cx('shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1.5 font-medium transition', roleFilter === val ? 'bg-raised text-fg' : 'text-muted hover:text-fg')}
-                >
-                  {lbl}
-                </button>
-              ))}
-            </div>
+            <ChoicePills<RoleFilter>
+              role="group"
+              label="Фильтр по роли"
+              value={roleFilter}
+              onChange={onRoleFilterChange}
+              options={[
+                { value: 'all', label: 'Все роли' },
+                { value: 'admin', label: 'Админы' },
+                { value: 'moderator', label: 'Модеры' },
+                { value: 'user', label: 'Участники' },
+              ]}
+            />
           )}
         </div>
       )}
@@ -140,9 +139,8 @@ export function InvitesSection({
   return (
     <div className="space-y-5">
       {activeInvites.length > 0 && (
-        <section>
-          <h2 className="mb-2 px-1 text-xs font-semibold uppercase tracking-wider text-muted">Активные — {activeInvites.length}</h2>
-          <ul className="divide-y divide-line/50 overflow-hidden rounded-2xl border border-line/50 bg-surface/75">
+        <SectionCard flush title={`Активные — ${activeInvites.length}`}>
+          <ul className="divide-y divide-line/50">
             {activeInvites.map((inv) => (
               <li key={inv.id} className="flex min-h-16 items-center gap-3 px-4 py-2.5 transition hover:bg-fg/[0.03]">
                 <button type="button" className="min-w-0 flex-1 text-left" onClick={() => onShow(inv)}>
@@ -158,12 +156,11 @@ export function InvitesSection({
               </li>
             ))}
           </ul>
-        </section>
+        </SectionCard>
       )}
       {pastInvites.length > 0 && (
-        <section>
-          <h2 className="mb-2 px-1 text-xs font-semibold uppercase tracking-wider text-muted">История — {pastInvites.length}</h2>
-          <ul className="divide-y divide-line/40 overflow-hidden rounded-2xl border border-line/40 bg-surface/45">
+        <SectionCard flush title={`История — ${pastInvites.length}`}>
+          <ul className="divide-y divide-line/40">
             {pastInvites.map((inv) => (
               <li key={inv.id} className="flex min-h-14 items-center gap-3 px-4 py-2.5 text-muted">
                 <span className="min-w-0 flex-1">
@@ -180,7 +177,7 @@ export function InvitesSection({
               </li>
             ))}
           </ul>
-        </section>
+        </SectionCard>
       )}
     </div>
   );
@@ -233,7 +230,7 @@ export function MembersSection({
     );
   }
   const renderRows = (list: UserCardOut[]) => (
-    <ul className="divide-y divide-line/45 overflow-hidden rounded-2xl border border-line/50 bg-surface/75">
+    <ul className="divide-y divide-line/45">
       {list.map((u) => (
         <MemberRow key={u.id} u={u} adminInfo={adminById.get(u.id)} isMe={u.id === meId} viewerIsAdmin={isAdmin} onOpenAccess={() => onOpenAccess({ id: u.id, username: u.username })} />
       ))}
@@ -245,21 +242,27 @@ export function MembersSection({
       {filteredUsers.length === 0 ? null : splitByStatus ? (
         <div className="space-y-5">
           {onlineRows.length > 0 && (
-            <section>
-              <h2 className="mb-2 flex items-center gap-2 px-1 text-xs font-semibold uppercase tracking-wider text-muted">
-                <span className="h-2 w-2 rounded-full bg-accent" aria-hidden="true" />В сети — {onlineRows.length}
-              </h2>
+            <SectionCard
+              flush
+              title={
+                <span className="inline-flex items-center gap-2">
+                  <span className="h-2 w-2 rounded-full bg-accent" aria-hidden="true" />
+                  <span>В сети — {onlineRows.length}</span>
+                </span>
+              }
+            >
               {renderRows(onlineRows)}
-            </section>
+            </SectionCard>
           )}
           {offlineRows.length > 0 && (
-            <section>
-              <h2 className="mb-2 px-1 text-xs font-semibold uppercase tracking-wider text-muted">Не в сети — {offlineRows.length}</h2>
+            <SectionCard flush title={`Не в сети — ${offlineRows.length}`}>
               {renderRows(offlineRows)}
-            </section>
+            </SectionCard>
           )}
         </div>
-      ) : renderRows(filteredUsers)}
+      ) : (
+        <SectionCard flush>{renderRows(filteredUsers)}</SectionCard>
+      )}
 
       {isAdmin && playerOnlyUsers.length > 0 && tab === 'all' && (
         <details open={Boolean(normalizedQ)} className="rounded-2xl border border-line/40 bg-surface/40 px-4 py-3 text-sm">

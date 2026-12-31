@@ -3,7 +3,7 @@ import { setQueueSwipeStyle, useQueueSwipeStyle, type QueueSwipeStyle } from '..
 import { prefersReducedMotion } from '../lib/queueSwipeFeedback';
 import { Icon } from './Icon';
 import { SwipeRow, type SwipeActionContext } from './SwipeRow';
-import { cx } from './ui';
+import { SectionCard, cx } from './ui';
 
 const SWIPE_STYLE_OPTIONS: ReadonlyArray<{ value: QueueSwipeStyle; label: string; subtitle: string }> = [
   { value: 'fly', label: 'Полёт в ⏭', subtitle: 'Обложка летит дугой в кнопку ⏭ со счётчиком' },
@@ -23,7 +23,7 @@ interface DemoNotice { id: number; front: boolean; title: string; total: number;
 
 function QueueSwipeMiniPreview({ mode }: { mode: QueueSwipeStyle }) {
   return (
-    <div className="flex h-24 w-full flex-col justify-between rounded-xl border border-line/50 bg-[#0e0e11] p-2">
+    <div className="flex h-24 w-full flex-col justify-between rounded-lg bg-[#0e0e11] p-2">
       <div className="relative flex items-center gap-1.5 rounded-lg bg-white/[0.04] px-2 py-1.5">
         <span className={cx('size-4 shrink-0 rounded bg-gradient-to-br from-[#42d675] to-[#1b7a42]', mode === 'undo' && 'translate-x-2 opacity-45')} />
         <span className={cx('flex min-w-0 flex-1 flex-col gap-0.5', mode === 'undo' && 'translate-x-2 opacity-45')}>
@@ -249,7 +249,7 @@ function QueueSwipeLiveStand({ style }: { style: QueueSwipeStyle }) {
   };
 
   return (
-    <div ref={standRef} className="relative space-y-2.5 overflow-hidden rounded-xl border border-line/50 bg-[#0e0e11] p-3">
+    <div ref={standRef} className="relative space-y-2.5 overflow-hidden rounded-xl bg-[#0e0e11] p-3">
       <div className="flex items-center justify-between gap-2 text-[11px] text-muted">
         <span>Попробуйте свайпнуть строку или нажать кнопку</span>
         {queue.length > 0 && (
@@ -283,19 +283,26 @@ function QueueSwipeLiveStand({ style }: { style: QueueSwipeStyle }) {
 export function QueueSwipeStyleSection() {
   const value = useQueueSwipeStyle();
   return (
-    <div className="space-y-3 rounded-2xl border border-line/70 bg-surface p-3.5">
-      <div className="flex items-center gap-3">
-        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-fg/[0.06] text-muted"><Icon name="queueNext" size={17} /></span>
-        <div className="min-w-0">
-          <div className="text-[15px] font-semibold leading-snug text-fg">Анимация свайпа в очередь</div>
-          <p className="text-xs text-muted">Отклик нижнего плеера при смахивании песни влево («Следующим») или вправо («В конец»)</p>
-        </div>
-      </div>
-      <div role="radiogroup" aria-label="Анимация свайпа в очередь" className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+    <SectionCard
+      title="Анимация свайпа в очередь"
+      subtitle="Отклик нижнего плеера при смахивании песни влево («Следующим») или вправо («В конец»)"
+      bodyClassName="space-y-3"
+    >
+      <div role="radiogroup" aria-label="Анимация свайпа в очередь" className="grid grid-cols-1 gap-2.5 @xl:grid-cols-3">
         {SWIPE_STYLE_OPTIONS.map((opt) => {
           const active = value === opt.value;
           return (
-            <button key={opt.value} type="button" role="radio" aria-checked={active} onClick={() => setQueueSwipeStyle(opt.value)} className={cx('flex min-h-11 flex-col gap-2 rounded-xl border bg-[#101013] p-2 text-left transition-colors', active ? 'border-accent ring-1 ring-accent/40' : 'border-line/60 hover:border-fg/30')}>
+            <button
+              key={opt.value}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              onClick={() => setQueueSwipeStyle(opt.value)}
+              className={cx(
+                'flex min-h-11 flex-col gap-2 rounded-xl bg-[#101013] p-2 text-left ring-1 ring-inset transition-colors',
+                active ? 'bg-accent/[0.06] ring-accent' : 'ring-line/50 hover:ring-fg/25',
+              )}
+            >
               <QueueSwipeMiniPreview mode={opt.value} />
               <span className="flex w-full items-start justify-between gap-2 px-1 pb-0.5">
                 <span className="min-w-0">
@@ -311,6 +318,6 @@ export function QueueSwipeStyleSection() {
         })}
       </div>
       <QueueSwipeLiveStand style={value} />
-    </div>
+    </SectionCard>
   );
 }

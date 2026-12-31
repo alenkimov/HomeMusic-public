@@ -5,7 +5,7 @@ import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
 import { copyText } from '../lib/share';
 import { confirmDialog, toast, toastError } from '../lib/ui';
-import { Badge, Button, Field, Notice, Spinner } from './ui';
+import { Badge, Button, Field, Notice, SectionCard, Spinner } from './ui';
 
 export function formatTokenDate(iso: string | null | undefined): string {
   if (!iso) return 'не использовался';
@@ -29,7 +29,7 @@ function TokenRevealBanner({
     <div className="space-y-3 rounded-xl border border-accent/40 bg-accent/10 p-3.5" role="status" aria-live="polite">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="text-sm font-semibold text-fg">Ключ «{revealed.name}» выпущен</div>
-        <Badge tone="accent" icon="key">ext:audio</Badge>
+        <Badge tone="muted" icon="key">Только чтение аудио</Badge>
       </div>
       <p className="text-xs text-muted">
         Ключ показывается только один раз — сохраните его сейчас, потом увидеть или восстановить секрет не получится.
@@ -182,11 +182,7 @@ export function ApiTokensCard() {
   };
 
   return (
-    <section aria-labelledby="sec-api-tokens-heading">
-      <h2 id="sec-api-tokens-heading" className="px-2 pb-1.5 text-[17px] font-semibold tracking-tight">
-        Ключи доступа для приложений и ботов
-      </h2>
-      <div className="card space-y-4 border border-line/60 p-4">
+    <SectionCard title="Ключи доступа для приложений и ботов" bodyClassName="space-y-4">
         <p className="text-sm text-muted">
           Выпустите отдельный ключ для Telegram-бота или скрипта вместо пароля. Ключ даёт только чтение аудио и поиска
           и не влияет на вашу историю прослушиваний и статус в сети.
@@ -206,7 +202,7 @@ export function ApiTokensCard() {
               required
             />
           </Field>
-          <Button type="submit" variant="primary" icon="key" className="min-h-11 shrink-0" busy={creating}>
+          <Button type="submit" variant="secondary" small icon="key" className="min-h-10 shrink-0" busy={creating}>
             Выпустить ключ
           </Button>
         </form>
@@ -228,7 +224,6 @@ export function ApiTokensCard() {
           busyId={busyId}
           onRevoke={(tok) => void handleRevoke(tok)}
         />
-      </div>
-    </section>
+    </SectionCard>
   );
 }

@@ -8,7 +8,7 @@ import { qk } from '../lib/queryKeys';
 import { useSession } from '../lib/session';
 import { attempt, confirmDialog, toast } from '../lib/ui';
 import { QuotaMetersList } from './QuotaMeters';
-import { Button, ErrorState, Notice, Segmented, Sheet, cx } from './ui';
+import { Button, ChoicePills, ErrorState, Notice, Sheet, SwitchVisual, cx } from './ui';
 import { SettingsCardsSkeleton } from './Skeletons';
 
 export type ParsedQuota = { ok: true; value: number | null } | { ok: false };
@@ -162,7 +162,7 @@ export function UserAccessEditor({
           </div>
         </div>
         {!isSelf && (
-          <Segmented<UserRole>
+          <ChoicePills<UserRole>
             label="Роль пользователя"
             value={role}
             onChange={handleRoleChange}
@@ -179,7 +179,7 @@ export function UserAccessEditor({
       {role === 'moderator' && !isSelf && specs.length > 0 && (
         <div className="border-t border-line/50 pt-3.5">
           <div className="mb-1.5 flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-accent">
+            <span className="text-[13px] font-semibold tracking-tight text-accent">
               Права модератора
             </span>
             <span className="text-xs tabular-nums text-muted">
@@ -202,9 +202,7 @@ export function UserAccessEditor({
                       <span className="block text-sm font-medium">{sp.title}</span>
                       <span className="block text-xs text-muted">{sp.description}</span>
                     </span>
-                    <span className={cx('relative h-6 w-10 shrink-0 rounded-full transition-colors', on ? 'bg-accent' : 'bg-fg/20')}>
-                      <span className={cx('absolute top-0.5 h-5 w-5 rounded-full bg-bg transition-[left]', on ? 'left-[18px]' : 'left-0.5')} />
-                    </span>
+                    <SwitchVisual checked={on} />
                   </button>
                 </li>
               );
@@ -217,7 +215,7 @@ export function UserAccessEditor({
       {q && (
         <div className="space-y-3 border-t border-line/50 pt-3.5">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold uppercase tracking-wider text-muted">
+            <span className="text-[13px] font-semibold tracking-tight text-muted">
               Квоты и хранилище
             </span>
             <button

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { api } from '../api/client';
 import type { PendingUploadOut, ReportOut } from '../api/types';
 import { listenTrack } from '../components/catalog';
-import { Button, Cover, Empty, ErrorState, Segmented, SkeletonRows, Badge, cx } from '../components/ui';
+import { Button, ChoicePills, Cover, Empty, ErrorState, SkeletonRows, Badge, cx } from '../components/ui';
 import { fmtWhen } from '../lib/format';
 import { openFindFile } from '../lib/findFile';
 import { listen } from '../lib/listen';
@@ -48,7 +48,7 @@ export function TidyReportsTab({ onChange }: { onChange: () => void }) {
         <p className="text-xs text-muted">
           Жалобы слушателей на битые файлы, цензуру, тексты и теги.
         </p>
-        <Segmented<'open' | 'all'>
+        <ChoicePills<'open' | 'all'>
           label="Статус жалоб"
           value={status}
           onChange={setStatus}
@@ -70,9 +70,9 @@ export function TidyReportsTab({ onChange }: { onChange: () => void }) {
           {res.data.map((r) => {
             const song = r.track;
             const busy = busyId === r.id;
-            const fileLabel = [r.codec?.toUpperCase(), r.bitrate_kbps ? `${r.bitrate_kbps}` : null, r.source].filter(Boolean).join(' · ');
+            const fileLabel = [r.codec?.toUpperCase(), r.bitrate_kbps ? `${Math.round(r.bitrate_kbps)} кбит/с` : null, r.source].filter(Boolean).join(' · ');
             return (
-              <li key={r.id} className={cx('rounded-2xl bg-surface p-3.5', r.status !== 'open' && 'opacity-70')}>
+              <li key={r.id} className={cx('rounded-2xl border border-line/70 bg-surface p-3.5', r.status !== 'open' && 'opacity-70')}>
                 <div className="flex items-start gap-3">
                   <button
                     type="button"
@@ -209,7 +209,7 @@ export function TidyUploadsTab({ onChange }: { onChange: () => void }) {
             const busy = busyId === u.track_id;
             const meta = [u.codec?.toUpperCase(), u.bitrate_kbps ? `${u.bitrate_kbps} кбит/с` : null, fmtBytes(u.size_bytes)].filter(Boolean).join(' · ');
             return (
-              <li key={u.track_id} className="rounded-2xl bg-surface p-3.5">
+              <li key={u.track_id} className="rounded-2xl border border-line/70 bg-surface p-3.5">
                 <div className="flex items-start gap-3">
                   <button
                     type="button"

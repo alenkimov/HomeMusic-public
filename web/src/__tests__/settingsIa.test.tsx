@@ -356,6 +356,15 @@ describe('HomeMusic Settings & Navigation IA', () => {
     expect(select).toHaveBeenCalledTimes(1);
   });
 
+  it('matches Ctrl+K / Cmd+K global search shortcut across English and Russian keyboard layouts', async () => {
+    const { isSearchShortcut } = await import('../components/DesktopTopBar');
+    expect(isSearchShortcut({ defaultPrevented: false, ctrlKey: true, metaKey: false, shiftKey: false, altKey: false, key: 'k', code: 'KeyK' })).toBe(true);
+    expect(isSearchShortcut({ defaultPrevented: false, ctrlKey: false, metaKey: true, shiftKey: false, altKey: false, key: 'л', code: 'KeyK' })).toBe(true);
+    expect(isSearchShortcut({ defaultPrevented: false, ctrlKey: true, metaKey: false, shiftKey: false, altKey: false, key: 'Л', code: 'KeyK' })).toBe(true);
+    expect(isSearchShortcut({ defaultPrevented: false, ctrlKey: true, metaKey: false, shiftKey: true, altKey: false, key: 'K', code: 'KeyK' })).toBe(false);
+    expect(isSearchShortcut({ defaultPrevented: true, ctrlKey: true, metaKey: false, shiftKey: false, altKey: false, key: 'k', code: 'KeyK' })).toBe(false);
+  });
+
   it('hides server-wide hidden artists and namesake blocks in HiddenPage unless user has edit_metadata', async () => {
     const { HiddenPage } = await import('../pages/Hidden');
 

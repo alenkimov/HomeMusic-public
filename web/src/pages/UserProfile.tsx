@@ -510,7 +510,7 @@ function OverviewPanel({
           {/* Favorite Artists shelf (Spotify / Feishin circular portrait shelf) */}
           {u.stats.top_artists.length > 0 && (
             <div className="space-y-3">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">
+              <h3 className="text-[13px] font-semibold tracking-tight text-muted">
                 Любимые исполнители
               </h3>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -685,7 +685,7 @@ function AdminActivityView({ u }: { u: AdminUserDetailOut }) {
 
       {/* Account info */}
       <section className="space-y-2">
-        <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">Аккаунт</h3>
+        <h3 className="text-[13px] font-semibold tracking-tight text-muted">Аккаунт</h3>
         <dl className="divide-y divide-line/45 overflow-hidden rounded-2xl border border-line/50 bg-surface/70 text-sm">
           <MetaRow k="Роль" v={ROLE_FULL_LABELS[effectiveRole(u)]} />
           <MetaRow k="Приглашение" v={u.invite_note ?? (u.email ? 'по почте' : '—')} />
@@ -699,7 +699,7 @@ function AdminActivityView({ u }: { u: AdminUserDetailOut }) {
 
       {u.ai_months.length > 0 && (
         <section className="space-y-2">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">ИИ по месяцам</h3>
+          <h3 className="text-[13px] font-semibold tracking-tight text-muted">ИИ по месяцам</h3>
           <dl className="divide-y divide-line/45 overflow-hidden rounded-2xl border border-line/50 bg-surface/70 text-sm">
             {u.ai_months.map((m) => (
               <MetaRow
@@ -714,7 +714,7 @@ function AdminActivityView({ u }: { u: AdminUserDetailOut }) {
 
       {u.ai_recent.length > 0 && (
         <section className="space-y-2">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">Последние запросы к ИИ</h3>
+          <h3 className="text-[13px] font-semibold tracking-tight text-muted">Последние запросы к ИИ</h3>
           <ul className="divide-y divide-line/45 overflow-hidden rounded-2xl border border-line/50 bg-surface/70 text-sm">
             {u.ai_recent.map((r, i) => (
               <li key={i} className="flex min-h-12 items-center gap-3 px-4 py-2">
@@ -733,7 +733,7 @@ function AdminActivityView({ u }: { u: AdminUserDetailOut }) {
 
       {u.recent_downloads.length > 0 && (
         <section className="space-y-2">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">Последние загрузки</h3>
+          <h3 className="text-[13px] font-semibold tracking-tight text-muted">Последние загрузки</h3>
           <ul className="divide-y divide-line/45 overflow-hidden rounded-2xl border border-line/50 bg-surface/70 text-sm">
             {u.recent_downloads.map((d, i) => (
               <li key={i} className="flex min-h-12 items-center gap-3 px-4 py-2">

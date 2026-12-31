@@ -168,7 +168,7 @@ function TopBarSearch({ routePath }: { routePath: string }) {
       if (routePath !== '/search') navigate('/search');
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+      if (isSearchShortcut(e)) {
         e.preventDefault();
         focusInput();
       }
@@ -585,6 +585,13 @@ function TopBarRight({ nativeWin, frameless, maximized, routePath, routeFull }: 
       {frameless && <WindowsWindowControls maximized={maximized} flushRight />}
     </div>
   );
+}
+
+export function isSearchShortcut(
+  e: Pick<KeyboardEvent, 'defaultPrevented' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey' | 'key' | 'code'>,
+): boolean {
+  if (e.defaultPrevented || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return false;
+  return e.code === 'KeyK' || e.key === 'k' || e.key === 'K' || e.key === 'л' || e.key === 'Л';
 }
 
 export function handleSettingsShortcut(

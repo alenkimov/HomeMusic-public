@@ -18,12 +18,12 @@ import {
   usePlayerCardUnified,
   type PlayerCardStyle,
 } from './PlayerDetails';
-import { cx } from './ui';
+import { SectionCard, SwitchVisual, cx } from './ui';
 
 const DEMO_BPM_HZ = 118 / 60;
 const PLAYER_CARD_OPTIONS: ReadonlyArray<{ value: PlayerCardStyle; label: string; subtitle: string }> = [
   { value: 'solid', label: 'Глухой', subtitle: 'Плотная матовая карточка без просвечивания' },
-  { value: 'liquid', label: 'iOS Liquid Glass', subtitle: 'Светлое преломляющее стекло поверх свечения обложки' },
+  { value: 'liquid', label: 'Светлое стекло', subtitle: 'Светлое преломляющее стекло поверх свечения обложки' },
   { value: 'smoked', label: 'Тёмное стекло', subtitle: 'Глубокое дымчатое стекло с мягким размытием' },
 ];
 const MINI_CARD_SURFACE: Record<PlayerCardStyle, string> = {
@@ -84,18 +84,16 @@ function SwitchHeader({ icon, title, subtitle, checked, onToggle }: {
       role="switch"
       aria-checked={checked}
       onClick={onToggle}
-      className="flex min-h-11 w-full items-center gap-3 rounded-xl text-left transition-opacity hover:opacity-95"
+      className="flex min-h-13.5 w-full items-center gap-3 px-4 py-2.5 text-left text-sm transition-colors duration-150 hover:bg-fg/[0.04] active:bg-fg/[0.08]"
     >
-      <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-fg/[0.06] text-muted">
+      <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-fg/[0.05] text-muted">
         <Icon name={icon} size={17} />
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block text-[15px] font-semibold leading-snug text-fg">{title}</span>
-        <span className="block text-xs text-muted">{subtitle}</span>
+        <span className="block font-semibold text-fg">{title}</span>
+        <span className="mt-0.5 block text-xs leading-snug text-muted">{subtitle}</span>
       </span>
-      <span className={cx('relative h-6 w-10 shrink-0 rounded-full transition-colors', checked ? 'bg-accent' : 'bg-fg/20')}>
-        <span className={cx('absolute top-0.5 h-5 w-5 rounded-full bg-bg transition-[left]', checked ? 'left-[18px]' : 'left-0.5')} />
-      </span>
+      <SwitchVisual checked={checked} />
     </button>
   );
 }
@@ -125,44 +123,46 @@ function BeatIconCard({ meId }: { meId: number }) {
     beatIcon && resolved.custom ? { transform: `scale(${(1 + beat.bass * 0.14).toFixed(3)})` } : undefined;
 
   return (
-    <div className="space-y-3 rounded-2xl border border-line/70 bg-surface p-3.5">
-      <SwitchHeader
-        icon="wave"
-        title="Живая иконка под бит"
-        subtitle="Движение иконки в шапке и трее Windows в такт музыке"
-        checked={beatIcon}
-        onToggle={() => setBeatIconEnabled(!beatIcon)}
-      />
-      <div className="grid grid-cols-2 gap-2.5">
-        <div className="flex items-center gap-3 rounded-xl border border-line/60 bg-[#101013] px-3 py-2.5">
-          <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-white/[0.04]">
-            <AppLogoMark size={26} />
-          </span>
-          <span className="min-w-0">
-            <span className="block truncate text-xs font-semibold text-fg">В покое</span>
-            <span className="block truncate text-[11px] text-muted">Статично</span>
-          </span>
-        </div>
-        <div
-          className={cx(
-            'flex items-center gap-3 rounded-xl border bg-[#101013] px-3 py-2.5 transition-colors',
-            beatIcon ? 'border-accent/40' : 'border-line/60 opacity-75',
-          )}
-        >
-          <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-white/[0.04]">
-            <span style={customPulse} className="inline-flex">
-              <AppLogoMark size={26} customPath={animatedPath} />
+    <SectionCard title="Живая иконка под бит" flush>
+      <div className="divide-y divide-line/50">
+        <SwitchHeader
+          icon="wave"
+          title="Живая иконка под бит"
+          subtitle="Движение иконки в шапке и трее Windows в такт музыке"
+          checked={beatIcon}
+          onToggle={() => setBeatIconEnabled(!beatIcon)}
+        />
+        <div className="grid grid-cols-1 gap-2.5 p-4 @sm:grid-cols-2">
+          <div className="flex items-center gap-3 rounded-xl bg-[#101013] px-3 py-2.5">
+            <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-white/[0.04]">
+              <AppLogoMark size={26} />
             </span>
-          </span>
-          <span className="min-w-0">
-            <span className="block truncate text-xs font-semibold text-fg">В такт музыке</span>
-            <span className="block truncate text-[11px] text-muted">
-              {beatIcon ? (beat.live ? 'играет сейчас' : '118 BPM') : 'выключено'}
+            <span className="min-w-0">
+              <span className="block truncate text-xs font-semibold text-fg">В покое</span>
+              <span className="block truncate text-[11px] text-muted">Статично</span>
             </span>
-          </span>
+          </div>
+          <div
+            className={cx(
+              'flex items-center gap-3 rounded-xl bg-[#101013] px-3 py-2.5 ring-1 ring-inset transition-colors',
+              beatIcon ? 'ring-accent/40' : 'opacity-75 ring-transparent',
+            )}
+          >
+            <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-white/[0.04]">
+              <span style={customPulse} className="inline-flex">
+                <AppLogoMark size={26} customPath={animatedPath} />
+              </span>
+            </span>
+            <span className="min-w-0">
+              <span className="block truncate text-xs font-semibold text-fg">В такт музыке</span>
+              <span className="block truncate text-[11px] text-muted">
+                {beatIcon ? (beat.live ? 'играет сейчас' : '118 BPM') : 'выключено'}
+              </span>
+            </span>
+          </div>
         </div>
       </div>
-    </div>
+    </SectionCard>
   );
 }
 
@@ -205,39 +205,39 @@ function PlayerCardStyleSection() {
   const value = usePlayerCardStyle();
   const unified = usePlayerCardUnified();
   return (
-    <section className="space-y-2.5">
-      <div>
-        <h2 className="font-semibold">Фон карточек в плеере</h2>
-        <p className="text-xs text-muted">Блоки исполнителей, альбома, файла и тегов под обложкой</p>
-      </div>
-      <div role="radiogroup" aria-label="Фон карточек в плеере" className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-        {PLAYER_CARD_OPTIONS.map((opt) => {
-          const active = value === opt.value;
-          return (
-            <button
-              key={opt.value}
-              type="button"
-              role="radio"
-              aria-checked={active}
-              onClick={() => setPlayerCardStyle(opt.value)}
-              className={cx(
-                'flex min-h-11 flex-col gap-2 rounded-2xl border bg-surface p-2 text-left transition-colors',
-                active ? 'border-accent ring-1 ring-accent/40' : 'border-line/70 hover:border-fg/30',
-              )}
-            >
-              <PlayerCardMini styleId={opt.value} unified={unified} />
-              <span className="flex w-full items-start justify-between gap-2 px-1 pb-0.5">
-                <span className="min-w-0">
-                  <span className="block truncate text-xs font-semibold text-fg">{opt.label}</span>
-                  <span className="mt-0.5 block text-[11px] leading-snug text-muted">{opt.subtitle}</span>
+    <SectionCard
+      title="Фон карточек в плеере"
+      subtitle="Блоки исполнителей, альбома, файла и тегов под обложкой"
+      flush
+    >
+      <div className="divide-y divide-line/50">
+        <div role="radiogroup" aria-label="Фон карточек в плеере" className="grid grid-cols-1 gap-2.5 p-4 @xl:grid-cols-3">
+          {PLAYER_CARD_OPTIONS.map((opt) => {
+            const active = value === opt.value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                onClick={() => setPlayerCardStyle(opt.value)}
+                className={cx(
+                  'flex min-h-11 flex-col gap-2 rounded-xl bg-[#101013] p-2 text-left ring-1 ring-inset transition-colors',
+                  active ? 'bg-accent/[0.06] ring-accent' : 'ring-line/50 hover:ring-fg/25',
+                )}
+              >
+                <PlayerCardMini styleId={opt.value} unified={unified} />
+                <span className="flex w-full items-start justify-between gap-2 px-1 pb-0.5">
+                  <span className="min-w-0">
+                    <span className="block truncate text-xs font-semibold text-fg">{opt.label}</span>
+                    <span className="mt-0.5 block text-[11px] leading-snug text-muted">{opt.subtitle}</span>
+                  </span>
+                  <CheckBadge active={active} />
                 </span>
-                <CheckBadge active={active} />
-              </span>
-            </button>
-          );
-        })}
-      </div>
-      <div className="rounded-2xl border border-line/70 bg-surface px-3.5 py-2.5">
+              </button>
+            );
+          })}
+        </div>
         <SwitchHeader
           icon="panelLeft"
           title="Единая панель"
@@ -246,7 +246,7 @@ function PlayerCardStyleSection() {
           onToggle={() => setPlayerCardUnified(!unified)}
         />
       </div>
-    </section>
+    </SectionCard>
   );
 }
 
@@ -257,12 +257,11 @@ function ForYouStyleSection() {
     { title: 'Новинки', count: '12 треков', icon: 'sparkle' as const, badge: 'bg-[#4da3ff]/18 text-[#7dbbff]' },
   ];
   return (
-    <section className="space-y-2.5">
-      <div>
-        <h2 className="font-semibold">Раздел «Для вас»</h2>
-        <p className="text-xs text-muted">Плитки со значками или графические обложки на главной</p>
-      </div>
-      <div role="radiogroup" aria-label="Оформление раздела «Для вас»" className="grid grid-cols-2 gap-2.5">
+    <SectionCard
+      title="Раздел «Для вас»"
+      subtitle="Плитки со значками или графические обложки на главной"
+    >
+      <div role="radiogroup" aria-label="Оформление раздела «Для вас»" className="grid grid-cols-1 gap-2.5 @sm:grid-cols-2">
         {FOR_YOU_OPTIONS.map((opt) => {
           const active = value === opt.value;
           return (
@@ -273,8 +272,8 @@ function ForYouStyleSection() {
               aria-checked={active}
               onClick={() => setForYouStyle(opt.value)}
               className={cx(
-                'flex min-h-11 flex-col gap-2 rounded-2xl border bg-surface p-2 text-left transition-colors',
-                active ? 'border-accent ring-1 ring-accent/40' : 'border-line/70 hover:border-fg/30',
+                'flex min-h-11 flex-col gap-2 rounded-xl bg-[#101013] p-2 text-left ring-1 ring-inset transition-colors',
+                active ? 'bg-accent/[0.06] ring-accent' : 'ring-line/50 hover:ring-fg/25',
               )}
             >
               {opt.value === 'cards' ? (
@@ -318,7 +317,7 @@ function ForYouStyleSection() {
           );
         })}
       </div>
-    </section>
+    </SectionCard>
   );
 }
 
@@ -326,56 +325,57 @@ function PillWaveCard() {
   const enabled = usePillWaveEnabled();
   const pills = ['Поиск', 'Теги', 'Рок', 'Инди'];
   return (
-    <div className="space-y-3 rounded-2xl border border-line/70 bg-surface p-3.5">
+    <SectionCard title="Живая лента фильтров" flush>
       <style>{PILL_WAVE_KEYFRAMES}</style>
-      <SwitchHeader
-        icon="sparkle"
-        title="Живая лента фильтров"
-        subtitle="Лёгкая волна и инерция пилюль тегов при прокрутке на телефоне"
-        checked={enabled}
-        onToggle={() => setPillWaveEnabled(!enabled)}
-      />
-      <div className="flex items-center justify-center gap-2 overflow-hidden rounded-xl border border-line/50 bg-[#0e0e11] px-3 py-3.5">
-        {pills.map((label, idx) => (
-          <span
-            key={label}
-            style={
-              enabled
-                ? { animation: 'hm-showcase-pill-wave 1.8s ease-in-out infinite', animationDelay: `${idx * -260}ms` }
-                : undefined
-            }
-            className={cx(
-              'rounded-full px-3 py-1 text-xs font-medium transition-transform',
-              idx === 0 ? 'bg-accent font-semibold text-on-accent' : 'bg-raised text-fg',
-            )}
-          >
-            {label}
-          </span>
-        ))}
+      <div className="divide-y divide-line/50">
+        <SwitchHeader
+          icon="sparkle"
+          title="Живая лента фильтров"
+          subtitle="Лёгкая волна и инерция пилюль тегов при прокрутке на телефоне"
+          checked={enabled}
+          onToggle={() => setPillWaveEnabled(!enabled)}
+        />
+        <div className="p-4">
+          <div className="flex flex-wrap items-center justify-center gap-2 overflow-hidden rounded-xl bg-[#0e0e11] px-3 py-3.5">
+            {pills.map((label, idx) => (
+              <span
+                key={label}
+                style={
+                  enabled
+                    ? { animation: 'hm-showcase-pill-wave 1.8s ease-in-out infinite', animationDelay: `${idx * -260}ms` }
+                    : undefined
+                }
+                className={cx(
+                  'rounded-full px-3 py-1 text-xs font-medium transition-transform',
+                  idx === 0 ? 'bg-accent font-semibold text-on-accent' : 'bg-raised text-fg',
+                )}
+              >
+                {label}
+              </span>
+            ))}
+          </div>
+        </div>
       </div>
-    </div>
+    </SectionCard>
   );
 }
 
 export function AppearanceShowcase({ meId }: { meId: number }) {
   return (
-    <div className="space-y-7">
+    <div className="space-y-6">
       <AccentPicker id={meId} />
-      <section className="space-y-3">
-        <AppIconPicker id={meId} />
-        <BeatIconCard meId={meId} />
-      </section>
+      <AppIconPicker id={meId} />
+      <BeatIconCard meId={meId} />
       <PlayerCardStyleSection />
       <ForYouStyleSection />
-      <section className="space-y-3">
-        <h2 className="font-semibold">Детали интерфейса</h2>
-        <FilterBarStyleSection />
-        <ListRailStyleSection />
-        <QueueSwipeStyleSection />
-        <PillWaveCard />
+      <FilterBarStyleSection />
+      <ListRailStyleSection />
+      <QueueSwipeStyleSection />
+      <PillWaveCard />
+      <SectionCard flush>
         <Link
           to="/settings?tab=lyrics"
-          className="flex min-h-11 items-center justify-between gap-3 rounded-2xl border border-line/70 bg-surface px-3.5 py-2.5 text-sm transition-colors hover:bg-fg/[0.04]"
+          className="flex min-h-12 items-center justify-between gap-3 px-4 py-3 text-sm transition-colors hover:bg-fg/[0.04]"
         >
           <span className="flex min-w-0 items-center gap-2.5">
             <Icon name="lyrics" size={17} className="shrink-0 text-muted" />
@@ -383,7 +383,7 @@ export function AppearanceShowcase({ meId }: { meId: number }) {
           </span>
           <span className="shrink-0 text-xs font-semibold text-accent">Тексты и караоке →</span>
         </Link>
-      </section>
+      </SectionCard>
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { api } from '../api/client';
-import { Button, ErrorState, IconButton, Loading, PageHeader, cx, Badge } from '../components/ui';
+import { Badge, Button, ErrorState, IconButton, Loading, PageHeader, Switch, cx } from '../components/ui';
+import { pctLabel } from '../lib/format';
 import { useInterval } from '../lib/hooks';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
@@ -78,7 +79,7 @@ export function LyricsSettingsPage() {
                   </Badge>
                 </div>
                 <p className="text-xs text-muted">
-                  Живое сравнение по голосу: разделение слов и таймингов, срезка краевой рекламы и доразметка построчных треков до пословного караоке MMS_FA.
+                  Живое сравнение по голосу: разделение слов и таймингов, срезка краевой рекламы и обновление построчных треков до караоке по словам.
                 </p>
               </div>
               <Link to="/lyrics-lab" className="inline-flex min-h-9 shrink-0 items-center justify-center rounded-full bg-accent px-4 text-sm font-semibold text-on-accent hover:brightness-105">
@@ -111,7 +112,7 @@ export function LyricsSettingsPage() {
                   </div>
                   <IconButton icon="back" size={18} label={`Выше: ${s.title}`} disabled={busy || i === 0} onClick={() => move(i, -1)} className="!h-9 !w-9 rotate-90 text-muted" />
                   <IconButton icon="back" size={18} label={`Ниже: ${s.title}`} disabled={busy || i === v.sources.length - 1} onClick={() => move(i, 1)} className="!h-9 !w-9 -rotate-90 text-muted" />
-                  <Toggle on={s.on} label={`Источник ${s.title}`} disabled={busy} onChange={(on) => void save({ ...v, sources: v.sources.map((x) => (x.id === s.id ? { ...x, on } : x)) })} />
+                  <Switch checked={s.on} label={`Источник ${s.title}`} disabled={busy} onChange={(on) => void save({ ...v, sources: v.sources.map((x) => (x.id === s.id ? { ...x, on } : x)) })} />
                 </li>
               );
             })}
@@ -142,7 +143,7 @@ export function LyricsSettingsPage() {
                 <div className="text-xs text-muted">Искать при добавлении трека</div>
                 <div className="text-sm">{v.on_add ? 'включено' : 'выключено'}</div>
               </div>
-              <Toggle on={v.on_add} label="Искать текст при добавлении трека" disabled={busy} onChange={(on_add) => void save({ ...v, on_add })} />
+              <Switch checked={v.on_add} label="Искать текст при добавлении трека" disabled={busy} onChange={(on_add) => void save({ ...v, on_add })} />
             </div>
           </div>
 
@@ -196,7 +197,7 @@ function Translators() {
   useInterval(() => res.reload(true), pollMs);
   if (!v) return null;
 
-  const pct = v.total > 0 ? Math.min(100, Math.round((v.fresh / v.total) * 100)) : 0;
+  const barPct = v.total > 0 ? Math.min(100, (v.fresh / v.total) * 100) : 0;
   const eta = formatEta(v.eta_minutes);
   const meta = BG_STATE_META[v.state] ?? BG_STATE_META.idle;
   const cloudModelShort = v.model ? (v.model.split('/').pop() ?? v.model) : '';
@@ -214,14 +215,14 @@ function Translators() {
     <>
       <h3 className="px-4 pb-1 pt-6 text-base font-bold">Перевод текстов</h3>
       <p className="px-4 pb-3 text-sm text-muted">
-        Приоритет отдаётся живым переводам Amalgama-Lab и Genius, затем пакетному конвейеру Helium и облачному переводу по запросу; ручные правки строк сохраняются.
+        Приоритет отдаётся живым переводам Amalgama-Lab и Genius, затем фоновому пакетному переводу и облачной модели по запросу; ручные правки строк сохраняются.
       </p>
       <div className="px-4">
         <div className="card space-y-3 p-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2 font-semibold">
               <ServiceBadge service="llm" label="Перевод песен" />
-              <Badge tone="accent">Amalgama-Lab · Genius · Helium</Badge>
+              <Badge tone="accent">Amalgama-Lab · Genius · Пакетный ИИ</Badge>
               {v.cloud_configured && cloudModelShort && (
                 <Badge tone="muted">По запросу: {cloudModelShort}</Badge>
               )}
@@ -229,7 +230,7 @@ function Translators() {
             <div className="flex items-center gap-2.5">
               <Badge tone={meta.tone}>{meta.label}</Badge>
               {v.configured && (
-                <Toggle on={v.enabled} label="Фоновый поиск Amalgama-Lab" disabled={toggling} onChange={(on) => void onToggle(on)} />
+                <Switch checked={v.enabled} label="Фоновый поиск Amalgama-Lab" disabled={toggling} onChange={(on) => void onToggle(on)} />
               )}
             </div>
           </div>
@@ -252,12 +253,12 @@ function Translators() {
               <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
                 <span className="font-medium text-fg">Переведено ({v.target.toUpperCase()})</span>
                 <span className="text-muted tabular-nums">
-                  {v.fresh.toLocaleString('ru-RU')} из {v.total.toLocaleString('ru-RU')} · {pct}%
+                  {v.fresh.toLocaleString('ru-RU')} из {v.total.toLocaleString('ru-RU')} · {pctLabel(v.fresh, v.total)}
                   {eta ? ` · осталось ${eta}` : ''}
                 </span>
               </div>
               <div className="h-2 overflow-hidden rounded-full bg-fg/10">
-                <div className="h-full rounded-full bg-accent transition-[width] duration-500" style={{ width: `${pct}%` }} />
+                <div className="h-full rounded-full bg-accent transition-[width] duration-500" style={{ width: `${barPct}%` }} />
               </div>
               <div className="flex flex-wrap gap-1.5 text-[11px]">
                 <span className="rounded-full bg-accent/15 px-2.5 py-0.5 text-accent tabular-nums">
@@ -267,7 +268,7 @@ function Translators() {
                   Genius (люди): {v.human_genius.toLocaleString('ru-RU')}
                 </span>
                 <span className="rounded-full bg-fg/10 px-2.5 py-0.5 text-fg tabular-nums">
-                  Helium: {v.helium.toLocaleString('ru-RU')}
+                  Пакетный ИИ: {v.helium.toLocaleString('ru-RU')}
                 </span>
                 {(v.cloud > 0 || v.cloud_configured) && (
                   <span className="rounded-full bg-fg/10 px-2.5 py-0.5 text-fg tabular-nums">
@@ -287,21 +288,5 @@ function Translators() {
         </div>
       </div>
     </>
-  );
-}
-
-function Toggle({ on, label, disabled, onChange }: { on: boolean; label: string; disabled?: boolean; onChange: (on: boolean) => void }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      aria-label={label}
-      disabled={disabled}
-      onClick={() => onChange(!on)}
-      className={cx('relative h-6 w-10 shrink-0 rounded-full transition-colors disabled:opacity-60', on ? 'bg-accent' : 'bg-fg/20')}
-    >
-      <span className={cx('absolute top-0.5 h-5 w-5 rounded-full bg-bg transition-[left]', on ? 'left-[18px]' : 'left-0.5')} />
-    </button>
   );
 }

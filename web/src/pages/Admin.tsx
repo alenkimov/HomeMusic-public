@@ -1,9 +1,8 @@
-import { useEffect, useId, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useEffect } from 'react';
 import { api } from '../api/client';
 import { BackgroundPolicyCard } from '../components/BackgroundPolicyCard';
-import { Icon, type IconName } from '../components/Icon';
 import { SettingsGroup, SettingsItem } from '../components/SettingsSections';
-import { Badge, PageHeader, cx } from '../components/ui';
+import { PageHeader, UnderlineTabs } from '../components/ui';
 import { effectiveRole, hasAnyPerm, hasPerm, isStaff } from '../lib/permissions';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
@@ -16,14 +15,13 @@ type AdminTabId = 'server' | 'users' | 'infra' | 'curator';
 interface AdminTabMeta {
   id: AdminTabId;
   label: string;
-  icon: IconName;
 }
 
 const ALL_ADMIN_TABS: readonly AdminTabMeta[] = [
-  { id: 'server', label: 'Сервер и GPU', icon: 'server' },
-  { id: 'users', label: 'Участники и аналитика', icon: 'users' },
-  { id: 'infra', label: 'Сеть, бэкапы и парсеры', icon: 'globe' },
-  { id: 'curator', label: 'Куратор медиатеки', icon: 'wand' },
+  { id: 'server', label: 'Сервер и GPU' },
+  { id: 'users', label: 'Участники и аналитика' },
+  { id: 'infra', label: 'Сеть, бэкапы и парсеры' },
+  { id: 'curator', label: 'Куратор медиатеки' },
 ];
 
 function AdminServerTab({ checksWrong, behind }: { checksWrong: number; behind: number }) {
@@ -105,14 +103,14 @@ function AdminInfraTab({ backupWord }: { backupWord: string | undefined }) {
       <SettingsGroup title="Тексты и караоке Хаба">
         <SettingsItem
           icon="lyrics"
-          title="Источники текстов и ИИ-перевод Хаба"
-          subtitle="Порядок парсеров и фоновый поиск текстов"
+          title="Источники текстов и караоке"
+          subtitle="Порядок парсеров, ИИ-перевод и фоновый поиск"
           to="/lyrics-sources"
         />
         <SettingsItem
           icon="lyrics"
           title="Стенд проверки караоке (Было ↔ Стало)"
-          subtitle="Сравнение разметки по вокалу MMS_FA"
+          subtitle="Сравнение разметки по вокалу"
           to="/lyrics-lab"
         />
       </SettingsGroup>
@@ -142,7 +140,7 @@ function AdminCuratorTab({
           <>
             <SettingsItem
               icon="wand"
-              title="Наведение порядка и жалобы (Tidy)"
+              title="Наведение порядка"
               subtitle="Дубликаты, объединения и разбор жалоб слушателей"
               badge={tidyWaiting > 0 ? (tidyWaiting > 99 ? '99+' : String(tidyWaiting)) : undefined}
               to="/tidy"
@@ -195,8 +193,6 @@ export function AdminPage() {
   const { me } = useSession();
   const route = useRoute();
   const online = useHubReachable();
-  const baseId = useId();
-  const tabRefs = useRef<Partial<Record<AdminTabId, HTMLButtonElement | null>>>({});
 
   const staff = isStaff(me);
   const isAdmin = effectiveRole(me) === 'admin';
@@ -263,74 +259,43 @@ export function AdminPage() {
   const weak = quality?.weak ?? 0;
   const qualityValue = waiting ? `ждут решения: ${waiting}` : weak ? `слабых: ${weak}` : undefined;
 
-  const tabBadge = (id: AdminTabId): { text: string; tone: 'accent' | 'warn' } | null => {
-    if (id === 'server' && (checksWrong > 0 || behind > 0)) return { text: String(checksWrong + behind), tone: 'warn' };
-    if (id === 'infra' && backupWord) return { text: '!', tone: 'warn' };
-    if (id === 'curator' && tidyWaiting > 0) return { text: tidyWaiting > 99 ? '99+' : String(tidyWaiting), tone: 'accent' };
-    return null;
-  };
-
-  const onTabKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key) || !allowedTabs.length) return;
-    e.preventDefault();
-    const curIdx = allowedTabs.findIndex((t) => t.id === activeTab);
-    const nextIdx =
-      e.key === 'Home'
-        ? 0
-        : e.key === 'End'
-          ? allowedTabs.length - 1
-          : (curIdx + (e.key === 'ArrowRight' ? 1 : -1) + allowedTabs.length) % allowedTabs.length;
-    const nextTab = allowedTabs[nextIdx];
-    navigate(`/admin?tab=${nextTab.id}`, { replace: true });
-    tabRefs.current[nextTab.id]?.focus();
-  };
+  const options = allowedTabs.map((t) => {
+    const label = t.id === 'users' && !isAdmin ? 'Приглашения и участники' : t.label;
+    if (t.id === 'server' && checksWrong + behind > 0) {
+      return { value: t.id, label, count: checksWrong + behind, urgent: true };
+    }
+    if (t.id === 'infra' && backupWord) {
+      return { value: t.id, label, dot: true };
+    }
+    if (t.id === 'curator' && tidyWaiting > 0) {
+      return {
+        value: t.id,
+        label,
+        count: tidyWaiting > 99 ? 99 : tidyWaiting,
+        countSuffix: tidyWaiting > 99 ? '+' : undefined,
+        accentCount: true,
+      };
+    }
+    return { value: t.id, label };
+  });
 
   return (
     <div className="pb-10">
       <PageHeader title={isAdmin ? 'Управление сервером' : 'Куратор медиатеки'} back="/settings" />
-      <div className="space-y-6 px-3 sm:px-5">
-        <div
-          role="tablist"
-          aria-label="Разделы управления"
-          onKeyDown={onTabKeyDown}
-          className="no-scrollbar flex gap-2 overflow-x-auto pb-1"
-        >
-          {allowedTabs.map((t) => {
-            const selected = activeTab === t.id;
-            const b = tabBadge(t.id);
-            const label = t.id === 'users' && !isAdmin ? 'Приглашения и участники' : t.label;
-            return (
-              <button
-                key={t.id}
-                ref={(el) => {
-                  tabRefs.current[t.id] = el;
-                }}
-                id={`${baseId}-tab-${t.id}`}
-                type="button"
-                role="tab"
-                aria-selected={selected}
-                aria-controls={`${baseId}-panel-${t.id}`}
-                tabIndex={selected ? 0 : -1}
-                onClick={() => navigate(`/admin?tab=${t.id}`, { replace: true })}
-                className={cx(
-                  'inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full px-3.5 py-2 text-sm transition-colors',
-                  selected
-                    ? 'bg-fg font-semibold text-bg'
-                    : 'border border-line/70 bg-surface text-fg hover:bg-raised',
-                )}
-              >
-                <Icon name={t.icon} size={16} className={selected ? 'text-bg' : 'text-muted'} />
-                <span>{label}</span>
-                {b && <Badge solid tone={b.tone}>{b.text}</Badge>}
-              </button>
-            );
-          })}
-        </div>
+      <div className="space-y-6 px-4 lg:px-6">
+        <UnderlineTabs<AdminTabId>
+          idPrefix="admin-tab"
+          panelIdPrefix="admin-panel"
+          label="Разделы управления"
+          value={activeTab}
+          options={options}
+          onChange={(next) => navigate(`/admin?tab=${next}`, { replace: true })}
+        />
 
         <div
-          id={`${baseId}-panel-${activeTab}`}
+          id={`admin-panel-${activeTab}`}
           role="tabpanel"
-          aria-labelledby={`${baseId}-tab-${activeTab}`}
+          aria-labelledby={`admin-tab-${activeTab}`}
         >
           {activeTab === 'server' && isAdmin && <AdminServerTab checksWrong={checksWrong} behind={behind} />}
           {activeTab === 'users' && (isAdmin || canInvite) && <AdminUsersTab isAdmin={isAdmin} />}

@@ -5,7 +5,7 @@ import { ApiTokensCard } from '../components/ApiTokensCard';
 import { BrandIcon } from '../components/BrandIcon';
 import { Icon } from '../components/Icon';
 import { PasskeysCard } from '../components/PasskeysCard';
-import { Badge, Button, ErrorState, Field, Notice, PageHeader, PasswordInput, buttonClass } from '../components/ui';
+import { Badge, Button, ErrorState, Field, Notice, PageHeader, PasswordInput, SectionCard, buttonClass } from '../components/ui';
 import { CascadeItem, SettingsCardsSkeleton } from '../components/Skeletons';
 import { useInterval } from '../lib/hooks';
 import { useHubQuery } from '../lib/query';
@@ -179,11 +179,7 @@ function TelegramSecuritySection({
   };
 
   return (
-    <section aria-labelledby="sec-tg-heading">
-      <h2 id="sec-tg-heading" className="px-2 pb-1.5 text-[17px] font-semibold tracking-tight">
-        Telegram — вход в 1 касание и восстановление
-      </h2>
-      <div className="card space-y-3 border border-line/60 p-4">
+    <SectionCard title="Telegram — вход в 1 касание и восстановление" bodyClassName="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2.5">
             <BrandIcon service="telegram" size={22} />
@@ -229,14 +225,13 @@ function TelegramSecuritySection({
         ) : (
           <>
             <p className="text-sm text-muted">Привяжите Telegram, чтобы входить в аккаунт в 1 касание и восстанавливать пароль без почты.</p>
-            <Button type="button" variant="primary" className="min-h-11" busy={linkBusy} onClick={() => void startLink()}>
+            <Button type="button" variant="secondary" small className="min-h-11" busy={linkBusy} onClick={() => void startLink()}>
               <BrandIcon service="telegram" size={18} />
               Привязать Telegram
             </Button>
           </>
         )}
-      </div>
-    </section>
+    </SectionCard>
   );
 }
 
@@ -293,7 +288,7 @@ function EmailBindForm({
 
   if (!pendingEmail) {
     return (
-      <form onSubmit={sendCode} aria-labelledby="sec-email-heading" className="space-y-3 border-t border-line/50 pt-3">
+      <form onSubmit={sendCode} aria-label="Привязка почты" className="space-y-3 border-t border-line/50 pt-3">
         <Field label={hasEmail ? 'Новая почта' : 'Почта'} htmlFor={`${formId}-email`}>
           <input
             id={`${formId}-email`}
@@ -323,7 +318,7 @@ function EmailBindForm({
   }
 
   return (
-    <form onSubmit={verifyCode} aria-labelledby="sec-email-heading" className="space-y-3 border-t border-line/50 pt-3">
+    <form onSubmit={verifyCode} aria-label="Подтверждение почты" className="space-y-3 border-t border-line/50 pt-3">
       <p className="text-sm text-muted">
         Код отправлен на <span className="select-text font-semibold text-fg">{pendingEmail}</span>. Если письма нет, проверьте папку «Спам».
       </p>
@@ -382,7 +377,7 @@ function EmailUnbindForm({
   };
 
   return (
-    <form onSubmit={submit} aria-labelledby="sec-email-heading" className="space-y-3 border-t border-line/50 pt-3">
+    <form onSubmit={submit} aria-label="Отвязка почты" className="space-y-3 border-t border-line/50 pt-3">
       <Field label="Текущий пароль для отвязки почты" htmlFor={`${formId}-unbind-pass`}>
         <PasswordInput id={`${formId}-unbind-pass`} name="current_password" autoComplete="current-password" className="min-h-12" value={password} onChange={setPassword} enterKeyHint="done" />
       </Field>
@@ -407,11 +402,7 @@ function EmailSecuritySection({
   const [error, setError] = useState<string>();
 
   return (
-    <section aria-labelledby="sec-email-heading">
-      <h2 id="sec-email-heading" className="px-2 pb-1.5 text-[17px] font-semibold tracking-tight">
-        Почта для входа и восстановления
-      </h2>
-      <div className="card space-y-3 border border-line/60 p-4">
+    <SectionCard title="Почта для входа и восстановления" bodyClassName="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="text-xs text-muted">Текущий адрес</div>
@@ -428,7 +419,7 @@ function EmailSecuritySection({
         {mode === 'idle' && (sec.email_configured || sec.email) && (
           <div className="flex flex-wrap gap-2">
             {sec.email_configured && (
-              <Button type="button" variant={sec.email ? 'secondary' : 'primary'} small className="min-h-11" onClick={() => { setMode('bind'); setError(undefined); }}>
+              <Button type="button" variant="secondary" small className="min-h-11" onClick={() => { setMode('bind'); setError(undefined); }}>
                 {sec.email ? 'Изменить почту' : 'Привязать почту'}
               </Button>
             )}
@@ -464,8 +455,7 @@ function EmailSecuritySection({
             }}
           />
         )}
-      </div>
-    </section>
+    </SectionCard>
   );
 }
 
@@ -538,7 +528,7 @@ function PasswordRecoveryFallback({
   const otherChannel = availableChannels.find((c) => c !== channel);
 
   return (
-    <form onSubmit={submitReset} aria-labelledby="sec-password-heading" className="space-y-3">
+    <form onSubmit={submitReset} aria-label="Восстановление пароля" className="space-y-3">
       <p className="text-sm text-muted">
         Код отправлен {channel === 'telegram' ? 'в Telegram' : 'на почту'}
         {maskedTarget ? <> (<span className="select-text font-semibold text-fg">{maskedTarget}</span>)</> : null}.
@@ -640,11 +630,11 @@ function PasswordSecuritySection({
   };
 
   return (
-    <section aria-labelledby="sec-password-heading">
-      <h2 id="sec-password-heading" className="px-2 pb-1.5 text-[17px] font-semibold tracking-tight">
-        Пароль аккаунта (HomeMusic и внешние Subsonic-плееры)
-      </h2>
-      <div className="card space-y-3 border border-line/60 p-4">
+    <SectionCard
+      title="Смена пароля"
+      subtitle="Подходит для входа в HomeMusic и внешние плееры"
+      bodyClassName="space-y-3"
+    >
         {recoveryInit ? (
           <PasswordRecoveryFallback
             username={username}
@@ -658,32 +648,31 @@ function PasswordSecuritySection({
             }}
           />
         ) : (
-          <form onSubmit={submitChange} aria-labelledby="sec-password-heading" className="space-y-3.5">
-            <div>
+          <form onSubmit={submitChange} aria-label="Смена пароля" className="space-y-3.5">
+            <div className="grid gap-3 @lg:grid-cols-2">
               <Field label="Текущий пароль" htmlFor={`${formId}-current`}>
                 <PasswordInput id={`${formId}-current`} name="current_password" autoComplete="current-password" className="min-h-12" value={currentPassword} onChange={setCurrentPassword} enterKeyHint="next" />
               </Field>
+              <Field label="Новый пароль" htmlFor={`${formId}-new`}>
+                <PasswordInput id={`${formId}-new`} name="new_password" autoComplete="new-password" className="min-h-12" minLength={6} placeholder="Не короче 6 символов" value={newPassword} onChange={setNewPassword} enterKeyHint="done" />
+              </Field>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-xl px-1 text-sm text-fg">
+                <input type="checkbox" name="revoke_others" checked={revokeOthers} onChange={(e) => setRevokeOthers(e.target.checked)} className="size-5 shrink-0 accent-accent" />
+                <span>Выйти на остальных устройствах</span>
+              </label>
               {canRecover && (
-                <div className="mt-1 flex justify-end">
-                  <button type="button" disabled={forgotBusy} onClick={() => void startForgot()} className="min-h-11 px-1 text-sm font-semibold text-accent hover:underline disabled:text-dim">
-                    {forgotBusy ? 'Отправляю код…' : 'Не помню текущий пароль'}
-                  </button>
-                </div>
+                <button type="button" disabled={forgotBusy} onClick={() => void startForgot()} className="min-h-11 px-1 text-sm font-semibold text-accent hover:underline disabled:text-dim">
+                  {forgotBusy ? 'Отправляю код…' : 'Не помню текущий пароль'}
+                </button>
               )}
             </div>
-            <Field label="Новый пароль" htmlFor={`${formId}-new`}>
-              <PasswordInput id={`${formId}-new`} name="new_password" autoComplete="new-password" className="min-h-12" minLength={6} placeholder="Не короче 6 символов" value={newPassword} onChange={setNewPassword} enterKeyHint="done" />
-            </Field>
-            <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-xl px-1 text-sm text-fg">
-              <input type="checkbox" name="revoke_others" checked={revokeOthers} onChange={(e) => setRevokeOthers(e.target.checked)} className="size-5 shrink-0 accent-accent" />
-              <span>Выйти на остальных устройствах</span>
-            </label>
             {error && <Notice kind="error">{error}</Notice>}
             <Button type="submit" variant="primary" className="min-h-11" busy={busy}>Обновить пароль</Button>
           </form>
         )}
-      </div>
-    </section>
+    </SectionCard>
   );
 }
 
@@ -705,9 +694,7 @@ function SessionsSecuritySection({ sec, onUpdated }: { sec: SecurityStatusOut; o
   };
 
   return (
-    <section aria-labelledby="sec-sessions-heading">
-      <h2 id="sec-sessions-heading" className="px-2 pb-1.5 text-[17px] font-semibold tracking-tight">Активные сессии</h2>
-      <div className="card space-y-3 border border-line/60 p-4">
+    <SectionCard title="Активные сессии" bodyClassName="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="text-sm text-fg">
             Активных сессий: <span className="font-semibold tabular-nums">{sec.sessions_count}</span>
@@ -723,8 +710,7 @@ function SessionsSecuritySection({ sec, onUpdated }: { sec: SecurityStatusOut; o
             ? 'Сейчас открыта только текущая сессия на этом устройстве.'
             : 'Если вы входили на чужом устройстве или потеряли телефон, завершите все остальные сессии.'}
         </p>
-      </div>
-    </section>
+    </SectionCard>
   );
 }
 

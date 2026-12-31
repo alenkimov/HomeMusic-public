@@ -963,6 +963,19 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<boolea
     return send(res, 200, { id: 1, username: String(b.username), is_admin: true, public_music_url: 'https://203.0.113.10:8444' }), true;
   }
   if (p === '/api/auth/options') return send(res, 200, { invites: true, email_signup: true, google_client_id: null }), true;
+  if (p === '/api/windows/latest' && m === 'GET') {
+    return send(res, 200, {
+      available: true,
+      version_name: '2026.12.133',
+      version_code: 202612133,
+      size_bytes: 54_200_000,
+      sha256: 'a'.repeat(64),
+      download_url: '/api/windows/HomeMusic-Setup.exe',
+      portable_url: null,
+      portable_size_bytes: null,
+      portable_sha256: null,
+    }), true;
+  }
   // email registration: the letter's code is always 123456
   if (p === '/api/auth/email/code' && m === 'POST') {
     const b = await readJson(req);
@@ -1052,6 +1065,181 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<boolea
     return send(res, 200, { accent }), true;
   }
   if (p === '/api/auth/me') return send(res, 200, { id: 1, username: 'owner', is_admin: true, public_music_url: 'https://203.0.113.10:8444', public_hub_url: 'https://203.0.113.10:8445' }), true;
+  if (p === '/api/auth/security' && m === 'GET') {
+    return send(res, 200, {
+      email: 'alex@example.com',
+      email_configured: true,
+      telegram_configured: true,
+      telegram_linked: true,
+      telegram_name: 'homemusic_listener',
+      telegram_bot_username: 'homemusic_bot',
+      passkeys_count: 1,
+      sessions_count: 2,
+    }), true;
+  }
+  if (p === '/api/auth/tokens' && m === 'GET') {
+    return send(res, 200, [
+      {
+        id: 1,
+        name: 'Скрипт на ноутбуке',
+        token_prefix: 'hm_pat_4a9f',
+        scopes: ['ext:audio'],
+        created_at: ago(86400 * 14),
+        last_used_at: ago(1800),
+        expires_at: null,
+      },
+    ]), true;
+  }
+  if (p === '/api/backup' && m === 'GET') {
+    return send(res, 200, {
+      configured: true,
+      credentials_source: 'ui',
+      masked_client_id: '123456…cdef.apps.googleusercontent.com',
+      connected: true,
+      email: 'alex@example.com',
+      running: false,
+      last_ok: ago(3600 * 6),
+      last_try: ago(3600 * 6),
+      error: null,
+      stale: false,
+      last_verified_at: ago(3600 * 5),
+      verify_ok: true,
+      verify_error: null,
+      verified_id: '2026-12-30',
+      copies: [
+        {
+          id: '2026-12-30',
+          day: '2026-12-30',
+          created_at: ago(3600 * 6),
+          kind: 'scheduled',
+          size: 14_800_000,
+          locations: ['local', 'drive'],
+          sha256: 'b'.repeat(64),
+          verified_at: ago(3600 * 5),
+          verify_ok: true,
+          verify_error: null,
+          tables: { tracks: 1532, albums: 142 },
+          files_count: 12,
+        },
+      ],
+      files_count: 12,
+      files_size: 48_000_000,
+      drive_used: 1_850_000_000,
+      drive_limit: 15_000_000_000,
+      config_writable: true,
+      pending: null,
+    }), true;
+  }
+  if (p === '/api/admin/updates' && m === 'GET') {
+    return send(res, 200, { checked_at: ago(3600 * 2), outdated: [] }), true;
+  }
+  if (p === '/api/admin/checks' && m === 'GET') {
+    return send(res, 200, {
+      checked_at: ago(3600 * 3),
+      took_s: 4.2,
+      running: false,
+      attention: 0,
+      services: [
+        {
+          key: 'deezer',
+          name: 'Deezer',
+          state: 'ok',
+          nights: ['ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok'],
+          checks: [
+            {
+              key: 'search',
+              title: 'Поиск каталога',
+              state: 'ok',
+              source: 'live',
+              at: ago(1800),
+              detail: 'Отвечает стабильно',
+              elapsed_ms: 140,
+              missing: [],
+              off: null,
+            },
+          ],
+        },
+        {
+          key: 'yandex',
+          name: 'Яндекс Музыка',
+          state: 'ok',
+          nights: ['ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok'],
+          checks: [
+            {
+              key: 'catalog',
+              title: 'Чтение альбомов и треков',
+              state: 'ok',
+              source: 'probe',
+              at: ago(3600 * 3),
+              detail: 'ОК',
+              elapsed_ms: 210,
+              missing: [],
+              off: null,
+            },
+          ],
+        },
+      ],
+    }), true;
+  }
+  if (p === '/api/playback/devices/presence' && m === 'POST') {
+    return send(res, 200, { devices: [], transfers: [] }), true;
+  }
+  if (p === '/api/system/background-policy') {
+    return send(res, 200, {
+      mode: 'scheduled',
+      start_hour: 1,
+      end_hour: 8,
+      active_now: false,
+      timezone: 'Europe/Moscow',
+      note: 'Ночное окно 01:00–08:00',
+    }), true;
+  }
+  if (p === '/api/tidy' && m === 'GET') {
+    return send(res, 200, {
+      checked_at: ago(3600 * 2),
+      running: false,
+      can_scan: true,
+      ai: { state: 'ok', spent_usd: 0.41, limit_usd: 2.0 },
+      sections: [
+        { id: 'artists', title: 'Исполнители', count: 50, sure: 16, fixes: [{ id: 'merge', title: 'Объединить написания', count: 32, sure: 12 }, { id: 'twins', title: 'Двойники', count: 18, sure: 4 }] },
+        { id: 'albums', title: 'Альбомы', count: 79, sure: 20, fixes: [{ id: 'editions', title: 'Издания', count: 79, sure: 20 }] },
+        { id: 'tracks', title: 'Треки', count: 206, sure: 40, fixes: [{ id: 'names', title: 'Названия', count: 162, sure: 40 }, { id: 'no_clean_audio', title: 'Цензура', count: 44, sure: 0 }] },
+        { id: 'lyrics', title: 'Тексты', count: 25, sure: 15, fixes: [{ id: 'lines', title: 'Лишние строки', count: 25, sure: 15 }] },
+      ],
+      total: 316,
+      done_week: 48,
+      done_areas: [],
+      progress: null,
+      reading_texts: 0,
+      reports_open: 0,
+      uploads_pending: 3,
+    }), true;
+  }
+  if (p === '/api/tidy/audio-status' && m === 'GET') {
+    return send(res, 200, {
+      enabled: true,
+      state: 'idle',
+      note: 'Тихий режим до 01:00 (окно 01:00–08:00)',
+      current_artist: null,
+      current_title: null,
+      total_files: 16301,
+      vocal_done: 16242,
+      moods_done: 16301,
+      bpm_done: 16282,
+      aligned_count: 11411,
+      whisper_count: 4373,
+      instrumental_count: 1140,
+      wrong_lyrics_open: 11,
+      censored_audio_open: 6,
+      truncated_audio_open: 7,
+      rate_per_hour: 168,
+      eta_minutes: 21,
+      last_at: ago(1800),
+    }), true;
+  }
+  if (p === '/api/tidy/proposals' && m === 'GET') {
+    return send(res, 200, []), true;
+  }
   if (p === '/api/auth/logout') {
     res.setHeader('Set-Cookie', 'hm_session=; Path=/; Max-Age=0');
     return send(res, 200, { ok: true }), true;

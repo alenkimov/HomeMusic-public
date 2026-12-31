@@ -9,11 +9,12 @@
       color-scheme: dark;
       --bg: #0b0b0c;
       --surface: #141416;
-      --raised: #202023;
-      --line: #2a2a2d;
+      --raised: #1e1e22;
+      --line: #28282d;
       --fg: #f5f5f7;
       --muted: #acacb2;
       --accent: #42d675;
+      --on-accent: #06130a;
       --danger: #f26b63;
     }
     * { box-sizing: border-box; }
@@ -33,7 +34,7 @@
       max-width: 440px;
       background: var(--surface);
       border: 1px solid var(--line);
-      border-radius: 20px;
+      border-radius: 16px;
       padding: 28px;
       box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
     }
@@ -69,9 +70,9 @@
     }
     input {
       width: 100%;
-      height: 44px;
+      height: 40px;
       padding: 0 14px;
-      border-radius: 12px;
+      border-radius: 10px;
       border: 1px solid var(--line);
       background: var(--raised);
       color: var(--fg);
@@ -94,8 +95,8 @@
       gap: 10px;
     }
     button {
-      height: 44px;
-      border-radius: 999px;
+      height: 40px;
+      border-radius: 10px;
       border: 0;
       font-size: 14px;
       font-weight: 600;
@@ -106,12 +107,13 @@
     .primary {
       flex: 1;
       background: var(--accent);
-      color: #000;
+      color: var(--on-accent);
     }
     .primary:hover { filter: brightness(1.07); }
     .ghost {
       padding: 0 18px;
       background: var(--raised);
+      border: 1px solid var(--line);
       color: var(--fg);
     }
     .ghost:hover { filter: brightness(1.15); }
@@ -129,38 +131,38 @@
       inset: 0 0 auto 0;
       height: 36px;
       display: flex;
-      align-items: center;
+      align-items: stretch;
       justify-content: flex-end;
-      padding: 0 4px;
+      padding: 0;
       z-index: 50;
       user-select: none;
     }
     .titlebar-controls {
       display: flex;
-      align-items: center;
-      gap: 2px;
+      height: 100%;
+      align-items: stretch;
+      gap: 0;
     }
     .win-btn {
-      width: 40px;
-      height: 28px;
+      width: 44px;
+      height: 36px;
       padding: 0;
-      border-radius: 6px;
+      border-radius: 0;
+      border: 0;
       background: transparent;
       color: var(--muted);
       display: grid;
       place-items: center;
-      font-size: 13px;
-      line-height: 1;
       transition: background-color 120ms ease, color 120ms ease;
     }
     .win-btn:hover {
-      background: rgba(255, 255, 255, 0.08);
-      color: var(--fg);
+      background: rgba(255, 255, 255, 0.1);
+      color: #ffffff;
       filter: none;
     }
     .win-btn:active {
       transform: none;
-      background: rgba(255, 255, 255, 0.14);
+      background: rgba(255, 255, 255, 0.16);
     }
     .win-btn-close:hover {
       background: #e81123;
@@ -176,9 +178,16 @@
 <body>
   <header id="titlebar" class="titlebar" hidden>
     <div class="titlebar-controls">
-      <button id="win-min" type="button" class="win-btn" aria-label="Свернуть" title="Свернуть">—</button>
-      <button id="win-max" type="button" class="win-btn" aria-label="Развернуть" title="Развернуть">□</button>
-      <button id="win-close" type="button" class="win-btn win-btn-close" aria-label="Закрыть" title="Закрыть">✕</button>
+      <button id="win-min" type="button" class="win-btn" aria-label="Свернуть" title="Свернуть">
+        <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M1 5h8"/></svg>
+      </button>
+      <button id="win-max" type="button" class="win-btn" aria-label="Развернуть" title="Развернуть">
+        <svg id="win-max-icon" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><rect x="1.5" y="1.5" width="7" height="7"/></svg>
+        <svg id="win-restore-icon" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true" hidden><path d="M1.5 3.5h5v5h-5Zm2-2h5v5"/></svg>
+      </button>
+      <button id="win-close" type="button" class="win-btn win-btn-close" aria-label="Закрыть" title="Закрыть">
+        <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7"/></svg>
+      </button>
     </div>
   </header>
   <main class="card">
@@ -216,12 +225,16 @@
       const titlebar = document.getElementById('titlebar');
       const winMinBtn = document.getElementById('win-min');
       const winMaxBtn = document.getElementById('win-max');
+      const winMaxIcon = document.getElementById('win-max-icon');
+      const winRestoreIcon = document.getElementById('win-restore-icon');
       const winCloseBtn = document.getElementById('win-close');
 
       function syncMaximized(isMax) {
-        winMaxBtn.textContent = isMax ? '❐' : '□';
-        winMaxBtn.setAttribute('aria-label', isMax ? 'Восстановить' : 'Развернуть');
-        winMaxBtn.title = isMax ? 'Восстановить' : 'Развернуть';
+        const maxed = Boolean(isMax);
+        winMaxIcon.hidden = maxed;
+        winRestoreIcon.hidden = !maxed;
+        winMaxBtn.setAttribute('aria-label', maxed ? 'Восстановить' : 'Развернуть');
+        winMaxBtn.title = maxed ? 'Восстановить' : 'Развернуть';
       }
 
       if (bridge && bridge.frameless) {

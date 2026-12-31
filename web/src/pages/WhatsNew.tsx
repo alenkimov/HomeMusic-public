@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api/client';
-import { Button, ErrorState, PageHeader, SectionTitle } from '../components/ui';
+import { Badge, Button, ErrorState, PageHeader, SectionCard } from '../components/ui';
 import { ProseSkeleton } from '../components/Skeletons';
 import { Icon } from '../components/Icon';
 import { toast } from '../lib/ui';
@@ -24,33 +24,40 @@ export function WhatsNewPage() {
   return (
     <div className="pb-10">
       <PageHeader title="Что нового" back="/settings?tab=device" sub={data ? `Версия ${data.version}` : undefined} />
-      <div className="max-w-3xl select-text">
+      <div className="space-y-4 px-4 pt-2 select-text lg:px-6">
         {!data ? (
           <ProseSkeleton variant="prose" rows={6} />
         ) : !data.releases.length ? (
-          <p className="px-4 text-sm text-muted lg:px-6">История изменений пока пуста.</p>
+          <p className="text-sm text-muted">История изменений пока пуста.</p>
         ) : (
           data.releases.map((r, i) => (
-            <section key={r.version} className="pb-4">
-              <SectionTitle page note={dateOf(r.date) ?? undefined}>
-                {r.version}{i === 0 && <span className="ml-2 text-sm font-normal text-accent">сейчас</span>}
-              </SectionTitle>
-              {r.intro && <p className="px-4 pb-2 text-[15px] leading-relaxed text-muted lg:px-6">{r.intro}</p>}
+            <SectionCard
+              key={r.version}
+              title={
+                <span className="inline-flex items-center gap-2">
+                  <span>{r.version}</span>
+                  {i === 0 && <Badge tone="accent">сейчас</Badge>}
+                </span>
+              }
+              right={dateOf(r.date) ? <span className="text-xs text-dim">{dateOf(r.date)}</span> : undefined}
+              bodyClassName="space-y-3"
+            >
+              {r.intro && <p className="text-sm leading-relaxed text-muted">{r.intro}</p>}
               {r.sections.map((s) => (
-                <div key={s.title} className="px-4 pb-3 lg:px-6">
-                  {s.title && <h3 className="pb-1 text-sm font-semibold">{s.title}</h3>}
-                  <ul className="list-disc space-y-1 pl-5 text-[15px] leading-relaxed">
+                <div key={s.title}>
+                  {s.title && <h3 className="pb-1 text-sm font-semibold text-fg">{s.title}</h3>}
+                  <ul className="list-disc space-y-1 pl-5 text-sm leading-relaxed text-fg/90">
                     {s.items.map((item) => <li key={item}>{item}</li>)}
                   </ul>
                 </div>
               ))}
-            </section>
+            </SectionCard>
           ))
         )}
         {data && WEB_VERSION !== 'dev' && WEB_VERSION !== data.version && (
-          <p className="px-4 text-xs text-dim lg:px-6">Приложение на этом устройстве — версии {WEB_VERSION}; оно обновится само.</p>
+          <p className="px-1 text-xs text-dim">Приложение на этом устройстве — версии {WEB_VERSION}; оно обновится само.</p>
         )}
-        {me.is_admin && <p className="px-4 pt-2 text-xs text-dim lg:px-6">Версии сервера и его компонентов — в «Управление сервером» → «О сервере».</p>}
+        {me.is_admin && <p className="px-1 text-xs text-dim">Версии сервера и его компонентов — в «Управление сервером» → «О сервере».</p>}
       </div>
     </div>
   );
@@ -72,20 +79,22 @@ export function AboutPage() {
   return (
     <div className="pb-10">
       <PageHeader title="О сервере" back="/admin" />
-      <div className="max-w-2xl">
+      <div className="space-y-5 px-4 pt-2 lg:px-6">
         {!a ? (
           res.error ? <ErrorState text={res.error} onRetry={() => res.reload()} /> : <ProseSkeleton variant="kv" rows={8} />
         ) : (
           <>
-          <Updates />
-          <ul className="mx-4 select-text overflow-hidden rounded-2xl bg-surface lg:mx-6">
-            {rows.map(([name, value]) => (
-              <li key={name} className="flex min-h-11 items-center justify-between gap-3 border-b border-line/60 px-4 last:border-0">
-                <span className="text-muted">{name}</span>
-                <span className="truncate font-mono text-sm">{value ?? '—'}</span>
-              </li>
-            ))}
-          </ul>
+            <Updates />
+            <SectionCard flush title="Компоненты сервера">
+              <ul className="select-text divide-y divide-line/50">
+                {rows.map(([name, value]) => (
+                  <li key={name} className="flex min-h-11 items-center justify-between gap-3 px-4">
+                    <span className="text-muted">{name}</span>
+                    <span className="truncate font-mono text-sm">{value ?? '—'}</span>
+                  </li>
+                ))}
+              </ul>
+            </SectionCard>
           </>
         )}
       </div>
@@ -120,9 +129,9 @@ function Updates() {
   const hub = u.outdated.some((o) => o.name === 'HomeMusic');
   const libs = u.outdated.some((o) => o.name !== 'HomeMusic');
   return (
-    <div className="mx-4 mb-5 lg:mx-6">
+    <div>
       {u.outdated.length > 0 && (
-        <div className="select-text overflow-hidden rounded-2xl bg-warn/10 ring-1 ring-inset ring-warn/35">
+        <div className="mb-3 select-text overflow-hidden rounded-2xl bg-warn/10 ring-1 ring-inset ring-warn/35">
           <div className="flex items-center gap-2 px-4 pb-1 pt-3 font-semibold text-warn">
             <Icon name="download" size={18} />
             Есть новые версии

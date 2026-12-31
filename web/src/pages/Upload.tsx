@@ -619,10 +619,20 @@ export function UploadPage() {
         back="/files"
         sub={uploads.length ? `${uploads.length} ${plural(uploads.length, ['файл', 'файла', 'файлов'])} · ${fmtSize(totalSize)}` : undefined}
         right={uploads.length > 0 ? (
-          <span className="flex min-w-0 items-center gap-1.5">
-            {sf.open ? <span className="flex w-40 min-w-0 md:w-80">{sf.field(needle ? shown.length : null)}</span> : <IconButton icon="search" label="Поиск по файлам (Ctrl+F)" onClick={sf.show} />}
-            <Button variant="primary" small icon="check" busy={!!moving} disabled={!canCommit} onClick={commit}>
-              {moving ? `Переношу ${moving.done} из ${moving.of}` : `Перенести ${tracksWord(ready.length)}`}
+          <span className="flex min-w-0 items-center gap-1.5 pr-1">
+            {sf.open ? <span className="flex w-36 min-w-0 sm:w-56 md:w-80">{sf.field(needle ? shown.length : null)}</span> : <IconButton icon="search" label="Поиск по файлам (Ctrl+F)" onClick={sf.show} />}
+            <Button variant="primary" small icon="check" busy={!!moving} disabled={!canCommit} onClick={commit} className={cx('shrink-0 whitespace-nowrap max-sm:px-2.5', sf.open && 'max-sm:hidden')}>
+              {moving ? (
+                <>
+                  <span className="hidden sm:inline">Переношу {moving.done} из {moving.of}</span>
+                  <span className="tabular-nums sm:hidden">{moving.done}/{moving.of}</span>
+                </>
+              ) : (
+                <>
+                  <span className="hidden sm:inline">Перенести {tracksWord(ready.length)}</span>
+                  <span className="sm:hidden">Перенести</span>
+                </>
+              )}
             </Button>
           </span>
         ) : undefined}
