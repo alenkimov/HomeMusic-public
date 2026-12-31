@@ -11,26 +11,34 @@ import logging
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import quote
 
 from fastapi import HTTPException
 from mutagen import MutagenError
 from PIL import Image
+from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import covers, light, listen
-from app.catalog.models import STREAMING_CATALOGS, split_ref
+from app import covers, light, links, listen
+from app.catalog.identity import matched_track
+from app.catalog.models import STREAMING_CATALOGS, CatalogNotFound, split_ref
 from app.catalog.track_records import catalog_track, remembered_track
 from app.db import session_scope
+from app.errors import EXTERNAL_ERRORS
 from app.library import covers_kept, tagger
 from app.library.files import main_of
 from app.library.importer import album_reldir
 from app.library.layout import library_abs
-from app.library.tracks import by_ref, ids_by_songs
+from app.library.tracks import by_ref, dz_id, ids_by_songs
+from app.library.versions import label_of
 from app.models.accounts import User
-from app.models.library import Album, Track
+from app.models.imports import Import, ImportCollection, ImportItem, SourceMap
+from app.models.library import Album, Track, TrackLink
 from app.schema import Schema
 from app.search import catalog_search
+from app.services import svc
 
 log = logging.getLogger(__name__)
 
@@ -85,9 +93,17 @@ class ExtSearchOut(Schema):
     errors: list[str] = []
 
 
+class ExtServiceLinkOut(Schema):
+    service: str
+    title: str
+    url: str
+
+
 class ExtResolvedTrackOut(Schema):
     ref: str
     title: str
+    display_title: str
+    version_label: str | None = None
     artist: str
     album_title: str | None = None
     duration_s: int | None = None
@@ -97,6 +113,12 @@ class ExtResolvedTrackOut(Schema):
     transcoded: bool
     audio_url: str
     thumb_url: str
+    open_url: str | None = None
+    service_links: list[ExtServiceLinkOut] = []
+
+
+_SHARE_LINK_SERVICES = frozenset({"spotify", "yandex", "ytm", "youtube", "soundcloud"})
+_LINK_LOOKUP_TIMEOUT_S = 2.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,7 +165,7 @@ def content_disposition(filename: str) -> str:
     return f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{utf8_name}"
 
 
-def _audio_urls(ref: str) -> tuple[str, str, str]:
+def audio_urls(ref: str) -> tuple[str, str, str]:
     qref = quote(ref, safe="")
     return (
         f"/api/ext/v1/audio?ref={qref}",
@@ -246,7 +268,7 @@ async def search_tracks(s: AsyncSession, user: User, q: str, limit: int = 10) ->
     result = await catalog_search(cleaned, user, s)
     items: list[ExtSearchItemOut] = []
     for t in result.tracks[:limit]:
-        audio_url, resolve_url, thumb_url = _audio_urls(t.ref)
+        audio_url, resolve_url, thumb_url = audio_urls(t.ref)
         items.append(
             ExtSearchItemOut(
                 ref=t.ref,
@@ -297,6 +319,141 @@ async def _resolve_album_title(ref: str, choice_query: dict | None, track: Track
     return None
 
 
+async def _resolve_links_readonly(
+    *,
+    ref: str,
+    track: Track | None,
+    artist: str,
+    title: str,
+    album_title: str | None,
+    version_label: str | None,
+) -> tuple[str | None, list[ExtServiceLinkOut]]:
+    ids: dict[str, str] = {}
+    file_urls: dict[str, str] = {}
+    isrc = track.isrc if track is not None else None
+    eff_ref = (track.ref if track and track.ref else None) or ref
+    try:
+        src_prefix, ext_val = split_ref(eff_ref)
+    except ValueError:
+        src_prefix, ext_val = "", ""
+
+    if src_prefix == "sp" and ext_val:
+        ids["spotify"] = ext_val
+    elif src_prefix == "ym" and ext_val:
+        ids["yandex"] = ext_val
+    elif src_prefix == "dz" and ext_val:
+        ids["deezer"] = ext_val
+
+    try:
+        if track is not None:
+            if dz_val := dz_id(track.ref):
+                ids.setdefault("deezer", str(dz_val))
+            cat = track.catalog if isinstance(track.catalog, dict) else {}
+            sp_cat = cat.get("spotify_id")
+            if isinstance(sp_cat, str) and sp_cat.strip():
+                ids.setdefault("spotify", sp_cat.strip())
+
+            async with session_scope() as s:
+                tl_rows = (
+                    await s.execute(
+                        select(TrackLink.service, TrackLink.external_id).where(TrackLink.track_id == track.id)
+                    )
+                ).all()
+                for svc_name, ext_id in tl_rows:
+                    if svc_name in links.TITLES and ext_id:
+                        ids[svc_name] = ext_id
+
+                imp_rows = (
+                    await s.execute(
+                        select(Import.source, ImportItem.external_id)
+                        .join(Import, Import.id == ImportItem.import_id)
+                        .join(ImportCollection, ImportCollection.id == ImportItem.collection_id)
+                        .where(
+                            ImportItem.track_id == track.id,
+                            ImportCollection.kind.in_(("likes", "playlist", "dislikes")),
+                        )
+                    )
+                ).all()
+                for svc_name, ext_id in imp_rows:
+                    if svc_name in links.TITLES and ext_id and ":" not in ext_id:
+                        ids.setdefault(svc_name, ext_id)
+
+                if track.ref:
+                    sm_rows = (
+                        await s.execute(
+                            select(SourceMap.source, SourceMap.external_id).where(
+                                SourceMap.kind == "track",
+                                SourceMap.match == "exact",
+                                SourceMap.ref == track.ref,
+                            )
+                        )
+                    ).all()
+                    for svc_name, ext_id in sm_rows:
+                        if svc_name in links.TITLES and ext_id:
+                            ids.setdefault(svc_name, ext_id)
+
+                file_urls = await links.of_files(s, track.id, ids)
+
+        if "spotify" not in ids and svc.spotify is not None and (artist or title):
+            query_str = f"{artist} {title}".strip()
+            subject = (
+                track
+                if track is not None
+                else SimpleNamespace(
+                    title=title,
+                    artist=artist,
+                    ref=eff_ref,
+                    isrc=isrc,
+                    version=version_label,
+                    explicit=None,
+                    duration_s=None,
+                    album=album_title,
+                )
+            )
+            try:
+                async with asyncio.timeout(_LINK_LOOKUP_TIMEOUT_S):
+                    found = await svc.spotify.search(query_str, kinds=("track",), limit=8)
+                    matched = matched_track(subject, found.tracks)
+                if matched is not None and matched.id:
+                    ids["spotify"] = matched.id
+            except (*EXTERNAL_ERRORS, CatalogNotFound, TimeoutError, ValueError, TypeError, KeyError) as exc:
+                log.debug("external resolve: spotify link lookup skipped for %s: %r", ref, exc)
+
+        hm_url = links.open_url(
+            deezer=ids.get("deezer"),
+            isrc=isrc,
+            spotify=ids.get("spotify"),
+            artist=artist,
+            title=title,
+            album=album_title,
+            version_label=version_label,
+        )
+        built = links.of_ids(ids, file_urls, hm_url or "")
+        raw_links = built.get("links")
+        service_links = [
+            ExtServiceLinkOut(
+                service=str(item["service"]),
+                title=str(item["title"]),
+                url=str(item["url"]),
+            )
+            for item in (raw_links if isinstance(raw_links, list) else [])
+            if isinstance(item, dict)
+            and item.get("service") in _SHARE_LINK_SERVICES
+            and item.get("title")
+            and item.get("url")
+        ]
+        return hm_url, service_links
+    except (*EXTERNAL_ERRORS, CatalogNotFound, SQLAlchemyError, TimeoutError, ValueError, TypeError, KeyError) as exc:
+        log.info("external resolve: links unavailable for %s: %r", ref, exc)
+        fallback_open = links.open_url(
+            artist=artist,
+            title=title,
+            album=album_title,
+            version_label=version_label,
+        )
+        return fallback_open, []
+
+
 async def resolve_track(raw_ref: str, *, include_album_lookup: bool = True) -> ResolvedExtAudio:
     """Resolve and prepare an owned or ephemeral catalog track without creating DB rows or listener side-effects."""
     ref = normalize_ref(raw_ref)
@@ -309,14 +466,18 @@ async def resolve_track(raw_ref: str, *, include_album_lookup: bool = True) -> R
 
     track: Track | None = None
     album: Album | None = None
+    version_label: str | None = None
     async with session_scope() as s:
         track = await _find_track_readonly(s, choice.ref, choice.nd_song_id)
         if track is None and choice.ref != ref:
             track = await _find_track_readonly(s, ref)
-        if track is not None and track.album_id is not None:
-            album = await s.get(Album, track.album_id)
+        if track is not None:
+            if track.album_id is not None:
+                album = await s.get(Album, track.album_id)
+            version_label = await label_of(s, track.id)
 
     title = (track.title if track and track.title else choice.title) or "Трек"
+    display_title = f"{title} ({version_label})" if version_label else title
     artist = (track.artist if track and track.artist else choice.artist) or ""
     duration_s = track.duration_s if (track and track.duration_s is not None) else choice.duration_s
     album_title = (
@@ -324,14 +485,27 @@ async def resolve_track(raw_ref: str, *, include_album_lookup: bool = True) -> R
         if include_album_lookup
         else (album.title if album else (track.album if track else None))
     )
+    open_url: str | None = None
+    service_links: list[ExtServiceLinkOut] = []
+    if include_album_lookup:
+        open_url, service_links = await _resolve_links_readonly(
+            ref=ref,
+            track=track,
+            artist=artist,
+            title=title,
+            album_title=album_title,
+            version_label=version_label,
+        )
     filename = safe_filename(artist, title, prep.suffix)
-    audio_url, _, thumb_url = _audio_urls(ref)
+    audio_url, _, thumb_url = audio_urls(ref)
     source = choice.candidate.provider if choice.candidate is not None else ("library" if choice.kind == "library" else None)
 
     return ResolvedExtAudio(
         info=ExtResolvedTrackOut(
             ref=ref,
             title=title,
+            display_title=display_title,
+            version_label=version_label,
             artist=artist,
             album_title=album_title,
             duration_s=duration_s,
@@ -341,6 +515,8 @@ async def resolve_track(raw_ref: str, *, include_album_lookup: bool = True) -> R
             transcoded=prep.transcoded,
             audio_url=audio_url,
             thumb_url=thumb_url,
+            open_url=open_url,
+            service_links=service_links,
         ),
         path=prep.path,
         kind=choice.kind,

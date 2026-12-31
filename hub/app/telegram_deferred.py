@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import links, quotas, telegram, telegram_chats, telegram_share
+from app import links, quotas, telegram, telegram_chats, telegram_share, telegram_share_log
 from app.catalog.models import CatalogNotFound
 from app.config import get_settings
 from app.db import session_scope
@@ -69,6 +69,7 @@ async def deliver_single_track(
     rel_path: str,
     target_chat_id: str,
     sender_id: str,
+    sender_username: str | None = None,
     anonymous: bool,
     want_lyrics: bool,
 ) -> SingleTrackSent:
@@ -132,6 +133,23 @@ async def deliver_single_track(
         )
     except telegram.TelegramError as e:
         raise HTTPException(502, str(e)) from e
+    try:
+        await telegram_share_log.record_recent_shares(
+            target_chat_id=target_chat_id,
+            sender_telegram_id=sender_id,
+            sender_username=sender_username,
+            anonymous=anonymous,
+            entries=(
+                telegram_share_log.SharedTrackEntry(
+                    ref=f"lib:{track.id}",
+                    artist=track.artist,
+                    title=track.title,
+                    open_url=open_url,
+                ),
+            ),
+        )
+    except SQLAlchemyError as e:
+        log.warning("telegram: could not record recent group share for track %s: %r", track.id, e)
     return SingleTrackSent(title=track.title, version_label=version_label, light=is_light, lyrics=bool(text))
 
 
@@ -237,6 +255,7 @@ async def handle_deferred_telegram_send(job: Job) -> None:
             track, rel_path = ready
             src = get_settings().library_dir / rel_path
             if await asyncio.to_thread(src.is_file):
+                sender_user = await s.get(User, p.user_id)
                 await deliver_single_track(
                     s,
                     bot_token=bot.token,
@@ -244,6 +263,7 @@ async def handle_deferred_telegram_send(job: Job) -> None:
                     rel_path=rel_path,
                     target_chat_id=p.target_chat_id,
                     sender_id=p.sender_id,
+                    sender_username=sender_user.nd_username if sender_user is not None else None,
                     anonymous=p.anonymous,
                     want_lyrics=p.want_lyrics,
                 )

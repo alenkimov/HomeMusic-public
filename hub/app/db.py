@@ -117,6 +117,10 @@ def engine() -> AsyncEngine:
     return _engine
 
 
+def has_engine() -> bool:
+    return _sessionmaker is not None
+
+
 def sessionmaker() -> async_sessionmaker[AsyncSession]:
     if _sessionmaker is None:
         init_engine()

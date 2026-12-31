@@ -13,7 +13,7 @@ from mutagen import MutagenError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import external_api, light, links, playlists, quotas, telegram, telegram_chats
+from app import external_api, light, links, playlists, quotas, telegram, telegram_chats, telegram_share_log
 from app.auth import user_navidrome
 from app.catalog import release_records
 from app.config import get_settings
@@ -57,6 +57,7 @@ class PreparedCollectionShare:
     open_url: str | None
     favorite_data: str | None
     queue_data: str | None
+    shared_entries: tuple[telegram_share_log.SharedTrackEntry, ...] = ()
 
 
 collage_jpeg = playlists.collage_jpeg
@@ -267,6 +268,23 @@ async def prepare_playlist_share(
     )
     sent_count = sum(len(b) for b in batches)
     cover_bytes = await _playlist_cover_bytes(s, p.id) if not sent_count else None
+    pl_open = links.playlist_open_url(p.id)
+    shared_entries = tuple(
+        telegram_share_log.SharedTrackEntry(
+            ref=f"lib:{by_id[tid][0].id}",
+            artist=by_id[tid][0].artist,
+            title=by_id[tid][0].title,
+            open_url=links.open_url(
+                isrc=by_id[tid][0].isrc,
+                artist=by_id[tid][0].artist,
+                title=by_id[tid][0].title,
+                album=by_id[tid][0].album,
+            )
+            or pl_open,
+        )
+        for tid in unique_ids
+        if tid in by_id
+    )
     return PreparedCollectionShare(
         name=p.name,
         total_tracks=total_tracks,
@@ -274,9 +292,10 @@ async def prepare_playlist_share(
         tracks_sent=sent_count,
         any_light=any_light,
         cover=cover_bytes,
-        open_url=links.playlist_open_url(p.id),
+        open_url=pl_open,
         favorite_data=telegram_chats.playlist_button_data(p, "like"),
         queue_data=telegram_chats.playlist_button_data(p, "queue"),
+        shared_entries=shared_entries,
     )
 
 
@@ -454,6 +473,22 @@ async def prepare_album_share(
         else None
     )
     display_name = f"{artist} — {title}" if artist else title
+    shared_entries = tuple(
+        telegram_share_log.SharedTrackEntry(
+            ref=f"lib:{by_id[tid][0].id}",
+            artist=by_id[tid][0].artist,
+            title=by_id[tid][0].title,
+            open_url=links.open_url(
+                isrc=by_id[tid][0].isrc,
+                artist=by_id[tid][0].artist,
+                title=by_id[tid][0].title,
+                album=by_id[tid][0].album,
+            )
+            or open_url,
+        )
+        for tid in unique_ids
+        if tid in by_id
+    )
     return PreparedCollectionShare(
         name=display_name,
         total_tracks=total_tracks,
@@ -464,4 +499,5 @@ async def prepare_album_share(
         open_url=open_url,
         favorite_data=None,
         queue_data=None,
+        shared_entries=shared_entries,
     )

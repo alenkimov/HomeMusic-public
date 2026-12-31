@@ -6,9 +6,10 @@ import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import Field
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import quotas, telegram, telegram_chats, telegram_deferred, telegram_share
+from app import quotas, telegram, telegram_chats, telegram_deferred, telegram_share, telegram_share_log
 from app.auth import current_user, invalidate_auth_cache
 from app.db import get_session
 from app.library.files import main_of
@@ -187,6 +188,17 @@ async def _deliver_collection(
         )
     except telegram.TelegramError as e:
         raise HTTPException(502, str(e)) from e
+    if prepared.shared_entries:
+        try:
+            await telegram_share_log.record_recent_shares(
+                target_chat_id=target,
+                sender_telegram_id=sender_id,
+                sender_username=user.nd_username,
+                anonymous=anonymous,
+                entries=prepared.shared_entries,
+            )
+        except SQLAlchemyError as e:
+            log.warning("telegram: could not record recent playlist share: %r", e)
     return TelegramSentPlaylistOut(name=prepared.name, tracks_sent=prepared.tracks_sent, light=prepared.any_light)
 
 
@@ -298,6 +310,7 @@ async def send(body: TelegramSendIn, user: User = Depends(current_user),
         rel_path=main_file.path,
         target_chat_id=target,
         sender_id=sender_id,
+        sender_username=user.nd_username,
         anonymous=body.anonymous,
         want_lyrics=want_lyrics,
     )

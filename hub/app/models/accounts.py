@@ -27,8 +27,8 @@ from app.models.base import Base, utcnow
 RecentKind = Literal["query", "track", "album", "artist"]  # a line of the search's «Недавнее»
 UserRole = Literal["admin", "moderator", "user"]
 EmailCodePurpose = Literal["register", "bind", "reset"]
-ApiTokenScope = Literal["ext:audio"]
-API_TOKEN_SCOPES: tuple[str, ...] = ("ext:audio",)
+ApiTokenScope = Literal["ext:audio", "ext:social"]
+API_TOKEN_SCOPES: tuple[str, ...] = ("ext:audio", "ext:social")
 
 
 def _utcnow_aware() -> datetime:

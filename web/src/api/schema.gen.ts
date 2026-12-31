@@ -8089,6 +8089,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ext/v1/social/squad-tastes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ext Squad Tastes
+         * @description Return taste passports for linked group-chat members (`ext:social`, respects `User.show_stats`).
+         */
+        get: operations["ext_squad_tastes_api_ext_v1_social_squad_tastes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ext/v1/social/recommendations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ext Social Recommendations
+         * @description Recommend daily, weekly, overlap, or auto discoveries for group-chat members without disliked songs.
+         */
+        get: operations["ext_social_recommendations_api_ext_v1_social_recommendations_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ext/v1/social/match-track": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ext Match Track
+         * @description Score track/artist compatibility across group-chat members (`-1.0..1.0` + Russian reason).
+         */
+        get: operations["ext_match_track_api_ext_v1_social_match_track_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ext/v1/social/recent-shares": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ext Recent Shares
+         * @description Return recent HomeMusic tracks shared into `chat_id` so external bots in the same group can react.
+         */
+        get: operations["ext_recent_shares_api_ext_v1_social_recent_shares_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -8822,7 +8902,7 @@ export interface components {
             /** Expires In Days */
             expires_in_days?: number | null;
             /** Scopes */
-            scopes?: "ext:audio"[];
+            scopes?: ("ext:audio" | "ext:social")[];
         };
         /** ApiTokenCreatedOut */
         ApiTokenCreatedOut: {
@@ -11012,12 +11092,50 @@ export interface components {
              */
             links: components["schemas"]["ServiceLinkOut"][];
         };
+        /** ExtRecentShareItemOut */
+        ExtRecentShareItemOut: {
+            /**
+             * Shared At
+             * Format: date-time
+             */
+            shared_at: string;
+            /** Chat Id */
+            chat_id: string;
+            /** Sender Telegram Id */
+            sender_telegram_id: string | null;
+            /** Sender Username */
+            sender_username: string | null;
+            /** Ref */
+            ref: string;
+            /** Artist */
+            artist: string;
+            /** Title */
+            title: string;
+            /** Open Url */
+            open_url: string | null;
+        };
+        /** ExtRecentSharesOut */
+        ExtRecentSharesOut: {
+            /** Chat Id */
+            chat_id: string;
+            /** Since Minutes */
+            since_minutes: number;
+            /**
+             * Items
+             * @default []
+             */
+            items: components["schemas"]["ExtRecentShareItemOut"][];
+        };
         /** ExtResolvedTrackOut */
         ExtResolvedTrackOut: {
             /** Ref */
             ref: string;
             /** Title */
             title: string;
+            /** Display Title */
+            display_title: string;
+            /** Version Label */
+            version_label: string | null;
             /** Artist */
             artist: string;
             /** Album Title */
@@ -11036,6 +11154,13 @@ export interface components {
             audio_url: string;
             /** Thumb Url */
             thumb_url: string;
+            /** Open Url */
+            open_url: string | null;
+            /**
+             * Service Links
+             * @default []
+             */
+            service_links: components["schemas"]["ExtServiceLinkOut"][];
         };
         /** ExtSearchItemOut */
         ExtSearchItemOut: {
@@ -11086,6 +11211,173 @@ export interface components {
              * @default []
              */
             errors: string[];
+        };
+        /** ExtServiceLinkOut */
+        ExtServiceLinkOut: {
+            /** Service */
+            service: string;
+            /** Title */
+            title: string;
+            /** Url */
+            url: string;
+        };
+        /** ExtShortTrackOut */
+        ExtShortTrackOut: {
+            /** Ref */
+            ref: string;
+            /** Artist */
+            artist: string;
+            /** Title */
+            title: string;
+            /** Plays 7D */
+            plays_7d: number;
+        };
+        /** ExtSocialRecItemOut */
+        ExtSocialRecItemOut: {
+            /** Ref */
+            ref: string;
+            /** Artist */
+            artist: string;
+            /** Title */
+            title: string;
+            /** Album Title */
+            album_title: string | null;
+            /** Duration S */
+            duration_s: number | null;
+            /**
+             * Owned
+             * @default false
+             */
+            owned: boolean;
+            /** Audio Url */
+            audio_url: string;
+            /** Resolve Url */
+            resolve_url: string;
+            /** Thumb Url */
+            thumb_url: string;
+            /**
+             * For Telegram Ids
+             * @default []
+             */
+            for_telegram_ids: string[];
+            /**
+             * For Names
+             * @default []
+             */
+            for_names: string[];
+            /**
+             * Score
+             * @default 0
+             */
+            score: number;
+            /** Generator Title */
+            generator_title: string;
+            /** Is New Discovery */
+            is_new_discovery: boolean;
+        };
+        /** ExtSocialRecommendationsOut */
+        ExtSocialRecommendationsOut: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "auto" | "daily" | "weekly" | "overlap";
+            /**
+             * Items
+             * @default []
+             */
+            items: components["schemas"]["ExtSocialRecItemOut"][];
+        };
+        /** ExtSquadTasteOut */
+        ExtSquadTasteOut: {
+            /** Telegram Id */
+            telegram_id: string;
+            /** Hm Username */
+            hm_username: string | null;
+            /** Telegram Name */
+            telegram_name: string | null;
+            /** Linked */
+            linked: boolean;
+            /**
+             * Privacy Hidden
+             * @default false
+             */
+            privacy_hidden: boolean;
+            /**
+             * Top Artists
+             * @default []
+             */
+            top_artists: string[];
+            /**
+             * Top Genres
+             * @default []
+             */
+            top_genres: string[];
+            /**
+             * Recent Obsessions
+             * @default []
+             */
+            recent_obsessions: components["schemas"]["ExtShortTrackOut"][];
+            /**
+             * Disliked Artists
+             * @default []
+             */
+            disliked_artists: string[];
+            /**
+             * Disliked Refs
+             * @default []
+             */
+            disliked_refs: string[];
+            /** Summary Ru */
+            summary_ru: string;
+        };
+        /** ExtSquadTastesOut */
+        ExtSquadTastesOut: {
+            /**
+             * Items
+             * @default []
+             */
+            items: components["schemas"]["ExtSquadTasteOut"][];
+        };
+        /** ExtTrackMatchMemberOut */
+        ExtTrackMatchMemberOut: {
+            /** Telegram Id */
+            telegram_id: string;
+            /** Hm Username */
+            hm_username: string | null;
+            /**
+             * Linked
+             * @default true
+             */
+            linked: boolean;
+            /**
+             * Privacy Hidden
+             * @default false
+             */
+            privacy_hidden: boolean;
+            /** Affinity */
+            affinity: number;
+            /**
+             * Verdict
+             * @enum {string}
+             */
+            verdict: "love" | "already_favorite" | "likely_like" | "neutral" | "disliked";
+            /** Reason Ru */
+            reason_ru: string;
+        };
+        /** ExtTrackMatchOut */
+        ExtTrackMatchOut: {
+            /** Ref */
+            ref: string | null;
+            /** Artist */
+            artist: string;
+            /** Title */
+            title: string;
+            /**
+             * Matches
+             * @default []
+             */
+            matches: components["schemas"]["ExtTrackMatchMemberOut"][];
         };
         /**
          * FavoriteSubjectOut
@@ -36027,6 +36319,137 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ext_squad_tastes_api_ext_v1_social_squad_tastes_get: {
+        parameters: {
+            query: {
+                telegram_ids: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtSquadTastesOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ext_social_recommendations_api_ext_v1_social_recommendations_get: {
+        parameters: {
+            query: {
+                telegram_ids: string;
+                kind?: "auto" | "daily" | "weekly" | "overlap";
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtSocialRecommendationsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ext_match_track_api_ext_v1_social_match_track_get: {
+        parameters: {
+            query: {
+                telegram_ids: string;
+                ref?: string | null;
+                artist?: string | null;
+                title?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtTrackMatchOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ext_recent_shares_api_ext_v1_social_recent_shares_get: {
+        parameters: {
+            query: {
+                chat_id: string;
+                since_minutes?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtRecentSharesOut"];
+                };
             };
             /** @description Validation Error */
             422: {

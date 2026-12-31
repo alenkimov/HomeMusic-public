@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from sqlalchemy import (
@@ -11,10 +11,12 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    Integer,
     LargeBinary,
     String,
     Text,
     UniqueConstraint,
+    func,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -114,3 +116,25 @@ class TelegramGroup(Base):
     title: Mapped[str] = mapped_column(String(256))
     photo: Mapped[bytes | None] = mapped_column(LargeBinary)  # the chat's small picture (a JPEG)
     photo_key: Mapped[str | None] = mapped_column(String(64))
+
+
+class TelegramRecentShare(Base):
+    """Lightweight 7-day log of tracks shared to group Telegram chats so external chat bots can react."""
+
+    __tablename__ = "telegram_recent_shares"
+    __table_args__ = (Index("ix_telegram_recent_shares_chat_shared", "chat_id", "shared_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    shared_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+        server_default=func.now(),
+        index=True,
+    )
+    chat_id: Mapped[str] = mapped_column(String(32))
+    sender_telegram_id: Mapped[str | None] = mapped_column(String(32))
+    sender_username: Mapped[str | None] = mapped_column(String(128))
+    ref: Mapped[str] = mapped_column(String(255))
+    artist: Mapped[str] = mapped_column(String(512), default="", server_default="")
+    title: Mapped[str] = mapped_column(String(512), default="", server_default="")
+    open_url: Mapped[str | None] = mapped_column(String(1024))

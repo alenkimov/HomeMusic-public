@@ -156,13 +156,13 @@ async def of_track(s: AsyncSession, track: Track) -> dict[str, Any]:
         ids["deezer"] = str(dz_id(track.ref))
     if spotify:
         ids["spotify"] = spotify
-    return of_ids(ids, await _of_files(s, track.id, ids),
+    return of_ids(ids, await of_files(s, track.id, ids),
                   open_url(deezer=ids.get("deezer"), isrc=track.isrc, spotify=ids.get("spotify"),
                            artist=track.artist, title=track.title, album=track.album,
                            version_label=await label_of(s, track.id)) or "")
 
 
-async def _of_files(s: AsyncSession, track_id: int, ids: dict[str, str]) -> dict[str, str]:
+async def of_files(s: AsyncSession, track_id: int, ids: dict[str, str]) -> dict[str, str]:
     """Where the track's files were downloaded from (the main one first): Yandex Music (when no id of it is known
     else), YouTube, SoundCloud, hitmoz, hitmos.fm — the very page."""
     urls: dict[str, str] = {}

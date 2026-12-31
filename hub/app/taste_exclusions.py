@@ -233,17 +233,25 @@ async def load_excluded_set(s: AsyncSession, user_id: int) -> ExcludedTasteSet:
     return await _expand_tracks(s, track_ids, refs, nd_song_ids, playlist_ids)
 
 
-async def load_all_excluded_sets(s: AsyncSession) -> dict[int, ExcludedTasteSet]:
-    """Batch-load excluded sets across all users for community taste calculations."""
-    rows = (await s.execute(
-        select(
-            TasteExclusion.user_id,
-            TasteExclusion.track_id,
-            TasteExclusion.playlist_id,
-            TasteExclusion.ref,
-            TasteExclusion.nd_song_id,
-        )
-    )).all()
+async def load_all_excluded_sets(
+    s: AsyncSession,
+    *,
+    user_ids: Iterable[int] | None = None,
+) -> dict[int, ExcludedTasteSet]:
+    """Batch-load excluded sets across all users (or a scoped subset) for community taste calculations."""
+    q = select(
+        TasteExclusion.user_id,
+        TasteExclusion.track_id,
+        TasteExclusion.playlist_id,
+        TasteExclusion.ref,
+        TasteExclusion.nd_song_id,
+    )
+    if user_ids is not None:
+        scoped_ids = list(user_ids)
+        if not scoped_ids:
+            return {}
+        q = q.where(TasteExclusion.user_id.in_(scoped_ids))
+    rows = (await s.execute(q)).all()
     if not rows:
         return {}
     per_user_t: dict[int, set[int]] = defaultdict(set)

@@ -30,7 +30,8 @@ SEEN_EVERY = timedelta(minutes=2)  # how often a request refreshes User.last_see
 RENEW_EVERY = timedelta(days=1)  # sliding 365-day renewal cadence (keeps active devices signed in without write churn)
 SESSION_CACHE_TTL_S = 60.0
 SESSION_CACHE_MAX = 2048
-_PAT_FORBIDDEN_PREFIXES = ("/api/admin", "/api/auth", "/api/telegram", "/api/backup")
+_PAT_ALLOWED_PREFIXES = ("/api/listen", "/api/search", "/api/ext/v1")
+_PAT_BLOCKED_PREFIXES = ("/api/search/history",)
 
 
 @dataclass(slots=True)
@@ -200,8 +201,10 @@ def _has_bearer_header(request: Request) -> bool:
     return raw.partition(" ")[0].lower() == "bearer"
 
 
-def _path_forbidden_for_pat(path: str) -> bool:
-    return any(path == prefix or path.startswith(f"{prefix}/") for prefix in _PAT_FORBIDDEN_PREFIXES)
+def _path_allowed_for_pat(path: str) -> bool:
+    if any(path == p or path.startswith(f"{p}/") for p in _PAT_BLOCKED_PREFIXES):
+        return False
+    return any(path == prefix or path.startswith(f"{prefix}/") for prefix in _PAT_ALLOWED_PREFIXES)
 
 
 async def _authenticate_pat(request: Request, s: AsyncSession, token: str) -> tuple[User, tuple[str, ...]]:
@@ -278,7 +281,7 @@ async def current_user(request: Request, s: AsyncSession = Depends(get_session, 
         user, scopes = await _authenticate_pat(request, s, bearer)
         if request.method not in ("GET", "HEAD"):
             raise HTTPException(403, "Ключ доступа разрешает только чтение")
-        if _path_forbidden_for_pat(request.url.path):
+        if not _path_allowed_for_pat(request.url.path):
             raise HTTPException(403, "Ключ доступа не подходит для этого раздела")
         if "ext:audio" not in scopes:
             raise HTTPException(403, "Ключ доступа не имеет нужных прав")
@@ -305,6 +308,18 @@ async def ext_audio_user(request: Request, s: AsyncSession = Depends(get_session
     if _has_bearer_header(request):
         raise HTTPException(401, "Неверный ключ доступа")
     return await _cookie_user(request, s)
+
+
+async def ext_social_user(request: Request, s: AsyncSession = Depends(get_session, scope="function")) -> User:
+    """Allow a scoped `ext:social` Bearer PAT or an interactive cookie session, with fresh RBAC state."""
+    if bearer := _extract_bearer_pat(request):
+        user, scopes = await _authenticate_pat(request, s, bearer)
+        if "ext:social" not in scopes:
+            raise HTTPException(403, "Ключ доступа не имеет права ext:social")
+        return await _fresh_rbac_user(user, s)
+    if _has_bearer_header(request):
+        raise HTTPException(401, "Неверный ключ доступа")
+    return await _fresh_rbac_user(await _cookie_user(request, s), s)
 
 
 async def _fresh_rbac_user(user: User, s: AsyncSession) -> User:
@@ -373,6 +388,7 @@ __all__ = [
     "current_user",
     "ensure_perm",
     "ext_audio_user",
+    "ext_social_user",
     "has_perm",
     "invalidate_auth_cache",
     "is_https",

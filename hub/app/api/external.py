@@ -6,9 +6,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import external_api
+from app import external_api, external_social, telegram_share_log
 from app.api.listen import accel_path_async
-from app.auth import ext_audio_user
+from app.auth import ext_audio_user, ext_social_user
 from app.db import get_session
 from app.models.accounts import User
 
@@ -92,4 +92,70 @@ async def ext_thumb(
         jpeg,
         media_type="image/jpeg",
         headers={"Cache-Control": "private, max-age=3600"},
+    )
+
+
+@router.get("/social/squad-tastes", response_model=external_social.ExtSquadTastesOut)
+async def ext_squad_tastes(
+    telegram_ids: str = Query(min_length=1, max_length=1024),
+    user: User = Depends(ext_social_user),
+    s: AsyncSession = Depends(get_session, scope="function"),
+) -> external_social.ExtSquadTastesOut:
+    """Return taste passports for linked group-chat members (`ext:social`, respects `User.show_stats`)."""
+    return await external_social.squad_tastes(s, user, telegram_ids)
+
+
+@router.get("/social/recommendations", response_model=external_social.ExtSocialRecommendationsOut)
+async def ext_social_recommendations(
+    telegram_ids: str = Query(min_length=1, max_length=1024),
+    kind: external_social.RecommendationKind = Query("auto"),
+    limit: int = Query(5, ge=1, le=30),
+    user: User = Depends(ext_social_user),
+    s: AsyncSession = Depends(get_session, scope="function"),
+) -> external_social.ExtSocialRecommendationsOut:
+    """Recommend daily, weekly, overlap, or auto discoveries for group-chat members without disliked songs."""
+    return await external_social.social_recommendations(
+        s,
+        user,
+        raw_telegram_ids=telegram_ids,
+        kind=kind,
+        limit=limit,
+    )
+
+
+@router.get("/social/match-track", response_model=external_social.ExtTrackMatchOut)
+async def ext_match_track(
+    telegram_ids: str = Query(min_length=1, max_length=1024),
+    ref: str | None = Query(default=None, max_length=255),
+    artist: str | None = Query(default=None, max_length=512),
+    title: str | None = Query(default=None, max_length=512),
+    user: User = Depends(ext_social_user),
+    s: AsyncSession = Depends(get_session, scope="function"),
+) -> external_social.ExtTrackMatchOut:
+    """Score track/artist compatibility across group-chat members (`-1.0..1.0` + Russian reason)."""
+    return await external_social.match_track_for_squad(
+        s,
+        user,
+        raw_telegram_ids=telegram_ids,
+        raw_ref=ref,
+        raw_artist=artist,
+        raw_title=title,
+    )
+
+
+@router.get("/social/recent-shares", response_model=telegram_share_log.ExtRecentSharesOut)
+async def ext_recent_shares(
+    chat_id: str = Query(min_length=2, max_length=32),
+    since_minutes: int = Query(60, ge=1, le=10080),
+    limit: int = Query(30, ge=1, le=100),
+    user: User = Depends(ext_social_user),
+    s: AsyncSession = Depends(get_session, scope="function"),
+) -> telegram_share_log.ExtRecentSharesOut:
+    """Return recent HomeMusic tracks shared into `chat_id` so external bots in the same group can react."""
+    return await telegram_share_log.list_recent_shares(
+        s,
+        user,
+        chat_id=chat_id,
+        since_minutes=since_minutes,
+        limit=limit,
     )

@@ -249,4 +249,50 @@ describe('ApiTokensCard', () => {
     expect(state.copyText).toHaveBeenCalledWith('hm_pat_secret_once_value');
     expect(state.toast).toHaveBeenCalledWith('Ключ скопирован', 'success');
   });
+
+  it('allows opting into ext:social scope and displays badge on social tokens', async () => {
+    const socialToken: ApiTokenCreatedOut = {
+      ...SAMPLE_TOKEN,
+      id: 9,
+      name: 'Рин — общий чат',
+      scopes: ['ext:audio', 'ext:social'],
+      token: 'hm_pat_social_secret_value',
+    };
+    state.tokens = [
+      {
+        ...SAMPLE_TOKEN,
+        id: 10,
+        name: 'Бот чата',
+        scopes: ['ext:audio', 'ext:social'],
+      },
+    ];
+    state.createApiToken.mockResolvedValue(socialToken);
+
+    const html = renderToStaticMarkup(<ApiTokensCard />);
+    expect(html).toContain('Вкусы чата');
+
+    let tree = renderWithHarness(() => <ApiTokensCard />);
+    const input = findElements(tree, (el) => el.type === 'input')[0];
+    (input.props as { onChange: (e: { target: { value: string } }) => void }).onChange({
+      target: { value: 'Рин — общий чат' },
+    });
+
+    const checkbox = findElements(
+      tree,
+      (el) => el.type === 'button' && (el.props as { role?: string }).role === 'checkbox',
+    )[0];
+    expect(checkbox).toBeDefined();
+    (checkbox.props as { onClick: () => void }).onClick();
+
+    tree = renderWithHarness(() => <ApiTokensCard />);
+    const form = findElements(tree, (el) => el.type === 'form')[0];
+    await (form.props as { onSubmit: (e: { preventDefault: () => void }) => Promise<void> }).onSubmit({
+      preventDefault: () => {},
+    });
+
+    expect(state.createApiToken).toHaveBeenCalledWith({
+      name: 'Рин — общий чат',
+      scopes: ['ext:audio', 'ext:social'],
+    });
+  });
 });

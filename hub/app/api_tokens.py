@@ -22,6 +22,7 @@ log = logging.getLogger(__name__)
 PAT_PREFIX = "hm_pat_"
 PAT_PREFIX_LEN = 13
 ALLOWED_SCOPES: tuple[str, ...] = API_TOKEN_SCOPES
+DEFAULT_SCOPES: tuple[str, ...] = ("ext:audio",)
 MAX_TOKENS_PER_USER = 25
 MAX_EXPIRES_DAYS = 3650
 PAT_LAST_USED_EVERY = timedelta(minutes=5)
@@ -181,7 +182,7 @@ def generate_pat() -> tuple[str, str, str]:
 
 def validate_scopes(raw: Sequence[str] | None) -> list[str]:
     if raw is None:
-        return list(ALLOWED_SCOPES)
+        return list(DEFAULT_SCOPES)
     deduped: list[str] = []
     for scope in raw:
         cleaned = scope.strip()

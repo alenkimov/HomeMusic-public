@@ -13,10 +13,21 @@ import pytest
 from PIL import Image
 from sqlalchemy import func, select
 
-from app import activity, api_tokens, auth, covers, external_api, light, listen
+from app import (
+    activity,
+    api_tokens,
+    auth,
+    covers,
+    external_api,
+    light,
+    listen,
+    telegram,
+    telegram_chats,
+)
 from app.api import listen as listen_api
 from app.catalog.models import CatalogTrack
 from app.catalog.schemas import FileOut
+from app.config import get_settings
 from app.db import dispose, init_engine, session_scope
 from app.imports import core as imports_core
 from app.library.importer import album_reldir
@@ -26,11 +37,15 @@ from app.listen import state as listen_state
 from app.main import create_app
 from app.matching.normalize import fingerprint
 from app.models.accounts import ApiToken, User
-from app.models.library import Album, Track
-from app.models.plays import PlayEvent
+from app.models.integrations import TelegramAccount, TelegramGroup, TelegramRecentShare
+from app.models.library import Album, Song, SongTrack, Track, TrackLink
+from app.models.mixes import DiscoveryIssue, Mix, MixItem
+from app.models.playlists import Playlist, PlaylistItem
+from app.models.plays import Dislike, PlayEvent
 from app.providers.base import Candidate
 from app.search_schemas import SearchOut, SearchTrackOut
 from app.security import encrypt, hash_token
+from app.services import svc
 from tests.support import filed_track
 
 
@@ -556,3 +571,636 @@ async def test_audio_transcode_accel_search_and_thumb_guarantees(ext_env: dict) 
     assert r_ext_thumb.status_code == 200
     assert r_ext_thumb.headers["content-type"] == "image/jpeg"
     assert len(r_ext_thumb.content) <= external_api.TELEGRAM_THUMB_MAX_BYTES
+
+
+async def test_expanded_resolve_version_open_url_service_links_and_timeout_resilience(ext_env: dict) -> None:
+    cookie = ext_env["cookie"]
+    anon = ext_env["anon"]
+    mp = ext_env["monkeypatch"]
+
+    mp.setattr(get_settings(), "public_hub_url", "https://music.example.com")
+
+    track_id, track_path = await _add_library_track(
+        ext_env["music"],
+        filename="remaster.mp3",
+        title="Группа крови",
+        artist="Кино",
+        album="Группа крови",
+    )
+    eph_path = ext_env["music"].parent / "data" / "staging" / "listen" / "ym_eph.mp3"
+    eph_path.parent.mkdir(parents=True, exist_ok=True)
+    eph_path.write_bytes(b"Y" * 1024)
+
+    async with session_scope() as s:
+        song = Song(preferred_track_id=track_id)
+        s.add(song)
+        await s.flush()
+        s.add(SongTrack(track_id=track_id, song_id=song.id, label="Remastered"))
+        s.add(TrackLink(track_id=track_id, service="spotify", external_id="3spTrackId123"))
+        s.add(TrackLink(track_id=track_id, service="yandex", external_id="551122"))
+        s.add(TrackLink(track_id=track_id, service="deezer", external_id="998877"))
+        await s.commit()
+
+    async def fake_materialize(ref: str):
+        if ref == f"lib:{track_id}":
+            choice = listen_state.Choice(
+                ref=ref,
+                kind="library",
+                artist="Кино",
+                title="Группа крови",
+                duration_s=285,
+                path=track_path,
+            )
+            return choice, track_path, f"lib:{track_id}", "audio/mpeg"
+        if ref == "ym:777888":
+            choice = listen_state.Choice(
+                ref=ref,
+                kind="full",
+                artist="Deftones",
+                title="Change",
+                duration_s=300,
+                local=eph_path,
+                query={"album_title": "White Pony"},
+            )
+            return choice, eph_path, "ym:777888", "audio/mpeg"
+        raise listen_state.ListenError(404, "Не найдено")
+
+    class BrokenSpotify:
+        async def search(self, *args, **kwargs):
+            raise httpx.ReadTimeout("spotify timed out")
+
+    mp.setattr(listen, "materialize_file", fake_materialize)
+    mp.setattr(svc, "spotify", BrokenSpotify())
+
+    r_tok = await cookie.post("/api/auth/tokens", json={"name": "ResolveBot"})
+    bearer = {"Authorization": f"Bearer {r_tok.json()['token']}"}
+
+    r_lib = await anon.get(f"/api/ext/v1/resolve?ref={track_id}", headers=bearer)
+    assert r_lib.status_code == 200, r_lib.text
+    body_lib = r_lib.json()
+    assert body_lib["version_label"] == "Remastered"
+    assert body_lib["display_title"] == "Группа крови (Remastered)"
+    assert body_lib["open_url"].startswith("https://music.example.com/open?")
+    assert "sp=3spTrackId123" in body_lib["open_url"]
+    services = {item["service"]: item["url"] for item in body_lib["service_links"]}
+    assert services["spotify"] == "https://open.spotify.com/track/3spTrackId123"
+    assert services["yandex"] == "https://music.yandex.ru/track/551122"
+    assert "deezer" not in services
+
+    async with session_scope() as s:
+        tracks_before = int(await s.scalar(select(func.count(Track.id))) or 0)
+        links_before = int(await s.scalar(select(func.count()).select_from(TrackLink)) or 0)
+
+    r_eph = await anon.get("/api/ext/v1/resolve?ref=ym:777888", headers=bearer)
+    assert r_eph.status_code == 200, r_eph.text
+    body_eph = r_eph.json()
+    assert body_eph["version_label"] is None
+    assert body_eph["display_title"] == "Change"
+    assert body_eph["open_url"].startswith("https://music.example.com/open?")
+    eph_services = {item["service"]: item["url"] for item in body_eph["service_links"]}
+    assert eph_services == {"yandex": "https://music.yandex.ru/track/777888"}
+
+    async with session_scope() as s:
+        tracks_after = int(await s.scalar(select(func.count(Track.id))) or 0)
+        links_after = int(await s.scalar(select(func.count()).select_from(TrackLink)) or 0)
+    assert tracks_after == tracks_before
+    assert links_after == links_before
+
+
+async def test_ext_social_scope_isolation_rbac_and_privacy_hidden(ext_env: dict) -> None:
+    cookie = ext_env["cookie"]
+    anon = ext_env["anon"]
+    alice_id = ext_env["user_id"]
+
+    async with session_scope() as s:
+        bob = User(nd_username="bob", nd_password_enc=encrypt("pw"), is_admin=False, role="user", show_stats=True)
+        charlie = User(
+            nd_username="charlie",
+            nd_password_enc=encrypt("pw"),
+            is_admin=False,
+            role="user",
+            show_stats=False,
+        )
+        s.add_all([bob, charlie])
+        await s.flush()
+        bob_id, charlie_id = bob.id, charlie.id
+        bob_cookie = await auth.create_session(s, bob_id)
+        s.add_all(
+            [
+                TelegramAccount(user_id=alice_id, bot_id="bot1", telegram_id="1001", name="Алиса"),
+                TelegramAccount(user_id=bob_id, bot_id="bot1", telegram_id="2002", name="Боб"),
+                TelegramAccount(user_id=charlie_id, bot_id="bot1", telegram_id="3003", name="Чарли"),
+            ]
+        )
+        await s.commit()
+
+    # 1. Default ext:audio token has zero access to /api/ext/v1/social/* or internal user routes
+    r_audio = await cookie.post("/api/auth/tokens", json={"name": "AudioOnly"})
+    assert r_audio.status_code == 201
+    assert r_audio.json()["scopes"] == ["ext:audio"]
+    audio_bearer = {"Authorization": f"Bearer {r_audio.json()['token']}"}
+
+    for url in (
+        "/api/ext/v1/social/squad-tastes?telegram_ids=1001",
+        "/api/ext/v1/social/recommendations?telegram_ids=1001",
+        "/api/ext/v1/social/match-track?telegram_ids=1001&artist=Кино&title=Перемен",
+        "/api/ext/v1/social/recent-shares?chat_id=-100555",
+        "/api/users",
+        "/api/dislikes",
+        "/api/for-you",
+        "/api/mixes/today",
+        "/api/links/share-friends?artist=Кино&title=Перемен",
+        "/api/playlists",
+        "/api/starred",
+        "/api/search/history",
+        "/api/taste/exclusions",
+    ):
+        resp = await anon.get(url, headers=audio_bearer)
+        assert resp.status_code == 403, f"{url} -> {resp.status_code}: {resp.text}"
+
+    # 2. Non-admin can create ext:social token and read ONLY their own telegram_id
+    r_bob_tok = await anon.post(
+        "/api/auth/tokens",
+        json={"name": "BobSocial", "scopes": ["ext:audio", "ext:social"]},
+        cookies={auth.COOKIE: bob_cookie},
+    )
+    assert r_bob_tok.status_code == 201
+    bob_bearer = {"Authorization": f"Bearer {r_bob_tok.json()['token']}"}
+
+    own_ok = await anon.get("/api/ext/v1/social/squad-tastes?telegram_ids=2002", headers=bob_bearer)
+    assert own_ok.status_code == 200
+    assert own_ok.json()["items"][0]["hm_username"] == "bob"
+
+    assert (
+        await anon.get("/api/ext/v1/social/squad-tastes?telegram_ids=2002,1001", headers=bob_bearer)
+    ).status_code == 403
+    assert (
+        await anon.get("/api/ext/v1/social/squad-tastes?telegram_ids=9999", headers=bob_bearer)
+    ).status_code == 403
+    assert (
+        await anon.get("/api/ext/v1/social/recent-shares?chat_id=-100555", headers=bob_bearer)
+    ).status_code == 403
+
+    # 3. Admin ext:social token can read squad members, but show_stats=False remains strictly hidden
+    t_hidden, _ = await _add_library_track(
+        ext_env["music"],
+        filename="secret_charlie.mp3",
+        title="Секретный трек",
+        artist="Секретный артист",
+    )
+    async with session_scope() as s:
+        pl = Playlist(user_id=charlie_id, kind="liked", name="Любимое")
+        s.add(pl)
+        await s.flush()
+        s.add(PlaylistItem(playlist_id=pl.id, track_id=t_hidden, position=0))
+        s.add(Dislike(user_id=charlie_id, artist_ref="sp:bad", artist="Скрытый дизлайк", source="pwa"))
+        await s.commit()
+
+    r_admin_tok = await cookie.post(
+        "/api/auth/tokens",
+        json={"name": "AdminSquadBot", "scopes": ["ext:audio", "ext:social"]},
+    )
+    assert r_admin_tok.status_code == 201
+    admin_bearer = {"Authorization": f"Bearer {r_admin_tok.json()['token']}"}
+
+    r_squad = await anon.get("/api/ext/v1/social/squad-tastes?telegram_ids=1001,3003,9999", headers=admin_bearer)
+    assert r_squad.status_code == 200, r_squad.text
+    by_tg = {it["telegram_id"]: it for it in r_squad.json()["items"]}
+
+    assert by_tg["3003"]["linked"] is True
+    assert by_tg["3003"]["privacy_hidden"] is True
+    assert by_tg["3003"]["top_artists"] == []
+    assert by_tg["3003"]["top_genres"] == []
+    assert by_tg["3003"]["recent_obsessions"] == []
+    assert by_tg["3003"]["disliked_artists"] == []
+    assert by_tg["3003"]["disliked_refs"] == []
+
+    assert by_tg["9999"]["linked"] is False
+    assert by_tg["9999"]["hm_username"] is None
+
+    # 4. Personal-only tracks never leak into squad-tastes, recommendations, or match-track by ref
+    t_personal, _ = await _add_library_track(
+        ext_env["music"],
+        filename="private_memo.mp3",
+        title="Личный черновик",
+        artist="Приватный автор",
+    )
+    async with session_scope() as s:
+        p_tr = await s.get(Track, t_personal)
+        assert p_tr is not None
+        p_tr.personal_only = True
+        pl_alice = Playlist(user_id=alice_id, kind="liked", name="Любимое")
+        s.add(pl_alice)
+        await s.flush()
+        s.add(PlaylistItem(playlist_id=pl_alice.id, track_id=t_personal, position=0))
+        await s.commit()
+
+    r_after_personal = await anon.get("/api/ext/v1/social/squad-tastes?telegram_ids=1001", headers=admin_bearer)
+    assert r_after_personal.status_code == 200
+    assert "Приватный автор" not in r_after_personal.json()["items"][0]["top_artists"]
+    assert (
+        await anon.get(f"/api/ext/v1/social/match-track?telegram_ids=1001&ref=lib:{t_personal}", headers=admin_bearer)
+    ).status_code == 404
+    assert (
+        await anon.get("/api/ext/v1/social/recent-shares?chat_id=--100555", headers=admin_bearer)
+    ).status_code == 400
+
+    # 5. Live DB admin demotion revokes cross-user ext:social access immediately without waiting for PAT cache TTL
+    async with session_scope() as s:
+        alice_row = await s.get(User, alice_id)
+        assert alice_row is not None
+        alice_row.is_admin = False
+        alice_row.role = "user"
+        await s.commit()
+
+    assert (
+        await anon.get("/api/ext/v1/social/squad-tastes?telegram_ids=1001,2002", headers=admin_bearer)
+    ).status_code == 403
+
+
+async def test_ext_social_squad_tastes_recommendations_and_match_track_zero_side_effects(ext_env: dict) -> None:
+    cookie = ext_env["cookie"]
+    anon = ext_env["anon"]
+    mp = ext_env["monkeypatch"]
+    alice_id = ext_env["user_id"]
+
+    t_kino, _ = await _add_library_track(
+        ext_env["music"],
+        filename="kino_post.mp3",
+        title="Спокойная ночь",
+        artist="Кино",
+    )
+    t_deftones, _ = await _add_library_track(
+        ext_env["music"],
+        filename="deftones.mp3",
+        title="Change",
+        artist="Deftones",
+    )
+    t_bad, _ = await _add_library_track(
+        ext_env["music"],
+        filename="disliked.mp3",
+        title="Плохой трек",
+        artist="Хейтер",
+    )
+
+    now_naive = datetime.now(UTC).replace(tzinfo=None)
+    async with session_scope() as s:
+        bob = User(nd_username="roman", nd_password_enc=encrypt("pw"), is_admin=False, role="user", show_stats=True)
+        s.add(bob)
+        await s.flush()
+        bob_id = bob.id
+
+        tr_k = await s.get(Track, t_kino)
+        tr_d = await s.get(Track, t_deftones)
+        assert tr_k is not None and tr_d is not None
+        tr_k.genre = "Пост-панк"
+        tr_d.genre = "Шугейз"
+
+        s.add_all(
+            [
+                TelegramAccount(user_id=alice_id, bot_id="bot1", telegram_id="1001", name="Алиса"),
+                TelegramAccount(user_id=bob_id, bot_id="bot1", telegram_id="2002", name="Роман"),
+            ]
+        )
+
+        pl_a = Playlist(user_id=alice_id, kind="liked", name="Любимое")
+        pl_b = Playlist(user_id=bob_id, kind="liked", name="Любимое")
+        s.add_all([pl_a, pl_b])
+        await s.flush()
+        s.add_all(
+            [
+                PlaylistItem(playlist_id=pl_a.id, track_id=t_kino, position=0),
+                PlaylistItem(playlist_id=pl_a.id, track_id=t_deftones, position=1),
+                PlaylistItem(playlist_id=pl_b.id, track_id=t_deftones, position=0),
+            ]
+        )
+
+        for idx in range(3):
+            s.add(
+                PlayEvent(
+                    user_id=alice_id,
+                    event_id=f"rep-{idx}",
+                    ts=now_naive - timedelta(days=2, hours=idx),
+                    kind="finish",
+                    track_id=t_kino,
+                    client="pwa",
+                )
+            )
+
+        s.add(Dislike(user_id=bob_id, ref=f"lib:{t_bad}", artist="Хейтер", title="Плохой трек", source="pwa"))
+        s.add(Dislike(user_id=alice_id, artist_ref="sp:inst", artist="Инстасамка", source="pwa"))
+
+        daily_mix = Mix(user_id=alice_id, kind="daily", title="Микс дня", mode="normal", status="active")
+        weekly_mix = Mix(user_id=bob_id, kind="weekly", title="Открытия недели", mode="discover", status="active")
+        s.add_all([daily_mix, weekly_mix])
+        await s.flush()
+
+        s.add_all(
+            [
+                MixItem(
+                    mix_id=daily_mix.id,
+                    position=0,
+                    state="active",
+                    familiar=True,
+                    track_id=t_deftones,
+                    nd_song_id="nd-deftones.mp3",
+                    generator="favorites",
+                    score=0.92,
+                    features_json={
+                        "track": {
+                            "ref": "ym:lib-deftones.mp3",
+                            "source": "ym",
+                            "id": "lib-deftones.mp3",
+                            "title": "Change",
+                            "artist": "Deftones",
+                            "duration_s": 180,
+                        }
+                    },
+                ),
+                MixItem(
+                    mix_id=weekly_mix.id,
+                    position=0,
+                    state="active",
+                    familiar=False,
+                    ref="sp:fresh123",
+                    generator="playlist_cooccurrence",
+                    score=0.88,
+                    features_json={
+                        "track": {
+                            "ref": "sp:fresh123",
+                            "source": "sp",
+                            "id": "fresh123",
+                            "title": "Судно",
+                            "artist": "Molchat Doma",
+                            "album_title": "Этажи",
+                            "duration_s": 141,
+                        }
+                    },
+                ),
+                MixItem(
+                    mix_id=weekly_mix.id,
+                    position=1,
+                    state="active",
+                    familiar=False,
+                    ref="sp:banned999",
+                    generator="scene_2hop",
+                    score=0.99,
+                    features_json={
+                        "track": {
+                            "ref": "sp:banned999",
+                            "source": "sp",
+                            "id": "banned999",
+                            "title": "Запрещённый хит",
+                            "artist": "Инстасамка",
+                            "duration_s": 120,
+                        }
+                    },
+                ),
+                MixItem(
+                    mix_id=daily_mix.id,
+                    position=1,
+                    state="active",
+                    familiar=False,
+                    track_id=t_bad,
+                    generator="ytm_radio",
+                    score=0.95,
+                    features_json={
+                        "track": {
+                            "ref": "ym:lib-disliked.mp3",
+                            "source": "ym",
+                            "id": "lib-disliked.mp3",
+                            "title": "Плохой трек",
+                            "artist": "Хейтер",
+                            "duration_s": 180,
+                        }
+                    },
+                ),
+            ]
+        )
+        s.add(
+            DiscoveryIssue(
+                user_id=alice_id,
+                week=now_naive.date(),
+                tracks_json=[
+                    {
+                        "ref": "sp:fresh123",
+                        "source": "sp",
+                        "id": "fresh123",
+                        "title": "Судно",
+                        "artist": "Molchat Doma",
+                        "album_title": "Этажи",
+                        "duration_s": 141,
+                    }
+                ],
+            )
+        )
+        await s.commit()
+
+    mp.setattr(activity, "_last", float("-inf"))
+    r_tok = await cookie.post(
+        "/api/auth/tokens",
+        json={"name": "RinSocialBot", "scopes": ["ext:audio", "ext:social"]},
+    )
+    bearer = {"Authorization": f"Bearer {r_tok.json()['token']}"}
+
+    async with session_scope() as s:
+        tracks_before = int(await s.scalar(select(func.count(Track.id))) or 0)
+        plays_before = int(await s.scalar(select(func.count(PlayEvent.id))) or 0)
+
+    # 1. Squad tastes
+    r_tastes = await anon.get("/api/ext/v1/social/squad-tastes?telegram_ids=1001,2002", headers=bearer)
+    assert r_tastes.status_code == 200, r_tastes.text
+    alice_taste, bob_taste = r_tastes.json()["items"]
+    assert "Кино" in alice_taste["top_artists"]
+    assert "Deftones" in alice_taste["top_artists"]
+    assert "Пост-панк" in alice_taste["top_genres"]
+    assert alice_taste["recent_obsessions"][0]["ref"] == f"lib:{t_kino}"
+    assert alice_taste["recent_obsessions"][0]["plays_7d"] == 3
+    assert "Инстасамка" in alice_taste["disliked_artists"]
+    assert "Любит" in alice_taste["summary_ru"]
+    assert f"lib:{t_bad}" in bob_taste["disliked_refs"]
+
+    # 2. Recommendations (auto, weekly, daily, overlap) — disliked artists & tracks strictly filtered out
+    r_auto = await anon.get("/api/ext/v1/social/recommendations?telegram_ids=1001,2002&kind=auto&limit=5", headers=bearer)
+    assert r_auto.status_code == 200, r_auto.text
+    auto_items = r_auto.json()["items"]
+    assert len(auto_items) == 1
+    assert auto_items[0]["ref"] == "sp:fresh123"
+    assert auto_items[0]["is_new_discovery"] is True
+    assert set(auto_items[0]["for_telegram_ids"]) == {"1001", "2002"}
+    assert set(auto_items[0]["for_names"]) == {"Алиса", "Роман"}
+    assert auto_items[0]["audio_url"].startswith("/api/ext/v1/audio?ref=")
+
+    r_daily = await anon.get("/api/ext/v1/social/recommendations?telegram_ids=1001,2002&kind=daily", headers=bearer)
+    assert r_daily.status_code == 200
+    daily_refs = [it["ref"] for it in r_daily.json()["items"]]
+    assert f"lib:{t_deftones}" in daily_refs
+    assert f"lib:{t_bad}" not in daily_refs
+
+    r_overlap = await anon.get("/api/ext/v1/social/recommendations?telegram_ids=1001,2002&kind=overlap", headers=bearer)
+    assert r_overlap.status_code == 200
+    assert r_overlap.json()["items"][0]["ref"] == f"lib:{t_deftones}"
+
+    # 3. Match-track by ref and by artist+title text
+    r_match_fav = await anon.get(
+        f"/api/ext/v1/social/match-track?telegram_ids=1001,2002&ref=lib:{t_deftones}",
+        headers=bearer,
+    )
+    assert r_match_fav.status_code == 200, r_match_fav.text
+    for m in r_match_fav.json()["matches"]:
+        assert m["verdict"] == "already_favorite"
+        assert m["affinity"] == 1.0
+
+    r_match_text = await anon.get(
+        "/api/ext/v1/social/match-track?telegram_ids=1001,2002&artist=Кино&title=Печаль",
+        headers=bearer,
+    )
+    assert r_match_text.status_code == 200
+    by_uid = {m["telegram_id"]: m for m in r_match_text.json()["matches"]}
+    assert by_uid["1001"]["verdict"] in ("love", "likely_like")
+    assert by_uid["1001"]["affinity"] >= 0.6
+
+    r_match_disliked = await anon.get(
+        "/api/ext/v1/social/match-track?telegram_ids=1001,2002&artist=Инстасамка&title=Любой",
+        headers=bearer,
+    )
+    assert r_match_disliked.status_code == 200
+    dis_by_uid = {m["telegram_id"]: m for m in r_match_disliked.json()["matches"]}
+    assert dis_by_uid["1001"]["verdict"] == "disliked"
+    assert dis_by_uid["1001"]["affinity"] < 0
+
+    # Zero side-effects guarantee
+    assert activity.listening() is False
+    async with session_scope() as s:
+        tracks_after = int(await s.scalar(select(func.count(Track.id))) or 0)
+        plays_after = int(await s.scalar(select(func.count(PlayEvent.id))) or 0)
+    assert tracks_after == tracks_before
+    assert plays_after == plays_before
+
+
+async def test_ext_social_recent_shares_from_single_playlist_anonymous_and_7d_prune(ext_env: dict) -> None:
+    cookie = ext_env["cookie"]
+    anon = ext_env["anon"]
+    mp = ext_env["monkeypatch"]
+    alice_id = ext_env["user_id"]
+
+    mp.setattr(get_settings(), "public_hub_url", "https://music.example.com")
+    t1_id, _ = await _add_library_track(
+        ext_env["music"],
+        filename="share1.mp3",
+        title="Пачка сигарет",
+        artist="Кино",
+    )
+    t2_id, _ = await _add_library_track(
+        ext_env["music"],
+        filename="share2.mp3",
+        title="Кончится лето",
+        artist="Кино",
+    )
+
+    group_chat_id = "-100777888999"
+    async with session_scope() as s:
+        s.add(TelegramAccount(user_id=alice_id, bot_id="bot1", telegram_id="1001", name="Алиса"))
+        grp = TelegramGroup(bot_id="bot1", chat_id=group_chat_id, kind="supergroup", title="Чат друзей")
+        pl = Playlist(user_id=alice_id, kind="user", name="Вечерний плейлист", is_public=True)
+        s.add_all([grp, pl])
+        await s.flush()
+        grp_pk = grp.id
+        pl_id = pl.id
+        s.add(PlaylistItem(playlist_id=pl_id, track_id=t2_id, position=0))
+        s.add(
+            TelegramRecentShare(
+                shared_at=datetime.now(UTC) - timedelta(days=8),
+                chat_id=group_chat_id,
+                sender_telegram_id="1001",
+                sender_username="alice",
+                ref=f"lib:{t1_id}",
+                artist="Старый",
+                title="Протухший шеринг",
+            )
+        )
+        await s.commit()
+
+    class DummyBotClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+    async def fake_shared_bot():
+        return telegram.SharedBot(token="123:TEST", id="bot1", username="hm_test_bot")
+
+    async def fake_can_send(client, bot, row, telegram_id: str) -> bool:
+        return True
+
+    async def fake_send_audio(*args, **kwargs) -> None:
+        return None
+
+    async def fake_send_playlist(*args, **kwargs) -> None:
+        return None
+
+    mp.setattr(telegram, "shared_bot", fake_shared_bot)
+    mp.setattr(telegram, "bot_of", lambda token, timeout=10: DummyBotClient())
+    mp.setattr(telegram_chats, "can_send", fake_can_send)
+    mp.setattr(telegram, "send_audio", fake_send_audio)
+    mp.setattr(telegram, "send_playlist", fake_send_playlist)
+
+    # 1. Private DM share (chat=None) is never recorded in group recent-shares
+    r_dm = await cookie.post("/api/telegram/send", json={"ref": "ym:lib-share1.mp3"})
+    assert r_dm.status_code == 200, r_dm.text
+
+    # 2. Group single-track share (named)
+    r_grp1 = await cookie.post(
+        "/api/telegram/send",
+        json={"ref": "ym:lib-share1.mp3", "chat": grp_pk, "anonymous": False},
+    )
+    assert r_grp1.status_code == 200, r_grp1.text
+
+    # 3. Group single-track share (anonymous=True hides sender identity)
+    r_grp_anon = await cookie.post(
+        "/api/telegram/send",
+        json={"ref": "ym:lib-share1.mp3", "chat": grp_pk, "anonymous": True},
+    )
+    assert r_grp_anon.status_code == 200, r_grp_anon.text
+
+    # 4. Group playlist share
+    r_pl = await cookie.post(
+        "/api/telegram/send-playlist",
+        json={"playlist_id": str(pl_id), "track_ids": [t2_id], "chat": grp_pk, "anonymous": False},
+    )
+    assert r_pl.status_code == 200, r_pl.text
+
+    r_tok = await cookie.post(
+        "/api/auth/tokens",
+        json={"name": "ShareWatcher", "scopes": ["ext:audio", "ext:social"]},
+    )
+    bearer = {"Authorization": f"Bearer {r_tok.json()['token']}"}
+
+    r_recent = await anon.get(
+        f"/api/ext/v1/social/recent-shares?chat_id={group_chat_id}&since_minutes=60",
+        headers=bearer,
+    )
+    assert r_recent.status_code == 200, r_recent.text
+    items = r_recent.json()["items"]
+    assert len(items) == 3
+
+    # Latest first: playlist track, anonymous track, named track
+    assert items[0]["ref"] == f"lib:{t2_id}"
+    assert items[0]["title"] == "Кончится лето"
+    assert items[0]["sender_telegram_id"] == "1001"
+    assert items[0]["sender_username"] == "alice"
+    assert items[0]["open_url"].startswith("https://music.example.com/open?")
+
+    assert items[1]["ref"] == f"lib:{t1_id}"
+    assert items[1]["sender_telegram_id"] is None
+    assert items[1]["sender_username"] is None
+
+    assert items[2]["ref"] == f"lib:{t1_id}"
+    assert items[2]["sender_telegram_id"] == "1001"
+    assert items[2]["sender_username"] == "alice"
+
+    # 8-day-old row was pruned automatically
+    async with session_scope() as s:
+        total_rows = int(await s.scalar(select(func.count(TelegramRecentShare.id))) or 0)
+    assert total_rows == 3

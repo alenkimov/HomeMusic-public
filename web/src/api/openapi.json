@@ -22270,6 +22270,289 @@
      }
     }
    }
+  },
+  "/api/ext/v1/social/squad-tastes": {
+   "get": {
+    "tags": [
+     "external"
+    ],
+    "summary": "Ext Squad Tastes",
+    "description": "Return taste passports for linked group-chat members (`ext:social`, respects `User.show_stats`).",
+    "operationId": "ext_squad_tastes_api_ext_v1_social_squad_tastes_get",
+    "parameters": [
+     {
+      "name": "telegram_ids",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 1024,
+       "title": "Telegram Ids"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ExtSquadTastesOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/ext/v1/social/recommendations": {
+   "get": {
+    "tags": [
+     "external"
+    ],
+    "summary": "Ext Social Recommendations",
+    "description": "Recommend daily, weekly, overlap, or auto discoveries for group-chat members without disliked songs.",
+    "operationId": "ext_social_recommendations_api_ext_v1_social_recommendations_get",
+    "parameters": [
+     {
+      "name": "telegram_ids",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 1024,
+       "title": "Telegram Ids"
+      }
+     },
+     {
+      "name": "kind",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "auto",
+        "daily",
+        "weekly",
+        "overlap"
+       ],
+       "type": "string",
+       "default": "auto",
+       "title": "Kind"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 30,
+       "minimum": 1,
+       "default": 5,
+       "title": "Limit"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ExtSocialRecommendationsOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/ext/v1/social/match-track": {
+   "get": {
+    "tags": [
+     "external"
+    ],
+    "summary": "Ext Match Track",
+    "description": "Score track/artist compatibility across group-chat members (`-1.0..1.0` + Russian reason).",
+    "operationId": "ext_match_track_api_ext_v1_social_match_track_get",
+    "parameters": [
+     {
+      "name": "telegram_ids",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 1024,
+       "title": "Telegram Ids"
+      }
+     },
+     {
+      "name": "ref",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 255
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Ref"
+      }
+     },
+     {
+      "name": "artist",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 512
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Artist"
+      }
+     },
+     {
+      "name": "title",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 512
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Title"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ExtTrackMatchOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/ext/v1/social/recent-shares": {
+   "get": {
+    "tags": [
+     "external"
+    ],
+    "summary": "Ext Recent Shares",
+    "description": "Return recent HomeMusic tracks shared into `chat_id` so external bots in the same group can react.",
+    "operationId": "ext_recent_shares_api_ext_v1_social_recent_shares_get",
+    "parameters": [
+     {
+      "name": "chat_id",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "minLength": 2,
+       "maxLength": 32,
+       "title": "Chat Id"
+      }
+     },
+     {
+      "name": "since_minutes",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 10080,
+       "minimum": 1,
+       "default": 60,
+       "title": "Since Minutes"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 100,
+       "minimum": 1,
+       "default": 30,
+       "title": "Limit"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ExtRecentSharesOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -24431,7 +24714,10 @@
      "scopes": {
       "items": {
        "type": "string",
-       "const": "ext:audio"
+       "enum": [
+        "ext:audio",
+        "ext:social"
+       ]
       },
       "type": "array",
       "maxItems": 4,
@@ -30493,6 +30779,103 @@
     ],
     "title": "EvidenceEditionOut"
    },
+   "ExtRecentShareItemOut": {
+    "properties": {
+     "shared_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Shared At"
+     },
+     "chat_id": {
+      "type": "string",
+      "title": "Chat Id"
+     },
+     "sender_telegram_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Sender Telegram Id"
+     },
+     "sender_username": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Sender Username"
+     },
+     "ref": {
+      "type": "string",
+      "title": "Ref"
+     },
+     "artist": {
+      "type": "string",
+      "title": "Artist"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "open_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Open Url"
+     }
+    },
+    "type": "object",
+    "required": [
+     "shared_at",
+     "chat_id",
+     "sender_telegram_id",
+     "sender_username",
+     "ref",
+     "artist",
+     "title",
+     "open_url"
+    ],
+    "title": "ExtRecentShareItemOut"
+   },
+   "ExtRecentSharesOut": {
+    "properties": {
+     "chat_id": {
+      "type": "string",
+      "title": "Chat Id"
+     },
+     "since_minutes": {
+      "type": "integer",
+      "title": "Since Minutes"
+     },
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/ExtRecentShareItemOut"
+      },
+      "type": "array",
+      "title": "Items",
+      "default": []
+     }
+    },
+    "type": "object",
+    "required": [
+     "chat_id",
+     "since_minutes",
+     "items"
+    ],
+    "title": "ExtRecentSharesOut"
+   },
    "ExtResolvedTrackOut": {
     "properties": {
      "ref": {
@@ -30502,6 +30885,21 @@
      "title": {
       "type": "string",
       "title": "Title"
+     },
+     "display_title": {
+      "type": "string",
+      "title": "Display Title"
+     },
+     "version_label": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Version Label"
      },
      "artist": {
       "type": "string",
@@ -30552,12 +30950,33 @@
      "thumb_url": {
       "type": "string",
       "title": "Thumb Url"
+     },
+     "open_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Open Url"
+     },
+     "service_links": {
+      "items": {
+       "$ref": "#/components/schemas/ExtServiceLinkOut"
+      },
+      "type": "array",
+      "title": "Service Links",
+      "default": []
      }
     },
     "type": "object",
     "required": [
      "ref",
      "title",
+     "display_title",
+     "version_label",
      "artist",
      "album_title",
      "duration_s",
@@ -30566,7 +30985,9 @@
      "size_bytes",
      "transcoded",
      "audio_url",
-     "thumb_url"
+     "thumb_url",
+     "open_url",
+     "service_links"
     ],
     "title": "ExtResolvedTrackOut"
    },
@@ -30713,6 +31134,400 @@
      "errors"
     ],
     "title": "ExtSearchOut"
+   },
+   "ExtServiceLinkOut": {
+    "properties": {
+     "service": {
+      "type": "string",
+      "title": "Service"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "url": {
+      "type": "string",
+      "title": "Url"
+     }
+    },
+    "type": "object",
+    "required": [
+     "service",
+     "title",
+     "url"
+    ],
+    "title": "ExtServiceLinkOut"
+   },
+   "ExtShortTrackOut": {
+    "properties": {
+     "ref": {
+      "type": "string",
+      "title": "Ref"
+     },
+     "artist": {
+      "type": "string",
+      "title": "Artist"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "plays_7d": {
+      "type": "integer",
+      "title": "Plays 7D"
+     }
+    },
+    "type": "object",
+    "required": [
+     "ref",
+     "artist",
+     "title",
+     "plays_7d"
+    ],
+    "title": "ExtShortTrackOut"
+   },
+   "ExtSocialRecItemOut": {
+    "properties": {
+     "ref": {
+      "type": "string",
+      "title": "Ref"
+     },
+     "artist": {
+      "type": "string",
+      "title": "Artist"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "album_title": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Album Title"
+     },
+     "duration_s": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Duration S"
+     },
+     "owned": {
+      "type": "boolean",
+      "title": "Owned",
+      "default": false
+     },
+     "audio_url": {
+      "type": "string",
+      "title": "Audio Url"
+     },
+     "resolve_url": {
+      "type": "string",
+      "title": "Resolve Url"
+     },
+     "thumb_url": {
+      "type": "string",
+      "title": "Thumb Url"
+     },
+     "for_telegram_ids": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "For Telegram Ids",
+      "default": []
+     },
+     "for_names": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "For Names",
+      "default": []
+     },
+     "score": {
+      "type": "number",
+      "title": "Score",
+      "default": 0.0
+     },
+     "generator_title": {
+      "type": "string",
+      "title": "Generator Title"
+     },
+     "is_new_discovery": {
+      "type": "boolean",
+      "title": "Is New Discovery"
+     }
+    },
+    "type": "object",
+    "required": [
+     "ref",
+     "artist",
+     "title",
+     "album_title",
+     "duration_s",
+     "owned",
+     "audio_url",
+     "resolve_url",
+     "thumb_url",
+     "for_telegram_ids",
+     "for_names",
+     "score",
+     "generator_title",
+     "is_new_discovery"
+    ],
+    "title": "ExtSocialRecItemOut"
+   },
+   "ExtSocialRecommendationsOut": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "enum": [
+       "auto",
+       "daily",
+       "weekly",
+       "overlap"
+      ],
+      "title": "Kind"
+     },
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/ExtSocialRecItemOut"
+      },
+      "type": "array",
+      "title": "Items",
+      "default": []
+     }
+    },
+    "type": "object",
+    "required": [
+     "kind",
+     "items"
+    ],
+    "title": "ExtSocialRecommendationsOut"
+   },
+   "ExtSquadTasteOut": {
+    "properties": {
+     "telegram_id": {
+      "type": "string",
+      "title": "Telegram Id"
+     },
+     "hm_username": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Hm Username"
+     },
+     "telegram_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Telegram Name"
+     },
+     "linked": {
+      "type": "boolean",
+      "title": "Linked"
+     },
+     "privacy_hidden": {
+      "type": "boolean",
+      "title": "Privacy Hidden",
+      "default": false
+     },
+     "top_artists": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Top Artists",
+      "default": []
+     },
+     "top_genres": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Top Genres",
+      "default": []
+     },
+     "recent_obsessions": {
+      "items": {
+       "$ref": "#/components/schemas/ExtShortTrackOut"
+      },
+      "type": "array",
+      "title": "Recent Obsessions",
+      "default": []
+     },
+     "disliked_artists": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Disliked Artists",
+      "default": []
+     },
+     "disliked_refs": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Disliked Refs",
+      "default": []
+     },
+     "summary_ru": {
+      "type": "string",
+      "title": "Summary Ru"
+     }
+    },
+    "type": "object",
+    "required": [
+     "telegram_id",
+     "hm_username",
+     "telegram_name",
+     "linked",
+     "privacy_hidden",
+     "top_artists",
+     "top_genres",
+     "recent_obsessions",
+     "disliked_artists",
+     "disliked_refs",
+     "summary_ru"
+    ],
+    "title": "ExtSquadTasteOut"
+   },
+   "ExtSquadTastesOut": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/ExtSquadTasteOut"
+      },
+      "type": "array",
+      "title": "Items",
+      "default": []
+     }
+    },
+    "type": "object",
+    "required": [
+     "items"
+    ],
+    "title": "ExtSquadTastesOut"
+   },
+   "ExtTrackMatchMemberOut": {
+    "properties": {
+     "telegram_id": {
+      "type": "string",
+      "title": "Telegram Id"
+     },
+     "hm_username": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Hm Username"
+     },
+     "linked": {
+      "type": "boolean",
+      "title": "Linked",
+      "default": true
+     },
+     "privacy_hidden": {
+      "type": "boolean",
+      "title": "Privacy Hidden",
+      "default": false
+     },
+     "affinity": {
+      "type": "number",
+      "title": "Affinity"
+     },
+     "verdict": {
+      "type": "string",
+      "enum": [
+       "love",
+       "already_favorite",
+       "likely_like",
+       "neutral",
+       "disliked"
+      ],
+      "title": "Verdict"
+     },
+     "reason_ru": {
+      "type": "string",
+      "title": "Reason Ru"
+     }
+    },
+    "type": "object",
+    "required": [
+     "telegram_id",
+     "hm_username",
+     "linked",
+     "privacy_hidden",
+     "affinity",
+     "verdict",
+     "reason_ru"
+    ],
+    "title": "ExtTrackMatchMemberOut"
+   },
+   "ExtTrackMatchOut": {
+    "properties": {
+     "ref": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ref"
+     },
+     "artist": {
+      "type": "string",
+      "title": "Artist"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "matches": {
+      "items": {
+       "$ref": "#/components/schemas/ExtTrackMatchMemberOut"
+      },
+      "type": "array",
+      "title": "Matches",
+      "default": []
+     }
+    },
+    "type": "object",
+    "required": [
+     "ref",
+     "artist",
+     "title",
+     "matches"
+    ],
+    "title": "ExtTrackMatchOut"
    },
    "FavoriteSubjectOut": {
     "properties": {

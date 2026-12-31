@@ -2,10 +2,12 @@
 
 HomeMusic предоставляет официальный read-only API `/api/ext/v1/*` для Telegram-ботов и внешних приложений. Доступ выдаётся по персональным ключам доступа (`Personal Access Tokens`, префикс `hm_pat_`), которые создаются и отзываются в браузере в разделе **«Настройки → Безопасность»**.
 
-## Ключевые гарантии
+## Ключевые гарантии и изоляция прав (`ApiTokenScope`)
 
-- **Минимальные права (`ext:audio`):** ключ хранится в PostgreSQL только в виде SHA-256 хеша. Он работает на `/api/ext/v1/*` и безопасном чтении (`GET`/`HEAD`) `/api/search/*`, `/api/listen`, `/api/listen/stream`, но получает `403` на любые изменяющие запросы (`POST`/`PUT`/`PATCH`/`DELETE`) и на разделы `/api/auth/*`, `/api/admin/*`, `/api/telegram/*`, `/api/backup/*`.
-- **Ноль побочных эффектов:** запросы с `Authorization: Bearer hm_pat_...` (а также явный параметр `?side_effects=0` на `/api/listen` и `/api/listen/stream`) не создают записи `PlayEvent`, не создают постоянные строки `Track` для внешних каталожных ссылок (`ym:...`, `sp:...`, `dz:...`, `hm:...`), не вызывают `activity.note()` (не тормозят `hub-worker`) и не обновляют `User.last_seen_at`.
+- **Два независимых скоупа (`ext:audio` и `ext:social`):**
+  - `ext:audio` *(по умолчанию)* — поиск по библиотеке и каталогам, расширенный `/api/ext/v1/resolve` (включая `version_label`, `display_title`, `open_url` и `service_links`), скачивание готового аудио `/api/ext/v1/audio`, обложки `/api/ext/v1/thumb` и безопасное чтение (`GET`/`HEAD`) `/api/search/*`, `/api/listen`, `/api/listen/stream`. Доступ к данным пользователей, статистике, профилям, миксам и изменяющим запросам закрыт (`403`).
+  - `ext:social` *(опционально)* — доступ к социальным read-only ручкам `/api/ext/v1/social/*` для групповых чатов друзей (`squad-tastes`, `recommendations`, `match-track`, `recent-shares`). Выпустить ключ с `ext:social` может любой пользователь, но чтение вкусов и рекомендаций **других** участников сервера (а также `recent-shares` группового чата) разрешено только если владелец ключа — **администратор сервера** (`is_admin=True` / `role="admin"`), **и** у целевого участника включена настройка приватности `User.show_stats == True` (при `show_stats == False` возвращается `privacy_hidden: true` без артистов, жанров, истории и дизлайков).
+- **Ноль побочных эффектов (`Zero side-effects` & `Track ≠ File`):** все запросы с `Authorization: Bearer hm_pat_...` (а также параметр `?side_effects=0` на `/api/listen` и `/api/listen/stream`) не создают записи `PlayEvent`, не создают постоянные строки `Track` или `TrackLink` для эфемерных каталожных ссылок (`ym:...`, `sp:...`, `dz:...`, `hm:...`), не вызывают `activity.note()` (не тормозят `hub-worker`) и не обновляют `User.last_seen_at`.
 - **Готовность к Telegram Bot API:** `/api/ext/v1/audio` всегда отдаёт `.mp3` или AAC `.m4a` размером до `50 MiB` (исходники `.opus`, `.ogg`, `.webm`, `.flac` и файлы свыше лимита автоматически перекодируются в AAC `.m4a`), а `/api/ext/v1/thumb` возвращает baseline RGB `JPEG` не больше `320×320 px` и `200 KB`.
 - **Раздача без буферизации в Python:** за Caddy аудиофайл передаётся через `X-Accel-Redirect` (с заголовками `Content-Disposition`, `Content-Length`, `Accept-Ranges`, `X-HomeMusic-Transcoded`).
 
@@ -14,19 +16,190 @@ HomeMusic предоставляет официальный read-only API `/api/
 Запросы к `/api/auth/tokens` с `Authorization: Bearer hm_pat_...` всегда отклоняются с `403`.
 
 - `GET /api/auth/tokens` — список активных ключей (без секрета).
-- `POST /api/auth/tokens` — выпуск нового ключа (`name`, опционально `expires_in_days` от `1` до `3650`, `scopes: ["ext:audio"]`). Поле `token` возвращается **один раз**. Максимум `25` активных ключей на аккаунт.
+- `POST /api/auth/tokens` — выпуск нового ключа (`name`, опционально `expires_in_days` от `1` до `3650`, `scopes: ["ext:audio"]` или `["ext:audio", "ext:social"]`). Поле `token` возвращается **один раз**. Максимум `25` активных ключей на аккаунт.
 - `DELETE /api/auth/tokens/{token_id}` — мгновенный отзыв ключа и сброс кэша авторизации.
 
 ## Эндпоинты `/api/ext/v1`
 
 Передавайте заголовок `Authorization: Bearer hm_pat_<...>`.
 
-| Метод | Путь | Назначение |
-| --- | --- | --- |
-| `GET` | `/api/ext/v1/search?q=...&limit=10` | Поиск по библиотеке и подключённым каталогам (`limit` от `1` до `30`). |
-| `GET` | `/api/ext/v1/resolve?ref=...` | Подготовка трека (`lib:42`, `42`, `nd:...`, `ym:...`, `sp:...`, `dz:...`, `hm:...`, `hitmoz:...`) и метаданные файла (`filename`, `media_type`, `size_bytes`, `transcoded`, `audio_url`, `thumb_url`). |
-| `GET` / `HEAD` | `/api/ext/v1/audio?ref=...` | Скачивание готового `.mp3` / AAC `.m4a` (`<= 50 MiB`) с `Content-Disposition: attachment` и `X-HomeMusic-Transcoded: 0\|1`. |
-| `GET` | `/api/ext/v1/thumb?ref=...` | Обложка в формате baseline RGB `JPEG` (`<= 320×320 px`, `<= 200 KB`), либо `404`, если обложки нет. |
+| Метод | Путь | Скоуп | Назначение |
+| --- | --- | --- | --- |
+| `GET` | `/api/ext/v1/search?q=...&limit=10` | `ext:audio` | Поиск по библиотеке и подключённым каталогам (`limit` от `1` до `30`). |
+| `GET` | `/api/ext/v1/resolve?ref=...` | `ext:audio` | Подготовка трека, метаданные файла (`filename`, `media_type`, `size_bytes`, `transcoded`), карточка (`version_label`, `display_title`) и ссылки (`open_url`, `service_links`). |
+| `GET` / `HEAD` | `/api/ext/v1/audio?ref=...` | `ext:audio` | Скачивание готового `.mp3` / AAC `.m4a` (`<= 50 MiB`) с `Content-Disposition: attachment` и `X-HomeMusic-Transcoded: 0\|1`. |
+| `GET` | `/api/ext/v1/thumb?ref=...` | `ext:audio` | Обложка в формате baseline RGB `JPEG` (`<= 320×320 px`, `<= 200 KB`), либо `404`, если обложки нет. |
+| `GET` | `/api/ext/v1/social/squad-tastes?telegram_ids=123,456` | `ext:social` | Компактные паспорта вкуса участников чата (артисты, жанры, треки на репите, дизлайки и `summary_ru`). |
+| `GET` | `/api/ext/v1/social/recommendations?telegram_ids=123,456&kind=auto&limit=5` | `ext:social` | Рекомендации для участников чата (`auto`, `daily`, `weekly`, `overlap`) без задизлайканных треков и артистов. |
+| `GET` | `/api/ext/v1/social/match-track?telegram_ids=123,456&ref=...&artist=...&title=...` | `ext:social` | Оценка совместимости трека или пары `artist` + `title` с каждым участником (`-1.0..1.0`, `verdict`, `reason_ru`). |
+| `GET` | `/api/ext/v1/social/recent-shares?chat_id=-100...&since_minutes=60` | `ext:social` | Последние треки и плейлисты, отправленные из HomeMusic в указанный групповой чат (автоочистка старее 7 дней, анонимные отправки без ника отправителя). |
+
+## Примеры ответов
+
+### 1. Расширенный `GET /api/ext/v1/resolve?ref=lib:42`
+
+```json
+{
+  "ref": "lib:42",
+  "title": "Группа крови",
+  "display_title": "Группа крови (Remastered)",
+  "version_label": "Remastered",
+  "artist": "Кино",
+  "album_title": "Группа крови",
+  "duration_s": 285,
+  "filename": "Кино - Группа крови.mp3",
+  "media_type": "audio/mpeg",
+  "size_bytes": 11420160,
+  "transcoded": false,
+  "audio_url": "/api/ext/v1/audio?ref=lib%3A42",
+  "thumb_url": "/api/ext/v1/thumb?ref=lib%3A42",
+  "open_url": "https://music.example.com/open?sp=3abc123&a=%D0%9A%D0%B8%D0%BD%D0%BE&t=%D0%93%D1%80%D1%83%D0%BF%D0%BF%D0%B0+%D0%BA%D1%80%D0%BE%D0%B2%D0%B8&v=Remastered",
+  "service_links": [
+    {
+      "service": "spotify",
+      "title": "Spotify",
+      "url": "https://open.spotify.com/track/3abc123"
+    },
+    {
+      "service": "yandex",
+      "title": "Яндекс Музыка",
+      "url": "https://music.yandex.ru/track/551122"
+    }
+  ]
+}
+```
+
+### 2. Паспорта вкуса `GET /api/ext/v1/social/squad-tastes?telegram_ids=1001,1002,1003`
+
+```json
+{
+  "items": [
+    {
+      "telegram_id": "1001",
+      "hm_username": "roman",
+      "telegram_name": "Роман",
+      "linked": true,
+      "privacy_hidden": false,
+      "top_artists": ["Кино", "Deftones", "Mitski"],
+      "top_genres": ["Пост-панк", "Шугейз", "Электроника"],
+      "recent_obsessions": [
+        {
+          "ref": "lib:42",
+          "artist": "Кино",
+          "title": "Спокойная ночь",
+          "plays_7d": 5
+        }
+      ],
+      "disliked_artists": ["Инстасамка"],
+      "disliked_refs": ["ym:999111"],
+      "summary_ru": "Любит пост-панк, шугейз и электронику; часто крутит Кино, Deftones, Mitski"
+    },
+    {
+      "telegram_id": "1002",
+      "hm_username": "kawa",
+      "telegram_name": "Kawa",
+      "linked": true,
+      "privacy_hidden": true,
+      "top_artists": [],
+      "top_genres": [],
+      "recent_obsessions": [],
+      "disliked_artists": [],
+      "disliked_refs": [],
+      "summary_ru": "Статистика скрыта настройками приватности"
+    },
+    {
+      "telegram_id": "1003",
+      "hm_username": null,
+      "telegram_name": null,
+      "linked": false,
+      "privacy_hidden": false,
+      "top_artists": [],
+      "top_genres": [],
+      "recent_obsessions": [],
+      "disliked_artists": [],
+      "disliked_refs": [],
+      "summary_ru": "Аккаунт HomeMusic не привязан"
+    }
+  ]
+}
+```
+
+### 3. Рекомендации для чата `GET /api/ext/v1/social/recommendations?telegram_ids=1001,1004&kind=auto&limit=2`
+
+```json
+{
+  "kind": "auto",
+  "items": [
+    {
+      "ref": "sp:4xyz987",
+      "artist": "Molchat Doma",
+      "title": "Судно",
+      "album_title": "Этажи",
+      "duration_s": 141,
+      "owned": false,
+      "audio_url": "/api/ext/v1/audio?ref=sp%3A4xyz987",
+      "resolve_url": "/api/ext/v1/resolve?ref=sp%3A4xyz987",
+      "thumb_url": "/api/ext/v1/thumb?ref=sp%3A4xyz987",
+      "for_telegram_ids": ["1001", "1004"],
+      "for_names": ["Роман", "Алиса"],
+      "score": 0.912,
+      "generator_title": "Открытия недели",
+      "is_new_discovery": true
+    }
+  ]
+}
+```
+
+### 4. Совместимость трека `GET /api/ext/v1/social/match-track?telegram_ids=1001,1004&artist=Deftones&title=Change`
+
+```json
+{
+  "ref": "lib:77",
+  "artist": "Deftones",
+  "title": "Change",
+  "matches": [
+    {
+      "telegram_id": "1001",
+      "hm_username": "roman",
+      "linked": true,
+      "privacy_hidden": false,
+      "affinity": 1.0,
+      "verdict": "already_favorite",
+      "reason_ru": "Трек уже в «Любимом»"
+    },
+    {
+      "telegram_id": "1004",
+      "hm_username": "alice",
+      "linked": true,
+      "privacy_hidden": false,
+      "affinity": 0.84,
+      "verdict": "love",
+      "reason_ru": "Любит Deftones"
+    }
+  ]
+}
+```
+
+### 5. Недавние отправки в групповой чат `GET /api/ext/v1/social/recent-shares?chat_id=-1001234567890&since_minutes=60`
+
+```json
+{
+  "chat_id": "-1001234567890",
+  "since_minutes": 60,
+  "items": [
+    {
+      "shared_at": "2026-12-31T10:15:00Z",
+      "chat_id": "-1001234567890",
+      "sender_telegram_id": "1001",
+      "sender_username": "roman",
+      "ref": "lib:42",
+      "artist": "Кино",
+      "title": "Группа крови",
+      "open_url": "https://music.example.com/open?a=%D0%9A%D0%B8%D0%BD%D0%BE&t=%D0%93%D1%80%D1%83%D0%BF%D0%BF%D0%B0+%D0%BA%D1%80%D0%BE%D0%B2%D0%B8"
+    }
+  ]
+}
+```
 
 ## Примеры `curl`
 
@@ -34,50 +207,23 @@ HomeMusic предоставляет официальный read-only API `/api/
 export HM_URL="https://music.example.com"
 export HM_TOKEN="hm_pat_your_token_here"
 
-# 1. Поиск трека
+# 1. Поиск трека (ext:audio)
 curl -sS -H "Authorization: Bearer $HM_TOKEN" \
   "$HM_URL/api/ext/v1/search?q=%D0%9A%D0%B8%D0%BD%D0%BE&limit=3"
 
-# 2. Метаданные и проверка размера/формата
+# 2. Метаданные, версия и ссылки на сервисы (ext:audio)
 curl -sS -H "Authorization: Bearer $HM_TOKEN" \
   "$HM_URL/api/ext/v1/resolve?ref=ym:123456"
 
-# 3. Скачивание готового аудио и миниатюры
+# 3. Скачивание готового аудио и миниатюры (ext:audio)
 curl -fL -H "Authorization: Bearer $HM_TOKEN" \
   "$HM_URL/api/ext/v1/audio?ref=ym:123456" -o track.m4a
 curl -fL -H "Authorization: Bearer $HM_TOKEN" \
   "$HM_URL/api/ext/v1/thumb?ref=ym:123456" -o thumb.jpg
 
-# 4. Безопасное чтение существующего стрима без побочных эффектов
+# 4. Паспорта вкуса и совместимость в групповом чате (ext:social)
 curl -sS -H "Authorization: Bearer $HM_TOKEN" \
-  "$HM_URL/api/listen/stream?ref=ym:123456&side_effects=0" -o stream.mp3
-```
-
-## Пример на Python (`httpx` + `aiogram`)
-
-```python
-import httpx
-from aiogram.types import BufferedInputFile
-
-async def send_homemusic_track(bot, chat_id: int, base_url: str, token: str, query: str) -> None:
-    headers = {"Authorization": f"Bearer {token}"}
-    async with httpx.AsyncClient(base_url=base_url, headers=headers, timeout=120) as client:
-        found = (await client.get("/api/ext/v1/search", params={"q": query, "limit": 1})).json()
-        ref = found["items"][0]["ref"]
-        meta = (await client.get("/api/ext/v1/resolve", params={"ref": ref})).json()
-        audio_bytes = (await client.get(meta["audio_url"])).content
-        thumb_resp = await client.get(meta["thumb_url"])
-        thumb = (
-            BufferedInputFile(thumb_resp.content, filename="thumb.jpg")
-            if thumb_resp.status_code == 200
-            else None
-        )
-    await bot.send_audio(
-        chat_id=chat_id,
-        audio=BufferedInputFile(audio_bytes, filename=meta["filename"]),
-        thumbnail=thumb,
-        title=meta["title"],
-        performer=meta["artist"],
-        duration=meta["duration_s"],
-    )
+  "$HM_URL/api/ext/v1/social/squad-tastes?telegram_ids=1001,1004"
+curl -sS -H "Authorization: Bearer $HM_TOKEN" \
+  "$HM_URL/api/ext/v1/social/match-track?telegram_ids=1001,1004&ref=ym:123456"
 ```
