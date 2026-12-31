@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import external_api, external_social, telegram_share_log
+from app import external_api, external_context, external_social, telegram_share_log
 from app.api.listen import accel_path_async
 from app.auth import ext_audio_user, ext_social_user
 from app.db import get_session
@@ -92,6 +92,23 @@ async def ext_thumb(
         jpeg,
         media_type="image/jpeg",
         headers={"Cache-Control": "private, max-age=3600"},
+    )
+
+
+@router.get("/track-context", response_model=external_context.ExtTrackContextOut)
+async def ext_track_context(
+    ref: str | None = Query(default=None, max_length=255),
+    artist: str | None = Query(default=None, max_length=512),
+    title: str | None = Query(default=None, max_length=512),
+    _user: User = Depends(ext_audio_user),
+    s: AsyncSession = Depends(get_session, scope="function"),
+) -> external_context.ExtTrackContextOut:
+    """Return unified lyrics excerpt, stored Russian translation, and Genius song facts/annotations (`ext:audio`)."""
+    return await external_context.build_track_context(
+        s,
+        raw_ref=ref,
+        raw_artist=artist,
+        raw_title=title,
     )
 
 

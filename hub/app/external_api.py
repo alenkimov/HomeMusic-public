@@ -139,15 +139,33 @@ class ResolvedExtAudio:
     source: str | None
 
 
+_PG_INT32_MAX = 2_147_483_647
+
+
+def _parse_positive_int32(raw: str) -> int | None:
+    if not raw or not raw.isascii() or not raw.isdigit():
+        return None
+    val = int(raw)
+    return val if 1 <= val <= _PG_INT32_MAX else None
+
+
+def parse_lib_track_id(ref: str | None) -> int | None:
+    if not ref or not ref.startswith("lib:"):
+        return None
+    return _parse_positive_int32(ref[4:])
+
+
 def normalize_ref(raw: str) -> str:
     """Normalize external API track references (`42` -> `lib:42`, `hitmoz:...` -> `hm:...`)."""
     ref = raw.strip()
     if not ref:
         raise HTTPException(400, "Не указан трек (ref)")
-    if ref.isdigit():
-        if int(ref) <= 0:
+    if ref.isdigit() or ref.startswith("lib:"):
+        digits = ref[4:] if ref.startswith("lib:") else ref
+        tid = _parse_positive_int32(digits)
+        if tid is None:
             raise HTTPException(400, "Неверный идентификатор трека")
-        return f"lib:{int(ref)}"
+        return f"lib:{tid}"
     if ref.startswith("hitmoz:") and ref[7:]:
         return f"hm:{ref[7:]}"
     return ref

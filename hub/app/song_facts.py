@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai import llm as ai_llm
 from app.catalog import track_records
+from app.catalog.models import CatalogNotFound
 from app.config import Settings, get_settings
 from app.errors import EXTERNAL_ERRORS
 from app.identity.recordings import SAME_RECORDING_S, Recording, compare
@@ -65,7 +66,7 @@ MIN_ABOUT_ALPHA_CHARS = 20
 MAX_FRAGMENT_CHARS = 320
 MIN_ANNOTATION_BODY_CHARS = 25
 MAX_ANNOTATION_BODY_CHARS = 850
-MAX_ANNOTATIONS = 3
+MAX_ANNOTATIONS = 4
 MAX_RELATIONS = 6
 MAX_CREDITS = 4
 MIN_COMMUNITY_VOTES = 3
@@ -134,8 +135,9 @@ def sanitize_http_url(value: object, *, max_len: int = 512) -> str | None:
 
 
 def _record_translate_fail(lookup_key: str) -> None:
-    if len(_TRANSLATE_FAIL_UNTIL) >= 2048:
-        _TRANSLATE_FAIL_UNTIL.clear()
+    _TRANSLATE_FAIL_UNTIL.pop(lookup_key, None)
+    while len(_TRANSLATE_FAIL_UNTIL) >= 2048:
+        _TRANSLATE_FAIL_UNTIL.pop(next(iter(_TRANSLATE_FAIL_UNTIL)))
     _TRANSLATE_FAIL_UNTIL[lookup_key] = time.monotonic() + 900.0
 
 
@@ -797,15 +799,31 @@ async def _upsert_cache(
 
 
 async def _resolve_target(
-    s: AsyncSession, *, track_id: int | None, nd_song_id: str | None, ref: str | None, artist: str | None, title: str | None,
+    s: AsyncSession,
+    *,
+    track_id: int | None,
+    nd_song_id: str | None,
+    ref: str | None,
+    artist: str | None,
+    title: str | None,
+    forbid_personal_only: bool = False,
 ) -> tuple[int | None, str, str]:
     track = await s.get(Track, track_id) if track_id is not None else await track_of(s, nd_song_id=nd_song_id, ref=ref)
+    if forbid_personal_only and track is not None and track.personal_only:
+        track = None
+        if not (artist and artist.strip() and title and title.strip()):
+            return None, "", ""
     eff_artist = (track.artist if track is not None else artist or "").strip()
     eff_title = (track.title if track is not None else title or "").strip()
     resolved_track_id = track.id if track is not None else None
     if (not eff_artist or not eff_title) and ref:
         await s.commit()
-        cat = await track_records.catalog_track(ref)
+        try:
+            async with asyncio.timeout(3.0):
+                cat = await track_records.catalog_track(ref)
+        except (CatalogNotFound, *EXTERNAL_ERRORS, TimeoutError, ValueError, TypeError, KeyError) as exc:
+            log.debug("song_facts: catalog lookup skipped for %s: %r", ref, exc)
+            cat = None
         if cat is not None:
             eff_artist = eff_artist or cat.artist.strip()
             eff_title = eff_title or cat.title.strip()
@@ -813,12 +831,25 @@ async def _resolve_target(
 
 
 async def get_song_facts(
-    s: AsyncSession, *, track_id: int | None = None, nd_song_id: str | None = None,
-    ref: str | None = None, artist: str | None = None, title: str | None = None, force: bool = False,
+    s: AsyncSession,
+    *,
+    track_id: int | None = None,
+    nd_song_id: str | None = None,
+    ref: str | None = None,
+    artist: str | None = None,
+    title: str | None = None,
+    force: bool = False,
+    forbid_personal_only: bool = False,
 ) -> SongFactsResult:
     """Resolve a track or query, return cached Genius facts, or fetch & translate on miss."""
     resolved_track_id, eff_artist, eff_title = await _resolve_target(
-        s, track_id=track_id, nd_song_id=nd_song_id, ref=ref, artist=artist, title=title
+        s,
+        track_id=track_id,
+        nd_song_id=nd_song_id,
+        ref=ref,
+        artist=artist,
+        title=title,
+        forbid_personal_only=forbid_personal_only,
     )
     if not eff_artist or not eff_title:
         return SongFactsResult(found=False)

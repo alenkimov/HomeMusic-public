@@ -5,7 +5,7 @@ HomeMusic предоставляет официальный read-only API `/api/
 ## Ключевые гарантии и изоляция прав (`ApiTokenScope`)
 
 - **Два независимых скоупа (`ext:audio` и `ext:social`):**
-  - `ext:audio` *(по умолчанию)* — поиск по библиотеке и каталогам, расширенный `/api/ext/v1/resolve` (включая `version_label`, `display_title`, `open_url` и `service_links`), скачивание готового аудио `/api/ext/v1/audio`, обложки `/api/ext/v1/thumb` и безопасное чтение (`GET`/`HEAD`) `/api/search/*`, `/api/listen`, `/api/listen/stream`. Доступ к данным пользователей, статистике, профилям, миксам и изменяющим запросам закрыт (`403`).
+  - `ext:audio` *(по умолчанию)* — поиск по библиотеке и каталогам, расширенный `/api/ext/v1/resolve` (включая `version_label`, `display_title`, `open_url` и `service_links`), контекст песни `/api/ext/v1/track-context` (текст, русский перевод и факты/аннотации Genius), скачивание готового аудио `/api/ext/v1/audio`, обложки `/api/ext/v1/thumb` и безопасное чтение (`GET`/`HEAD`) `/api/search/*`, `/api/song-facts`, `/api/listen`, `/api/listen/stream`. Доступ к данным пользователей, статистике, профилям, миксам и изменяющим запросам закрыт (`403`).
   - `ext:social` *(опционально)* — доступ к социальным read-only ручкам `/api/ext/v1/social/*` для групповых чатов друзей (`squad-tastes`, `recommendations`, `match-track`, `recent-shares`). Выпустить ключ с `ext:social` может любой пользователь, но чтение вкусов и рекомендаций **других** участников сервера (а также `recent-shares` группового чата) разрешено только если владелец ключа — **администратор сервера** (`is_admin=True` / `role="admin"`), **и** у целевого участника включена настройка приватности `User.show_stats == True` (при `show_stats == False` возвращается `privacy_hidden: true` без артистов, жанров, истории и дизлайков).
 - **Ноль побочных эффектов (`Zero side-effects` & `Track ≠ File`):** все запросы с `Authorization: Bearer hm_pat_...` (а также параметр `?side_effects=0` на `/api/listen` и `/api/listen/stream`) не создают записи `PlayEvent`, не создают постоянные строки `Track` или `TrackLink` для эфемерных каталожных ссылок (`ym:...`, `sp:...`, `dz:...`, `hm:...`), не вызывают `activity.note()` (не тормозят `hub-worker`) и не обновляют `User.last_seen_at`.
 - **Готовность к Telegram Bot API:** `/api/ext/v1/audio` всегда отдаёт `.mp3` или AAC `.m4a` размером до `50 MiB` (исходники `.opus`, `.ogg`, `.webm`, `.flac` и файлы свыше лимита автоматически перекодируются в AAC `.m4a`), а `/api/ext/v1/thumb` возвращает baseline RGB `JPEG` не больше `320×320 px` и `200 KB`.
@@ -29,6 +29,7 @@ HomeMusic предоставляет официальный read-only API `/api/
 | `GET` | `/api/ext/v1/resolve?ref=...` | `ext:audio` | Подготовка трека, метаданные файла (`filename`, `media_type`, `size_bytes`, `transcoded`), карточка (`version_label`, `display_title`) и ссылки (`open_url`, `service_links`). |
 | `GET` / `HEAD` | `/api/ext/v1/audio?ref=...` | `ext:audio` | Скачивание готового `.mp3` / AAC `.m4a` (`<= 50 MiB`) с `Content-Disposition: attachment` и `X-HomeMusic-Transcoded: 0\|1`. |
 | `GET` | `/api/ext/v1/thumb?ref=...` | `ext:audio` | Обложка в формате baseline RGB `JPEG` (`<= 320×320 px`, `<= 200 KB`), либо `404`, если обложки нет. |
+| `GET` | `/api/ext/v1/track-context?ref=...&artist=...&title=...` | `ext:audio` | Единый контекст песни для AI-бота: отрывок текста (`<= 1 500` симв.), сохранённый русский перевод (`<= 1 500` симв., без платных вызовов LLM на лету), история создания `about_ru` и топ-4 аннотации Genius (на русском с откатом к тексту оригинала, если облачный перевод не настроен), сэмплы/каверы и авторы/продюсеры. |
 | `GET` | `/api/ext/v1/social/squad-tastes?telegram_ids=123,456` | `ext:social` | Компактные паспорта вкуса участников чата (артисты, жанры, треки на репите, дизлайки и `summary_ru`). |
 | `GET` | `/api/ext/v1/social/recommendations?telegram_ids=123,456&kind=auto&limit=5` | `ext:social` | Рекомендации для участников чата (`auto`, `daily`, `weekly`, `overlap`) без задизлайканных треков и артистов. |
 | `GET` | `/api/ext/v1/social/match-track?telegram_ids=123,456&ref=...&artist=...&title=...` | `ext:social` | Оценка совместимости трека или пары `artist` + `title` с каждым участником (`-1.0..1.0`, `verdict`, `reason_ru`). |
@@ -198,6 +199,38 @@ HomeMusic предоставляет официальный read-only API `/api/
       "open_url": "https://music.example.com/open?a=%D0%9A%D0%B8%D0%BD%D0%BE&t=%D0%93%D1%80%D1%83%D0%BF%D0%BF%D0%B0+%D0%BA%D1%80%D0%BE%D0%B2%D0%B8"
     }
   ]
+}
+```
+
+### 6. Единый контекст песни `GET /api/ext/v1/track-context?ref=lib:42`
+
+```json
+{
+  "found": true,
+  "ref": "lib:42",
+  "artist": "Кино",
+  "title": "Группа крови",
+  "lyrics_excerpt": "Тёплое место, но улицы ждут\nОтпечатков наших ног\nЗвёздная пыль — на сапогах…",
+  "translation_ru_excerpt": null,
+  "about_ru": "Заглавная песня шестого студийного альбома «Кино» (1988), ставшая антивоенным манифестом Виктора Цоя.",
+  "annotations": [
+    {
+      "fragment": "Группа крови — на рукаве",
+      "body": "Нашивка с группой крови и резус-фактором на военной форме.",
+      "verified": true,
+      "votes": 48
+    }
+  ],
+  "relations": [
+    {
+      "kind": "cover_of",
+      "artist": "Metallica",
+      "title": "Gruppa Krovi (Live in Moscow)"
+    }
+  ],
+  "release_date": "1988-01-05",
+  "writers": ["Виктор Цой"],
+  "producers": ["Алексей Вишня"]
 }
 ```
 

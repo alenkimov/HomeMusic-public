@@ -8089,6 +8089,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ext/v1/track-context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ext Track Context
+         * @description Return unified lyrics excerpt, stored Russian translation, and Genius song facts/annotations (`ext:audio`).
+         */
+        get: operations["ext_track_context_api_ext_v1_track_context_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ext/v1/social/squad-tastes": {
         parameters: {
             query?: never;
@@ -11339,6 +11359,65 @@ export interface components {
              */
             items: components["schemas"]["ExtSquadTasteOut"][];
         };
+        /** ExtTrackAnnotationOut */
+        ExtTrackAnnotationOut: {
+            /** Fragment */
+            fragment: string;
+            /** Body */
+            body: string;
+            /**
+             * Verified
+             * @default false
+             */
+            verified: boolean;
+            /**
+             * Votes
+             * @default 0
+             */
+            votes: number;
+        };
+        /** ExtTrackContextOut */
+        ExtTrackContextOut: {
+            /**
+             * Found
+             * @default false
+             */
+            found: boolean;
+            /** Ref */
+            ref: string | null;
+            /** Artist */
+            artist: string | null;
+            /** Title */
+            title: string | null;
+            /** Lyrics Excerpt */
+            lyrics_excerpt: string | null;
+            /** Translation Ru Excerpt */
+            translation_ru_excerpt: string | null;
+            /** About Ru */
+            about_ru: string | null;
+            /**
+             * Annotations
+             * @default []
+             */
+            annotations: components["schemas"]["ExtTrackAnnotationOut"][];
+            /**
+             * Relations
+             * @default []
+             */
+            relations: components["schemas"]["ExtTrackRelationOut"][];
+            /** Release Date */
+            release_date: string | null;
+            /**
+             * Writers
+             * @default []
+             */
+            writers: string[];
+            /**
+             * Producers
+             * @default []
+             */
+            producers: string[];
+        };
         /** ExtTrackMatchMemberOut */
         ExtTrackMatchMemberOut: {
             /** Telegram Id */
@@ -11378,6 +11457,15 @@ export interface components {
              * @default []
              */
             matches: components["schemas"]["ExtTrackMatchMemberOut"][];
+        };
+        /** ExtTrackRelationOut */
+        ExtTrackRelationOut: {
+            /** Kind */
+            kind: string;
+            /** Artist */
+            artist: string;
+            /** Title */
+            title: string;
         };
         /**
          * FavoriteSubjectOut
@@ -36319,6 +36407,39 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ext_track_context_api_ext_v1_track_context_get: {
+        parameters: {
+            query?: {
+                ref?: string | null;
+                artist?: string | null;
+                title?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtTrackContextOut"];
+                };
             };
             /** @description Validation Error */
             422: {

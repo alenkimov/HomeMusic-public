@@ -21,11 +21,12 @@ from app import (
     external_api,
     light,
     listen,
+    song_facts,
     telegram,
     telegram_chats,
 )
 from app.api import listen as listen_api
-from app.catalog.models import CatalogTrack
+from app.catalog.models import CatalogNotFound, CatalogTrack
 from app.catalog.schemas import FileOut
 from app.config import get_settings
 from app.db import dispose, init_engine, session_scope
@@ -34,11 +35,15 @@ from app.library.importer import album_reldir
 from app.library.navidrome import NavidromeClient
 from app.listen import resolve as listen_resolve
 from app.listen import state as listen_state
+from app.lyrics import translate as lyrics_translate
+from app.lyrics import translations as lyrics_translations
 from app.main import create_app
 from app.matching.normalize import fingerprint
 from app.models.accounts import ApiToken, User
+from app.models.enrichment import SongFactsCache
 from app.models.integrations import TelegramAccount, TelegramGroup, TelegramRecentShare
 from app.models.library import Album, Song, SongTrack, Track, TrackLink
+from app.models.lyrics import Lyrics, LyricsTranslation
 from app.models.mixes import DiscoveryIssue, Mix, MixItem
 from app.models.playlists import Playlist, PlaylistItem
 from app.models.plays import Dislike, PlayEvent
@@ -356,6 +361,10 @@ async def test_zero_listener_side_effects_for_pat_and_query_flag(ext_env: dict) 
     async with session_scope() as s:
         tracks_before = int(await s.scalar(select(func.count(Track.id))) or 0)
         plays_before = int(await s.scalar(select(func.count(PlayEvent.id))) or 0)
+        user_before = await s.get(User, ext_env["user_id"])
+        assert user_before is not None
+        user_before.last_seen_at = ext_env["old_last_seen"]
+        await s.commit()
 
     # PAT calls across /api/ext/v1/* and /api/listen/stream
     assert (await anon.get(f"/api/ext/v1/resolve?ref={track_id}", headers=bearer)).status_code == 200
@@ -1006,6 +1015,10 @@ async def test_ext_social_squad_tastes_recommendations_and_match_track_zero_side
     async with session_scope() as s:
         tracks_before = int(await s.scalar(select(func.count(Track.id))) or 0)
         plays_before = int(await s.scalar(select(func.count(PlayEvent.id))) or 0)
+        user_before = await s.get(User, ext_env["user_id"])
+        assert user_before is not None
+        user_before.last_seen_at = ext_env["old_last_seen"]
+        await s.commit()
 
     # 1. Squad tastes
     r_tastes = await anon.get("/api/ext/v1/social/squad-tastes?telegram_ids=1001,2002", headers=bearer)
@@ -1204,3 +1217,236 @@ async def test_ext_social_recent_shares_from_single_playlist_anonymous_and_7d_pr
     async with session_scope() as s:
         total_rows = int(await s.scalar(select(func.count(TelegramRecentShare.id))) or 0)
     assert total_rows == 3
+
+
+async def test_ext_track_context_and_pat_song_facts_zero_side_effects(ext_env: dict) -> None:
+    cookie = ext_env["cookie"]
+    anon = ext_env["anon"]
+    mp = ext_env["monkeypatch"]
+
+    track_id, _ = await _add_library_track(
+        ext_env["music"],
+        filename="context_song.mp3",
+        title="Digital Bath",
+        artist="Deftones",
+        album="White Pony",
+    )
+    personal_id, _ = await _add_library_track(
+        ext_env["music"],
+        filename="secret_demo.mp3",
+        title="Private Voice Memo",
+        artist="Secret Author",
+    )
+
+    long_verse = "\n".join(f"Line {idx}: You move like I want to see the world" for idx in range(1, 65))
+    long_ru = [f"Строка {idx}: Ты движешься так, как я хочу видеть мир" for idx in range(1, 65)]
+    src_lines = long_verse.split("\n")
+    sig = lyrics_translations.sig_of(src_lines)
+
+    async with session_scope() as s:
+        p_tr = await s.get(Track, personal_id)
+        assert p_tr is not None
+        p_tr.personal_only = True
+
+        s.add(
+            Lyrics(
+                track_id=track_id,
+                kind="plain",
+                source="lrclib",
+                plain=long_verse,
+                search_text=long_verse.casefold(),
+            )
+        )
+        s.add(
+            Lyrics(
+                track_id=personal_id,
+                kind="plain",
+                source="file",
+                plain="Secret personal words",
+                search_text="secret personal words",
+            )
+        )
+        s.add(
+            LyricsTranslation(
+                track_id=track_id,
+                lang="ru",
+                source_sig=sig,
+                provider="amalgama",
+                model="amalgama",
+                prompt_ver=lyrics_translate.PROMPT_VERSION,
+                lines_json=long_ru,
+            )
+        )
+        s.add(
+            SongFactsCache(
+                lookup_key=song_facts.make_lookup_key("Deftones", "Digital Bath"),
+                track_id=track_id,
+                status="found",
+                genius_song_id=101,
+                genius_url="https://genius.com/Deftones-digital-bath-lyrics",
+                source_lang="en",
+                payload_json={
+                    "title": "Digital Bath",
+                    "artist": "Deftones",
+                    "about": "Recorded in Los Angeles during the White Pony sessions.",
+                    "annotations": [
+                        {"fragment": "Frag 1", "body": "Body 1", "verified": False, "votes": 10},
+                        {"fragment": "Frag 2", "body": "Body 2", "verified": True, "votes": 5},
+                        {"fragment": "Frag 3", "body": "Body 3", "verified": False, "votes": 40},
+                        {"fragment": "Frag 4", "body": "Body 4", "verified": False, "votes": 25},
+                        {"fragment": "Frag 5", "body": "Body 5", "verified": False, "votes": 2},
+                    ],
+                    "relations": [
+                        {"kind": "samples", "artist": " Boards of Canada ", "title": "Music Is Math"},
+                    ],
+                    "release_date": "2000-06-20",
+                    "writers": ["Chino Moreno", "Abe Cunningham"],
+                    "producers": ["Terry Date"],
+                },
+                ru_json={
+                    "about": "Записана в Лос-Анджелесе во время сессий альбома White Pony.",
+                    "annotations": [
+                        "Разбор 1",
+                        "Авторская заметка Чино Морено",
+                        "Разбор 3",
+                        "Разбор 4",
+                        "Разбор 5",
+                    ],
+                },
+            )
+        )
+        s.add(
+            SongFactsCache(
+                lookup_key=song_facts.make_lookup_key("Molchat Doma", "Судно"),
+                track_id=None,
+                status="found",
+                genius_song_id=202,
+                genius_url="https://genius.com/Molchat-doma-sudno-lyrics",
+                source_lang="ru",
+                payload_json={
+                    "title": "Судно",
+                    "artist": "Molchat Doma",
+                    "about": "Песня написана на стихи Бориса Рыжего.",
+                    "annotations": [
+                        {"fragment": "Эмалированное судно", "body": "Стихотворение 1997 года.", "verified": True, "votes": 33}
+                    ],
+                    "relations": [],
+                    "release_date": "2018-09-07",
+                    "writers": ["Борис Рыжий", "Егор Шкутко"],
+                    "producers": ["Роман Комогорцев"],
+                },
+            )
+        )
+        await s.commit()
+
+    def forbid_llm(*args, **kwargs):
+        raise AssertionError("On-demand lyrics LLM translation must never be called by track-context")
+
+    async def fake_genius_fetch(artist: str, title: str):
+        return song_facts._FetchedFacts(None, None, None, False, {})
+
+    async def fake_remembered(ref: str):
+        if ref == "sp:eph_sudno":
+            return CatalogTrack(ref="sp:eph_sudno", source="sp", id="eph_sudno", title="Судно", artist="Molchat Doma")
+        return None
+
+    mp.setattr(lyrics_translate, "translate_with_model", forbid_llm)
+    mp.setattr(song_facts, "_fetch_genius_facts", fake_genius_fetch)
+    mp.setattr("app.external_context.remembered_track", fake_remembered)
+
+    r_tok = await cookie.post("/api/auth/tokens", json={"name": "ContextAudioBot"})
+    assert r_tok.status_code == 201
+    assert r_tok.json()["scopes"] == ["ext:audio"]
+    bearer = {"Authorization": f"Bearer {r_tok.json()['token']}"}
+
+    async with session_scope() as s:
+        tracks_before = int(await s.scalar(select(func.count(Track.id))) or 0)
+        plays_before = int(await s.scalar(select(func.count(PlayEvent.id))) or 0)
+        user_before = await s.get(User, ext_env["user_id"])
+        assert user_before is not None
+        user_before.last_seen_at = ext_env["old_last_seen"]
+        await s.commit()
+
+    # 1. GET /api/song-facts is allowed for ext:audio PAT, ignores ?force=true, and shields personal_only
+    r_sf = await anon.get(f"/api/song-facts?track_id={track_id}&force=true", headers=bearer)
+    assert r_sf.status_code == 200, r_sf.text
+    assert r_sf.json()["found"] is True
+    assert "White Pony" in r_sf.json()["about"]
+
+    r_sf_priv = await anon.get(f"/api/song-facts?track_id={personal_id}", headers=bearer)
+    assert r_sf_priv.status_code == 200
+    assert r_sf_priv.json()["found"] is False
+
+    # 2. Library track context: lyrics + Russian translation capped <= 1500 chars + top-4 ranked annotations
+    r_ctx = await anon.get(f"/api/ext/v1/track-context?ref={track_id}", headers=bearer)
+    assert r_ctx.status_code == 200, r_ctx.text
+    ctx = r_ctx.json()
+    assert ctx["found"] is True
+    assert ctx["ref"] == f"lib:{track_id}"
+    assert ctx["artist"] == "Deftones"
+    assert ctx["title"] == "Digital Bath"
+    assert ctx["lyrics_excerpt"] is not None and len(ctx["lyrics_excerpt"]) <= 1500
+    assert ctx["lyrics_excerpt"].startswith("Line 1:")
+    assert ctx["translation_ru_excerpt"] is not None and len(ctx["translation_ru_excerpt"]) <= 1500
+    assert ctx["translation_ru_excerpt"].startswith("Строка 1:")
+    assert "White Pony" in ctx["about_ru"]
+    assert len(ctx["annotations"]) == 4
+    assert ctx["annotations"][0]["verified"] is True
+    assert ctx["annotations"][0]["body"] == "Авторская заметка Чино Морено"
+    assert [a["votes"] for a in ctx["annotations"][1:]] == [40, 25, 10]
+    assert ctx["relations"] == [{"kind": "samples", "artist": "Boards of Canada", "title": "Music Is Math"}]
+    assert ctx["release_date"] == "2000-06-20"
+    assert ctx["writers"] == ["Chino Moreno", "Abe Cunningham"]
+    assert ctx["producers"] == ["Terry Date"]
+
+    # 3. Ephemeral catalog ref resolves context without creating a Track row
+    r_eph = await anon.get("/api/ext/v1/track-context?ref=sp:eph_sudno", headers=bearer)
+    assert r_eph.status_code == 200, r_eph.text
+    eph = r_eph.json()
+    assert eph["found"] is True
+    assert eph["ref"] == "sp:eph_sudno"
+    assert eph["lyrics_excerpt"] is None
+    assert eph["translation_ru_excerpt"] is None
+    assert "Бориса Рыжего" in eph["about_ru"]
+    assert eph["writers"] == ["Борис Рыжий", "Егор Шкутко"]
+
+    # 4. Private personal_only track never leaks via track-context?ref=lib:<id> (nor via existence oracle with artist/title)
+    r_priv_ctx = await anon.get(f"/api/ext/v1/track-context?ref=lib:{personal_id}", headers=bearer)
+    assert r_priv_ctx.status_code == 200
+    assert r_priv_ctx.json()["found"] is False
+    assert r_priv_ctx.json()["lyrics_excerpt"] is None
+
+    r_priv_combo = await anon.get(
+        f"/api/ext/v1/track-context?ref=lib:{personal_id}&artist=Deftones&title=Digital+Bath",
+        headers=bearer,
+    )
+    assert r_priv_combo.status_code == 200
+    assert r_priv_combo.json()["found"] is True
+    assert r_priv_combo.json()["ref"] == f"lib:{personal_id}"
+    assert r_priv_combo.json()["lyrics_excerpt"] is None
+    assert r_priv_combo.json()["translation_ru_excerpt"] is None
+
+    # 5. Unknown song, broken catalog ref on /api/song-facts, and malformed/overflow ref validation
+    r_miss = await anon.get("/api/ext/v1/track-context?artist=NoSuchBand999&title=NoSuchTrack999", headers=bearer)
+    assert r_miss.status_code == 200
+    assert r_miss.json()["found"] is False
+    assert (await anon.get("/api/ext/v1/track-context", headers=bearer)).status_code == 400
+    assert (await anon.get("/api/ext/v1/track-context?ref=%C2%B2", headers=bearer)).status_code == 400
+    assert (await anon.get("/api/ext/v1/track-context?ref=lib:999999999999999", headers=bearer)).status_code == 400
+
+    async def broken_catalog_track(ref: str):
+        raise CatalogNotFound(f"missing {ref}")
+
+    mp.setattr("app.song_facts.track_records.catalog_track", broken_catalog_track)
+    r_sf_broken = await anon.get("/api/song-facts?ref=sp:missing_id", headers=bearer)
+    assert r_sf_broken.status_code == 200
+    assert r_sf_broken.json()["found"] is False
+
+    # Zero side-effects guarantee (no Track/PlayEvent rows and no User.last_seen_at mutation)
+    async with session_scope() as s:
+        tracks_after = int(await s.scalar(select(func.count(Track.id))) or 0)
+        plays_after = int(await s.scalar(select(func.count(PlayEvent.id))) or 0)
+        user_after = await s.get(User, ext_env["user_id"])
+    assert tracks_after == tracks_before
+    assert plays_after == plays_before
+    assert user_after is not None and user_after.last_seen_at == ext_env["old_last_seen"]

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import song_facts
@@ -84,7 +84,8 @@ def _to_out(res: song_facts.SongFactsResult) -> SongFactsOut:
 
 @router.get("", response_model=SongFactsOut)
 async def get_song_facts(
-    track_id: int | None = Query(None, gt=0),
+    request: Request,
+    track_id: int | None = Query(None, gt=0, le=2_147_483_647),
     nd_song_id: str | None = Query(None, max_length=128),
     ref: str | None = Query(None, max_length=280),
     artist: str | None = Query(None, max_length=300),
@@ -93,6 +94,7 @@ async def get_song_facts(
     user: User = Depends(current_user),
     s: AsyncSession = Depends(get_session, scope="function"),
 ) -> SongFactsOut:
+    is_pat = bool(getattr(request.state, "is_pat", False))
     res = await song_facts.get_song_facts(
         s,
         track_id=track_id,
@@ -100,6 +102,7 @@ async def get_song_facts(
         ref=ref,
         artist=artist,
         title=title,
-        force=force and user.is_admin,
+        force=force and user.is_admin and not is_pat,
+        forbid_personal_only=is_pat,
     )
     return _to_out(res)

@@ -21757,6 +21757,7 @@
        "anyOf": [
         {
          "type": "integer",
+         "maximum": 2147483647,
          "exclusiveMinimum": 0
         },
         {
@@ -22257,6 +22258,91 @@
     "responses": {
      "200": {
       "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/ext/v1/track-context": {
+   "get": {
+    "tags": [
+     "external"
+    ],
+    "summary": "Ext Track Context",
+    "description": "Return unified lyrics excerpt, stored Russian translation, and Genius song facts/annotations (`ext:audio`).",
+    "operationId": "ext_track_context_api_ext_v1_track_context_get",
+    "parameters": [
+     {
+      "name": "ref",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 255
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Ref"
+      }
+     },
+     {
+      "name": "artist",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 512
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Artist"
+      }
+     },
+     {
+      "name": "title",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 512
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Title"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ExtTrackContextOut"
+        }
+       }
+      }
      },
      "422": {
       "description": "Validation Error",
@@ -31431,6 +31517,170 @@
     ],
     "title": "ExtSquadTastesOut"
    },
+   "ExtTrackAnnotationOut": {
+    "properties": {
+     "fragment": {
+      "type": "string",
+      "title": "Fragment"
+     },
+     "body": {
+      "type": "string",
+      "title": "Body"
+     },
+     "verified": {
+      "type": "boolean",
+      "title": "Verified",
+      "default": false
+     },
+     "votes": {
+      "type": "integer",
+      "title": "Votes",
+      "default": 0
+     }
+    },
+    "type": "object",
+    "required": [
+     "fragment",
+     "body",
+     "verified",
+     "votes"
+    ],
+    "title": "ExtTrackAnnotationOut"
+   },
+   "ExtTrackContextOut": {
+    "properties": {
+     "found": {
+      "type": "boolean",
+      "title": "Found",
+      "default": false
+     },
+     "ref": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ref"
+     },
+     "artist": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Artist"
+     },
+     "title": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Title"
+     },
+     "lyrics_excerpt": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Lyrics Excerpt"
+     },
+     "translation_ru_excerpt": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Translation Ru Excerpt"
+     },
+     "about_ru": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "About Ru"
+     },
+     "annotations": {
+      "items": {
+       "$ref": "#/components/schemas/ExtTrackAnnotationOut"
+      },
+      "type": "array",
+      "title": "Annotations",
+      "default": []
+     },
+     "relations": {
+      "items": {
+       "$ref": "#/components/schemas/ExtTrackRelationOut"
+      },
+      "type": "array",
+      "title": "Relations",
+      "default": []
+     },
+     "release_date": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Release Date"
+     },
+     "writers": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Writers",
+      "default": []
+     },
+     "producers": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Producers",
+      "default": []
+     }
+    },
+    "type": "object",
+    "required": [
+     "found",
+     "ref",
+     "artist",
+     "title",
+     "lyrics_excerpt",
+     "translation_ru_excerpt",
+     "about_ru",
+     "annotations",
+     "relations",
+     "release_date",
+     "writers",
+     "producers"
+    ],
+    "title": "ExtTrackContextOut"
+   },
    "ExtTrackMatchMemberOut": {
     "properties": {
      "telegram_id": {
@@ -31528,6 +31778,29 @@
      "matches"
     ],
     "title": "ExtTrackMatchOut"
+   },
+   "ExtTrackRelationOut": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "title": "Kind"
+     },
+     "artist": {
+      "type": "string",
+      "title": "Artist"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     }
+    },
+    "type": "object",
+    "required": [
+     "kind",
+     "artist",
+     "title"
+    ],
+    "title": "ExtTrackRelationOut"
    },
    "FavoriteSubjectOut": {
     "properties": {

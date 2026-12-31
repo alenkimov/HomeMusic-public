@@ -30,7 +30,7 @@ SEEN_EVERY = timedelta(minutes=2)  # how often a request refreshes User.last_see
 RENEW_EVERY = timedelta(days=1)  # sliding 365-day renewal cadence (keeps active devices signed in without write churn)
 SESSION_CACHE_TTL_S = 60.0
 SESSION_CACHE_MAX = 2048
-_PAT_ALLOWED_PREFIXES = ("/api/listen", "/api/search", "/api/ext/v1")
+_PAT_ALLOWED_PREFIXES = ("/api/listen", "/api/search", "/api/song-facts", "/api/ext/v1")
 _PAT_BLOCKED_PREFIXES = ("/api/search/history",)
 
 

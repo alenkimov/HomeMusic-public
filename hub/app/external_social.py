@@ -25,7 +25,7 @@ from app.catalog.models import STREAMING_CATALOGS, CatalogNotFound, CatalogTrack
 from app.catalog.track_records import catalog_track, remembered_track
 from app.config import get_settings
 from app.errors import EXTERNAL_ERRORS
-from app.external_api import audio_urls, normalize_ref
+from app.external_api import audio_urls, normalize_ref, parse_lib_track_id
 from app.listening_summary import listened_threshold_ms
 from app.matching.normalize import fingerprint
 from app.mixes.build import GENERATOR_TITLES
@@ -921,7 +921,7 @@ async def _resolve_match_subject(
     if not norm_ref and not (artist_in and title_in):
         raise HTTPException(400, "Укажите ref трека или пару artist и title")
 
-    track_id = int(norm_ref[4:]) if (norm_ref and norm_ref.startswith("lib:") and norm_ref[4:].isdigit()) else None
+    track_id = parse_lib_track_id(norm_ref)
     nd_song_id = norm_ref[3:] if (norm_ref and norm_ref.startswith("nd:") and norm_ref[3:]) else None
 
     track = await social_share.resolve_share_track(
