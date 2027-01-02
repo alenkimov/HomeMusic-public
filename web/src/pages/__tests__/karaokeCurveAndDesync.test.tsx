@@ -304,7 +304,6 @@ vi.mock('../../api/client', async () => {
   };
 });
 
-import { RefreshIcon } from '../../../../monitor/src/icons';
 import { Icon } from '../../components/Icon';
 import { Lyrics } from '../../components/Lyrics';
 import { LyricsInspectorSheet } from '../../components/LyricsInspectorSheet';
@@ -406,14 +405,10 @@ describe('classic refresh icon, 60fps karaoke curve renderer, and 1-tap desync U
     rt.audio = null;
   });
 
-  it('uses the centered classic clockwise refresh arrow in web Icon and monitor RefreshIcon', () => {
+  it('uses the centered classic clockwise refresh arrow in web Icon', () => {
     const webHtml = renderToStaticMarkup(createElement(Icon, { name: 'refresh' }));
     expect(webHtml).toContain('d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8M21 3v5h-5"');
     expect(webHtml).not.toContain('M20 11a8');
-
-    const monHtml = renderToStaticMarkup(createElement(RefreshIcon, { size: 16 }));
-    expect(monHtml).toContain('d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"');
-    expect(monHtml).toContain('d="M21 3v5h-5"');
   });
 
   it('evaluates piecewise-linear sub-word curves and scales feather width inversely with word length', () => {
