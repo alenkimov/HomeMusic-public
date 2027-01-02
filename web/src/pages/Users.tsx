@@ -17,6 +17,7 @@ import { qk } from '../lib/queryKeys';
 import { navigate, useRoute } from '../lib/router';
 import { useSession } from '../lib/session';
 import { copyText } from '../lib/share';
+import { useRegisterPullSearch } from '../lib/topPull';
 import { attempt, confirmDialog, toast } from '../lib/ui';
 
 export type { UsersTab };
@@ -43,6 +44,16 @@ export function UsersPage({ defaultTab = 'all' }: { defaultTab?: UsersTab }) {
   const [shownInvite, setShownInvite] = useState<InviteOut>();
   const [accessTarget, setAccessTarget] = useState<{ id: number; username: string } | null>(null);
   const analyticsMenu = useContextMenu();
+
+  useRegisterPullSearch(
+    !desktop && !mobileSearchOpen
+      ? () => {
+          primeMobileSearchFocus();
+          setMobileSearchOpen(true);
+          setMobileSearchSeq((n) => n + 1);
+        }
+      : null,
+  );
 
   const usersRes = useHubQuery({ queryKey: qk.social.users(), queryFn: (s) => api.users(s), keep: 'social:users' });
   const invitesRes = useHubQuery({ queryKey: qk.system.adminInvites(), queryFn: (s) => api.invites(s), enabled: canInvite });

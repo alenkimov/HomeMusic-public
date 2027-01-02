@@ -12,15 +12,25 @@ import { queryClient } from './queryClient';
 
 /** Lyrics of a library track as the Hub keeps them (`/api/lyrics`, hub `app/lyrics`). */
 
-export type LyricsWord = Schemas['LyricsWord'];
+export type LyricsWord = Omit<Schemas['LyricsWord'], 'curve'> & {
+  curve?: ReadonlyArray<readonly [number, number]> | null;
+};
 
-export type LyricsBg = Schemas['LyricsBg'];
+export type LyricsBg = Omit<Schemas['LyricsBg'], 'words'> & {
+  words: LyricsWord[] | null;
+};
 
-export type LyricsLine = Schemas['LyricsLine'];
+export type LyricsLine = Omit<Schemas['LyricsLine'], 'words' | 'bg'> & {
+  words: LyricsWord[] | null;
+  bg: LyricsBg[] | null;
+};
 
 export type LyricsKind = 'word' | 'synced' | 'plain' | 'none';
 
-export type LyricsOut = Schemas['LyricsOut'];
+export type LyricsOut = Omit<Schemas['LyricsOut'], 'lines' | 'timing_id'> & {
+  lines: LyricsLine[] | null;
+  timing_id?: number | null;
+};
 
 export type LyricsReading = Schemas['Reading'];
 

@@ -37,6 +37,7 @@ import { confirmDialog, toast } from '../lib/ui';
 import { playArtist, prefetchArtistTracks } from '../lib/artistShuffle';
 import { artistListId } from '../lib/playbackModes';
 import { primeMobileSearchFocus } from '../lib/mobileSearch';
+import { useRegisterPullSearch } from '../lib/topPull';
 import { startWave } from '../lib/wave';
 
 function PopularTracks({ tracks }: { tracks: readonly TrackOut[] }) {
@@ -165,6 +166,15 @@ export function ArtistPage({ refId, initialPath }: { refId: string; initialPath?
   // the artist as the Hub knows them: the name everyone sees may be another spelling than the catalog's
   const names = useArtistCard(artist?.name, artist ? identityRef : undefined);
   const cached = useMemo(() => findCachedArtist(refId, 'catalog'), [refId]);
+  const pullSearchTarget = artist ? `${artistPath(artist)}/discography?view=tracks&search=1` : null;
+  useRegisterPullSearch(
+    pullSearchTarget
+      ? () => {
+          primeMobileSearchFocus();
+          navigate(pullSearchTarget);
+        }
+      : null,
+  );
   if (res.loading && !d) {
     return cached
       ? <ArtistLoadingHero cached={cached} back="/search" status={status} />

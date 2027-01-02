@@ -36,6 +36,25 @@ PREVIEW_WRONG = 0.68  # clearly a different recording (typical unrelated song is
 MAX_PREVIEW_BYTES = 4 * 1024 * 1024
 PREVIEW_TIMEOUT_S = 12.0
 
+_client: httpx.AsyncClient | None = None
+_client_loop: asyncio.AbstractEventLoop | None = None
+
+
+def _http() -> httpx.AsyncClient:
+    global _client, _client_loop
+    loop = asyncio.get_running_loop()
+    if _client is None or _client.is_closed or _client_loop is not loop:
+        _client = make_client(timeout=PREVIEW_TIMEOUT_S)
+        _client_loop = loop
+    return _client
+
+
+async def aclose() -> None:
+    global _client, _client_loop
+    client, _client, _client_loop = _client, None, None
+    if client is not None and not client.is_closed:
+        await client.aclose()
+
 
 @dataclass(frozen=True)
 class PreviewRef:
@@ -154,10 +173,9 @@ async def fetch_preview_ref(
         return None
     source, url = resolved
     try:
-        async with make_client(timeout=PREVIEW_TIMEOUT_S) as client:
-            r = await client.get(url)
-            r.raise_for_status()
-            data = r.content
+        r = await _http().get(url)
+        r.raise_for_status()
+        data = r.content
     except (httpx.HTTPError, OSError, TimeoutError) as e:
         log.debug("verify: preview download failed (%s): %r", source, e)
         return None
@@ -173,12 +191,19 @@ async def fetch_preview_ref(
     return PreviewRef(chroma=fp[0], duration_s=fp[1], source=source, url=url)
 
 
-async def preview_likeness(path: Path, preview: PreviewRef) -> float | None:
-    """How closely `path` contains the catalog's 30s `preview` (0..1)."""
+async def preview_likeness_with_chroma(path: Path, preview: PreviewRef) -> tuple[float | None, bytes | None]:
+    """How closely `path` contains the catalog's 30s `preview` (0..1), plus packed Chromaprint bytes for reuse."""
     fp = await acoustic.of_whole(path)
     if fp is None:
-        return None
-    return round(await asyncio.to_thread(acoustic.contains, fp[0], preview.chroma), 3)
+        return None, None
+    sim = round(await asyncio.to_thread(acoustic.contains, fp[0], preview.chroma), 3)
+    return sim, acoustic.pack(fp[0])
+
+
+async def preview_likeness(path: Path, preview: PreviewRef) -> float | None:
+    """How closely `path` contains the catalog's 30s `preview` (0..1)."""
+    sim, _ = await preview_likeness_with_chroma(path, preview)
+    return sim
 
 
 def _verdict(score: float | None) -> str | None:

@@ -17,9 +17,11 @@ network trouble, 5xx after the retries), «limited» (429 after the retries), «
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import hmac
+import io
 import logging
 import re
 import time
@@ -60,6 +62,10 @@ def _client() -> httpx.AsyncClient:
     if _http is None or _http.is_closed:
         _http = make_client(timeout=TIMEOUT_S, http2=False)
     return _http
+
+
+def _open_wb(path: Path) -> io.BufferedWriter:
+    return path.open("wb")
 
 
 async def aclose() -> None:
@@ -280,10 +286,19 @@ class YandexMusic:
                 async with _client().stream("GET", url, timeout=httpx.Timeout(TIMEOUT_S, read=60)) as r:
                     if r.status_code != 200:
                         raise YandexError("unavailable", f"Яндекс Музыка: файл не отдан (HTTP {r.status_code})", r.status_code)
-                    with dest.open("wb") as f:
+                    buf = bytearray()
+                    f = await asyncio.to_thread(_open_wb, dest)
+                    try:
                         async for chunk in r.aiter_bytes(256 * 1024):
-                            f.write(chunk)
+                            buf += chunk
                             size += len(chunk)
+                            if len(buf) >= 512 * 1024:
+                                await asyncio.to_thread(f.write, bytes(buf))
+                                buf.clear()
+                        if buf:
+                            await asyncio.to_thread(f.write, bytes(buf))
+                    finally:
+                        await asyncio.to_thread(f.close)
             except httpx.HTTPError as e:
                 raise YandexError("unavailable", f"Яндекс Музыка: файл не скачан: {type(e).__name__}") from e
         return size

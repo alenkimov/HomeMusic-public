@@ -86,16 +86,20 @@ function Invoke-Docker([string[]]$DockerArgs) {
     $isComposeBuild = $DockerArgs.Count -ge 2 -and $DockerArgs[0] -eq 'compose' -and $DockerArgs[1] -eq 'build'
     if ($script:UseWslDocker) {
         $escaped = ($DockerArgs | ForEach-Object { "'" + ($_ -replace "'", "'\''") + "'" }) -join ' '
+        $wslRootSafe = $script:WslRoot -replace "'", "'\''"
         $envParts = @()
-        if ($env:HM_COMMIT) { $envParts += "HM_COMMIT='$($env:HM_COMMIT)'" }
+        if ($env:HM_COMMIT) {
+            $commitSafe = $env:HM_COMMIT -replace "'", "'\''"
+            $envParts += "HM_COMMIT='$commitSafe'"
+        }
         if ($isComposeBuild) { $envParts += 'DOCKER_CONFIG=/tmp/homemusic-anon-docker' }
         $envPrefix = if ($envParts.Count) { ($envParts -join ' ') + ' ' } else { '' }
         if ($isComposeBuild) {
             # Сборка из временной копии в нативном WSL /tmp (ext4), чтобы Docker не сканировал /mnt/c через 9P (readdirent: cannot allocate memory)
-            $cmd = 'set -e; bdir=$(mktemp -d /tmp/homemusic-build.XXXXXX); trap ''rm -rf $bdir'' EXIT; mkdir -p /tmp/homemusic-anon-docker; cd ''' + $script:WslRoot + ''' && git archive HEAD | tar -x -C $bdir; cp -f .env $bdir/.env 2>/dev/null || true; cd $bdir && ' + $envPrefix + 'docker ' + $escaped
+            $cmd = 'set -e; bdir=$(mktemp -d /tmp/homemusic-build.XXXXXX); trap ''rm -rf $bdir'' EXIT; mkdir -p /tmp/homemusic-anon-docker; cd ''' + $wslRootSafe + ''' && git archive HEAD | tar -x -C $bdir; cp -f .env $bdir/.env 2>/dev/null || true; cd $bdir && ' + $envPrefix + 'docker ' + $escaped
             & wsl -d Ubuntu -e bash -lc $cmd
         } else {
-            & wsl -d Ubuntu -e bash -lc ("cd '" + $script:WslRoot + "' && " + $envPrefix + "docker " + $escaped)
+            & wsl -d Ubuntu -e bash -lc ("cd '" + $wslRootSafe + "' && " + $envPrefix + "docker " + $escaped)
         }
     } else {
         $prevDockerConfig = $env:DOCKER_CONFIG
@@ -208,9 +212,46 @@ try {
         Invoke-Native 'docker compose build' { Invoke-Docker (@('compose', 'build') + $build) } | Out-Null
     }
     # up -d применяет и новые образы, и правки docker-compose.yml/.env; чужие контейнеры не трогает
-    Invoke-Native 'docker compose up' { Invoke-Docker @('compose', 'up', '-d') } | Out-Null
+    Invoke-Native 'docker compose up' { Invoke-Docker @('compose', 'up', '-d', '--remove-orphans') } | Out-Null
     # -Force перезапускает Хаб и в том случае, когда образ вышел тем же (up -d такой контейнер не трогает)
     if ($Force) { Invoke-Native 'docker compose up --force-recreate' { Invoke-Docker @('compose', 'up', '-d', '--force-recreate', 'hub', 'hub-worker') } | Out-Null }
+
+    # Удаляем старые остановленные (exited/created) контейнеры отключённых профилей COMPOSE_PROFILES;
+    # активные сервисы из `compose config --services` не трогаем, даже если они не смогли подняться.
+    $activeServices = @(Invoke-Docker @('compose', 'config', '--services') 2>$null | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+    if ($LASTEXITCODE -eq 0 -and $activeServices.Count -gt 0) {
+        $stoppedIds = @(Invoke-Docker @('ps', '-a', '-q', '--filter', 'label=com.docker.compose.project=homemusic', '--filter', 'status=exited', '--filter', 'status=created') 2>$null | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+        if ($LASTEXITCODE -eq 0 -and $stoppedIds.Count -gt 0) {
+            $inspected = @(Invoke-Docker (@('inspect', '--format', '{{.Id}}|{{.State.Status}}|{{json .Config.Labels}}') + $stoppedIds) 2>$null)
+            if ($LASTEXITCODE -eq 0) {
+                $toRemove = @()
+                $removedNames = @()
+                foreach ($row in $inspected) {
+                    $parts = "$row" -split '\|', 3
+                    if ($parts.Count -lt 3) { continue }
+                    $cid = $parts[0].Trim()
+                    $st = $parts[1].Trim().ToLowerInvariant()
+                    if ($st -notin @('exited', 'created')) { continue }
+                    try {
+                        $labels = $parts[2] | ConvertFrom-Json
+                        $svc = "$($labels.'com.docker.compose.service')".Trim()
+                        if ($svc -and ($activeServices -notcontains $svc)) {
+                            $toRemove += $cid
+                            $removedNames += $svc
+                        }
+                    } catch {
+                        Write-Log "Пропуск контейнера ${cid}: не удалось разобрать метки ($($_.Exception.Message))"
+                    }
+                }
+                if ($toRemove.Count -gt 0) {
+                    Invoke-Docker (@('rm') + $toRemove) *> $null
+                    if ($LASTEXITCODE -eq 0) {
+                        Write-Log ('Удалены остановленные контейнеры отключённых профилей: ' + ($removedNames -join ', '))
+                    }
+                }
+            }
+        }
+    }
 
     $ok = $false
     for ($i = 0; $i -lt 36 -and -not $ok; $i++) {

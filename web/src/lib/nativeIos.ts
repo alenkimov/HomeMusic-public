@@ -1,3 +1,5 @@
+import { compareVersionTuples, parseVersionTuple, type VersionTuple } from './versionTuple';
+
 /** Typed bridge to the native Swift iOS shell (`ios/`, `ru.homemusic.app`).
  *
  * Inside the native iOS app, audio decks delegate to Swift's dual-deck `AVPlayer` engine (`NativeAudioEngine.swift`)
@@ -66,6 +68,16 @@ export function isNativeIos(): boolean {
   return getNativeIos() !== null;
 }
 
+/** True only inside iOS Safari's Home-Screen standalone PWA (never inside the native Swift `.ipa` shell). */
+export function isIosStandalonePwa(): boolean {
+  if (isNativeIos() || typeof navigator === 'undefined') return false;
+  return Boolean((navigator as Navigator & { standalone?: boolean }).standalone);
+}
+
+if (typeof document !== 'undefined' && isIosStandalonePwa()) {
+  document.documentElement.dataset.iosPwa = '1';
+}
+
 export function postIosCommand(cmd: string, params: Record<string, unknown> = {}): boolean {
   const h = handler();
   if (!h) return false;
@@ -83,9 +95,9 @@ export function openIosServerPrompt(): void {
 }
 
 export function versionCodeFromName(name: string | null | undefined): number {
-  const match = (name ?? '').trim().match(/^(\d{4})\.(\d{1,2})\.(\d+)/);
-  if (!match) return 0;
-  return Number(match[1]) * 10000 + Number(match[2]) * 100 + Number(match[3]);
+  const tuple = parseVersionTuple(name);
+  if (!tuple) return 0;
+  return tuple[0] * 10000 + tuple[1] * 100 + tuple[2];
 }
 
 export function iosNativeVersionName(bridge?: HomeMusicIosBridge | null): string {
@@ -102,8 +114,18 @@ export function iosNativeVersionCode(bridge?: HomeMusicIosBridge | null): number
   return Math.max(numCode, derivedCode);
 }
 
+function iosAtLeast(minTuple: VersionTuple, minCode: number): boolean {
+  const b = getNativeIos();
+  const rawCode = b?.getVersionCode?.() ?? b?.versionCode;
+  const explicitCode = typeof rawCode === 'number' && Number.isFinite(rawCode) ? rawCode : 0;
+  if (explicitCode >= minCode) return true;
+  const tuple = parseVersionTuple(iosNativeVersionName(b));
+  if (tuple) return compareVersionTuples(tuple, minTuple) >= 0;
+  return false;
+}
+
 export function supportsIosWebAuth(): boolean {
-  return isNativeIos() && iosNativeVersionCode() >= 20261267;
+  return isNativeIos() && iosAtLeast([2026, 12, 67], 20261267);
 }
 
 export type IosAuthEventKind = 'code' | 'passkeyAdded' | 'cancelled' | 'failed';
@@ -163,7 +185,7 @@ export function startIosWebAuth(path = '/?ios_auth=1'): Promise<{ kind: IosAuthE
   }
   return new Promise((resolve) => {
     pendingAuthResolve = resolve;
-    if (typeof window !== 'undefined' && iosNativeVersionCode() >= 20261269) {
+    if (typeof window !== 'undefined' && iosAtLeast([2026, 12, 69], 20261269)) {
       pendingAuthStartTimer = window.setTimeout(() => {
         settlePendingAuth({
           kind: 'failed',

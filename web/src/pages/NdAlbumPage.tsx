@@ -8,8 +8,9 @@ import { NdAlbumMenu } from '../components/EntityMenus';
 import { PinButton } from '../components/LibraryMarks';
 import { LikeButton } from '../components/LikeButton';
 import { ListBar } from '../components/ListBar';
+import { useListSearch } from '../components/ListSearch';
 import { TrackTable } from '../components/TrackTable';
-import { ErrorState, HeroSkeleton, IconButton, PageHeader, SkeletonRows } from '../components/ui';
+import { Empty, ErrorState, HeroSkeleton, IconButton, PageHeader, SkeletonRows } from '../components/ui';
 import { cascadeProps, useCascadeOnce } from '../components/Skeletons';
 import { findCachedAlbum } from '../lib/cachedPreview';
 import { withCoverSize } from '../lib/img';
@@ -31,6 +32,12 @@ export function NdAlbumPage({ id }: { id: string }) {
     keep: `nd-album:${id}`,
   });
   const tracks = useMemo(() => withAlbumCover(res.data?.tracks, res.data?.cover_url), [res.data]);
+  const ls = useListSearch(tracks);
+  const matchedTracks = useMemo(
+    () => (ls.found ? ls.found.map((f) => tracks[f.index]).filter((t): t is (typeof tracks)[number] => Boolean(t)) : null),
+    [ls.found, tracks],
+  );
+  const displayedTracks = matchedTracks ?? tracks;
   const releaseId = res.data?.release_id;
   const libraryAlbumId = res.data?.library_album_id;
   useEffect(() => {
@@ -89,9 +96,10 @@ export function NdAlbumPage({ id }: { id: string }) {
         title={a.title}
         kind="Альбом"
         back="/lib/albums"
-        tracks={tracks}
+        tracks={displayedTracks}
         context="album"
         listId={ndAlbumListId(id)}
+        search={ls}
         menu={
           <div className="flex items-center">
             <IconButton icon="share" label="Поделиться альбомом" onClick={openTelegramShare} className="text-muted hover:text-fg" />
@@ -123,31 +131,37 @@ export function NdAlbumPage({ id }: { id: string }) {
           />
         }
       />
-      <div {...menuPressProps(menu.openAt)}>
-        <AlbumHero
-          album={{ title: a.title, cover: withCoverSize(a.cover_url, 600) }}
-          mark={a.library_album_id ? { album: a.library_album_id } : null}
-          artists={[{ name: a.artist, to: a.artist_id ? `/lib/artist/${enc(a.artist_id)}` : null }]}
-          facts={[a.year, tracksWord(a.song_count), a.duration_s ? fmtLength(a.duration_s) : null]}
-          onCover={() => openAlbumArtwork(artwork)}
-          tracks={tracks}
-          listId={ndAlbumListId(id)}
-        />
-      </div>
+      {!ls.alone && (
+        <div {...menuPressProps(menu.openAt)}>
+          <AlbumHero
+            album={{ title: a.title, cover: withCoverSize(a.cover_url, 600) }}
+            mark={a.library_album_id ? { album: a.library_album_id } : null}
+            artists={[{ name: a.artist, to: a.artist_id ? `/lib/artist/${enc(a.artist_id)}` : null }]}
+            facts={[a.year, tracksWord(a.song_count), a.duration_s ? fmtLength(a.duration_s) : null]}
+            onCover={() => openAlbumArtwork(artwork)}
+            tracks={tracks}
+            listId={ndAlbumListId(id)}
+          />
+        </div>
+      )}
       {menu.shown && artwork.albumId == null && <NdAlbumMenu album={a} at={menu.at} onClose={menu.close} />}
-      <TrackTable tracks={tracks} numbered kind="album">
-        <ul>
-          {tracks.length > 0 && <li><TrackTableHeader numbered /></li>}
-          {tracks.map((t, i) => {
-            const cp = cascadeProps(i, cascade);
-            return (
-              <li key={`${t.nd_song_id}:${i}`} className={cp.className} style={cp.style}>
-                <TrackRow track={t} number={t.track_no ?? i + 1} queue={tracks} />
-              </li>
-            );
-          })}
-        </ul>
-      </TrackTable>
+      {matchedTracks && !displayedTracks.length ? (
+        <Empty icon="search" title="Ничего не нашлось" />
+      ) : (
+        <TrackTable tracks={displayedTracks} numbered kind="album">
+          <ul>
+            {displayedTracks.length > 0 && <li><TrackTableHeader numbered /></li>}
+            {displayedTracks.map((t, i) => {
+              const cp = cascadeProps(i, cascade);
+              return (
+                <li key={`${t.nd_song_id}:${i}`} className={cp.className} style={cp.style}>
+                  <TrackRow track={t} number={t.track_no ?? i + 1} queue={displayedTracks} />
+                </li>
+              );
+            })}
+          </ul>
+        </TrackTable>
+      )}
     </div>
   );
 }

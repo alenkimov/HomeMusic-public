@@ -53,7 +53,7 @@ class Services:
         youtube = YoutubeAccess(cfg.ytdlp)
         # Share YoutubeAccess cooldown and metadata cache, but isolate slots so reupload searches never starve ytdlp.
         reupload = YtReuploadProvider(cfg.ytdlp, access=youtube)
-        reupload._sem = PrioritySemaphore(2)
+        reupload._sem = PrioritySemaphore(3)
         self.providers = {
             "fkcensor": FkCensorProvider(),
             "hitmoz": hitmoz,

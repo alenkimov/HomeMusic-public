@@ -205,11 +205,7 @@ impl AlertTracker {
         let mut newly_failed = Vec::new();
         let mut current_failed = HashSet::new();
         for c in &snap.containers {
-            let bad = c.state == "restarting"
-                || c.state == "dead"
-                || c.health.as_deref() == Some("unhealthy")
-                || (c.state != "running" && snap.running_count > 0);
-            if bad {
+            if collector::is_container_failed(c, snap.running_count) {
                 current_failed.insert(c.service.clone());
                 if !self.failed_services.contains(&c.service) {
                     newly_failed.push(c.service.clone());

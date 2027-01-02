@@ -9,6 +9,7 @@ use sysinfo::{ProcessesToUpdate, System};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const WSL_HELPER_SCRIPT: &str = include_str!("wsl_helper.py");
+const OPTIONAL_PROFILE_SERVICES: &[&str] = &["ollama", "tunnel", "caddy", "proxy-bridge"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ContainerInfo {
@@ -18,6 +19,8 @@ pub struct ContainerInfo {
     pub state: String,
     pub health: Option<String>,
     pub status_text: String,
+    #[serde(default)]
+    pub exit_code: Option<i32>,
     pub cpu_pct: Option<f64>,
     pub mem_used_bytes: Option<u64>,
     pub mem_limit_bytes: Option<u64>,
@@ -315,12 +318,7 @@ impl Collector {
 
         match helper_res {
             Ok(data) => {
-                let running_count = data
-                    .containers
-                    .iter()
-                    .filter(|c| c.state == "running")
-                    .count();
-                let total_count = data.containers.len();
+                let (running_count, total_count) = count_active_containers(&data.containers);
 
                 let disk_low = data.disk.as_ref().is_some_and(|d| {
                     settings.disk_warn_gb > 0
@@ -434,6 +432,44 @@ impl Collector {
     }
 }
 
+/// Optional compose-profile services that were intentionally stopped or never started
+/// must not turn the tray status red or inflate the active service denominator.
+pub fn is_cleanly_disabled_optional(c: &ContainerInfo) -> bool {
+    if !OPTIONAL_PROFILE_SERVICES.contains(&c.service.as_str()) {
+        return false;
+    }
+    if c.state == "created" {
+        return true;
+    }
+    if c.state == "exited" {
+        return match c.exit_code {
+            Some(code) => code == 0 || code == 143,
+            None => {
+                let lower = c.status_text.to_ascii_lowercase();
+                lower.starts_with("exited (0)") || lower.starts_with("exited (143)")
+            }
+        };
+    }
+    false
+}
+
+pub fn is_container_failed(c: &ContainerInfo, running_count: usize) -> bool {
+    c.state == "restarting"
+        || c.state == "dead"
+        || c.health.as_deref() == Some("unhealthy")
+        || (c.state != "running" && running_count > 0 && !is_cleanly_disabled_optional(c))
+}
+
+pub fn count_active_containers(containers: &[ContainerInfo]) -> (usize, usize) {
+    let running_count = containers.iter().filter(|c| c.state == "running").count();
+    let cleanly_disabled = containers
+        .iter()
+        .filter(|c| is_cleanly_disabled_optional(c))
+        .count();
+    let total_count = containers.len().saturating_sub(cleanly_disabled);
+    (running_count, total_count)
+}
+
 pub fn compute_status(
     wsl_running: bool,
     docker_ok: bool,
@@ -454,12 +490,9 @@ pub fn compute_status(
     if running == 0 {
         return TrayStatus::Off;
     }
-    let has_error = containers.iter().any(|c| {
-        c.state == "restarting"
-            || c.state == "dead"
-            || c.health.as_deref() == Some("unhealthy")
-            || (c.state != "running" && running > 0)
-    });
+    let has_error = containers
+        .iter()
+        .any(|c| is_container_failed(c, running));
     if has_error {
         return TrayStatus::Error;
     }
@@ -567,4 +600,162 @@ fn now_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_container(
+        service: &str,
+        state: &str,
+        status_text: &str,
+        exit_code: Option<i32>,
+        health: Option<&str>,
+    ) -> ContainerInfo {
+        ContainerInfo {
+            id: format!("{service}_id"),
+            name: format!("homemusic_{service}"),
+            service: service.to_string(),
+            state: state.to_string(),
+            health: health.map(str::to_string),
+            status_text: status_text.to_string(),
+            exit_code,
+            cpu_pct: None,
+            mem_used_bytes: None,
+            mem_limit_bytes: None,
+            net_rx_bps: None,
+            net_tx_bps: None,
+        }
+    }
+
+    fn running_core_services() -> Vec<ContainerInfo> {
+        vec![
+            mk_container("hub", "running", "Up 2 hours (healthy)", None, Some("healthy")),
+            mk_container("hub-worker", "running", "Up 2 hours (healthy)", None, Some("healthy")),
+            mk_container("navidrome", "running", "Up 2 hours", None, None),
+            mk_container("postgres", "running", "Up 2 hours (healthy)", None, Some("healthy")),
+            mk_container("youtube-pot", "running", "Up 2 hours (healthy)", None, Some("healthy")),
+            mk_container("embedder", "running", "Up 2 hours (healthy)", None, Some("healthy")),
+            mk_container("caddy", "running", "Up 2 hours", None, None),
+            mk_container("tunnel", "running", "Up 2 hours", None, None),
+        ]
+    }
+
+    fn healthy_hub() -> HubSummary {
+        HubSummary {
+            ok: true,
+            navidrome: true,
+            active_downloads: Some(0),
+            review_downloads: Some(0),
+            background_policy: None,
+            web_build: None,
+            now_playing: None,
+        }
+    }
+
+    #[test]
+    fn cleanly_disabled_optional_service_exited_zero_is_ok() {
+        let mut containers = running_core_services();
+        containers.push(mk_container(
+            "ollama",
+            "exited",
+            "Exited (0) 2 days ago",
+            Some(0),
+            None,
+        ));
+        let hub = healthy_hub();
+
+        assert_eq!(count_active_containers(&containers), (8, 8));
+        assert_eq!(
+            compute_status(true, true, &containers, Some(&hub), false),
+            TrayStatus::Ok
+        );
+    }
+
+    #[test]
+    fn cleanly_disabled_optional_services_via_status_text_and_created_are_ok() {
+        let mut containers = running_core_services();
+        containers.push(mk_container(
+            "ollama",
+            "exited",
+            "Exited (0) 2 days ago",
+            None,
+            None,
+        ));
+        containers.push(mk_container(
+            "proxy-bridge",
+            "created",
+            "Created",
+            None,
+            None,
+        ));
+        let hub = healthy_hub();
+
+        assert_eq!(count_active_containers(&containers), (8, 8));
+        assert_eq!(
+            compute_status(true, true, &containers, Some(&hub), false),
+            TrayStatus::Ok
+        );
+    }
+
+    #[test]
+    fn crashed_optional_service_is_error() {
+        let mut containers = running_core_services();
+        containers.push(mk_container(
+            "ollama",
+            "exited",
+            "Exited (1) 5 minutes ago",
+            Some(1),
+            None,
+        ));
+        let hub = healthy_hub();
+
+        assert_eq!(count_active_containers(&containers), (8, 9));
+        assert_eq!(
+            compute_status(true, true, &containers, Some(&hub), false),
+            TrayStatus::Error
+        );
+    }
+
+    #[test]
+    fn restarting_or_unhealthy_optional_service_is_error() {
+        let mut restarting = running_core_services();
+        restarting.push(mk_container("tunnel", "restarting", "Restarting (1)", None, None));
+        assert_eq!(
+            compute_status(true, true, &restarting, None, false),
+            TrayStatus::Error
+        );
+
+        let mut unhealthy = running_core_services();
+        unhealthy.push(mk_container(
+            "proxy-bridge",
+            "running",
+            "Up 1 minute (unhealthy)",
+            None,
+            Some("unhealthy"),
+        ));
+        assert_eq!(
+            compute_status(true, true, &unhealthy, None, false),
+            TrayStatus::Error
+        );
+    }
+
+    #[test]
+    fn stopped_core_service_even_exited_zero_is_error() {
+        let mut containers = running_core_services();
+        if let Some(worker) = containers.iter_mut().find(|c| c.service == "hub-worker") {
+            worker.state = "exited".to_string();
+            worker.status_text = "Exited (0) 1 minute ago".to_string();
+            worker.exit_code = Some(0);
+            worker.health = None;
+        }
+        let hub = healthy_hub();
+
+        assert_eq!(count_active_containers(&containers), (7, 8));
+        assert_eq!(
+            compute_status(true, true, &containers, Some(&hub), false),
+            TrayStatus::Error
+        );
+    }
 }

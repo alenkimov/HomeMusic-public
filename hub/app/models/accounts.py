@@ -64,6 +64,7 @@ class User(Base):
     show_stats: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
     show_playlists: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
     show_online: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
+    session_idle_days: Mapped[int] = mapped_column(Integer, default=90, server_default="90")
 
 
 # Match Navidrome's ASCII case folding.
@@ -150,6 +151,11 @@ class Session(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     expires_at: Mapped[datetime] = mapped_column(DateTime)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, server_default=func.now())
+    platform: Mapped[str | None] = mapped_column(String(24))
+    device_name: Mapped[str | None] = mapped_column(String(120))
+    client_label: Mapped[str | None] = mapped_column(String(120))
+    location_label: Mapped[str | None] = mapped_column(String(64))
 
 
 class UserPasskey(Base):

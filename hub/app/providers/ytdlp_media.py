@@ -11,6 +11,8 @@ import time
 from urllib.parse import parse_qs, urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 
+from app import outbound
+
 log = logging.getLogger(__name__)
 
 
@@ -72,11 +74,17 @@ def _media_url_answers(url: str, headers: dict | None = None) -> bool:
         return False
 
 
+def _has_youtube_proxy() -> bool:
+    return bool(outbound.proxy_url("youtube")[1])
+
+
 def answering_url(url: str, *, headers: dict | None = None, avoid_hosts: set[str] | None = None) -> str:
     """`url`, or the same file on another of the video's cache servers when its own doesn't answer. YouTube may
     send a client to a cache inside its ISP that hangs on the TLS handshake for some videos; yt-dlp has no
     fallback and gives up after its retries. `avoid_hosts`: servers a download has just failed on — they answer
     the probe and still don't give the file."""
+    if _has_youtube_proxy():
+        return url
     avoid = avoid_hosts or set()
     host = urlsplit(url).hostname or ""
     if not host.endswith(MEDIA_HOST_SUFFIX) or (host not in avoid and _media_host_answers(host)):
@@ -99,8 +107,13 @@ def log_switch(old: str, new: str) -> None:
 
 def on_answering_servers(info: dict, *, avoid_hosts: set[str] | None = None) -> dict:
     """An extraction whose formats on a media server that doesn't answer point to one that does."""
+    if _has_youtube_proxy():
+        return info
+    formats = info.get("formats") or []
+    audio_formats = [f for f in formats if f.get("acodec") != "none" and f.get("vcodec") in (None, "none")]
+    targets = audio_formats or formats
     switched: dict[str | None, str] = {}
-    for f in info.get("formats") or []:
+    for f in targets:
         if isinstance(url := f.get("url"), str):
             f["url"] = answering_url(url, headers=info.get("http_headers"), avoid_hosts=avoid_hosts)
             switched.setdefault(urlsplit(url).hostname, f["url"])

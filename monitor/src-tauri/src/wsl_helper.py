@@ -2,6 +2,7 @@ import concurrent.futures
 import http.client
 import json
 import os
+import re
 import socket
 import sys
 import time
@@ -21,7 +22,10 @@ SERVICE_ORDER = [
     "ollama",
     "caddy",
     "tunnel",
+    "proxy-bridge",
 ]
+
+EXIT_CODE_RE = re.compile(r"^exited\s*\((-?\d+)\)", re.IGNORECASE)
 
 
 class UnixHTTPConnection(http.client.HTTPConnection):
@@ -58,6 +62,13 @@ def parse_health(status_text):
     if "(health: starting)" in s:
         return "starting"
     return None
+
+
+def parse_exit_code(state, status_text):
+    if state != "exited" or not status_text:
+        return None
+    m = EXIT_CODE_RE.match(status_text.strip())
+    return int(m.group(1)) if m else None
 
 
 def read_meminfo():
@@ -226,6 +237,7 @@ def sample(with_stats):
             "state": state,
             "health": health,
             "status_text": status_text,
+            "exit_code": parse_exit_code(state, status_text),
             "cpu_pct": cpu_pct,
             "mem_used_bytes": mem_used,
             "mem_limit_bytes": mem_limit,

@@ -34,6 +34,7 @@ TITLES = {
     "spicylyrics": "Spicy Lyrics",
     "lrcred": "lrc.red",
     "lyricsplus": "LyricsPlus",
+    "amll_ttml": "AMLL TTML",
     "yandex": "Яндекс Музыка",
     "lrclib": "LRCLIB",
     "kugou": "Kugou",
@@ -49,7 +50,7 @@ LEGACY_TITLES = {
     "ovh": "lyrics.ovh",
 }
 ORDER = [
-    "spicylyrics", "lrcred", "lyricsplus", "yandex",
+    "spicylyrics", "lrcred", "lyricsplus", "amll_ttml", "yandex",
     "lrclib", "kugou", "netease", "musixmatch", "genius",
 ]
 
@@ -262,10 +263,13 @@ async def from_netease(q: Query) -> Found | None:
     return _found("netease", plain=text)
 
 
+from_amll_ttml = sources_extra.from_amll_ttml
+
 PROVIDERS: dict[str, Callable[[Query], Awaitable[Found | None]]] = {
     "spicylyrics": sources_extra.from_spicylyrics,
     "lrcred": from_lrcred,
     "lyricsplus": from_lyricsplus,
+    "amll_ttml": sources_extra.from_amll_ttml,
     "yandex": sources_extra.from_yandex,
     "lrclib": from_lrclib,
     "kugou": sources_extra.from_kugou,

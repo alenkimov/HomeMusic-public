@@ -1,27 +1,20 @@
 import { iosNativeVersionCode, iosNativeVersionName, type HomeMusicIosBridge } from './nativeIos';
 import { createUpdateDismissStore, type UpdateDismissState } from './updateDismissStore';
+import { isNewerVersion } from './versionTuple';
 
 const DEFAULT_IPA_PATH = '/api/ios/HomeMusic.ipa';
-
-function parseVersionTuple(name: string): [number, number, number] | null {
-  const match = name.trim().match(/^(\d{4})\.(\d{1,2})\.(\d+)/);
-  if (!match) return null;
-  return [Number(match[1]), Number(match[2]), Number(match[3])];
-}
 
 export function isIosUpdateAvailable(
   bridge: HomeMusicIosBridge | null | undefined,
   latest: { available?: boolean; version_name?: string | null; version_code?: number | null } | null | undefined,
 ): boolean {
   if (!bridge || !latest?.available) return false;
-  const curTuple = parseVersionTuple(iosNativeVersionName(bridge));
-  const latTuple = parseVersionTuple(latest.version_name ?? '');
-  if (curTuple && latTuple) {
-    if (latTuple[0] !== curTuple[0]) return latTuple[0] > curTuple[0];
-    if (latTuple[1] !== curTuple[1]) return latTuple[1] > curTuple[1];
-    return latTuple[2] > curTuple[2];
-  }
-  return (latest.version_code ?? 0) > iosNativeVersionCode(bridge);
+  return isNewerVersion(
+    iosNativeVersionName(bridge),
+    iosNativeVersionCode(bridge),
+    latest.version_name,
+    latest.version_code,
+  );
 }
 
 /** Resolve the direct `.ipa` download URL against the configured server or current origin. */

@@ -35,6 +35,12 @@ export function handoffIosIpaDownload(ipaUrl: string, onDone: () => void): void 
   }, 250);
 }
 
+function formatIosVersionLabel(name: string | null | undefined, code: number): string {
+  const cleanName = name?.trim();
+  if (cleanName) return cleanName;
+  return fmtVersion(name, code);
+}
+
 /** Bottom sheet shown on launch in the native iOS app when a newer IPA is published on the Hub. */
 export function IosUpdateSheet() {
   const nativeIos = getNativeIos();
@@ -111,9 +117,9 @@ function IosUpdateSheetInner({ nativeIos }: { nativeIos: HomeMusicIosBridge }) {
   return (
     <NativeUpdateModal
       open
-      title={hasUpdate ? 'Найдено обновление' : 'Приложение iPhone'}
-      currentLabel={fmtVersion(currentName, currentCode)}
-      latestLabel={fmtVersion(latest.version_name, latestCode)}
+      title={hasUpdate ? 'Обновление оболочки iPhone (IPA)' : 'Оболочка iPhone (IPA)'}
+      currentLabel={formatIosVersionLabel(currentName, currentCode)}
+      latestLabel={formatIosVersionLabel(latest.version_name, latestCode)}
       sizeLabel={formatMegabytes(latest.size_bytes)}
       releases={picked}
       fallback="Доступна новая сборка приложения HomeMusic для iPhone."
@@ -146,7 +152,7 @@ function IosUpdateFooterActions({
   return (
     <>
       <p className="mx-4 mt-3 rounded-xl border border-line/60 bg-bg/45 px-3.5 py-2.5 text-xs leading-relaxed text-fg/80">
-        Установите поверх в iosBoom или GBox — скачанные треки, вход и Face ID сохранятся.
+        Веб-интерфейс уже обновляется сам при входе; переустановка IPA нужна только для обновления фонового аудиодвижка iOS. Установите поверх в iosBoom или GBox — скачанные треки, вход и Face ID сохранятся.
       </p>
 
       <div className="space-y-2 px-5 pb-4 pt-3.5">

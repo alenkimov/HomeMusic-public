@@ -115,12 +115,15 @@ class TidyAiQueue(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
-ReportReason = Literal["wrong_audio", "bad_quality", "bad_lyrics", "bad_meta"]
+ReportReason = Literal[
+    "bad_file", "censored", "wrong_lyrics", "lyrics_desync", "wrong_meta", "other",
+    "wrong_audio", "bad_quality", "bad_lyrics", "bad_meta",
+]
 ReportStatus = Literal["open", "resolved", "dismissed"]
 
 
 class TrackReport(Base):
-    """A listener's report of a broken file, bad lyrics, or wrong metadata, triaged in «Наведение порядка»."""
+    """A listener's report of a broken file, bad lyrics, karaoke desync, or wrong metadata."""
 
     __tablename__ = "track_reports"
     __table_args__ = (
@@ -135,4 +138,6 @@ class TrackReport(Base):
     status: Mapped[ReportStatus] = mapped_column(String(16), default="open", server_default="open", index=True)
     resolved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime)
+    resolution_note: Mapped[str | None] = mapped_column(String(300))
+    context_json: Mapped[dict[str, object] | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)

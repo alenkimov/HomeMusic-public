@@ -13,6 +13,7 @@ import re
 import time
 from datetime import UTC, date, datetime
 from pathlib import Path
+from typing import BinaryIO
 from urllib.parse import urljoin, urlsplit
 
 import httpx
@@ -28,6 +29,10 @@ log = logging.getLogger(__name__)
 PAGE_SIZE = 48
 MAX_SEARCH_PAGES = 2
 HEALTH_TTL_S = 600
+def _open_wb(path: Path) -> BinaryIO:
+    return path.open("wb")
+
+
 MIN_AUDIO_BYTES = 100 * 1024
 EMPTY_SEARCH_TEXT = "По вашему запросу ничего не найдено"
 
@@ -437,7 +442,7 @@ async def download_audio(
         dest.parent.mkdir(parents=True, exist_ok=True)
         size = 0
         buf = bytearray()
-        f = await asyncio.to_thread(open, part, "wb")
+        f = await asyncio.to_thread(_open_wb, part)
         try:
             async for chunk in resp.aiter_bytes(64 * 1024):
                 buf += chunk
@@ -482,6 +487,7 @@ class HitmozProvider:
         self._own_client = client is None
         self.client = client or make_client(headers=self.headers)
         self.limiter = RateLimiter(cfg.rate_per_sec)
+        self.download_limiter = RateLimiter(4.0)
         self.download_sem = asyncio.Semaphore(max(1, cfg.max_parallel_downloads))
         self.retries = 3
         self.base_delay = 1.5
@@ -625,11 +631,15 @@ class HitmozProvider:
 
     async def enrich(self, c: Candidate) -> Candidate:
         """Track page: full h1 title (version, Explicit/Clean), best `/get/music/` link and bitrate."""
+        has_upload_date = c.upload_date is not None or c.extra.get("upload_date") is not None
+        if _is_full_download(c.download_url) and has_upload_date and not c.extra.get("need_explicit"):
+            return c.model_copy(update={"enriched": True})
         html, base = await self.fetch_page(f"/song/{c.provider_id}")
         d = parse_track_page(html, base)
         if not d["full_title"] and not d["options"]:
             raise ProviderError("hitmoz: не удалось разобрать страницу трека (вёрстка изменилась?)")
         extra = dict(c.extra)
+        extra.pop("need_explicit", None)
         extra.update(
             full_title=d["full_title"],
             version=d["version"],
@@ -668,7 +678,7 @@ class HitmozProvider:
                 url,
                 dest,
                 headers=self.headers,
-                limiter=self.limiter,
+                limiter=self.download_limiter,
                 on_progress=on_progress,
                 retries=self.retries,
                 base_delay=self.base_delay,

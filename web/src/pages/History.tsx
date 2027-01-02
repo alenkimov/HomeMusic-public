@@ -9,12 +9,12 @@ import { openTrackMenu } from '../lib/trackMenu';
 import { SaveButton } from '../components/PlaylistsButton';
 import { ListBar } from '../components/ListBar';
 import { useSearchField } from '../components/ListSearch';
-import { Empty, ErrorState, IconButton, Segmented, SkeletonRows, Spinner, cx } from '../components/ui';
+import { Empty, ErrorState, IconButton, PlayingBars, Segmented, SkeletonRows, Spinner, cx } from '../components/ui';
 import { cascadeProps, useCascadeOnce } from '../components/Skeletons';
 import { useWideTable } from '../lib/desktop';
 import { fmtDuration, fmtLength, tracksWord } from '../lib/format';
 import { useDebounced } from '../lib/hooks';
-import { listen, useListen } from '../lib/listen';
+import { listen, useListen, useTrackListenPhase } from '../lib/listen';
 import { type ListenTrack } from '../lib/listenTrack';
 import { Link } from '../lib/router';
 import { tagKey } from '../lib/tags';
@@ -79,7 +79,10 @@ function HistoryRow({
   onForget: (item: HistoryItem) => Promise<void>;
 }) {
   const t = playable(x);
+  const phase = useTrackListenPhase(t?.ref ?? '');
+  const activePhase = t ? phase : null;
   const on = !!t && t.ref === playing;
+  const waiting = activePhase === 'resolving' || activePhase === 'loading';
   const share = x.duration_ms ? Math.min(1, x.ms / x.duration_ms) : x.finished ? 1 : 0;
   const from = x.from ? (
     x.from_to ? (
@@ -105,6 +108,7 @@ function HistoryRow({
       track={{ title: x.title, cover: x.track?.cover_small_url || x.track?.cover_url, identity: x.track ?? x, mark: x.track?.owned ? x.track.library_track_id : null }}
       size={desktop ? 40 : 48}
       playing={on}
+      after={on ? <PlayingBars on={activePhase === 'playing'} /> : undefined}
       sub={sub}
     />
   );
@@ -131,16 +135,33 @@ function HistoryRow({
           if (t && !(e.target instanceof Element && e.target.closest('a, button'))) onPlay(x);
         }}
         title={t ? undefined : 'Этого трека нет в библиотеке'}
-        className={cx('mx-2 rounded-lg px-2 lg:px-4', t && 'cursor-pointer hover:bg-fg/5', !x.finished && 'opacity-55', desktop ? cx(DESKTOP_COLS, 'min-h-12') : 'flex min-h-14 items-center gap-2')}
+        className={cx(
+          'mx-2 rounded-lg px-2 lg:px-4 transition-[background-color,transform] duration-150',
+          t && 'cursor-pointer hover:bg-fg/5 active:bg-fg/[0.09] active:scale-[0.995]',
+          !x.finished && !on && !waiting && 'opacity-55',
+          desktop ? cx(DESKTOP_COLS, 'min-h-12') : 'flex min-h-14 items-center gap-2',
+        )}
       >
         {desktop && <span className="shrink-0 text-xs tabular-nums text-dim">{clock(x.ts)}</span>}
         {t ? (
           <button
             type="button"
+            aria-busy={waiting || undefined}
             onClick={() => onPlay(x)}
-            className={cx('min-w-0 text-left', !desktop && 'flex-1')}
+            className={cx('relative min-w-0 text-left', !desktop && 'flex-1')}
           >
             {name}
+            {waiting && (
+              <span
+                aria-hidden="true"
+                className={cx(
+                  'pointer-events-none absolute left-0 top-1/2 flex -translate-y-1/2 items-center justify-center rounded-md bg-black/60 text-white',
+                  desktop ? 'h-10 w-10' : 'h-12 w-12',
+                )}
+              >
+                <Spinner size={18} />
+              </span>
+            )}
           </button>
         ) : (
           desktop ? name : <span className="min-w-0 flex-1">{name}</span>
@@ -169,6 +190,7 @@ export function HistoryPage() {
   const [data, setData] = useState<HistoryOut | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [more, setMore] = useState(false);
+  const [retrySeq, setRetrySeq] = useState(0);
   const asked = useRef(0);
   const playing = useListen((s) => s.track?.ref ?? null);
 
@@ -185,7 +207,7 @@ export function HistoryPage() {
     api.playsHistory({ offset: 0, limit: PAGE, show, q: dq })
       .then((r) => mine === asked.current && setData(r))
       .catch((e) => mine === asked.current && setError(e instanceof Error ? e.message : 'Не удалось загрузить историю'));
-  }, [show, dq]);
+  }, [show, dq, retrySeq]);
 
   const nextOffset = data?.next_offset;
   const loadMore = useCallback(async () => {
@@ -235,7 +257,13 @@ export function HistoryPage() {
       </div>
 
       {error ? (
-        <ErrorState text={error} onRetry={() => setShow((v) => v)} />
+        <ErrorState
+          text={error}
+          onRetry={() => {
+            setError(null);
+            setRetrySeq((n) => n + 1);
+          }}
+        />
       ) : !data ? (
         <SkeletonRows n={8} />
       ) : !items.length ? (

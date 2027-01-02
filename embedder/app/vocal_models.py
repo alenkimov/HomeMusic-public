@@ -15,6 +15,8 @@ from pathlib import Path
 import anyascii
 import numpy as np
 
+from .vocal_align import build_word_curve
+
 log = logging.getLogger("embedder.vocal.models")
 
 ROFORMER_SR = 44100
@@ -25,16 +27,62 @@ ROFORMER_OVERLAP = 2
 MMS_REPO = "MahmoudAshraf/mms-300m-1130-forced-aligner"
 MMS_SR = 16000
 MMS_CHUNK_S = 60
+MMS_OVERLAP_S = 3
 
 _WORD_RE = re.compile(r"[\w']+", re.UNICODE)
 _MMS_KEEP_RE = re.compile(r"[^a-z']+")
 
 
+def mms_romanize_with_map(word: str) -> tuple[str, list[int]]:
+    """Transliterate `word` into MMS_FA's `[a-z']` alphabet while returning the monotonic map back to
+    original UTF-8 character indices (e.g. Cyrillic `«счастье»`, `«ю» -> «yu»`, silent `«ь»` skipped)."""
+    rom_chars: list[str] = []
+    char_map: list[int] = []
+    for orig_idx, ch in enumerate(word):
+        piece = _MMS_KEEP_RE.sub("", str(anyascii.anyascii(ch)).lower())
+        for rc in piece:
+            rom_chars.append(rc)
+            char_map.append(orig_idx)
+    while rom_chars and rom_chars[0] == "'":
+        rom_chars.pop(0)
+        char_map.pop(0)
+    while rom_chars and rom_chars[-1] == "'":
+        rom_chars.pop()
+        char_map.pop()
+    if not rom_chars:
+        return "*", []
+    return "".join(rom_chars), char_map
+
+
 def mms_romanize(word: str) -> str:
     """Transliterate any script (Cyrillic, CJK, Greek, accented Latin…) into MMS_FA's lowercase `[a-z']` alphabet."""
-    raw = str(anyascii.anyascii(word)).lower()
-    cleaned = _MMS_KEEP_RE.sub("", raw).strip("'")
-    return cleaned or "*"
+    return mms_romanize_with_map(word)[0]
+
+
+def _mms_chunk_plan(total_samples: int, chunk_samples: int, overlap_samples: int) -> list[tuple[int, int, int, int]]:
+    """Return `(seg_start, seg_end, keep_rel_start, keep_rel_end)` chunks with centered overlap trimming so
+    words straddling chunk boundaries (`60s / 120s / 180s`) are never clipped or duplicated."""
+    if total_samples <= 0:
+        return []
+    if total_samples <= chunk_samples or overlap_samples <= 0 or overlap_samples >= chunk_samples:
+        return [(0, total_samples, 0, total_samples)]
+    half = overlap_samples // 2
+    stride = chunk_samples - overlap_samples
+    plan: list[tuple[int, int, int, int]] = []
+    pos = 0
+    while pos < total_samples:
+        seg_end = min(total_samples, pos + chunk_samples)
+        seg_len = seg_end - pos
+        is_first = pos == 0
+        is_last = seg_end >= total_samples
+        keep_start = 0 if is_first else half
+        keep_end = seg_len if is_last else (seg_len - half)
+        if keep_end > keep_start:
+            plan.append((pos, seg_end, keep_start, keep_end))
+        if is_last:
+            break
+        pos += stride
+    return plan
 
 
 def load_roformer(models_dir: Path, device: str):
@@ -165,16 +213,16 @@ def load_mms_fa(models_dir: Path, device: str):
     return model, vocab, aligner
 
 
-def force_align_mms(
+def force_align_mms_curves(
     vocal_16k: np.ndarray,
     lyrics_lines: list[str],
     mms_bundle,
     device: str,
-) -> list[tuple[int, int]] | None:
-    """Phoneme-level forced alignment of known `lyrics_lines` onto `vocal_16k` using Meta `MMS-300M` CTC aligner.
+) -> list[tuple[int, int, list[list[int]] | None]] | None:
+    """Phoneme-level forced alignment with 3s chunk overlap and intra-word RDP timing curves.
 
-    Returns `[(start_ms, end_ms), ...]` 1-to-1 with flattened `_tokenize_line` words across `lyrics_lines`,
-    or `None` when alignment cannot be computed cleanly (caller falls back to Whisper timestamps).
+    Returns `[(start_ms, end_ms, curve), ...]` 1-to-1 with flattened `_tokenize_line` words across `lyrics_lines`,
+    where `curve` is `[[char_pct, time_pct], ...]` only when timing deviates from linear by `> 80 ms`.
     """
     if len(vocal_16k) < MMS_SR or not lyrics_lines:
         return None
@@ -184,9 +232,10 @@ def force_align_mms(
 
     torch = importlib.import_module("torch")
     mms_model, vocab, aligner = mms_bundle
-    mms_words = ["*", *(mms_romanize(tok) for tok in flat_toks), "*"]
+    rom_pairs = [mms_romanize_with_map(tok) for tok in flat_toks]
+    mms_words = ["*", *(rom for rom, _ in rom_pairs), "*"]
 
-    chunk_samples = MMS_CHUNK_S * MMS_SR
+    chunk_plan = _mms_chunk_plan(len(vocal_16k), MMS_CHUNK_S * MMS_SR, MMS_OVERLAP_S * MMS_SR)
     emissions: list[object] = []
     amp_ctx = (
         torch.autocast(device_type="cuda", dtype=torch.float16)
@@ -194,9 +243,10 @@ def force_align_mms(
         else contextlib.nullcontext()
     )
     with torch.inference_mode():
-        for pos in range(0, len(vocal_16k), chunk_samples):
-            seg = vocal_16k[pos : pos + chunk_samples]
-            if len(seg) < 400:
+        for seg_start, seg_end, keep_rel_start, keep_rel_end in chunk_plan:
+            seg = vocal_16k[seg_start:seg_end]
+            seg_len = len(seg)
+            if seg_len < 400:
                 continue
             seg_norm = (seg - float(seg.mean())) / (float(seg.std()) + 1e-7)
             wav = torch.from_numpy(seg_norm.astype(np.float32, copy=False)).unsqueeze(0).to(
@@ -204,7 +254,12 @@ def force_align_mms(
             )
             with amp_ctx:
                 logits = mms_model(wav).logits
-            emissions.append(torch.log_softmax(logits[0].float(), dim=-1).cpu())
+            log_probs = torch.log_softmax(logits[0].float(), dim=-1).cpu()
+            n_frames = log_probs.shape[0]
+            f0 = round(keep_rel_start * n_frames / seg_len)
+            f1 = round(keep_rel_end * n_frames / seg_len)
+            if f1 > f0:
+                emissions.append(log_probs[f0:f1])
 
     if not emissions:
         return None
@@ -232,13 +287,27 @@ def force_align_mms(
         return None
 
     frame_ms = (len(vocal_16k) / MMS_SR) * 1000.0 / max(1, emission.shape[0])
-    out: list[tuple[int, int]] = []
-    for ws in word_spans:
+    out: list[tuple[int, int, list[list[int]] | None]] = []
+    for raw_tok, (_rom, char_map), ws in zip(flat_toks, rom_pairs, word_spans, strict=True):
         if not ws:
             prev_end = out[-1][1] if out else 0
-            out.append((prev_end, prev_end + 120))
+            out.append((prev_end, prev_end + 120, None))
             continue
         start_ms = max(0, round(float(ws[0].start) * frame_ms))
         end_ms = max(start_ms + 60, round(float(ws[-1].end) * frame_ms))
-        out.append((start_ms, end_ms))
+        curve = build_word_curve(raw_tok, char_map, ws, start_ms, end_ms, frame_ms)
+        out.append((start_ms, end_ms, curve))
     return out
+
+
+def force_align_mms(
+    vocal_16k: np.ndarray,
+    lyrics_lines: list[str],
+    mms_bundle,
+    device: str,
+) -> list[tuple[int, int]] | None:
+    """Backward-compatible wrapper returning `(start_ms, end_ms)` word spans without sub-word curves."""
+    aligned = force_align_mms_curves(vocal_16k, lyrics_lines, mms_bundle, device)
+    if aligned is None:
+        return None
+    return [(st, en) for st, en, _curve in aligned]

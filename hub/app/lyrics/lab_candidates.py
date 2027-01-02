@@ -47,6 +47,8 @@ def source_label(src: str | None) -> str:
         return "Вручную"
     if src == archive.HUB_SOURCE:
         return "Эталон Хаба"
+    if src == "amll_ttml":
+        return "AMLL TTML"
     return TITLES.get(src) or LEGACY_TITLES.get(src, src)
 
 

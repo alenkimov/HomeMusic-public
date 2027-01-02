@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { api } from '../api/client';
-import type { PendingUploadOut, ReportOut } from '../api/types';
+import type { PendingUploadOut, ReportContextIn, ReportOut, ReportReason } from '../api/types';
 import { listenTrack } from '../components/catalog';
 import { Button, ChoicePills, Cover, Empty, ErrorState, SkeletonRows, Badge, cx } from '../components/ui';
-import { fmtWhen } from '../lib/format';
+import { fmtDuration, fmtWhen } from '../lib/format';
 import { openFindFile } from '../lib/findFile';
 import { listen } from '../lib/listen';
 import { hasPerm } from '../lib/permissions';
@@ -12,6 +12,32 @@ import { qk } from '../lib/queryKeys';
 import { Link, navigate } from '../lib/router';
 import { useSession } from '../lib/session';
 import { attempt, confirmDialog } from '../lib/ui';
+
+const REASON_LABEL: Partial<Record<ReportReason, string>> = {
+  lyrics_desync: 'Рассинхрон караоке',
+};
+
+function fmtCtxTime(ms: number | null | undefined): string | null {
+  if (ms == null || !Number.isFinite(ms) || ms < 0) return null;
+  return fmtDuration(ms / 1000) || '0:00';
+}
+
+function formatReportContext(ctx: ReportContextIn): string {
+  const lineT = fmtCtxTime(ctx.line_ms);
+  const audioT = fmtCtxTime(ctx.audio_ms);
+  const parts: string[] = [];
+  if (ctx.scope === 'line') {
+    parts.push(ctx.line_index != null ? `Строка #${ctx.line_index + 1}` : 'Строка');
+    if (lineT && audioT) parts.push(`метка ${lineT} / звук ${audioT}`);
+    else if (lineT) parts.push(`метка ${lineT}`);
+    else if (audioT) parts.push(`звук ${audioT}`);
+  } else {
+    parts.push('Весь текст');
+    if (audioT) parts.push(`звук ${audioT}`);
+  }
+  if (ctx.source) parts.push(`источник ${ctx.source}`);
+  return parts.join(' · ');
+}
 
 function fmtBytes(bytes: number | null): string | null {
   if (!bytes || bytes <= 0) return null;
@@ -86,7 +112,7 @@ export function TidyReportsTab({ onChange }: { onChange: () => void }) {
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <Badge tone={r.status === 'open' ? 'warn' : r.status === 'resolved' ? 'accent' : 'muted'}>
-                        {r.reason_label}
+                        {REASON_LABEL[r.reason] ?? r.reason_label}
                       </Badge>
                       {r.status !== 'open' && (
                         <Badge tone="muted">{r.status === 'resolved' ? 'Решено' : 'Отклонено'}</Badge>
@@ -96,6 +122,11 @@ export function TidyReportsTab({ onChange }: { onChange: () => void }) {
                     <div className="mt-1 truncate text-sm font-semibold">
                       {song ? `${song.title} — ${song.artist}` : `Трек #${r.track_id}`}
                     </div>
+                    {r.context && (
+                      <div className="mt-1.5 inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-lg bg-raised px-2.5 py-1 text-xs tabular-nums text-fg/85">
+                        <span>{formatReportContext(r.context)}</span>
+                      </div>
+                    )}
                     {r.comment && (
                       <p className="mt-1 select-text rounded-lg bg-raised px-2.5 py-1.5 text-xs text-fg/90">{r.comment}</p>
                     )}
@@ -131,6 +162,11 @@ export function TidyReportsTab({ onChange }: { onChange: () => void }) {
                       })}
                     >
                       Заменить файл
+                    </Button>
+                  )}
+                  {(r.reason === 'lyrics_desync' || r.context) && (
+                    <Button small variant="outline" icon="lyrics" onClick={() => navigate('/lyrics-lab')}>
+                      На стенд
                     </Button>
                   )}
                   <Button small variant="ghost" icon="history" onClick={() => navigate(`/file/${r.track_id}`)}>

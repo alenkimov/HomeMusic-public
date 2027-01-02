@@ -4,13 +4,20 @@ from __future__ import annotations
 
 import difflib
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
 
 WHISPER_SR = 16000
+CURVE_MIN_WORD_CHARS = 2
+CURVE_MIN_WORD_MS = 180
+CURVE_MIN_DEV_MS = 80.0
+CURVE_MAX_POINTS = 4
 _WORD_RE = re.compile(r"[\w']+", re.UNICODE)
 _CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]")
+_TRAILING_BG_RE = re.compile(r"^(?P<main>.+?)\s+(?P<bg>\([^()]{1,60}\)[.!?,…]*)$")
+_LEADING_BG_RE = re.compile(r"^(?P<bg>\([^()]{1,60}\))\s+(?P<main>.+)$")
 
 
 @dataclass(frozen=True)
@@ -73,6 +80,163 @@ def _display_tokens(line: str) -> list[tuple[str, str]]:
         (line[0 if i == 0 else m.start() : len(line) if i == len(matches) - 1 else matches[i + 1].start()], m.group(0))
         for i, m in enumerate(matches)
     ]
+
+
+def _interp_y(p0: tuple[float, float], p1: tuple[float, float], x: float) -> float:
+    dx = p1[0] - p0[0]
+    if dx <= 1e-9:
+        return p0[1]
+    return p0[1] + (p1[1] - p0[1]) * ((x - p0[0]) / dx)
+
+
+def build_word_curve(
+    word: str,
+    char_map: list[int],
+    token_spans: Sequence[object],
+    start_ms: int,
+    end_ms: int,
+    frame_ms: float,
+) -> list[list[int]] | None:
+    """Build a compact strictly-monotonic RDP-simplified `[[char_pct, time_pct], ...]` curve (1..99, max 4 points)
+    only when intra-word `MMS_FA` token timing deviates from linear sweep by more than `80 ms`."""
+    word_len = len(word)
+    dur_ms = end_ms - start_ms
+    if word_len < CURVE_MIN_WORD_CHARS or dur_ms < CURVE_MIN_WORD_MS:
+        return None
+    if not char_map or len(char_map) != len(token_spans):
+        return None
+
+    grouped: dict[int, tuple[float, float]] = {}
+    for orig_idx, sp in zip(char_map, token_spans, strict=True):
+        st_f = float(getattr(sp, "start", 0.0)) * frame_ms
+        en_f = float(getattr(sp, "end", st_f / max(frame_ms, 1e-6))) * frame_ms
+        if orig_idx in grouped:
+            prev_st, prev_en = grouped[orig_idx]
+            grouped[orig_idx] = (min(prev_st, st_f), max(prev_en, en_f))
+        else:
+            grouped[orig_idx] = (st_f, en_f)
+
+    pts: list[tuple[float, float]] = [(0.0, 0.0)]
+    prev_cp, prev_tp = 0.0, 0.0
+    for oi in sorted(grouped):
+        st_f, en_f = grouped[oi]
+        if oi > 0 and oi - 1 not in grouped:
+            lead_cp = max(prev_cp, min(100.0, oi * 100.0 / word_len))
+            lead_tp = max(prev_tp, min(100.0, (st_f - start_ms) * 100.0 / dur_ms))
+            if lead_cp > prev_cp and lead_tp >= prev_tp:
+                pts.append((lead_cp, lead_tp))
+                prev_cp, prev_tp = lead_cp, lead_tp
+        cp = max(prev_cp, min(100.0, (oi + 1) * 100.0 / word_len))
+        tp = max(prev_tp, min(100.0, (en_f - start_ms) * 100.0 / dur_ms))
+        if 0.0 < cp < 100.0 and cp > prev_cp and tp >= prev_tp:
+            pts.append((cp, tp))
+            prev_cp, prev_tp = cp, tp
+    pts.append((100.0, 100.0))
+    if len(pts) <= 2:
+        return None
+
+    # Iteratively insert the point with maximum vertical timing error (ms) until <= 80 ms or max 4 interior points.
+    kept_idxs = [0, len(pts) - 1]
+    while len(kept_idxs) - 2 < CURVE_MAX_POINTS:
+        best_pos = -1
+        best_err_ms = CURVE_MIN_DEV_MS
+        for seg_i in range(len(kept_idxs) - 1):
+            a_idx, b_idx = kept_idxs[seg_i], kept_idxs[seg_i + 1]
+            pa, pb = pts[a_idx], pts[b_idx]
+            for k in range(a_idx + 1, b_idx):
+                est_tp = _interp_y(pa, pb, pts[k][0])
+                err_ms = abs(pts[k][1] - est_tp) * dur_ms / 100.0
+                if err_ms > best_err_ms:
+                    best_err_ms = err_ms
+                    best_pos = k
+        if best_pos < 0:
+            break
+        kept_idxs.append(best_pos)
+        kept_idxs.sort()
+
+    if len(kept_idxs) <= 2:
+        return None
+
+    result: list[list[int]] = []
+    last_c, last_t = 0, 0
+    for idx in kept_idxs[1:-1]:
+        ci = round(pts[idx][0])
+        ti = round(pts[idx][1])
+        if ci <= last_c or ci >= 100 or ti <= last_t or ti >= 100:
+            continue
+        result.append([ci, ti])
+        last_c, last_t = ci, ti
+    if not result:
+        return None
+    if max(abs(ti - ci) * dur_ms / 100.0 for ci, ti in result) <= CURVE_MIN_DEV_MS:
+        return None
+    return result
+
+
+def _span_rms(vocal_mono: np.ndarray, sr: int, start_ms: int, end_ms: int) -> float:
+    s0 = max(0, min(len(vocal_mono), int(start_ms * sr / 1000)))
+    s1 = max(s0, min(len(vocal_mono), int(end_ms * sr / 1000)))
+    if s1 <= s0:
+        return 0.0
+    seg = vocal_mono[s0:s1].astype(np.float64)
+    return float(np.sqrt(np.mean(seg ** 2)))
+
+
+def _split_bg_phrase(
+    raw_line: str,
+    words_list: list[dict[str, object]],
+    vocal_mono: np.ndarray | None,
+    sr: int,
+) -> dict[str, object]:
+    """Promote a quieter leading/trailing parenthesized backing phrase (e.g. `(Yeah)`) into `bg`,
+    preserving word timestamps and sub-word curves on both lead and background spans."""
+    stripped = raw_line.strip()
+    m = _TRAILING_BG_RE.match(stripped)
+    leading = False
+    if m is None:
+        m = _LEADING_BG_RE.match(stripped)
+        leading = m is not None
+
+    def _plain_line() -> dict[str, object]:
+        t0 = words_list[0]["t"]
+        t_end = max(e for w in words_list if isinstance(e := w.get("end"), int))
+        return {"t": t0, "end": t_end, "text": raw_line, "words": words_list}
+
+    if m is None or vocal_mono is None or len(vocal_mono) == 0:
+        return _plain_line()
+    main_text = m.group("main").strip()
+    bg_text = m.group("bg").strip()
+    main_toks = _display_tokens(main_text)
+    bg_toks = _display_tokens(bg_text)
+    if not main_toks or not bg_toks or len(main_toks) + len(bg_toks) != len(words_list):
+        return _plain_line()
+
+    if leading:
+        raw_bg = words_list[: len(bg_toks)]
+        raw_main = words_list[len(bg_toks) :]
+    else:
+        raw_main = words_list[: len(main_toks)]
+        raw_bg = words_list[len(main_toks) :]
+
+    main_start = int(raw_main[0]["t"]) if isinstance(raw_main[0]["t"], int) else 0
+    main_end = max(e for w in raw_main if isinstance(e := w.get("end"), int))
+    bg_start = int(raw_bg[0]["t"]) if isinstance(raw_bg[0]["t"], int) else 0
+    bg_end = max(e for w in raw_bg if isinstance(e := w.get("end"), int))
+
+    main_rms = _span_rms(vocal_mono, sr, main_start, main_end)
+    bg_rms = _span_rms(vocal_mono, sr, bg_start, bg_end)
+    if main_rms < 0.01 or bg_rms >= main_rms * 0.80:
+        return _plain_line()
+
+    main_words = [{**w, "text": disp} for w, (disp, _) in zip(raw_main, main_toks, strict=True)]
+    bg_words = [{**w, "text": disp} for w, (disp, _) in zip(raw_bg, bg_toks, strict=True)]
+    return {
+        "t": min(main_start, bg_start),
+        "end": max(main_end, bg_end),
+        "text": main_text,
+        "words": main_words,
+        "bg": [{"t": bg_start, "end": bg_end, "text": bg_text, "words": bg_words}],
+    }
 
 
 def _detect_bleep(segment: np.ndarray, sr: int) -> bool:
@@ -440,6 +604,7 @@ def align_lyrics(
     sr: int = WHISPER_SR,
     watch_words: set[str] | None = None,
     forced_spans: list[tuple[int, int]] | None = None,
+    forced_curves: list[list[list[int]] | None] | None = None,
     trim: TrimSpan | None = None,
     expected_duration_ms: int | None = None,
 ) -> AlignmentOut:
@@ -537,9 +702,13 @@ def align_lyrics(
         by_line: dict[int, list[dict[str, object]]] = {}
         line_first_ms: dict[int, int] = {}
         line_anchored: set[int] = set()
+        use_curves = bool(use_forced and forced_curves is not None and len(forced_curves) == len(lyric_tokens))
         for idx, (li, _wi, tok, _norm) in enumerate(lyric_tokens):
             start_ms, end_ms = stamped[idx]
-            by_line.setdefault(li, []).append({"t": start_ms, "end": max(start_ms + 80, end_ms), "text": tok})
+            entry: dict[str, object] = {"t": start_ms, "end": max(start_ms + 80, end_ms), "text": tok}
+            if use_curves and forced_curves is not None and forced_curves[idx]:
+                entry["curve"] = forced_curves[idx]
+            by_line.setdefault(li, []).append(entry)
             line_first_ms.setdefault(li, start_ms)
             if use_forced or idx in matched:
                 line_anchored.add(li)
@@ -547,8 +716,10 @@ def align_lyrics(
             words_list = by_line.get(li)
             if not words_list:
                 continue
+            line_entry = _split_bg_phrase(raw_line, words_list, vocal_mono, sr)
             line_start = line_first_ms[li]
-            aligned_lines.append({"t": line_start, "text": raw_line, "words": words_list})
+            line_entry["t"] = line_start
+            aligned_lines.append(line_entry)
             if existing_line_starts_ms and li < len(existing_line_starts_ms) and li in line_anchored:
                 offsets.append(line_start - existing_line_starts_ms[li])
 

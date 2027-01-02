@@ -138,6 +138,7 @@ export const qk = {
   system: {
     all: ['system'] as const,
     security: () => ['system', 'security'] as const,
+    sessions: () => ['system', 'sessions'] as const,
     passkeys: () => ['system', 'passkeys'] as const,
     apiTokens: () => ['system', 'api-tokens'] as const,
     telegram: () => ['system', 'telegram'] as const,

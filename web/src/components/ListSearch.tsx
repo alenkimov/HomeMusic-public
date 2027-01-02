@@ -26,6 +26,8 @@ export interface Found {
 export interface SearchFieldOptions {
   /** Keep the typed query active as a filter when closing/submitting the input dock instead of clearing it. */
   keepQueryOnClose?: boolean;
+  /** Register a page pull-to-search handler while closed (default true; false inside `useListSearch` which gates on tracks). */
+  registerPull?: boolean;
 }
 
 /** The search of a list, as its bar (`ListBar`) shows it. */
@@ -134,6 +136,7 @@ export function useSearchField(
   field: (count?: number | null, onTab?: () => boolean, size?: 'pill' | 'md') => ReactNode;
 } {
   const keepQueryOnClose = Boolean(options?.keepQueryOnClose);
+  const registerPull = options?.registerPull ?? true;
   const desktop = useDesktop();
   const route = useRoute();
   const storageKey = persistKey ?? route.path;
@@ -182,6 +185,8 @@ export function useSearchField(
   };
   const onExit = keepQueryOnClose ? dismiss : close;
 
+  useRegisterPullSearch(registerPull && !open ? show : null);
+
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.code === 'KeyF') {
@@ -221,7 +226,7 @@ export function useListSearch(
   persistKey?: string,
   options?: SearchFieldOptions,
 ): ListSearch {
-  const f = useSearchField(placeholder, persistKey, false, options);
+  const f = useSearchField(placeholder, persistKey, false, { ...options, registerPull: false });
   useRegisterPullSearch(!f.open && tracks.length > 0 ? f.show : null);
   const raw = f.q.trim();
   // Build/fetch the search index lazily only when the user actually opens list search.

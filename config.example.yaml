@@ -25,7 +25,7 @@ hitmoz:
   domains: [ru.hitmoz.org, rus.hitmotop.com, hitmos.me]
   accept_language: "ru-RU,ru;q=0.9"
   rate_per_sec: 1.0
-  max_parallel_downloads: 2
+  max_parallel_downloads: 4
 
 hitmos_fm:
   domains: [rus.hitmos.fm]
@@ -36,9 +36,9 @@ ytdlp:
   prefer_original_codec: true
   search_prefix: "ytsearch5:"
   # Shared by regular YouTube and re-uploads; SoundCloud has its own limit.
-  max_parallel: 2
-  sleep_requests_s: 1.0
-  sleep_downloads_s: 5.0
+  max_parallel: 3
+  sleep_requests_s: 0.35
+  sleep_downloads_s: 1.2
   refusal_cooldown_s: 900
   # The clients YouTube is asked as (yt-dlp's player_client). Empty: yt-dlp's own choice, which follows what
   # YouTube changes. Pin one (e.g. [mweb]) only if the default stops working for your address.

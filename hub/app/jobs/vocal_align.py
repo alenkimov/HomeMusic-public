@@ -26,6 +26,11 @@ async def enqueue_realign(s: AsyncSession, track_id: int) -> bool:
     )
     if file_id is None:
         return False
+    pending = (await s.scalars(
+        select(Job.payload_json).where(Job.kind == "lyrics_vocal_align", Job.status.in_(("queued", "running")))
+    )).all()
+    if any(isinstance(p, dict) and p.get("track_id") == track_id for p in pending):
+        return False
     await enqueue(s, "lyrics_vocal_align", {"track_id": track_id}, priority=15)
     return True
 

@@ -37,7 +37,7 @@ from app.providers.base import Candidate, ProgressCb, ProviderError, StreamSourc
 log = logging.getLogger(__name__)
 
 MAX_PARALLEL = 2
-GAP_S = 2.0  # between two files
+GAP_S = 0.8  # between two files
 SEARCH_PER_S = 2.0
 TOKEN_TTL_S = 600  # the account is looked up again this often (connected, taken away)
 CODECS = ["flac", "mp3"]  # what the library keeps as it is: no MP4 container, no HE-AAC

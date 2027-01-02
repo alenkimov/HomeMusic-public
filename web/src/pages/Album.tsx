@@ -14,9 +14,10 @@ import { ContextMenu, menuPressProps, useContextMenu } from '../components/Conte
 import { addToQueue } from '../lib/manualQueue';
 import { TrackTable } from '../components/TrackTable';
 import { ListBar } from '../components/ListBar';
+import { useListSearch } from '../components/ListSearch';
 import { externalAlbumMenuEntries } from '../components/EntityMenus';
 import { useMenuDestination } from '../components/MenuDestination';
-import { Cover, ErrorState, HeroSkeleton, IconButton, PageHeader, SkeletonRows } from '../components/ui';
+import { Cover, Empty, ErrorState, HeroSkeleton, IconButton, PageHeader, SkeletonRows } from '../components/ui';
 import { cascadeProps, useCascadeOnce } from '../components/Skeletons';
 import { findCachedAlbum, type CachedAlbumPreview } from '../lib/cachedPreview';
 import { startDownload } from '../lib/actions';
@@ -118,6 +119,15 @@ export function AlbumPage({ refId }: { refId: string }) {
   const bonusTracks = useMemo(() => tracks.filter((track) => track.album_bonus), [tracks]);
   const playableTracks = useMemo(() => mainTracks.filter((track) => !needsTrackFile(track)), [mainTracks]);
   const playableBonus = useMemo(() => bonusTracks.filter((track) => !needsTrackFile(track)), [bonusTracks]);
+  const ls = useListSearch(tracks);
+  const matchedTracks = useMemo(
+    () => (ls.found ? ls.found.map((f) => tracks[f.index]).filter((t): t is TrackOut => Boolean(t)) : null),
+    [ls.found, tracks],
+  );
+  const playableMatched = useMemo(
+    () => (matchedTracks ? matchedTracks.filter((track) => !needsTrackFile(track)) : []),
+    [matchedTracks],
+  );
   const discs = useMemo(() => {
     const m = new Map<number, TrackOut[]>();
     for (const t of mainTracks) {
@@ -214,9 +224,10 @@ export function AlbumPage({ refId }: { refId: string }) {
         title={album.title}
         kind={recordTypeLabel(album.record_type) || 'Альбом'}
         back={album.hub_artist_id || album.artist_ref ? artistPath({ hub_artist_id: album.hub_artist_id, ref: album.artist_ref ?? '' }) : '/search'}
-        tracks={playableTracks}
+        tracks={matchedTracks ? playableMatched : playableTracks}
         context="album"
         listId={listId}
+        search={ls}
         before={(res.loading || sources.some((s) => s.state === 'searching')) ? status : undefined}
         menu={
           <div className="flex items-center">
@@ -237,48 +248,67 @@ export function AlbumPage({ refId }: { refId: string }) {
           />
         }
       />
-      <div {...menuPressProps(menu.openAt)}><AlbumHero
-        album={{ ...catalogLook(album), cover: album.cover_url }}
-        mark={album.library_album_id ? { album: album.library_album_id } : null}
-        /* everyone the release is credited to, each with their page */
-        artists={(album.artists?.length ? album.artists.map((name, i) => ({ name, ref: album.artist_refs?.[i], id: album.hub_artist_ids?.[i] })) : [{ name: album.artist, ref: album.artist_ref, id: album.hub_artist_id }])
-          .map((a) => ({ name: a.name, to: a.ref || a.id ? artistPath({ ref: a.ref ?? '', hub_artist_id: a.id }) : null, id: a.id, photo: a.id ? String(a.id) : a.ref }))}
-        facts={facts}
-        yearMark={<CatalogCorrectionMark corrections={album.corrections} original={album.original_release} />}
-        onCover={() => openAlbumArtwork(artwork)}
-        tracks={playableTracks}
-        listId={listId}
-      /></div>
+      {!ls.alone && (
+        <div {...menuPressProps(menu.openAt)}><AlbumHero
+          album={{ ...catalogLook(album), cover: album.cover_url }}
+          mark={album.library_album_id ? { album: album.library_album_id } : null}
+          /* everyone the release is credited to, each with their page */
+          artists={(album.artists?.length ? album.artists.map((name, i) => ({ name, ref: album.artist_refs?.[i], id: album.hub_artist_ids?.[i] })) : [{ name: album.artist, ref: album.artist_ref, id: album.hub_artist_id }])
+            .map((a) => ({ name: a.name, to: a.ref || a.id ? artistPath({ ref: a.ref ?? '', hub_artist_id: a.id }) : null, id: a.id, photo: a.id ? String(a.id) : a.ref }))}
+          facts={facts}
+          yearMark={<CatalogCorrectionMark corrections={album.corrections} original={album.original_release} />}
+          onCover={() => openAlbumArtwork(artwork)}
+          tracks={playableTracks}
+          listId={listId}
+        /></div>
+      )}
 
-      <section aria-label="Треки" className="pt-2">
-        <TrackTable tracks={mainTracks} numbered kind="album">
-          {mainTracks.length > 0 && <TrackTableHeader numbered />}
-          {discs.map(([disc, list], di) => (
-            <div key={disc}>
-              {discs.length > 1 && <div className="px-4 pb-1 pt-3 text-sm font-semibold text-muted">Диск {disc}</div>}
-              {list.map((t, i) => {
-                const cp = cascadeProps(discOffsets[di] + i, cascade);
-                return (
-                  <div key={t.ref} className={cp.className} style={cp.style}>
-                    <TrackRow track={t} number={t.track_no ?? i + 1} queue={playableTracks} rows={mainTracks} />
-                  </div>
-                );
-              })}
-            </div>
-          ))}
-        </TrackTable>
-        {!mainTracks.length && <p className="px-4 py-6 text-center text-muted">Треклист недоступен</p>}
-      </section>
-
-      {bonusTracks.length > 0 && (
-        <section aria-labelledby="album-bonus-tracks" className="pt-6">
-          <h2 id="album-bonus-tracks" className="px-4 pb-2 text-lg font-bold lg:px-6">Дополнительные треки</h2>
-          <TrackTable tracks={bonusTracks} kind="album">
-            {bonusTracks.map((track) => (
-              <TrackRow key={track.ref} track={track} queue={playableBonus} rows={bonusTracks} />
-            ))}
-          </TrackTable>
+      {matchedTracks ? (
+        <section aria-label="Результаты поиска по альбому" className="pt-2">
+          {matchedTracks.length > 0 ? (
+            <TrackTable tracks={matchedTracks} numbered kind="album">
+              <TrackTableHeader numbered />
+              {matchedTracks.map((t, i) => (
+                <TrackRow key={`${t.ref}:${i}`} track={t} number={t.track_no ?? i + 1} queue={playableMatched} rows={matchedTracks} />
+              ))}
+            </TrackTable>
+          ) : (
+            <Empty icon="search" title="Ничего не нашлось" />
+          )}
         </section>
+      ) : (
+        <>
+          <section aria-label="Треки" className="pt-2">
+            <TrackTable tracks={mainTracks} numbered kind="album">
+              {mainTracks.length > 0 && <TrackTableHeader numbered />}
+              {discs.map(([disc, list], di) => (
+                <div key={disc}>
+                  {discs.length > 1 && <div className="px-4 pb-1 pt-3 text-sm font-semibold text-muted">Диск {disc}</div>}
+                  {list.map((t, i) => {
+                    const cp = cascadeProps(discOffsets[di] + i, cascade);
+                    return (
+                      <div key={t.ref} className={cp.className} style={cp.style}>
+                        <TrackRow track={t} number={t.track_no ?? i + 1} queue={playableTracks} rows={mainTracks} />
+                      </div>
+                    );
+                  })}
+                </div>
+              ))}
+            </TrackTable>
+            {!mainTracks.length && <p className="px-4 py-6 text-center text-muted">Треклист недоступен</p>}
+          </section>
+
+          {bonusTracks.length > 0 && (
+            <section aria-labelledby="album-bonus-tracks" className="pt-6">
+              <h2 id="album-bonus-tracks" className="px-4 pb-2 text-lg font-bold lg:px-6">Дополнительные треки</h2>
+              <TrackTable tracks={bonusTracks} kind="album">
+                {bonusTracks.map((track) => (
+                  <TrackRow key={track.ref} track={track} queue={playableBonus} rows={bonusTracks} />
+                ))}
+              </TrackTable>
+            </section>
+          )}
+        </>
       )}
 
       {album.release_date && <p className="px-4 pb-4 pt-4 text-xs text-dim lg:px-6">{new Date(album.release_date).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' })}</p>}

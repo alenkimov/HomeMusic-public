@@ -146,12 +146,13 @@ def test_youtube_opts_leave_the_clients_to_ytdlp_and_use_the_internal_provider_w
         with p._youtube_dl({}) as ydl:
             assert "player_client" not in ydl.params["extractor_args"].get("youtube", {})  # yt-dlp's own choice
             assert ydl.params["extractor_args"]["youtubepot-bgutilhttp"]["base_url"] == ["http://youtube-pot:4416"]
-            assert ydl.params["sleep_interval_requests"] == 1
-            assert ydl.params["sleep_interval"] == 5
+            assert ydl.params["sleep_interval_requests"] == 0.35
+            assert ydl.params["sleep_interval"] == 1.2
             assert ydl.params["retries"] == 2  # a dropped transfer is tried once more, after a pause
-            assert ydl.params["concurrent_fragment_downloads"] == 1
+            assert ydl.params["concurrent_fragment_downloads"] == 4
     sc_opts = SoundcloudProvider(cfg)._base_opts()
     assert "extractor_args" not in sc_opts and "sleep_interval" not in sc_opts
+    assert sc_opts["concurrent_fragment_downloads"] == 8
 
 
 def test_yt_dlp_loads_the_installed_token_provider():

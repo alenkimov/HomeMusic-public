@@ -17,8 +17,9 @@ import { AlbumRow } from '../components/Album';
 import { ArtistRow } from '../components/Artist';
 import { AlbumMenu } from '../components/EntityMenus';
 import { VirtualRows } from '../components/VirtualRows';
-import { enc, goBack, Link, useRoute } from '../lib/router';
+import { enc, goBack, Link, navigate, useRoute } from '../lib/router';
 import { toggleLike, useLiked, useLikesKnown } from '../lib/stars';
+import { useRegisterPullSearch } from '../lib/topPull';
 
 type Kind = 'all' | 'album' | 'single';
 const KINDS: Array<{ value: Kind; label: string }> = [
@@ -40,6 +41,17 @@ export function SubscriptionsPage() {
   const [dirSearchOpen, setDirSearchOpen] = useState(false);
   const [dirSearchSeq, setDirSearchSeq] = useState(0);
   const [dirQ, setDirQ] = useState('');
+  const canPullSearch = !desktop && Boolean(feed?.artists) && !(directory && (dirSearchOpen || Boolean(dirQ.trim())));
+  useRegisterPullSearch(
+    canPullSearch
+      ? () => {
+          primeMobileSearchFocus();
+          if (!directory) navigate(directoryPath);
+          setDirSearchOpen(true);
+          setDirSearchSeq((n) => n + 1);
+        }
+      : null,
+  );
   const who = feed?.following.find((f) => f.ref === only);
   const ref = who?.ref;
   const items = useMemo(() => (feed?.items ?? []).filter((r) =>

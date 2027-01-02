@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, errorMessage } from '../api/client';
-import type { MeOut, TelegramLoginStartOut } from '../api/types';
+import type { MeOut, QrLoginStartOut, TelegramLoginStartOut } from '../api/types';
 import { BrandIcon } from '../components/BrandIcon';
 import { Icon } from '../components/Icon';
 import { AppLogoTile } from '../components/AppLogo';
@@ -8,6 +8,7 @@ import { Button, Field, Notice, PasswordInput, buttonClass } from '../components
 import { useInterval } from '../lib/hooks';
 import { cancelIosWebAuth, isNativeIos, startIosWebAuth, supportsIosWebAuth } from '../lib/nativeIos';
 import { humanizePasskeyError, isPasskeySupported, loginWithPasskey, startConditionalPasskeyLogin } from '../lib/passkeys';
+import { encodeQrMatrix } from '../lib/qrCode';
 import { matchPath, navigate, useRoute, type Route } from '../lib/router';
 
 type Mode = 'login' | 'register' | 'email' | 'reset';
@@ -30,6 +31,171 @@ const SUBTITLE: Record<Mode, string> = {
   email: 'Новый аккаунт по почте',
   reset: 'Восстановление пароля',
 };
+
+function QrCodeSvg({ value, fallback, size = 196 }: { value: string; fallback?: string; size?: number }) {
+  let matrix: boolean[][];
+  try {
+    matrix = encodeQrMatrix(value);
+  } catch {
+    matrix = encodeQrMatrix(fallback ?? value.slice(0, 240));
+  }
+  const quiet = 4;
+  const dim = matrix.length + quiet * 2;
+  const paths: string[] = [];
+  for (let r = 0; r < matrix.length; r++) {
+    for (let c = 0; c < matrix.length; c++) {
+      if (matrix[r][c]) paths.push(`M${c + quiet},${r + quiet}h1v1h-1z`);
+    }
+  }
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox={`0 0 ${dim} ${dim}`}
+      role="img"
+      aria-label="QR-код для входа"
+      shapeRendering="crispEdges"
+      className="rounded-xl bg-white p-1"
+    >
+      <rect width={dim} height={dim} fill="#ffffff" />
+      <path d={paths.join('')} fill="#000000" />
+    </svg>
+  );
+}
+
+function QrLoginBlock({
+  disabled,
+  onCancelConditional,
+  onApproved,
+  onError,
+}: {
+  disabled: boolean;
+  onCancelConditional: () => void;
+  onApproved: (me: MeOut) => Promise<void>;
+  onError: (msg: string | undefined) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<QrLoginStartOut | null>(null);
+  const [expiresAt, setExpiresAt] = useState(0);
+  const pollCtl = useRef<AbortController | null>(null);
+  const refreshingRef = useRef(false);
+
+  useEffect(() => () => pollCtl.current?.abort(), []);
+
+  const startQr = useCallback(async () => {
+    if (refreshingRef.current) return;
+    refreshingRef.current = true;
+    onCancelConditional();
+    setBusy(true);
+    onError(undefined);
+    try {
+      const out = await api.qrLoginStart();
+      setPending(out);
+      setExpiresAt(Date.now() + out.expires_in * 1000);
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      refreshingRef.current = false;
+      setBusy(false);
+    }
+  }, [onCancelConditional, onError]);
+
+  const pollOnce = useCallback(async () => {
+    if (!pending || pollCtl.current) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    if (expiresAt > 0 && Date.now() >= expiresAt) {
+      void startQr();
+      return;
+    }
+    const ctl = new AbortController();
+    pollCtl.current = ctl;
+    let approved = false;
+    try {
+      const res = await api.qrLoginPoll(pending.poll_token, ctl.signal);
+      if (ctl.signal.aborted) return;
+      if (res.status === 'approved') {
+        setPending(null);
+        approved = true;
+      } else if (res.status === 'rejected') {
+        setPending(null);
+        onError('Вход по QR-коду отклонён на другом устройстве');
+      } else if (res.status === 'expired') {
+        void startQr();
+      }
+    } catch (err) {
+      if (!ctl.signal.aborted) console.debug('qr login poll failed', err);
+    } finally {
+      if (pollCtl.current === ctl) pollCtl.current = null;
+    }
+    if (approved) {
+      try {
+        await onApproved(await api.me());
+      } catch (err) {
+        onError(errorMessage(err));
+      }
+    }
+  }, [pending, expiresAt, startQr, onApproved, onError]);
+
+  useInterval(() => void pollOnce(), pending ? 2000 : null);
+
+  useEffect(() => {
+    if (!pending) return;
+    const onResume = () => {
+      if (document.visibilityState === 'visible') void pollOnce();
+    };
+    document.addEventListener('visibilitychange', onResume);
+    window.addEventListener('focus', onResume);
+    return () => {
+      document.removeEventListener('visibilitychange', onResume);
+      window.removeEventListener('focus', onResume);
+    };
+  }, [pending, pollOnce]);
+
+  if (pending) {
+    return (
+      <div className="space-y-3 rounded-2xl border border-line/70 bg-surface p-4 text-sm">
+        <div className="flex justify-center">
+          <QrCodeSvg value={pending.qr_url} fallback={pending.qr_code} />
+        </div>
+        <ol className="space-y-1.5 text-xs text-muted">
+          <li>1. Откройте HomeMusic на телефоне</li>
+          <li>2. Перейдите в Настройки → Безопасность → Подключить устройство (или наведите камеру телефона)</li>
+          <li>3. Подтвердите вход</li>
+        </ol>
+        <div className="flex gap-2">
+          <Button type="button" variant="secondary" small icon="refresh" className="min-h-11 flex-1" busy={busy} onClick={() => void startQr()}>
+            Обновить код
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            small
+            className="min-h-11"
+            onClick={() => {
+              pollCtl.current?.abort();
+              pollCtl.current = null;
+              setPending(null);
+            }}
+          >
+            Отмена
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <Button type="button" variant="secondary" block busy={busy} disabled={disabled} onClick={() => void startQr()}>
+      <svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <rect x="3" y="3" width="7" height="7" rx="1" />
+        <rect x="14" y="3" width="7" height="7" rx="1" />
+        <rect x="3" y="14" width="7" height="7" rx="1" />
+        <path d="M14 14h3v3h-3zM18 18h3v3h-3zM14 20h1M20 14v1" />
+      </svg>
+      Войти по QR-коду
+    </Button>
+  );
+}
 
 function TelegramLoginBlock({
   disabled,
@@ -537,7 +703,7 @@ export function LoginPage({ onLogin }: { onLogin: (me: MeOut) => void }) {
           <p className="text-sm text-muted">{SUBTITLE[mode]}</p>
         </div>
 
-        {mode === 'login' && (iosWebAuth || passkeyAvailable || telegramLogin) && (
+        {mode === 'login' && (
           <div className="mb-5 space-y-3">
             {(iosWebAuth || passkeyAvailable) && (
               <Button
@@ -575,6 +741,15 @@ export function LoginPage({ onLogin }: { onLogin: (me: MeOut) => void }) {
                 onError={setError}
               />
             )}
+            <QrLoginBlock
+              disabled={busy || passkeyBusy}
+              onCancelConditional={() => {
+                conditionalAbort.current?.abort();
+                conditionalAbort.current = null;
+              }}
+              onApproved={finishLogin}
+              onError={setError}
+            />
             <div className="flex items-center gap-3 text-xs text-dim">
               <span className="h-px flex-1 bg-line" />
               <span>или логин и пароль</span>

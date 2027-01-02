@@ -14,8 +14,10 @@ import asyncio
 import base64
 import gc
 import importlib
+import importlib.util
 import json
 import logging
+import math
 import re
 import tempfile
 import time
@@ -43,7 +45,7 @@ from .vocal_align import (
 from .vocal_models import (
     ROFORMER_MODEL,
     ROFORMER_SR,
-    force_align_mms,
+    force_align_mms_curves,
     load_mms_fa,
     load_roformer,
     separate_vocals_roformer,
@@ -136,13 +138,48 @@ async def decode_stereo(path: Path, *, sr: int = DEMUCS_SR, max_s: float = MAX_V
     return raw[:n].reshape(-1, 2).T.copy()
 
 
-def _resample_linear(mono: np.ndarray, src_sr: int, dst_sr: int) -> np.ndarray:
+def _resample_sinc(mono: np.ndarray, src_sr: int, dst_sr: int) -> np.ndarray:
+    """Anti-aliased sinc resampler (`44.1 kHz -> 16 kHz`) preventing >8 kHz sibilants from folding back."""
     if src_sr == dst_sr or len(mono) == 0:
         return mono.astype(np.float32, copy=False)
-    dst_len = max(1, round(len(mono) * dst_sr / src_sr))
-    xp = np.linspace(0.0, 1.0, len(mono), endpoint=False)
-    x = np.linspace(0.0, 1.0, dst_len, endpoint=False)
-    return np.interp(x, xp, mono).astype(np.float32)
+    x = mono.astype(np.float32, copy=False)
+    if importlib.util.find_spec("torch") is not None and importlib.util.find_spec("torchaudio") is not None:
+        torch = importlib.import_module("torch")
+        ta_func = importlib.import_module("torchaudio.functional")
+        wav = torch.from_numpy(x).unsqueeze(0)
+        out = ta_func.resample(
+            wav,
+            src_sr,
+            dst_sr,
+            lowpass_filter_width=16,
+            rolloff=0.90,
+            resampling_method="sinc_interp_hann",
+        )
+        return out[0].numpy().astype(np.float32, copy=False)
+    if importlib.util.find_spec("scipy") is not None:
+        sp_sig = importlib.import_module("scipy.signal")
+        g = math.gcd(src_sr, dst_sr)
+        return np.asarray(sp_sig.resample_poly(x, dst_sr // g, src_sr // g), dtype=np.float32)
+    # Pure-NumPy band-limited Fourier resampler for lightweight CPU test environments without torch/scipy.
+    src_len = len(x)
+    dst_len = max(1, round(src_len * dst_sr / src_sr))
+    spec = np.fft.rfft(x.astype(np.float64))
+    freqs = np.fft.rfftfreq(src_len, d=1.0 / src_sr)
+    nyq = 0.5 * min(src_sr, dst_sr)
+    f_pass = 0.85 * nyq
+    f_stop = 0.96 * nyq
+    gain = np.ones_like(freqs)
+    band = (freqs > f_pass) & (freqs < f_stop)
+    gain[band] = 0.5 * (1.0 + np.cos(np.pi * (freqs[band] - f_pass) / max(1e-9, f_stop - f_pass)))
+    gain[freqs >= f_stop] = 0.0
+    spec *= gain
+    dst_bins = dst_len // 2 + 1
+    if len(spec) >= dst_bins:
+        spec_out = spec[:dst_bins]
+    else:
+        spec_out = np.zeros(dst_bins, dtype=spec.dtype)
+        spec_out[: len(spec)] = spec
+    return (np.fft.irfft(spec_out, n=dst_len) * (dst_len / src_len)).astype(np.float32)
 
 
 def _compute_vocal_ratio(mix_mono: np.ndarray, vocal_mono: np.ndarray) -> float:
@@ -420,7 +457,7 @@ class VocalEngine:
                         seg_voc_44k = separate_vocals_roformer(seg_stereo, roformer, chunk_size, device)
                         mix_chunks.append(seg_stereo.mean(axis=0))
                         voc_chunks.append(seg_voc_44k)
-                        seg_voc_16k = _resample_linear(seg_voc_44k, DEMUCS_SR, WHISPER_SR)
+                        seg_voc_16k = _resample_sinc(seg_voc_44k, DEMUCS_SR, WHISPER_SR)
                         d0 = max(0, round(s0 * WHISPER_SR / DEMUCS_SR))
                         d1 = min(total_16k, d0 + len(seg_voc_16k))
                         vocal_16k[d0:d1] = seg_voc_16k[: d1 - d0]
@@ -457,17 +494,26 @@ class VocalEngine:
                     ),
                 )
 
-            def run_gpu() -> tuple[float, np.ndarray, list[WordStamp], str | None, list[tuple[int, int]] | None, TrimSpan | None]:
+            def run_gpu() -> tuple[
+                float,
+                np.ndarray,
+                list[WordStamp],
+                str | None,
+                list[tuple[int, int]] | None,
+                list[list[list[int]] | None] | None,
+                TrimSpan | None,
+            ]:
                 roformer, chunk_size, asr, mms_bundle, device = self._ensure_loaded()
                 vocal_44k = separate_vocals_roformer(stereo, roformer, chunk_size, device)
                 mix_mono = stereo.mean(axis=0)
                 ratio = _compute_vocal_ratio(mix_mono, vocal_44k)
-                vocal_16k = _resample_linear(vocal_44k, DEMUCS_SR, WHISPER_SR)
+                vocal_16k = _resample_sinc(vocal_44k, DEMUCS_SR, WHISPER_SR)
                 if ratio < VOCAL_RATIO_INSTRUMENTAL:
-                    return ratio, vocal_16k, [], None, None, None
+                    return ratio, vocal_16k, [], None, None, None, None
                 words, lang = self._transcribe_sync(vocal_16k, asr, language, lyrics_lines=lyrics_lines)
                 trim: TrimSpan | None = None
                 forced_spans: list[tuple[int, int]] | None = None
+                forced_curves: list[list[list[int]] | None] | None = None
                 if lyrics_lines:
                     trim = detect_trimmed_slice(
                         lyrics_lines, words, vocal_mono=vocal_16k, sr=WHISPER_SR,
@@ -489,10 +535,11 @@ class VocalEngine:
                         )
                         s0 = max(0, min(len(vocal_16k), int(crop_start_ms * WHISPER_SR / 1000)))
                         s1 = max(s0, min(len(vocal_16k), int(crop_end_ms * WHISPER_SR / 1000)))
-                        raw_spans = force_align_mms(vocal_16k[s0:s1], active_lines, mms_bundle, device)
-                        if raw_spans is not None:
+                        raw_aligned = force_align_mms_curves(vocal_16k[s0:s1], active_lines, mms_bundle, device)
+                        if raw_aligned is not None:
                             shift_ms = round(s0 * 1000.0 / WHISPER_SR)
-                            forced_spans = [(st + shift_ms, en + shift_ms) for st, en in raw_spans]
+                            forced_spans = [(st + shift_ms, en + shift_ms) for st, en, _curve in raw_aligned]
+                            forced_curves = [curve for _st, _en, curve in raw_aligned]
                 # Calibrate CTranslate2's cached allocator footprint once after its first real run.
                 if device == "cuda" and not self._ct2_calibrated and self._baseline_other_mb is not None:
                     st_now = gpu_status()
@@ -500,10 +547,10 @@ class VocalEngine:
                         est_ct2 = st_now.used_mb - self._baseline_other_mb - own_gpu_mb()
                         self._ct2_vram_mb = max(self._ct2_vram_mb, min(4500, max(0, est_ct2)))
                         self._ct2_calibrated = True
-                return ratio, vocal_16k, words, lang, forced_spans, trim
+                return ratio, vocal_16k, words, lang, forced_spans, forced_curves, trim
 
             try:
-                ratio, vocal_16k, words, lang, forced_spans, trim = await asyncio.to_thread(run_gpu)
+                ratio, vocal_16k, words, lang, forced_spans, forced_curves, trim = await asyncio.to_thread(run_gpu)
             finally:
                 self._last_used = time.monotonic()
             self._last_used = time.monotonic()
@@ -527,6 +574,7 @@ class VocalEngine:
             sr=WHISPER_SR,
             watch_words=set(watch_words or []),
             forced_spans=forced_spans,
+            forced_curves=forced_curves,
             trim=trim,
             expected_duration_ms=expected_duration_ms,
         )

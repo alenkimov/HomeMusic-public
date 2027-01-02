@@ -354,6 +354,257 @@
     }
    }
   },
+  "/api/auth/sessions": {
+   "get": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "List Sessions",
+    "operationId": "list_sessions_api_auth_sessions_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SessionsListOut"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/auth/sessions/ttl": {
+   "put": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "Set Sessions Idle Ttl",
+    "operationId": "set_sessions_idle_ttl_api_auth_sessions_ttl_put",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SessionIdleTtlIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SessionsListOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/auth/sessions/{session_key}": {
+   "delete": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "Revoke Session",
+    "operationId": "revoke_session_api_auth_sessions__session_key__delete",
+    "parameters": [
+     {
+      "name": "session_key",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Session Key"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SessionsListOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/auth/qr/start": {
+   "post": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "Qr Login Start",
+    "operationId": "qr_login_start_api_auth_qr_start_post",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/QrLoginStartOut"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/auth/qr/poll": {
+   "post": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "Qr Login Poll",
+    "operationId": "qr_login_poll_api_auth_qr_poll_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/QrLoginPollIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/QrLoginPollOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/auth/qr/inspect": {
+   "get": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "Qr Login Inspect",
+    "operationId": "qr_login_inspect_api_auth_qr_inspect_get",
+    "parameters": [
+     {
+      "name": "code",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 1024,
+       "title": "Code"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/QrLoginInspectOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/auth/qr/approve": {
+   "post": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "Qr Login Approve",
+    "operationId": "qr_login_approve_api_auth_qr_approve_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/QrLoginApproveIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/QrLoginApproveOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/auth/sessions/revoke-others": {
    "post": {
     "tags": [
@@ -15875,7 +16126,7 @@
      "lyrics"
     ],
     "summary": "Analyze Vocal Now",
-    "description": "Run GPU vocal analysis (Demucs + Whisper + alignment + audio censor detection) on one track right now.",
+    "description": "Run GPU vocal analysis (BS-RoFormer + MMS_FA + alignment + audio censor detection) on one track right now.",
     "operationId": "analyze_vocal_now_api_lyrics_analyze_vocal_post",
     "parameters": [
      {
@@ -20492,7 +20743,7 @@
      "reports"
     ],
     "summary": "Create Report",
-    "description": "Any listener can flag a broken/censored file, wrong lyrics, or wrong metadata.",
+    "description": "Any listener can flag a broken/censored file, karaoke desync, wrong lyrics, or wrong metadata.",
     "operationId": "create_report_api_reports_post",
     "requestBody": {
      "required": true,
@@ -43117,6 +43368,17 @@
       ],
       "title": "Variant Id"
      },
+     "timing_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Timing Id"
+     },
      "kind": {
       "type": "string",
       "enum": [
@@ -43218,6 +43480,7 @@
     "required": [
      "track_id",
      "variant_id",
+     "timing_id",
      "kind",
      "source",
      "source_title",
@@ -43448,6 +43711,30 @@
       "type": "boolean",
       "title": "Part",
       "default": false
+     },
+     "curve": {
+      "anyOf": [
+       {
+        "items": {
+         "prefixItems": [
+          {
+           "type": "integer"
+          },
+          {
+           "type": "integer"
+          }
+         ],
+         "type": "array",
+         "maxItems": 2,
+         "minItems": 2
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Curve"
      }
     },
     "type": "object",
@@ -43455,7 +43742,8 @@
      "t",
      "text",
      "end",
-     "part"
+     "part",
+     "curve"
     ],
     "title": "LyricsWord"
    },
@@ -49667,6 +49955,178 @@
     ],
     "title": "PublicStatusOut"
    },
+   "QrLoginApproveIn": {
+    "properties": {
+     "code": {
+      "type": "string",
+      "maxLength": 1024,
+      "title": "Code"
+     },
+     "approve": {
+      "type": "boolean",
+      "title": "Approve",
+      "default": true
+     }
+    },
+    "type": "object",
+    "required": [
+     "code"
+    ],
+    "title": "QrLoginApproveIn"
+   },
+   "QrLoginApproveOut": {
+    "properties": {
+     "status": {
+      "type": "string",
+      "enum": [
+       "approved",
+       "rejected"
+      ],
+      "title": "Status"
+     }
+    },
+    "type": "object",
+    "required": [
+     "status"
+    ],
+    "title": "QrLoginApproveOut"
+   },
+   "QrLoginInspectOut": {
+    "properties": {
+     "valid": {
+      "type": "boolean",
+      "title": "Valid"
+     },
+     "device_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Device Name"
+     },
+     "client_label": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Client Label"
+     },
+     "location_label": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Location Label"
+     },
+     "expires_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Expires At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "valid",
+     "device_name",
+     "client_label",
+     "location_label",
+     "expires_at"
+    ],
+    "title": "QrLoginInspectOut"
+   },
+   "QrLoginPollIn": {
+    "properties": {
+     "poll_token": {
+      "type": "string",
+      "maxLength": 128,
+      "minLength": 16,
+      "title": "Poll Token"
+     }
+    },
+    "type": "object",
+    "required": [
+     "poll_token"
+    ],
+    "title": "QrLoginPollIn"
+   },
+   "QrLoginPollOut": {
+    "properties": {
+     "status": {
+      "type": "string",
+      "enum": [
+       "pending",
+       "approved",
+       "rejected",
+       "expired"
+      ],
+      "title": "Status"
+     },
+     "username": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Username"
+     }
+    },
+    "type": "object",
+    "required": [
+     "status",
+     "username"
+    ],
+    "title": "QrLoginPollOut"
+   },
+   "QrLoginStartOut": {
+    "properties": {
+     "poll_token": {
+      "type": "string",
+      "title": "Poll Token"
+     },
+     "qr_code": {
+      "type": "string",
+      "title": "Qr Code"
+     },
+     "qr_url": {
+      "type": "string",
+      "title": "Qr Url"
+     },
+     "expires_in": {
+      "type": "integer",
+      "title": "Expires In"
+     }
+    },
+    "type": "object",
+    "required": [
+     "poll_token",
+     "qr_code",
+     "qr_url",
+     "expires_in"
+    ],
+    "title": "QrLoginStartOut"
+   },
    "QualityIn": {
     "properties": {
      "track_ids": {
@@ -51216,6 +51676,100 @@
     ],
     "title": "RemovedOut"
    },
+   "ReportContextIn": {
+    "properties": {
+     "scope": {
+      "type": "string",
+      "enum": [
+       "line",
+       "full"
+      ],
+      "title": "Scope",
+      "default": "full"
+     },
+     "line_index": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Line Index"
+     },
+     "line_text": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 240
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Line Text"
+     },
+     "line_ms": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Line Ms"
+     },
+     "audio_ms": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Audio Ms"
+     },
+     "source": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 40
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Source"
+     },
+     "timing_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Timing Id"
+     },
+     "offset_ms": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Offset Ms"
+     }
+    },
+    "type": "object",
+    "title": "ReportContextIn"
+   },
    "ReportDecisionIn": {
     "properties": {
      "note": {
@@ -51243,6 +51797,12 @@
      "reason": {
       "type": "string",
       "enum": [
+       "bad_file",
+       "censored",
+       "wrong_lyrics",
+       "lyrics_desync",
+       "wrong_meta",
+       "other",
        "wrong_audio",
        "bad_quality",
        "bad_lyrics",
@@ -51261,6 +51821,16 @@
        }
       ],
       "title": "Comment"
+     },
+     "context": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ReportContextIn"
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "type": "object",
@@ -51283,6 +51853,12 @@
      "reason": {
       "type": "string",
       "enum": [
+       "bad_file",
+       "censored",
+       "wrong_lyrics",
+       "lyrics_desync",
+       "wrong_meta",
+       "other",
        "wrong_audio",
        "bad_quality",
        "bad_lyrics",
@@ -51304,6 +51880,18 @@
        }
       ],
       "title": "Comment"
+     },
+     "context": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Context"
      },
      "status": {
       "type": "string",
@@ -51412,6 +52000,7 @@
      "reason",
      "reason_label",
      "comment",
+     "context",
      "status",
      "reporter_id",
      "reporter_name",
@@ -52923,6 +53512,141 @@
      "checks"
     ],
     "title": "ServiceStateOut"
+   },
+   "SessionIdleTtlIn": {
+    "properties": {
+     "idle_days": {
+      "type": "integer",
+      "enum": [
+       7,
+       30,
+       90,
+       180,
+       365
+      ],
+      "title": "Idle Days"
+     }
+    },
+    "type": "object",
+    "required": [
+     "idle_days"
+    ],
+    "title": "SessionIdleTtlIn"
+   },
+   "SessionItemOut": {
+    "properties": {
+     "session_key": {
+      "type": "string",
+      "title": "Session Key"
+     },
+     "platform": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Platform"
+     },
+     "device_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Device Name"
+     },
+     "client_label": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Client Label"
+     },
+     "location_label": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Location Label"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "last_seen_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Last Seen At"
+     },
+     "is_online": {
+      "type": "boolean",
+      "title": "Is Online"
+     },
+     "is_current": {
+      "type": "boolean",
+      "title": "Is Current"
+     }
+    },
+    "type": "object",
+    "required": [
+     "session_key",
+     "platform",
+     "device_name",
+     "client_label",
+     "location_label",
+     "created_at",
+     "last_seen_at",
+     "is_online",
+     "is_current"
+    ],
+    "title": "SessionItemOut"
+   },
+   "SessionsListOut": {
+    "properties": {
+     "idle_days": {
+      "type": "integer",
+      "title": "Idle Days"
+     },
+     "current": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/SessionItemOut"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "others": {
+      "items": {
+       "$ref": "#/components/schemas/SessionItemOut"
+      },
+      "type": "array",
+      "title": "Others"
+     }
+    },
+    "type": "object",
+    "required": [
+     "idle_days",
+     "current",
+     "others"
+    ],
+    "title": "SessionsListOut"
    },
    "SettingsIn": {
     "properties": {

@@ -59,6 +59,16 @@ export type ApiTokenCreateIn = Schemas['ApiTokenCreateIn'];
 export type ApiTokenOut = Schemas['ApiTokenOut'];
 export type ApiTokenCreatedOut = Schemas['ApiTokenCreatedOut'];
 
+export type SessionPlatform = 'ios' | 'android' | 'windows' | 'macos' | 'linux' | 'web';
+export type SessionIdleDays = 7 | 30 | 90 | 180 | 365;
+export type SessionItemOut = Schemas['SessionItemOut'];
+export type SessionsListOut = Schemas['SessionsListOut'];
+export type QrLoginStartOut = Schemas['QrLoginStartOut'];
+export type QrLoginPollOut = Schemas['QrLoginPollOut'];
+export type QrLoginInspectOut = Schemas['QrLoginInspectOut'];
+export type QrLoginApproveIn = Schemas['QrLoginApproveIn'];
+export type QrLoginApproveOut = Schemas['QrLoginApproveOut'];
+
 // --- admin ---------------------------------------------------------------------------------
 
 export type InviteIn = Schemas['InviteIn'];

@@ -68,15 +68,32 @@ def parse_ttml_time(raw: str | None) -> int | None:
     return round(total * 1000)
 
 
-def _is_opposite_agent(agent_id: str | None) -> bool:
+def _group_agents(root: ET.Element) -> set[str]:
+    groups: set[str] = set()
+    for el in root.iter():
+        if _strip_ns(el.tag) != "agent":
+            continue
+        if (_attr(el, "type") or "").strip().lower() != "group":
+            continue
+        aid = (_attr(el, "id") or "").strip().lower()
+        if aid:
+            groups.add(aid)
+    return groups
+
+
+def _is_opposite_agent(agent_id: str | None, group_agents: set[str] | None = None) -> bool:
     if not agent_id:
         return False
     a = agent_id.strip().lower()
+    if (group_agents and a in group_agents) or a in ("v1000", "group", "all", "both"):
+        return False
     if a in ("v2", "v2000", "v4", "v6"):
         return True
     if a.startswith("v") and a[1:].isdigit():
         num = int(a[1:])
-        return num >= 2 and num < 1000 and num % 2 == 0
+        if num >= 1000:
+            return False
+        return num >= 2 and num % 2 == 0
     return False
 
 
@@ -109,14 +126,21 @@ def _finalize_words(raw_words: list[tuple[int, int | None, str, bool]]) -> tuple
     return words, text
 
 
-def _build_bg_entry(bg_raw: list[tuple[int, int | None, str, bool]]) -> Line | None:
+def _build_bg_entry(
+    bg_raw: list[tuple[int, int | None, str, bool]],
+    *,
+    explicit_end: int | None = None,
+) -> Line | None:
     if not bg_raw:
         return None
     bg_words, bg_text = _finalize_words(bg_raw)
     if not bg_text:
         return None
-    bg_entry: Line = {"t": bg_words[0]["t"], "text": bg_text}
+    start = bg_words[0]["t"]
+    bg_entry: Line = {"t": start, "text": bg_text}
     bg_ends = [e for w in bg_words if isinstance(e := w.get("end"), int)]
+    if explicit_end is not None and isinstance(start, int) and explicit_end > start:
+        bg_ends.append(explicit_end)
     if bg_ends:
         bg_entry["end"] = max(bg_ends)
     if len(bg_words) > 1 or any(w.get("end") for w in bg_words):
@@ -124,46 +148,127 @@ def _build_bg_entry(bg_raw: list[tuple[int, int | None, str, bool]]) -> Line | N
     return bg_entry
 
 
-def _extract_ttml_spans(parent: ET.Element) -> tuple[list[tuple[int, int | None, str, bool]], list[Line]]:
-    """Extract timed lead spans and nested `<span ttm:role='x-bg'>` background groups from a TTML `<p>`."""
-    lead_raw: list[tuple[int, int | None, str, bool]] = []
-    bg_groups: list[Line] = []
+def _is_punct_only(text: str) -> bool:
+    return bool(text) and not any(ch.isalnum() for ch in text)
 
+
+def _text_without_roles(elem: ET.Element, skip_roles: set[str]) -> str:
+    parts: list[str] = []
+    if elem.text:
+        parts.append(elem.text)
+    for sub in elem:
+        sub_role = (_attr(sub, "role") or "").strip().lower()
+        if _strip_ns(sub.tag) != "span" or sub_role not in skip_roles:
+            parts.append(_text_without_roles(sub, skip_roles))
+        if sub.tail:
+            parts.append(sub.tail)
+    return "".join(parts)
+
+
+def _extract_mixed_spans(
+    elem: ET.Element,
+    *,
+    parent_begin: int | None,
+    parent_end: int | None,
+    skip_roles: set[str],
+) -> list[tuple[int, int | None, str, bool]]:
+    """Extract timed `<span>` children while preserving word-bearing direct text (`elem.text`, `child.tail`)
+    and attaching punctuation-only tails to the preceding timed word."""
+    items: list[tuple[str, int | None, int | None, str, bool]] = []
+    # ("span", begin, end, text, has_space_after) | ("text", None, None, text, has_space_after)
+    if elem.text and elem.text.strip():
+        items.append(("text", None, None, elem.text, elem.text.endswith((" ", "\t"))))
+
+    has_timed_span = False
+    for child in elem:
+        if _strip_ns(child.tag) == "span":
+            role = (_attr(child, "role") or "").strip().lower()
+            if role not in skip_roles:
+                st = parse_ttml_time(_attr(child, "begin"))
+                en = parse_ttml_time(_attr(child, "end"))
+                txt = _text_without_roles(child, skip_roles)
+                if st is not None and txt.strip():
+                    has_timed_span = True
+                    has_space = (
+                        bool(child.tail and child.tail[0].isspace())
+                        or txt.endswith((" ", "\t"))
+                    )
+                    items.append(("span", st, en, txt, has_space))
+                elif txt.strip():
+                    items.append(("text", None, None, txt, txt.endswith((" ", "\t"))))
+        if child.tail and child.tail.strip():
+            items.append(("text", None, None, child.tail, child.tail.endswith((" ", "\t"))))
+
+    if not has_timed_span:
+        return []
+
+    raw: list[tuple[int, int | None, str, bool]] = []
+    leading_punct = ""
+    for idx, (kind, st, en, txt, space_after) in enumerate(items):
+        if kind == "span" and st is not None:
+            merged_txt = f"{leading_punct}{txt.lstrip()}" if leading_punct else txt
+            leading_punct = ""
+            raw.append((st, en, merged_txt, space_after))
+            continue
+        stripped = txt.strip()
+        if not stripped:
+            continue
+        if _is_punct_only(stripped):
+            if raw:
+                pt, pe, ptxt, _ = raw[-1]
+                raw[-1] = (pt, pe, f"{ptxt.rstrip()}{stripped}", space_after)
+            else:
+                leading_punct = f"{leading_punct}{stripped}"
+            continue
+        prev_t = next((r[1] if r[1] is not None else r[0] for r in reversed(raw)), None)
+        next_t = next((it[1] for it in items[idx + 1 :] if it[0] == "span" and it[1] is not None), None)
+        est_start = prev_t if prev_t is not None else parent_begin
+        if est_start is None:
+            est_start = max(0, next_t - 350) if next_t is not None else 0
+        est_end = next_t if (next_t is not None and next_t > est_start) else (
+            parent_end if (parent_end is not None and parent_end > est_start) else None
+        )
+        raw.append((est_start, est_end, stripped, space_after))
+    return raw
+
+
+def _extract_ttml_spans(
+    parent: ET.Element,
+    *,
+    parent_begin: int | None = None,
+    parent_end: int | None = None,
+) -> tuple[list[tuple[int, int | None, str, bool]], list[Line]]:
+    """Extract timed lead spans (plus mixed direct text) and nested `<span ttm:role='x-bg'>` groups from `<p>`."""
+    bg_groups: list[Line] = []
+    lead_raw = _extract_mixed_spans(
+        parent,
+        parent_begin=parent_begin,
+        parent_end=parent_end,
+        skip_roles={"x-bg", "x-translation", "x-roman"},
+    )
     for child in parent:
         if _strip_ns(child.tag) != "span":
             continue
         role = (_attr(child, "role") or "").strip().lower()
-        if role == "x-bg":
-            bg_raw: list[tuple[int, int | None, str, bool]] = []
-            for sub in child:
-                if _strip_ns(sub.tag) != "span":
-                    continue
-                st = parse_ttml_time(_attr(sub, "begin"))
-                en = parse_ttml_time(_attr(sub, "end"))
-                txt = "".join(sub.itertext())
-                if st is not None and txt.strip():
-                    has_space = bool(sub.tail and sub.tail.strip() == "" and len(sub.tail) > 0) or txt.endswith((" ", "\t"))
-                    bg_raw.append((st, en, txt, has_space))
-            if (bg_entry := _build_bg_entry(bg_raw)) is not None:
-                bg_groups.append(bg_entry)
-            else:
-                st = parse_ttml_time(_attr(child, "begin"))
-                en = parse_ttml_time(_attr(child, "end"))
-                txt = _MULTI_SPACE_RE.sub(" ", "".join(child.itertext())).strip()
-                if st is not None and txt:
-                    bg_entry_plain: Line = {"t": st, "text": txt}
-                    if en is not None and en > st:
-                        bg_entry_plain["end"] = en
-                    bg_groups.append(bg_entry_plain)
+        if role != "x-bg":
             continue
-        if role in ("x-translation", "x-roman"):
-            continue
-        st = parse_ttml_time(_attr(child, "begin"))
-        en = parse_ttml_time(_attr(child, "end"))
-        txt = "".join(child.itertext())
-        if st is not None and txt.strip():
-            has_space = bool(child.tail and child.tail.strip() == "" and len(child.tail) > 0) or txt.endswith((" ", "\t"))
-            lead_raw.append((st, en, txt, has_space))
+        bg_begin = parse_ttml_time(_attr(child, "begin"))
+        bg_end = parse_ttml_time(_attr(child, "end"))
+        bg_raw = _extract_mixed_spans(
+            child,
+            parent_begin=bg_begin if bg_begin is not None else parent_begin,
+            parent_end=bg_end if bg_end is not None else parent_end,
+            skip_roles={"x-translation", "x-roman"},
+        )
+        if (bg_entry := _build_bg_entry(bg_raw, explicit_end=bg_end)) is not None:
+            bg_groups.append(bg_entry)
+        else:
+            txt = _MULTI_SPACE_RE.sub(" ", "".join(child.itertext())).strip()
+            if bg_begin is not None and txt:
+                bg_entry_plain: Line = {"t": bg_begin, "text": txt}
+                if bg_end is not None and bg_end > bg_begin:
+                    bg_entry_plain["end"] = bg_end
+                bg_groups.append(bg_entry_plain)
 
     return lead_raw, bg_groups
 
@@ -180,6 +285,7 @@ def parse_ttml(xml_text: str) -> list[Line]:
     body = next((el for el in root.iter() if _strip_ns(el.tag) == "body"), None)
     if body is None:
         return []
+    group_agents = _group_agents(root)
     body_agent = _attr(body, "agent")
 
     out: list[Line] = []
@@ -194,9 +300,9 @@ def parse_ttml(xml_text: str) -> list[Line]:
             p_begin = parse_ttml_time(_attr(p, "begin"))
             p_end = parse_ttml_time(_attr(p, "end"))
             p_agent = _attr(p, "agent") or div_agent
-            opposite = _is_opposite_agent(p_agent)
+            opposite = _is_opposite_agent(p_agent, group_agents)
 
-            lead_raw, bg_groups = _extract_ttml_spans(p)
+            lead_raw, bg_groups = _extract_ttml_spans(p, parent_begin=p_begin, parent_end=p_end)
             if lead_raw:
                 words, text = _finalize_words(lead_raw)
                 t = p_begin if p_begin is not None else (words[0]["t"] if isinstance(words[0]["t"], int) else None)

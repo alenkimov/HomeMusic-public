@@ -18,7 +18,7 @@ import { useSession } from '../lib/session';
 import { Link, matchPath, navigate, useRoute } from '../lib/router';
 import { useMarkActions } from './LibraryMarks';
 import { Icon } from './Icon';
-import { Button, Cover, cx, IconButton, PlayingBars, Sheet } from './ui';
+import { Button, buttonClass, Cover, cx, Empty, IconButton, PlayingBars, Sheet } from './ui';
 import { toggle, useListen } from '../lib/listen';
 import { menuAtButton } from './ContextMenu';
 import { attempt } from '../lib/ui';
@@ -117,22 +117,28 @@ function albumPlayLoader(path: string, visitKey: string) {
 
 type Row = MarkTarget & { playlist?: PlaylistOut; pinned?: boolean };
 
-function RowDetails({ row }: { row: Row }) {
+function RowDetails({ row, showKind = false }: { row: Row; showKind?: boolean }) {
   const fixed = row.path === '/liked';
   const p = row.playlist;
   const count = p && p.song_count + (p.pending_count ?? 0);
+  const subtitle = showKind
+    ? row.kind === 'playlist'
+      ? (count != null ? `Плейлист · ${tracksWord(count)}` : 'Плейлист')
+      : (row.artist ? `Альбом · ${row.artist}` : 'Альбом')
+    : (count != null ? tracksWord(count) : row.artist);
   return <span className="flex items-center gap-1 text-xs text-muted">
     {fixed ? <span role="img" aria-label="Всегда закреплено" title="Всегда закреплено" className="shrink-0 text-muted">
       <Icon name="pin" size={13} filled />
     </span> : row.pinned && <Icon name="pin" size={13} filled className="shrink-0 text-accent" />}
     {row.kind === 'playlist' && <DownloadedPlaylist path={row.path} count={count} />}
-    {fixed ? <LikedCount /> : <span className="truncate">{count != null ? tracksWord(count) : row.artist}</span>}
+    {fixed ? <LikedCount prefix={showKind ? 'Плейлист' : undefined} /> : <span className="truncate">{subtitle}</span>}
   </span>;
 }
 
-function LikedCount() {
+function LikedCount({ prefix }: { prefix?: string }) {
   const count = useLikedCount();
-  return count == null ? null : <span className="truncate">{tracksWord(count)}</span>;
+  if (count == null) return prefix ? <span className="truncate">{prefix}</span> : null;
+  return <span className="truncate">{prefix ? `${prefix} · ${tracksWord(count)}` : tracksWord(count)}</span>;
 }
 
 const likedRow: Row = { kind: 'playlist', path: '/liked', title: 'Любимое' };
@@ -155,7 +161,7 @@ function matchesPlayback(activeListId: string | null, activePage: string, listId
 }
 
 // Outside the sortable list so the fixed row never enters pin limits or drag offsets.
-function LikedPlaylist({ compact, active }: { compact?: boolean; active: boolean }) {
+function LikedPlaylist({ compact, active, showKind = false }: { compact?: boolean; active: boolean; showKind?: boolean }) {
   const activeListId = useListen((s) => (s.track ? s.listId : null));
   const activePage = useListen((s) => (s.track ? s.page : ''));
   const playingPhase = useListen((s) => s.phase === 'playing');
@@ -172,7 +178,7 @@ function LikedPlaylist({ compact, active }: { compact?: boolean; active: boolean
           {current && <PlayingBars on={playingPhase} />}
           <span data-menu-title className={cx('min-w-0 truncate font-medium', current && 'text-accent')}>Любимое</span>
         </span>
-        <RowDetails row={likedRow} />
+        <RowDetails row={likedRow} showKind={showKind} />
       </span>
     </Link>
     {compact && <PlayOver name="Любимое" context="liked" listId={likedListId()} page="/liked"
@@ -247,8 +253,267 @@ function useOrderedLibraryRows({
   return { ordered, rows, pins, reorder, visitKey };
 }
 
-export function LibraryList({ kind, lists, compact, pinnedOnly }: {
-  kind: Row['kind']; lists?: PlaylistOut[]; compact?: boolean; pinnedOnly?: boolean;
+function LibraryCollectionRow({
+  row,
+  compact,
+  showKind,
+  active,
+  current,
+  playingPhase,
+  height,
+  drag,
+  offset,
+  isDragged,
+  movable,
+  pinIndex,
+  visitKey,
+  onMoveKey,
+}: {
+  row: Row;
+  compact?: boolean;
+  showKind?: boolean;
+  active: boolean;
+  current: boolean;
+  playingPhase: boolean;
+  height: number;
+  drag: boolean;
+  offset: number;
+  isDragged: boolean;
+  movable: boolean;
+  pinIndex?: number;
+  visitKey: string;
+  onMoveKey?: (dir: -1 | 1) => void;
+}) {
+  const p = row.playlist;
+  const listId = rowListId(row);
+  const body = (
+    <>
+      <span data-menu-cover className={cx('shrink-0', movable && 'touch-none')}>
+        <Cover src={row.cover || null} size={compact ? 36 : 44} icon={row.kind === 'album' ? 'disc' : 'playlist'} />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="flex min-w-0 items-center gap-1.5">
+          {current && <PlayingBars on={playingPhase} />}
+          <span data-menu-title className={cx('min-w-0 truncate font-medium', current && 'text-accent')}>{row.title}</span>
+        </span>
+        <RowDetails row={row} showKind={showKind} />
+      </span>
+    </>
+  );
+  return (
+    <div
+      {...(p ? playlistMenuProps(p) : mediaMenuProps(row))}
+      data-pin-index={pinIndex}
+      style={{
+        height,
+        transform: offset
+          ? `translateY(${offset}px)${isDragged ? ' scale(1.015)' : ''}`
+          : isDragged
+            ? 'scale(1.015)'
+            : undefined,
+      }}
+      className={cx(
+        'group relative flex select-none items-center rounded-lg text-sm transition-colors duration-150',
+        drag ? 'cursor-grabbing [&_*]:cursor-grabbing' : 'cursor-default [&_*]:cursor-default',
+        drag && !isDragged && 'motion-safe:transition-transform',
+        isDragged ? 'z-10 bg-raised shadow-xl ring-1 ring-fg/15' : 'hover:bg-fg/[0.06] active:bg-fg/[0.11]',
+        active && 'bg-fg/[0.08]',
+      )}
+    >
+      <Link
+        draggable={false}
+        to={row.path}
+        aria-current={active ? 'page' : undefined}
+        className="flex min-w-0 flex-1 items-center gap-3 self-stretch px-3"
+        title={movable ? row.title + ' · Перетащите или используйте Alt + ↑ ↓' : row.title}
+        aria-keyshortcuts={movable ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
+        onKeyDown={(e) => {
+          if (!movable || !onMoveKey || !e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+          e.preventDefault();
+          e.stopPropagation();
+          onMoveKey(e.key === 'ArrowUp' ? -1 : 1);
+        }}
+      >
+        {body}
+      </Link>
+      {p && !compact && (
+        <IconButton
+          icon="more"
+          size={20}
+          label={'Меню ' + row.title}
+          onClick={(e) => openPlaylistMenu(p, menuAtButton(e.currentTarget))}
+        />
+      )}
+      {compact && p && p.song_count > 0 && (
+        <PlayOver
+          name={p.name}
+          context="playlist"
+          listId={listId}
+          page={row.path}
+          load={async () => {
+            visit(visitKey, row.path);
+            if (!hubReachable()) {
+              const local = keptListTracks(`playlist:${p.id}`);
+              if (local.length) return local;
+              const cached = queryClient.getQueryData<PlaylistPageOut>(qk.library.playlist(p.id))?.tracks
+                ?? ((await readLast(`playlist:${p.id}`)) as PlaylistPageOut | undefined)?.tracks;
+              if (cached?.length) return cached;
+            }
+            return (await queryClient.ensureQueryData({ queryKey: qk.library.playlist(p.id), queryFn: ({ signal }) => api.playlist(p.id, signal), revalidateIfStale: true })).tracks;
+          }}
+        />
+      )}
+      {compact && row.kind === 'album' && (() => {
+        const load = albumPlayLoader(row.path, visitKey);
+        return load ? <PlayOver name={row.title} context="album" listId={listId} page={row.path} load={load} /> : null;
+      })()}
+    </div>
+  );
+}
+
+export function SelectionRow({
+  selection,
+  lists,
+}: {
+  selection: TagSelection;
+  lists?: PlaylistOut[];
+}) {
+  const { path } = useRoute();
+  const activeListId = useListen((s) => (s.track ? s.listId : null));
+  const activePage = useListen((s) => (s.track ? s.page : ''));
+  const playingPhase = useListen((s) => s.phase === 'playing');
+  const to = `/selection/${selection.id}`;
+  const active = path === to;
+  const selId = selectionListId(String(selection.id));
+  const current = (Boolean(selId) && activeListId === selId) || activePage === to;
+  const scopeLabel =
+    selection.scope === 'liked'
+      ? 'Любимое'
+      : selection.scope === 'library'
+        ? 'Вся библиотека'
+        : (lists?.find((p) => `playlist:${p.id}` === selection.scope)?.name ?? 'Плейлист');
+
+  return (
+    <Link
+      draggable={false}
+      to={to}
+      aria-current={active ? 'page' : undefined}
+      className={cx(
+        'flex h-[60px] select-none items-center gap-3 rounded-lg px-3 text-sm transition-colors duration-150',
+        active ? 'bg-fg/[0.08]' : 'hover:bg-fg/[0.06] active:bg-fg/[0.11]',
+      )}
+    >
+      <span className="flex size-11 shrink-0 items-center justify-center rounded-md bg-raised text-accent">
+        <Icon name="filter" size={20} />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="flex min-w-0 items-center gap-1.5">
+          {current && <PlayingBars on={playingPhase} />}
+          <span className={cx('min-w-0 truncate font-medium', current ? 'text-accent' : 'text-fg')}>{selection.name}</span>
+        </span>
+        <span className="block truncate text-xs text-muted">Подборка по тегам · {scopeLabel}</span>
+      </span>
+    </Link>
+  );
+}
+
+export function UnifiedLibraryList({
+  lists,
+  selections,
+}: {
+  lists?: PlaylistOut[];
+  selections?: TagSelection[];
+}) {
+  const { path } = useRoute();
+  const { marks } = useMarkActions();
+  const { me } = useSession();
+  const visitKey = 'library:visits:' + me.id;
+  const albums = useAlbumLinks();
+  const places = useHubQuery({
+    queryKey: qk.library.recent(),
+    queryFn: (s) => api.recentPlaces(s),
+    keep: 'home-recent',
+  });
+  const history = useSyncExternalStore(subscribe, () => {
+    try { return localStorage.getItem(visitKey); } catch { return null; }
+  });
+  const rank = useMemo(() => {
+    const order = new Map<string, number>();
+    for (const p of recent(history)) order.set(p, order.size);
+    for (const p of places.data ?? []) if (!order.has(p.to)) order.set(p.to, order.size);
+    return order;
+  }, [history, places.data]);
+  const activeListId = useListen((s) => (s.track ? s.listId : null));
+  const activePage = useListen((s) => (s.track ? s.page : ''));
+  const playingPhase = useListen((s) => s.phase === 'playing');
+
+  const ordered = useMemo(() => {
+    const playlistByPath = new Map<string, PlaylistOut>();
+    for (const p of lists ?? []) playlistByPath.set('/playlist/' + p.id, p);
+    const albumByAddr = new Map<string, (typeof albums)[number]>();
+    for (const a of albums) albumByAddr.set(albumAddress(a.to), a);
+
+    const rows = new Map<string, Row>();
+    const pinnedPaths: string[] = [];
+    const pinnedAlbumAddrs = new Map<string, string>();
+
+    for (const m of marks) {
+      if (m.kind === 'album') pinnedAlbumAddrs.set(albumAddress(m.path), m.path);
+      if (m.kind === 'playlist') {
+        const p = playlistByPath.get(m.path);
+        rows.set(m.path, p ? { ...m, playlist: p, title: p.name, cover: p.cover_url } : m);
+      } else {
+        const a = albumByAddr.get(albumAddress(m.path));
+        rows.set(m.path, a ? { ...m, title: a.title, artist: a.artist, cover: a.cover } : m);
+      }
+      if (m.pinned) pinnedPaths.push(m.path);
+    }
+    for (const p of lists ?? []) {
+      const itemPath = '/playlist/' + p.id;
+      if (!rows.has(itemPath)) rows.set(itemPath, { path: itemPath, kind: 'playlist', playlist: p, title: p.name, cover: p.cover_url });
+    }
+    for (const a of albums) {
+      const itemPath = pinnedAlbumAddrs.get(albumAddress(a.to)) ?? a.to;
+      if (!rows.has(itemPath)) rows.set(itemPath, { path: itemPath, kind: 'album', title: a.title, artist: a.artist, cover: a.cover });
+    }
+
+    const pinnedSet = new Set(pinnedPaths);
+    const pinned = pinnedPaths.map((p) => rows.get(p)!);
+    const rankOf = (r: Row) => rank.get(r.path) ?? rank.get(albumAddress(r.path)) ?? Infinity;
+    const unpinned = [...rows.values()]
+      .filter((r) => !pinnedSet.has(r.path))
+      .sort((a, b) => rankOf(a) - rankOf(b));
+    return [...pinned, ...unpinned];
+  }, [marks, lists, albums, rank]);
+
+  return (
+    <div>
+      <LikedPlaylist active={path === '/liked'} showKind />
+      {ordered.map((row) => (
+        <LibraryCollectionRow
+          key={row.path}
+          row={row}
+          showKind
+          active={path === row.path}
+          current={matchesPlayback(activeListId, activePage, rowListId(row), row.path)}
+          playingPhase={playingPhase}
+          height={60}
+          drag={false}
+          offset={0}
+          isDragged={false}
+          movable={false}
+          visitKey={visitKey}
+        />
+      ))}
+      {(selections ?? []).map((x) => (
+        <SelectionRow key={x.id} selection={x} lists={lists} />
+      ))}
+    </div>
+  );
+}
+
+export function LibraryList({ kind, lists, compact, pinnedOnly, hideLiked }: {
+  kind: Row['kind']; lists?: PlaylistOut[]; compact?: boolean; pinnedOnly?: boolean; hideLiked?: boolean;
 }) {
   const { path } = useRoute();
   const activeListId = useListen((s) => (s.track ? s.listId : null));
@@ -267,66 +532,38 @@ export function LibraryList({ kind, lists, compact, pinnedOnly }: {
   if (albumSection && !pins.length) return null;
   const from = drag ? pins.indexOf(drag.path) : -1;
   return <div>
-    {kind === 'playlist' && <LikedPlaylist compact={compact} active={path === '/liked'} />}
-    {!rows.size && !compact && !pinnedOnly && lists && kind === 'playlist' &&
+    {kind === 'playlist' && !hideLiked && <LikedPlaylist compact={compact} active={path === '/liked'} />}
+    {!rows.size && !compact && !pinnedOnly && lists && kind === 'playlist' && !hideLiked &&
       <p className="p-4 text-sm text-muted">Здесь появятся созданные и любимые плейлисты.</p>}
+    {kind === 'album' && !compact && !pinnedOnly && !ordered.length && (
+      <Empty icon="disc" title="Нет любимых альбомов" text="Отмечайте понравившиеся альбомы сердечком — они появятся здесь.">
+        <Link to="/lib/albums" className={buttonClass('secondary', true)}>Все альбомы медиатеки</Link>
+      </Empty>
+    )}
     {albumSection && <h2 className="hm-section-name mb-3">Закреплённые альбомы</h2>}
     <div {...handlers}>
     {ordered.map((row, i) => {
-      const p = row.playlist;
-      const active = path === row.path;
-      const listId = rowListId(row);
-      const current = matchesPlayback(activeListId, activePage, listId, row.path);
       const offset = !drag || from < 0 ? 0 : i === from ? drag.dy :
         i > from && i <= drag.to ? -height : i < from && i >= drag.to ? height : 0;
-      const movable = row.pinned && pins.length > 1;
-      const body = <>
-        <span data-menu-cover className={cx('shrink-0', movable && 'touch-none')}>
-          <Cover src={row.cover || null} size={compact ? 36 : 44} icon={kind === 'album' ? 'disc' : 'playlist'} />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="flex min-w-0 items-center gap-1.5">
-            {current && <PlayingBars on={playingPhase} />}
-            <span data-menu-title className={cx('min-w-0 truncate font-medium', current && 'text-accent')}>{row.title}</span>
-          </span>
-          <RowDetails row={row} />
-        </span>
-      </>;
-      return <div key={row.path} {...(p ? playlistMenuProps(p) : mediaMenuProps(row))}
-        data-pin-index={movable ? i : undefined}
-        style={{ height, transform: offset ? `translateY(${offset}px)${i === from ? ' scale(1.015)' : ''}` : i === from ? 'scale(1.015)' : undefined }}
-        className={cx('group relative flex select-none items-center rounded-lg text-sm transition-colors duration-150',
-          drag ? 'cursor-grabbing [&_*]:cursor-grabbing' : 'cursor-default [&_*]:cursor-default',
-          drag && i !== from && 'motion-safe:transition-transform',
-          i === from ? 'z-10 bg-raised shadow-xl ring-1 ring-fg/15' : 'hover:bg-fg/[0.06] active:bg-fg/[0.11]', active && 'bg-fg/[0.08]')}>
-        <Link draggable={false} to={row.path} aria-current={active ? 'page' : undefined}
-          className="flex min-w-0 flex-1 items-center gap-3 self-stretch px-3"
-          title={movable ? row.title + ' · Перетащите или используйте Alt + ↑ ↓' : row.title}
-          aria-keyshortcuts={movable ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
-          onKeyDown={(e) => {
-            if (!movable || !e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
-            e.preventDefault();
-            e.stopPropagation();
-            move(i, i + (e.key === 'ArrowUp' ? -1 : 1));
-          }}>{body}</Link>
-          {p && !compact && <IconButton icon="more" size={20} label={'Меню ' + row.title} onClick={(e) => openPlaylistMenu(p, menuAtButton(e.currentTarget))} />}
-          {compact && p && p.song_count > 0 && <PlayOver name={p.name} context="playlist" listId={listId} page={row.path}
-            load={async () => {
-              visit(visitKey, row.path);
-              if (!hubReachable()) {
-                const local = keptListTracks(`playlist:${p.id}`);
-                if (local.length) return local;
-                const cached = queryClient.getQueryData<PlaylistPageOut>(qk.library.playlist(p.id))?.tracks
-                  ?? ((await readLast(`playlist:${p.id}`)) as PlaylistPageOut | undefined)?.tracks;
-                if (cached?.length) return cached;
-              }
-              return (await queryClient.ensureQueryData({ queryKey: qk.library.playlist(p.id), queryFn: ({ signal }) => api.playlist(p.id, signal), revalidateIfStale: true })).tracks;
-            }} />}
-          {compact && kind === 'album' && (() => {
-            const load = albumPlayLoader(row.path, visitKey);
-            return load ? <PlayOver name={row.title} context="album" listId={listId} page={row.path} load={load} /> : null;
-          })()}
-      </div>;
+      const movable = Boolean(row.pinned && pins.length > 1);
+      return (
+        <LibraryCollectionRow
+          key={row.path}
+          row={row}
+          compact={compact}
+          active={path === row.path}
+          current={matchesPlayback(activeListId, activePage, rowListId(row), row.path)}
+          playingPhase={playingPhase}
+          height={height}
+          drag={Boolean(drag)}
+          offset={offset}
+          isDragged={i === from}
+          movable={movable}
+          pinIndex={movable ? i : undefined}
+          visitKey={visitKey}
+          onMoveKey={(dir) => move(i, i + dir)}
+        />
+      );
     })}
     </div>
   </div>;

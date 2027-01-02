@@ -1,10 +1,11 @@
 import { createElement, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AuthOptionsOut, ListenOut, MeOut, SecurityStatusOut } from '../../api/types';
+import type { AuthOptionsOut, ListenOut, MeOut, SecurityStatusOut, SessionsListOut } from '../../api/types';
 
 const state = vi.hoisted(() => ({
   securityData: undefined as SecurityStatusOut | undefined,
+  sessionsData: undefined as SessionsListOut | undefined,
   securityError: undefined as string | undefined,
   securityLoading: false,
   securityReload: vi.fn(),
@@ -157,6 +158,15 @@ vi.mock('../../lib/query', () => ({
         loading: state.securityLoading,
         reload: state.securityReload,
         setData: state.securitySetData,
+      };
+    }
+    if (queryKey[1] === 'sessions') {
+      return {
+        data: state.sessionsData,
+        error: undefined,
+        loading: false,
+        reload: vi.fn(),
+        setData: vi.fn(),
       };
     }
     if (queryKey[1] === 'passkeys') {
@@ -312,6 +322,21 @@ describe('Security & Auth UI', () => {
       passkeys_count: 0,
       sessions_count: 1,
     };
+    state.sessionsData = {
+      idle_days: 90,
+      current: {
+        session_key: 'cur_key',
+        is_current: true,
+        is_online: true,
+        platform: 'ios',
+        device_name: 'iPhone',
+        client_label: 'HomeMusic iOS',
+        location_label: 'Россия',
+        created_at: '2027-01-01T10:00:00Z',
+        last_seen_at: '2027-01-02T10:00:00Z',
+      },
+      others: [],
+    };
   });
 
   afterEach(() => {
@@ -336,6 +361,8 @@ describe('Security & Auth UI', () => {
       '/api/auth/email/unbind',
       '/api/auth/telegram/start',
       '/api/auth/telegram/poll',
+      '/api/auth/qr/start',
+      '/api/auth/qr/poll',
     ];
     for (const p of exemptPaths) {
       await expect(request('POST', p, { json: {} })).rejects.toMatchObject({ status: 401 });
@@ -357,9 +384,14 @@ describe('Security & Auth UI', () => {
     expect(html).toContain('autoComplete="current-password"');
     expect(html).toContain('autoComplete="new-password"');
     expect(html).toContain('Выйти на остальных устройствах');
-    expect(html).toContain('Сейчас открыта только текущая сессия на этом устройстве');
-    expect(html).not.toContain('Активных сессий:');
-    expect(html).not.toContain('Выйти на всех других устройствах');
+    expect(html).toContain('Устройства');
+    expect(html).toContain('Подключить устройство');
+    expect(html).toContain('ЭТО УСТРОЙСТВО');
+    expect(html).toContain('HomeMusic iOS');
+    expect(html).not.toContain('АКТИВНЫЕ СЕАНСЫ');
+    expect(html).not.toContain('Завершить все другие сеансы');
+    expect(html).toContain('АВТОМАТИЧЕСКИ ЗАВЕРШАТЬ СТАРЫЕ СЕАНСЫ');
+    expect(html).toContain('Если неактивен');
     expect(html).not.toContain('Не помню текущий пароль');
 
     state.securityData = {
@@ -372,6 +404,22 @@ describe('Security & Auth UI', () => {
       passkeys_count: 1,
       sessions_count: 3,
     };
+    state.sessionsData = {
+      ...state.sessionsData!,
+      others: [
+        {
+          session_key: 'win_key',
+          is_current: false,
+          is_online: false,
+          platform: 'windows',
+          device_name: 'Компьютер Windows',
+          client_label: 'HomeMusic Windows',
+          location_label: 'Локальная сеть',
+          created_at: '2027-01-01T09:00:00Z',
+          last_seen_at: '2027-01-02T08:00:00Z',
+        },
+      ],
+    };
     const linkedHtml = renderToStaticMarkup(createElement(SecurityPage));
     expect(linkedHtml).not.toContain('Привяжите Telegram или почту');
     expect(linkedHtml).toContain('Привязан');
@@ -380,8 +428,9 @@ describe('Security & Auth UI', () => {
     expect(linkedHtml).toContain('alice@example.com');
     expect(linkedHtml).toContain('Отвязать почту');
     expect(linkedHtml).toContain('Не помню текущий пароль');
-    expect(linkedHtml).toContain('Активных сессий:');
-    expect(linkedHtml).toContain('Выйти на всех других устройствах');
+    expect(linkedHtml).toContain('АКТИВНЫЕ СЕАНСЫ');
+    expect(linkedHtml).toContain('Компьютер Windows');
+    expect(linkedHtml).toContain('Завершить все другие сеансы');
     expect(linkedHtml).toContain('Отправка писем на этом сервере пока не настроена администратором');
   });
 

@@ -11,6 +11,12 @@ import type {
   ApiTokenCreateIn,
   ApiTokenCreatedOut,
   ApiTokenOut,
+  QrLoginApproveOut,
+  QrLoginInspectOut,
+  QrLoginPollOut,
+  QrLoginStartOut,
+  SessionIdleDays,
+  SessionsListOut,
   AboutOut,
   UpdatesOut,
   ServiceChecksOut,
@@ -158,6 +164,8 @@ import type {
   ArtistPick,
   TrackArtistsOut,
   CoversOut,
+  ReportContextIn,
+  ReportReason,
   Answer, Schemas,
 } from './types';
 
@@ -231,7 +239,18 @@ export const api = {
   telegramLoginStart: () => request<TelegramLoginStartOut>('POST', '/api/auth/telegram/start'),
   telegramLoginPoll: (body: { poll_token: string }, signal?: AbortSignal) =>
     request<TelegramLoginPollOut>('POST', '/api/auth/telegram/poll', { json: body, signal }),
-  revokeOtherSessions: () => request<SecurityStatusOut>('POST', '/api/auth/sessions/revoke-others'),
+  revokeOtherSessions: () => request<Schemas['RevokeSessionsOut']>('POST', '/api/auth/sessions/revoke-others'),
+  authSessions: (signal?: AbortSignal) => request<SessionsListOut>('GET', '/api/auth/sessions', { signal }),
+  revokeSession: (sessionKey: string) => request<SessionsListOut>('DELETE', `/api/auth/sessions/${enc(sessionKey)}`),
+  setSessionIdleTtl: (idleDays: SessionIdleDays) =>
+    request<SessionsListOut>('PUT', '/api/auth/sessions/ttl', { json: { idle_days: idleDays } }),
+  qrLoginStart: () => request<QrLoginStartOut>('POST', '/api/auth/qr/start'),
+  qrLoginPoll: (token: string, signal?: AbortSignal) =>
+    request<QrLoginPollOut>('POST', '/api/auth/qr/poll', { json: { poll_token: token }, signal }),
+  qrLoginInspect: (code: string, signal?: AbortSignal) =>
+    request<QrLoginInspectOut>('GET', withQuery('/api/auth/qr/inspect', { code }), { signal }),
+  qrLoginApprove: (code: string, approve: boolean) =>
+    request<QrLoginApproveOut>('POST', '/api/auth/qr/approve', { json: { code, approve } }),
   apiTokens: (signal?: AbortSignal) => request<ApiTokenOut[]>('GET', '/api/auth/tokens', { signal }),
   createApiToken: (body: ApiTokenCreateIn) => request<ApiTokenCreatedOut>('POST', '/api/auth/tokens', { json: body }),
   revokeApiToken: (id: number) => request<OkOut>('DELETE', `/api/auth/tokens/${id}`),
@@ -814,6 +833,12 @@ export const api = {
   },
   statsForget: () => request<OkOut>('DELETE', '/api/stats/import'),
   ...clientExtras,
+  createReport: (body: {
+    track_id: number;
+    reason: ReportReason;
+    comment?: string | null;
+    context?: ReportContextIn | null;
+  }) => request<OkOut>('POST', '/api/reports', { json: body }),
 };
 
 export const libraryCoverUrl = (albumId: number, size = 300, bust?: string | number) =>

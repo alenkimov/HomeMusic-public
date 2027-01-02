@@ -16,6 +16,7 @@ from app import auth, checks, db, outbound, relay, staging
 from app.catalog import namesakes
 from app.config import Settings, get_settings
 from app.etag import ETagMiddleware
+from app.library import verify
 from app.logging_setup import log_file, setup_logging
 from app.outbound import PurposeMiddleware
 from app.services import svc
@@ -83,6 +84,7 @@ async def start_common(s: Settings, *, sweeping: bool) -> None:
 
 
 async def stop_common() -> None:
+    await verify.aclose()
     await svc.stop()
     await checks.stop()
     await outbound.stop()

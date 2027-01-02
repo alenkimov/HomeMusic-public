@@ -9,17 +9,19 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import accounts, reports
+from app import accounts, reports, vocal
 from app.api.schemas.common import OkOut
 from app.auth import current_user, ensure_perm, require_perm
 from app.db import get_session
 from app.events import bus
+from app.jobs import vocal_align
 from app.jobs.queue import notify
 from app.jobs.scan_schedule import enqueue_scan
 from app.library import editor
 from app.library.cards import tracks_out
 from app.library.files import mains
 from app.library.schemas import NdSongOut
+from app.lyrics import lab
 from app.models.accounts import User
 from app.models.base import utcnow
 from app.models.library import Track
@@ -34,15 +36,28 @@ REASON_LABELS: dict[str, str] = {
     "bad_file": "Битый звук / не тот файл",
     "censored": "Цензура в аудио",
     "wrong_lyrics": "Ошибка в тексте",
+    "lyrics_desync": "Рассинхрон караоке",
     "wrong_meta": "Неверные теги / дубликат",
     "other": "Другое",
 }
+
+
+class ReportContextIn(Schema):
+    scope: Literal["line", "full"] = "full"
+    line_index: int | None = None
+    line_text: str | None = Field(default=None, max_length=240)
+    line_ms: int | None = None
+    audio_ms: int | None = None
+    source: str | None = Field(default=None, max_length=40)
+    timing_id: int | None = None
+    offset_ms: int | None = None
 
 
 class ReportIn(Schema):
     track_id: int
     reason: ReportReason
     comment: str | None = Field(default=None, max_length=300)
+    context: ReportContextIn | None = None
 
 
 class ReportDecisionIn(Schema):
@@ -55,6 +70,7 @@ class ReportOut(Schema):
     reason: ReportReason
     reason_label: str
     comment: str | None = None
+    context: dict[str, object] | None = None
     status: ReportStatus
     reporter_id: int
     reporter_name: str
@@ -85,28 +101,71 @@ async def create_report(
     user: User = Depends(current_user),
     s: AsyncSession = Depends(get_session, scope="function"),
 ) -> OkOut:
-    """Any listener can flag a broken/censored file, wrong lyrics, or wrong metadata."""
+    """Any listener can flag a broken/censored file, karaoke desync, wrong lyrics, or wrong metadata."""
     track = await s.get(Track, body.track_id)
     if track is None:
         raise HTTPException(404, "Трек не найден")
 
-    if await reports.has_open_report(s, track.id, user.id):
-        raise HTTPException(409, "Вы уже отправили жалобу на этот трек — модераторы её увидят")
+    comment = (body.comment or "").strip()
+    ctx_dict = body.context.model_dump(exclude_none=True) if body.context is not None else None
+    now = utcnow()
+    queued_realign = False
 
-    since = utcnow() - timedelta(hours=24)
-    recent_count = await reports.count_recent_reports(s, user.id, since)
-    if recent_count >= DAILY_REPORT_LIMIT:
-        raise HTTPException(429, f"Слишком много жалоб за сутки (лимит {DAILY_REPORT_LIMIT})")
+    if body.reason == "lyrics_desync":
+        existing_desync = await reports.find_open_desync_report(s, track.id, user.id)
+        if existing_desync is not None:
+            recently_updated = (now - existing_desync.created_at) < timedelta(seconds=15)
+            existing_desync.context_json = ctx_dict
+            if comment:
+                existing_desync.comment = comment
+            existing_desync.created_at = now
+        else:
+            recently_updated = False
+            since = now - timedelta(hours=24)
+            recent_count = await reports.count_recent_reports(s, user.id, since)
+            if recent_count >= DAILY_REPORT_LIMIT:
+                raise HTTPException(429, f"Слишком много жалоб за сутки (лимит {DAILY_REPORT_LIMIT})")
+            s.add(TrackReport(
+                track_id=track.id,
+                user_id=user.id,
+                reason=body.reason,
+                comment=comment,
+                context_json=ctx_dict,
+                status="open",
+            ))
+        line_text = (body.context.line_text or "").strip() if body.context else ""
+        desync_note = f"Рассинхрон караоке: «{line_text[:80]}»" if line_text else "Жалоба на рассинхрон караоке"
+        preview_ms = (
+            body.context.line_ms
+            if (body.context and body.context.line_ms is not None)
+            else (body.context.audio_ms if body.context else None)
+        )
+        await lab.enqueue_custom_track(s, track.id, preview_ms=preview_ms, summary=desync_note)
+        if not recently_updated:
+            queued_realign = await vocal_align.enqueue_realign(s, track.id)
+    else:
+        if await reports.has_open_report(s, track.id, user.id):
+            raise HTTPException(409, "Вы уже отправили жалобу на этот трек — модераторы её увидят")
 
-    comment = (body.comment or "").strip() or None
-    s.add(TrackReport(
-        track_id=track.id,
-        user_id=user.id,
-        reason=body.reason,
-        comment=comment,
-        status="open",
-    ))
+        since = now - timedelta(hours=24)
+        recent_count = await reports.count_recent_reports(s, user.id, since)
+        if recent_count >= DAILY_REPORT_LIMIT:
+            raise HTTPException(429, f"Слишком много жалоб за сутки (лимит {DAILY_REPORT_LIMIT})")
+
+        s.add(TrackReport(
+            track_id=track.id,
+            user_id=user.id,
+            reason=body.reason,
+            comment=comment,
+            context_json=ctx_dict,
+            status="open",
+        ))
     await s.commit()
+    if body.reason == "lyrics_desync":
+        if queued_realign:
+            notify()
+            vocal.request_wake()
+        lab.request_wake()
     bus.broadcast("tidy", {"kind": "changed"})
     return OkOut()
 
@@ -139,7 +198,8 @@ async def list_reports(
             track_id=r.track_id,
             reason=r.reason,
             reason_label=REASON_LABELS.get(r.reason, r.reason),
-            comment=r.comment,
+            comment=r.comment or None,
+            context=r.context_json,
             status=r.status,
             reporter_id=r.user_id,
             reporter_name=names.get(r.user_id) or f"user #{r.user_id}",

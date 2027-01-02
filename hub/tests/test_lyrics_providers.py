@@ -191,7 +191,7 @@ def test_genius_html_cleaning_and_provider_registry():
     """
     assert sources_extra._clean_genius_html(html_doc) == "Тёплое место\nЗвёздная пыль"
     expected_sources = [
-        "spicylyrics", "lrcred", "lyricsplus", "yandex",
+        "spicylyrics", "lrcred", "lyricsplus", "amll_ttml", "yandex",
         "lrclib", "kugou", "netease", "musixmatch", "genius",
     ]
     assert providers.ORDER == expected_sources
@@ -218,7 +218,7 @@ def test_clean_settings_drops_retired_sources_and_legacy_labels_remain_safe():
         "on_add": True,
     })
     assert [x["id"] for x in cleaned["sources"]] == [
-        "yandex", "genius", "spicylyrics", "lrcred", "lyricsplus", "lrclib", "kugou", "netease", "musixmatch",
+        "yandex", "genius", "spicylyrics", "lrcred", "lyricsplus", "amll_ttml", "lrclib", "kugou", "netease", "musixmatch",
     ]
     by_id = {x["id"]: x["on"] for x in cleaned["sources"]}
     assert by_id["yandex"] is False and by_id["genius"] is False and by_id["lrclib"] is True

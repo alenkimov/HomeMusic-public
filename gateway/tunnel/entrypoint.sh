@@ -16,6 +16,9 @@ for f in $FORWARDS; do
   set -- "$@" -R "$f"
 done
 
+ssh_pid=""
+trap 'if [ -n "$ssh_pid" ]; then kill "$ssh_pid" 2>/dev/null || true; fi; exit 0' TERM INT
+
 while true; do
   echo "$(date -Iseconds) connecting to $VPS_USER@$VPS_HOST:$VPS_PORT, forwards: $FORWARDS"
   ssh -N -T \
@@ -30,8 +33,14 @@ while true; do
     -o TCPKeepAlive=yes \
     -o ExitOnForwardFailure=yes \
     "$@" \
-    "$VPS_USER@$VPS_HOST"
+    "$VPS_USER@$VPS_HOST" &
+  ssh_pid=$!
+  wait "$ssh_pid"
   rc=$?
+  ssh_pid=""
   echo "$(date -Iseconds) ssh exited with code $rc, retrying in ${RETRY_DELAY}s"
-  sleep "$RETRY_DELAY"
+  sleep "$RETRY_DELAY" &
+  ssh_pid=$!
+  wait "$ssh_pid"
+  ssh_pid=""
 done

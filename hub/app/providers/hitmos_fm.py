@@ -31,7 +31,7 @@ from app.providers.hitmoz import HEALTH_TTL_S, abs_url, download_audio, parse_du
 
 log = logging.getLogger(__name__)
 
-MAX_PARALLEL_DOWNLOADS = 2
+MAX_PARALLEL_DOWNLOADS = 4
 _PUSH_RE = re.compile(r"self\.__next_f\.push\(")
 _SONG_RE = re.compile(r"/song/(\d+)")
 _ARTIST_RE = re.compile(r"/artist/(\d+)")
@@ -156,6 +156,7 @@ class HitmosFmProvider:
         self._own_client = client is None
         self.client = client or make_client()
         self.limiter = RateLimiter(cfg.rate_per_sec)
+        self.download_limiter = RateLimiter(4.0)
         self.download_sem = asyncio.Semaphore(MAX_PARALLEL_DOWNLOADS)
         self.retries = 3
         self.base_delay = 1.5
@@ -270,7 +271,7 @@ class HitmosFmProvider:
                 self.client,
                 c.download_url,
                 dest,
-                limiter=self.limiter,
+                limiter=self.download_limiter,
                 on_progress=on_progress,
                 retries=self.retries,
                 base_delay=self.base_delay,

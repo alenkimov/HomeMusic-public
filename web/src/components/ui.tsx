@@ -273,7 +273,7 @@ export function PageHeader({ title, back, right, sub, hero, toolbar }: { title: 
       {hero && (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-16 bg-gradient-to-b from-black/55 via-black/20 to-transparent"
+          className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-[calc(var(--hm-page-bar-height)+0.75rem)] bg-gradient-to-b from-black/55 via-black/20 to-transparent"
         />
       )}
       <div className="flex min-h-(--hm-bar-row-h) items-center gap-1 px-2">

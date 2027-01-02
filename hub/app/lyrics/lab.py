@@ -13,7 +13,8 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import audit, vocal
+from app import audit, relay, reports, vocal
+from app.config import get_settings
 from app.db import session_scope
 from app.errors import EXTERNAL_ERRORS
 from app.library import cards
@@ -57,6 +58,7 @@ __all__ = [
     "apply_item",
     "enqueue_custom_track",
     "ensure_runner_awake",
+    "request_wake",
     "get_overview",
     "is_noop_lab_diff",
     "pick_timing_layer",
@@ -399,6 +401,19 @@ def ensure_runner_awake() -> bool:
     return True
 
 
+def request_wake() -> bool:
+    if get_settings().hub_role == "api":
+        relay.send("lyrics_lab_wake")
+        return True
+    return ensure_runner_awake()
+
+
+@relay.on("lyrics_lab_wake")
+def _on_lyrics_lab_wake(_msg: dict[str, object]) -> None:
+    if get_settings().hub_role != "api":
+        ensure_runner_awake()
+
+
 async def _build_lab_item(s: AsyncSession, track_id: int, bucket: str, now: datetime) -> LyricLabItem:
     lyr = await s.get(Lyrics, track_id)
     main_file = await main_of(s, track_id)
@@ -450,7 +465,13 @@ async def seed_and_start(s: AsyncSession, *, per_bucket: int = 10, reset: bool =
     return added
 
 
-async def enqueue_custom_track(s: AsyncSession, track_id: int) -> LyricLabItem:
+async def enqueue_custom_track(
+    s: AsyncSession,
+    track_id: int,
+    *,
+    preview_ms: int | None = None,
+    summary: str | None = None,
+) -> LyricLabItem:
     track = await s.get(Track, track_id)
     if track is None:
         raise LookupError("Трек не найден в медиатеке")
@@ -460,8 +481,13 @@ async def enqueue_custom_track(s: AsyncSession, track_id: int) -> LyricLabItem:
         item = await _build_lab_item(s, track_id, "custom", now)
         s.add(item)
     else:
-        item.status = "queued"
+        if item.status != "running":
+            item.status = "queued"
         item.updated_at = now
+    if preview_ms is not None and preview_ms >= 0:
+        item.preview_ms = preview_ms
+    if summary:
+        item.summary = summary
     await s.flush()
     return item
 
@@ -590,6 +616,12 @@ async def apply_item(s: AsyncSession, track_id: int) -> Lyrics:
     item.updated_at = utcnow()
     await s.flush()
     await similarity.sync_signatures(s, {track_id})
+    await reports.resolve_open_desync_reports(
+        s,
+        track_id,
+        note="Исправлено в Лаборатории текстов",
+        at=item.updated_at,
+    )
     audit.record(
         s,
         "track",

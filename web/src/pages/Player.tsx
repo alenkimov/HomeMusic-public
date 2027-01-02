@@ -4,11 +4,14 @@ import { Icon } from '../components/Icon';
 import { Lyrics } from '../components/Lyrics';
 import {
   FocusKaraokeLine,
-  MobileCoverLyric,
-  MobileCoverLyricsStage,
   MobileFullscreenLyrics,
   MobileTimeline,
 } from '../components/MobilePlayerOverlays';
+import {
+  MobileCoverThreePaneStage,
+  MobilePlayerTagsPane,
+  type MobilePlayerStagePane,
+} from '../components/MobilePlayerTagsPane';
 import { NoticeLine } from '../components/Notices';
 import { PlayingArtists, PlayingMarks, PlayingTitle } from '../components/NowPlaying';
 import { PlaybackDevicesButton } from '../components/PlaybackDevices';
@@ -108,8 +111,11 @@ function usePlayerViewModes(desktop: boolean, wide: boolean) {
   });
   const [fullLyrics, setFullLyrics] = useState(false);
   const [queueOpen, setQueueOpen] = useState(() => queueAsked() && !lyricsWanted);
+  const [stagePane, setStagePane] = useState<MobilePlayerStagePane>(() => (lyricsWanted ? 'lyrics' : 'cover'));
+  const [mobileImmersionOn, setMobileImmersionOn] = useState(false);
   const [artFocusOn, setArtFocusOn] = useState(false);
   const artFocus = desktop && artFocusOn;
+  const mobileImmersion = !desktop && !wide && mobileImmersionOn;
   const artRef = useRef<HTMLButtonElement>(null);
 
   const runArtTransition = useCallback((mutate: () => void, refocusArt = false) => {
@@ -214,8 +220,35 @@ function usePlayerViewModes(desktop: boolean, wide: boolean) {
     };
   }, [artFocus, runArtTransition, toggleLyrics]);
 
+  const toggleMobileImmersion = useCallback(() => {
+    if (desktop || wide) return;
+    setStagePane('cover');
+    setMobileImmersionOn((v) => !v);
+  }, [desktop, wide]);
+
+  const exitMobileImmersion = useCallback(() => setMobileImmersionOn(false), []);
+
+  const changeStagePane = useCallback((next: MobilePlayerStagePane) => {
+    setMobileImmersionOn(false);
+    setStagePane(next);
+  }, []);
+
+  const toggleMobileLyrics = useCallback(() => {
+    if (wide) {
+      if (queueOpen) setQueueOpen(false);
+      setLyricsState(!textShown);
+      return;
+    }
+    setMobileImmersionOn(false);
+    setFullLyrics((v) => !v);
+  }, [wide, queueOpen, textShown, setLyricsState]);
+
+  const mobileLyricsOpen = wide ? textShown : fullLyrics;
+
   return {
     lyrics, setLyricsState, fullLyrics, setFullLyrics, queueOpen, setQueueOpen,
+    stagePane, changeStagePane, mobileImmersion, toggleMobileImmersion, exitMobileImmersion,
+    toggleMobileLyrics, mobileLyricsOpen,
     artFocus, artRef, toggleArtFocus, exitArtFocus, full, canFull, toggleFull,
     textShown, toggleLyrics,
   };
@@ -325,10 +358,13 @@ function PlayerHeaderBar({
       </div>
       <div className="flex items-center gap-0.5 justify-self-end">
         {!desktop && (
-          <>
-            <IconButton icon="expand" label="Текст во весь экран" aria-pressed={vm.fullLyrics} onClick={() => vm.setFullLyrics(true)} className={vm.fullLyrics ? '!text-accent' : 'text-muted hover:text-fg'} />
-            <IconButton icon="lyrics" label={vm.textShown ? 'Скрыть текст' : 'Показать текст'} aria-pressed={vm.textShown} onClick={vm.toggleLyrics} className={vm.textShown ? '!text-accent' : 'text-muted hover:text-fg'} />
-          </>
+          <IconButton
+            icon="lyrics"
+            label={vm.mobileLyricsOpen ? 'Скрыть текст' : 'Текст песни'}
+            aria-pressed={vm.mobileLyricsOpen}
+            onClick={vm.toggleMobileLyrics}
+            className={vm.mobileLyricsOpen ? '!text-accent' : 'text-muted hover:text-fg'}
+          />
         )}
       </div>
     </div>
@@ -367,23 +403,86 @@ function PlayerArtworkStage({
       <div className="px-6 pt-2">
         <div {...trackCtx} className="hm-art relative mx-auto aspect-square w-full max-w-[22rem] overflow-hidden rounded-lg">
           <Cover src={track.cover_url || track.cover_small_url} alt={track.title} className="h-full w-full" />
-          <MobileCoverLyric refId={track.ref} songId={info?.nd_song_id ?? track.nd_song_id} paused={vm.textShown || vm.fullLyrics} hidden={vm.textShown} />
         </div>
       </div>
     );
   }
   return (
-    <MobileCoverLyricsStage
-      lyricsOpen={vm.lyrics}
-      onChangeLyrics={vm.setLyricsState}
+    <MobileCoverThreePaneStage
+      pane={vm.stagePane}
+      onChangePane={vm.changeStagePane}
+      immersion={vm.mobileImmersion}
+      tags={<MobilePlayerTagsPane key={track.ref} track={track} info={info} />}
       cover={
-        <div {...trackCtx} className="hm-art relative mx-auto aspect-square w-full max-w-[22rem] overflow-hidden rounded-lg">
+        <button
+          type="button"
+          {...trackCtx}
+          onClick={vm.toggleMobileImmersion}
+          aria-pressed={vm.mobileImmersion}
+          aria-label={vm.mobileImmersion ? 'Выйти из режима погружения' : 'Режим погружения'}
+          className={cx(
+            'hm-art hm-art-trigger relative mx-auto block aspect-square w-full overflow-hidden transition-[max-width,border-radius,box-shadow] duration-300',
+            vm.mobileImmersion
+              ? 'max-w-[min(90vw,26rem)] rounded-2xl shadow-[0_18px_42px_-16px_rgb(0_0_0_/_0.5),0_0_0_1px_rgb(255_255_255_/_0.08)]'
+              : 'max-w-[22rem] rounded-lg',
+          )}
+        >
           <Cover src={track.cover_url || track.cover_small_url} alt={track.title} className="h-full w-full" />
-          <MobileCoverLyric refId={track.ref} songId={info?.nd_song_id ?? track.nd_song_id} paused={vm.lyrics || vm.fullLyrics} />
-        </div>
+        </button>
       }
       lyrics={<Lyrics refId={track.ref} songId={info?.nd_song_id ?? track.nd_song_id} showControls={false} />}
     />
+  );
+}
+
+function MobileTrackSummaryRow({
+  track,
+  info,
+  onWave,
+  owned,
+  dl,
+  busy,
+  onDownload,
+  trackCtx,
+}: {
+  track: ListenTrack;
+  info: ListenOut | null;
+  onWave: boolean;
+  owned: boolean;
+  dl: 'queued' | 'done' | undefined;
+  busy: boolean;
+  onDownload: () => Promise<void>;
+  trackCtx: ReturnType<typeof trackMenuProps> | Record<string, never>;
+}) {
+  return (
+    <div className="flex items-center gap-2 px-6 pt-5">
+      <div className="min-w-0 flex-1">
+        <div {...trackCtx} data-menu-title className="min-w-0">
+          <PlayingTitle track={track} info={info} mark className="block truncate text-xl font-bold" />
+        </div>
+        <div className="flex items-center gap-1.5 text-[15px] text-muted">
+          <PlayingMarks track={track} onWave={onWave} size={16} />
+          <span className="truncate"><PlayingArtists track={track} /></span>
+        </div>
+      </div>
+      {owned || dl === 'done' ? null : dl ? (
+        <span className="flex h-11 w-11 shrink-0 items-center justify-center text-info" title="Скачивается в библиотеку">
+          <Spinner size={18} />
+        </span>
+      ) : (
+        <IconButton icon="download" label="Скачать в библиотеку" onClick={() => void onDownload()} busy={busy} />
+      )}
+      {!isUpload(track) && (
+        <SaveButton
+          songId={info?.nd_song_id ?? track.nd_song_id}
+          refId={track.ref}
+          listKey={tagKey({ library_track_id: info?.track_id ?? track.library_track_id })}
+          title={track.title}
+          data={{ ...track }}
+          size={26}
+        />
+      )}
+    </div>
   );
 }
 
@@ -412,8 +511,9 @@ export function PlayerPage() {
   const [busy, setBusy] = useState(false);
 
   const vm = usePlayerViewModes(desktop, wide);
-  const focusLyrics = useTrackLyrics(vm.artFocus ? track?.ref : null, vm.artFocus ? (info?.nd_song_id ?? track?.nd_song_id) : null);
-  const hasFocusLyric = vm.artFocus && !!focusLyrics?.lines?.length;
+  const immersionActive = vm.artFocus || vm.mobileImmersion;
+  const focusLyrics = useTrackLyrics(immersionActive ? track?.ref : null, immersionActive ? (info?.nd_song_id ?? track?.nd_song_id) : null);
+  const hasFocusLyric = immersionActive && !!focusLyrics?.lines?.length;
   const { translation: focusTranslation, prefs: focusTranslatePrefs } = useTrackTranslation(hasFocusLyric ? focusLyrics : null);
   const focusTranslatedLines = focusTranslation?.status === 'ready' ? focusTranslation.lines : null;
   const focusReplace = focusTranslatePrefs.mode === 'replace';
@@ -449,18 +549,23 @@ export function PlayerPage() {
   const text = <Lyrics refId={track.ref} songId={info?.nd_song_id ?? track.nd_song_id} />;
   const trackCtx = !isUpload(track) ? trackMenuProps(menuTrackOf(track, info), undefined, true) : {};
   const details = <PlayerDetails track={track} info={info} phase={phase} error={error} waiting={shownWaiting} local={local} />;
-  const exitIfSelf = vm.artFocus ? (e: React.MouseEvent) => { if (e.target === e.currentTarget) vm.exitArtFocus(false); } : undefined;
+  const exitIfSelf = vm.artFocus
+    ? (e: React.MouseEvent) => { if (e.target === e.currentTarget) vm.exitArtFocus(false); }
+    : vm.mobileImmersion
+      ? (e: React.MouseEvent) => { if (e.target === e.currentTarget) vm.exitMobileImmersion(); }
+      : undefined;
 
   return (
     <div
       data-player-panel={side ?? undefined}
       data-focus-lyric={hasFocusLyric ? (hasFocusSub ? 'translated' : '1') : undefined}
+      data-mobile-immersion={vm.mobileImmersion ? '1' : undefined}
       className={cx('pt-safe relative isolate mx-auto flex min-h-dvh max-w-2xl flex-col pb-[calc(24px+env(safe-area-inset-bottom))]', desktop && 'hm-stage', vm.artFocus && 'hm-art-focus', side && 'hm-split lg:max-w-6xl')}
     >
       {!(vm.fullLyrics && !desktop) && <PlayerLight cover={cover} />}
       <PlayerHeaderBar desktop={desktop} context={context} page={page} vm={vm} />
 
-      <div className={cx(desktop && 'hm-stage-body', side && !desktop && 'grid grid-cols-[minmax(0,24rem)_minmax(0,1fr)] items-start gap-x-8 px-4')} onClick={exitIfSelf}>
+      <div className={cx(desktop && 'hm-stage-body', vm.mobileImmersion && 'flex flex-1 flex-col justify-center', side && !desktop && 'grid grid-cols-[minmax(0,24rem)_minmax(0,1fr)] items-start gap-x-8 px-4')} onClick={exitIfSelf}>
         {side && (
           <div ref={panelRef} className={desktop ? 'hm-panel min-w-0' : 'sticky top-2 order-2 h-[calc(100dvh-5.5rem)] min-w-0'}>
             {side === 'queue' ? (
@@ -475,28 +580,36 @@ export function PlayerPage() {
           </div>
         )}
         <div className={cx(desktop ? 'hm-stage-col no-scrollbar' : 'contents')} onClick={exitIfSelf}>
-          <div className="hm-now min-w-0" onClick={exitIfSelf}>
+          <div className={cx('hm-now min-w-0', vm.mobileImmersion && 'flex w-full flex-col items-center gap-4 pb-6')} onClick={exitIfSelf}>
             <PlayerArtworkStage desktop={desktop} wide={wide} track={track} info={info} trackCtx={trackCtx} vm={vm} />
             {hasFocusLyric && (
-              <FocusKaraokeLine lines={focusLyrics!.lines!} offsetMs={focusLyrics!.offset_ms ?? 0} translations={focusTranslatedLines} replace={focusReplace} hasSub={hasFocusSub} onOpenLyrics={vm.toggleLyrics} />
+              <FocusKaraokeLine
+                lines={focusLyrics!.lines!}
+                offsetMs={focusLyrics!.offset_ms ?? 0}
+                translations={focusTranslatedLines}
+                replace={focusReplace}
+                hasSub={hasFocusSub}
+                onOpenLyrics={desktop ? vm.toggleLyrics : () => vm.setFullLyrics(true)}
+              />
             )}
-            {!desktop && (
+            {vm.mobileImmersion && (
+              <div data-mobile-immersion-meta className="w-full max-w-sm px-6 text-center">
+                <div className="truncate text-lg font-bold text-fg">{track.title}</div>
+                <div className="truncate text-sm text-muted">{track.artist}</div>
+              </div>
+            )}
+            {!desktop && !vm.mobileImmersion && (
               <>
-                <div className="flex items-center gap-2 px-6 pt-6">
-                  <div className="min-w-0 flex-1">
-                    <div {...trackCtx} data-menu-title className="min-w-0"><PlayingTitle track={track} info={info} mark className="block truncate text-xl font-bold" /></div>
-                    <div className="flex items-center gap-1.5 text-[15px] text-muted">
-                      <PlayingMarks track={track} onWave={onWave} size={16} />
-                      <span className="truncate"><PlayingArtists track={track} /></span>
-                    </div>
-                  </div>
-                  {owned || dl === 'done' ? null : dl ? (
-                    <span className="flex h-11 w-11 shrink-0 items-center justify-center text-info" title="Скачивается в библиотеку"><Spinner size={18} /></span>
-                  ) : (
-                    <IconButton icon="download" label="Скачать в библиотеку" onClick={async () => { setBusy(true); await downloadRef(track.ref); setBusy(false); }} busy={busy} />
-                  )}
-                  {!isUpload(track) && <SaveButton songId={info?.nd_song_id ?? track.nd_song_id} refId={track.ref} listKey={tagKey({ library_track_id: info?.track_id ?? track.library_track_id })} title={track.title} data={{ ...track }} size={26} />}
-                </div>
+                <MobileTrackSummaryRow
+                  track={track}
+                  info={info}
+                  onWave={onWave}
+                  owned={owned}
+                  dl={dl}
+                  busy={busy}
+                  onDownload={async () => { setBusy(true); await downloadRef(track.ref); setBusy(false); }}
+                  trackCtx={trackCtx}
+                />
                 <MobileTransportSection
                   track={track} info={info} phase={phase} playing={playing} pending={pending} onWave={onWave}
                   shuffle={shuffle} smart={smart} allowShuffle={allowShuffle} repeat={repeat}
@@ -504,14 +617,14 @@ export function PlayerPage() {
                 />
               </>
             )}
-            {track.rec && (
+            {!vm.mobileImmersion && track.rec && (
               <div className="mx-6 mt-4 flex items-center gap-1 text-muted" role="group" aria-label="Рекомендация">
                 <span className="min-w-0 flex-1 text-[13px] leading-tight">{track.rec.label}</span>
                 <IconButton icon="plus" label={track.rec.liked ? 'В любимое' : 'Добавить в плейлист'} onClick={() => void addRec(track)} className="!text-accent" />
                 <IconButton icon="minus" label="Не рекомендовать здесь" onClick={() => void hideRec(track)} className="text-muted" />
               </div>
             )}
-            {!desktop && details}
+            {!desktop && !vm.mobileImmersion && details}
           </div>
           {desktop && !vm.artFocus && <section className="hm-details min-w-0" aria-label="О треке">{details}</section>}
         </div>

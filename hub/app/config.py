@@ -37,7 +37,7 @@ class HitmozCfg(BaseModel):
     domains: list[str] = ["ru.hitmoz.org", "rus.hitmotop.com", "hitmos.me"]
     accept_language: str = "ru-RU,ru;q=0.9"
     rate_per_sec: float = 1.0
-    max_parallel_downloads: int = 2
+    max_parallel_downloads: int = 4
 
 
 class HitmosFmCfg(BaseModel):
@@ -48,9 +48,9 @@ class HitmosFmCfg(BaseModel):
 class YtdlpCfg(BaseModel):
     prefer_original_codec: bool = True
     search_prefix: str = "ytsearch5:"
-    max_parallel: int = Field(default=2, ge=1, le=4)
-    sleep_requests_s: float = Field(default=1.0, ge=0)
-    sleep_downloads_s: float = Field(default=5.0, ge=0)
+    max_parallel: int = Field(default=3, ge=1, le=4)
+    sleep_requests_s: float = Field(default=0.35, ge=0)
+    sleep_downloads_s: float = Field(default=1.2, ge=0)
     refusal_cooldown_s: float = Field(default=900, ge=0)
     # the clients YouTube is asked as (yt-dlp's `player_client`). Empty: yt-dlp's own choice — it follows what
     # YouTube changes, and a client pinned here goes stale (in November 2026 `mweb` gave links that answered 403)

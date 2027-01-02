@@ -268,6 +268,13 @@ def graft_clean_words_onto_timing(
                         merged_w: dict[str, object] = {"t": first_w.get("t"), "text": f"{clean_word}{trailing}"}
                         if "end" in last_w:
                             merged_w["end"] = last_w["end"]
+                        # Keep sub-word curve only for single-token replacements whose character length stayed identical.
+                        if (
+                            len(grp) == 1
+                            and "curve" in first_w
+                            and len(clean_word) == len(old_last.rstrip(" "))
+                        ):
+                            merged_w["curve"] = first_w["curve"]
                         rebuilt_words.append(merged_w)
                 cloned["words"] = rebuilt_words
         out.append(cloned)

@@ -8,7 +8,7 @@ import {
   recordFreshHubTranslation,
   useRememberedLyrics,
 } from '../lib/trackLyrics';
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, errorMessage } from '../api/client';
 import { hubEvents } from '../lib/events';
 import { queryClient } from '../lib/queryClient';
@@ -31,7 +31,7 @@ import { fixesOf, type Fix } from '../lib/lyricsFixes';
 import { LyricLineFocusMenu, useLyricLinePress, type LyricFocusEntry, type LyricFocusState } from './LyricLineMenu';
 import { TidyMarkButton } from './TidyMark';
 import { Icon, type IconName } from './Icon';
-import { BackgroundVocals, InterludeDots, KaraokeWords } from './LyricsKaraoke';
+import { BackgroundVocals, InterludeDots, KaraokeWords, applySyllableDom, groupWords } from './LyricsKaraoke';
 import { AimedLine } from './SeekLine';
 import { LyricsConsensusBadge, LyricsInspectorSheet, type LyricsSheetTab } from './LyricsInspectorSheet';
 import { Button, Spinner, cx } from './ui';
@@ -48,19 +48,41 @@ function ActiveWords({ line, ms, playing, visible, clock, offset }: {
   offset: number;
 }) {
   const desktop = useDesktop();
-  const [frame, setFrame] = useState(ms);
+  const groups = useMemo(() => groupWords(line.words ?? [], line.text, line.end), [line]);
+  const flatItems = useMemo(() => groups.flatMap((g) => g.items), [groups]);
+  const spanRefs = useRef<(HTMLSpanElement | null)[]>([]);
+  const [frozen, setFrozen] = useState<{ line: LyricsLine; ms: number }>({ line, ms });
+  if (frozen.line !== line || ((!playing || !visible) && frozen.ms !== ms)) {
+    setFrozen({ line, ms });
+  }
+
+  const onSpanMount = useCallback((idx: number, el: HTMLSpanElement | null) => {
+    spanRefs.current[idx] = el;
+  }, []);
+
+  useLayoutEffect(() => {
+    for (let i = 0; i < flatItems.length; i++) {
+      const el = spanRefs.current[i];
+      if (el) applySyllableDom(el, flatItems[i], frozen.ms, { desktop });
+    }
+  }, [desktop, flatItems, frozen.ms]);
+
   useEffect(() => {
     if (!playing || !visible) return;
-    let raf = 0, last = 0;
-    const step = desktop ? 0 : 33;
+    let raf = 0;
     const tick = (now: number) => {
-      if (now - last >= step) { last = now; setFrame(livePlaybackMs(clock.current, now) - offset); }
+      const curMs = livePlaybackMs(clock.current, now) - offset;
+      for (let i = 0; i < flatItems.length; i++) {
+        const el = spanRefs.current[i];
+        if (el) applySyllableDom(el, flatItems[i], curMs, { desktop });
+      }
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [clock, desktop, offset, playing, visible]);
-  return <KaraokeWords line={line} ms={playing && visible && Math.abs(frame - ms) < 600 ? frame : ms} />;
+  }, [clock, desktop, flatItems, offset, playing, visible]);
+
+  return <KaraokeWords line={line} ms={frozen.ms} onSpanMount={onSpanMount} />;
 }
 
 function useLyricsTranslationState(data: LyricsOut | null) {
@@ -152,18 +174,24 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
     setLoading(!have);
   }
   const [sheetTab, setSheetTab] = useState<LyricsSheetTab | null>(null);
-  const [lineMenu, setLineMenu] = useState<LyricFocusState | null>(null);
-  const { pressing, pressProps } = useLyricLinePress(setLineMenu);
+  const [lineMenu, setLineMenu] = useState<(LyricFocusState & { openedAudioMs: number }) | null>(null);
+  const clock = useRef({ pos: 0, at: 0 });
+  const position = useListen((s) => s.position);
+  const playing = useListen((s) => s.phase === 'playing');
+  const { pressing, pressProps } = useLyricLinePress((next) => {
+    const liveClock = playing ? clock.current : { pos: position, at: 0 };
+    setLineMenu({
+      ...next,
+      openedAudioMs: Math.max(0, Math.round(livePlaybackMs(liveClock, performance.now()))),
+    });
+  });
   const { prefs, tr, trBusy, trError, setForced, updateTranslation, variantId } = useLyricsTranslationState(data);
   const look = useLyricsLook();
   const [holding, setHolding] = useState(false); // the listener is scrolling the text themselves
-  const position = useListen((s) => s.position);
-  const playing = useListen((s) => s.phase === 'playing');
   const visible = useDocumentVisible();
   // where the song is from the first frame: a text opened again (the player hidden and shown) is not drawn at its
   // start first
   const [ms, setMs] = useState(() => getListenState().position * 1000);
-  const clock = useRef({ pos: 0, at: 0 });
   const box = useRef<HTMLDivElement>(null);
   const held = useRef(0);
   const holdTimer = useRef<number | undefined>(undefined);
@@ -213,14 +241,13 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
     clock.current = { pos: position, at: performance.now() };
   }, [position, playing]);
   const timed = !!data?.lines?.length;
-  const wordy = data?.kind === 'word';
   useEffect(() => {
     if (!playing || !timed || !visible) return;
     let raf = 0;
-    let last = 0;
+    let last = performance.now();
     const tick = (now: number) => {
-      // Only the active words animate every frame.
-      if (now - last >= (wordy ? 60 : 120)) {
+      // Active words & background vocals animate at 60fps via DOM refs; parent only tracks coarse line switches.
+      if (now - last >= 100) {
         last = now;
         setMs(livePlaybackMs(clock.current, now));
       }
@@ -228,7 +255,7 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [playing, timed, visible, wordy]);
+  }, [playing, timed, visible]);
 
   const lines = useMemo<LyricsLine[]>(() => data?.lines ?? [], [data]);
   const cascadeLyrics = useCascadeOnce(
@@ -343,7 +370,7 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
     return true;
   };
 
-  const buildMenuEntries = (index: number): LyricFocusEntry[] => {
+  const buildMenuEntries = (index: number, openedAudioMs: number): LyricFocusEntry[] => {
     const orig = (sourceLines[index] ?? '').trim();
     const trans = meaningfulTranslation(orig, tl?.[index]);
     const hasLineTrans = Boolean(orig && trans);
@@ -359,6 +386,64 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
       }
       return blocks.join('\n\n');
     };
+    const desyncTrackId = data?.track_id ?? null;
+    const lineItem = timed ? lines[index] : undefined;
+    const lineText = (lineItem?.text ?? orig).slice(0, 200);
+    const lineMs = lineItem ? Math.max(0, Math.round(lineItem.t + offset)) : null;
+    const desyncEntries: LyricFocusEntry[] =
+      timed && desyncTrackId != null && online
+        ? [
+            'sep',
+            {
+              icon: 'alert',
+              tone: 'warn',
+              label: 'Рассинхрон с этой строки',
+              onSelect: () => {
+                void attempt(
+                  () =>
+                    api.createReport({
+                      track_id: desyncTrackId,
+                      reason: 'lyrics_desync',
+                      comment: lineText ? `Строка #${index + 1}: ${lineText}` : `Строка #${index + 1}`,
+                      context: {
+                        scope: 'line',
+                        line_index: index,
+                        line_text: lineText,
+                        line_ms: lineMs,
+                        audio_ms: openedAudioMs,
+                        source: data?.source ?? null,
+                        timing_id: data?.timing_id ?? null,
+                        offset_ms: offset,
+                      },
+                    }),
+                  'Отметка о рассинхроне со строки отправлена',
+                );
+              },
+            },
+            {
+              icon: 'refresh',
+              label: 'Рассинхрон всего текста',
+              onSelect: () => {
+                void attempt(
+                  () =>
+                    api.createReport({
+                      track_id: desyncTrackId,
+                      reason: 'lyrics_desync',
+                      comment: null,
+                      context: {
+                        scope: 'full',
+                        audio_ms: openedAudioMs,
+                        source: data?.source ?? null,
+                        timing_id: data?.timing_id ?? null,
+                        offset_ms: offset,
+                      },
+                    }),
+                  'Отметка о рассинхроне текста отправлена',
+                );
+              },
+            },
+          ]
+        : [];
     return [
       orig && {
         icon: 'copy',
@@ -381,6 +466,7 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
         label: 'Скопировать весь текст с переводом',
         onSelect: () => void copyLyrics(fullWithTrans(), 'Текст с переводом скопирован'),
       },
+      ...desyncEntries,
     ];
   };
 
@@ -532,7 +618,7 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
                         aiming ? (
                           <AimedLine line={ln} ms={now - offset} dim="text-accent/45" bright="text-accent" />
                         ) : (
-                          <ActiveWords line={ln} ms={now - offset} playing={playing} visible={visible} clock={clock} offset={offset} />
+                          <ActiveWords key={`${i}:${ln.t}:${ln.text}`} line={ln} ms={now - offset} playing={playing} visible={visible} clock={clock} offset={offset} />
                         )
                       ) : ruby?.[i]?.length ? (
                         <Ruby pieces={ruby[i]} />
@@ -540,7 +626,25 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
                         ln.text || '♪'
                       )}
                       {ln.bg && ln.bg.length > 0 && !(replace && trans) && (
-                        <BackgroundVocals items={ln.bg} ms={now - offset} active={isActive} opposite={opp} />
+                        <BackgroundVocals
+                          items={ln.bg}
+                          ms={now - offset}
+                          active={isActive}
+                          opposite={opp}
+                          live={
+                            playing &&
+                            visible &&
+                            !aiming &&
+                            (isActive ||
+                              ln.bg.some((bg) => {
+                                const bgEnd = bg.end ?? bg.t + Math.max(1500, bg.text.length * 90);
+                                const cur = now - offset;
+                                return cur >= bg.t - 150 && cur <= bgEnd + 450;
+                              }))
+                              ? { playing, visible, clock, offset, desktop }
+                              : undefined
+                          }
+                        />
                       )}
                       {latin?.[i] && <span className="hm-lyric-sub mt-0.5 block text-sm font-medium leading-snug tracking-wide text-fg/55">{latin[i]}</span>}
                       {!replace && trans && <span className="hm-lyric-sub mt-0.5 block text-base font-semibold leading-snug text-fg/60">{trans}</span>}
@@ -639,7 +743,7 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
           translation={meaningfulTranslation(sourceLines[lineMenu.index], tl?.[lineMenu.index]) ?? undefined}
           rawTranslation={tl?.[lineMenu.index]}
           timeMs={timed && lines[lineMenu.index] ? Math.max(0, lines[lineMenu.index].t + offset) : null}
-          entries={buildMenuEntries(lineMenu.index)}
+          entries={buildMenuEntries(lineMenu.index, lineMenu.openedAudioMs)}
           onSaveTranslation={
             canEditLyrics && tl && (sourceLines[lineMenu.index] ?? '').trim()
               ? (nextText) => saveTranslatedLine(lineMenu.index, nextText)

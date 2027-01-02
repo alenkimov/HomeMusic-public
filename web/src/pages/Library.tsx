@@ -1,30 +1,37 @@
-import { CreatePlaylist, LibraryList } from '../components/LibraryList';
+import { CreatePlaylist, LibraryList, SelectionRow, UnifiedLibraryList } from '../components/LibraryList';
 import { useAlbumLinks } from '../lib/favoriteAlbums';
-import { MusicShelf, ShelfAlbum } from '../components/MusicShelf';
+import { ShelfAlbum } from '../components/MusicShelf';
 import { Chip } from '../components/Chip';
 import { useEffect, useRef, useState } from 'react';
 
 import { api } from '../api/client';
+import type { PlaylistOut } from '../api/types';
 
-import { Icon } from '../components/Icon';
+import { ArtistRow, artistLine } from '../components/Artist';
+import { Icon, type IconName } from '../components/Icon';
 import { MobileSearchDock } from '../components/MobileSearchDock';
 import { SearchPill } from '../components/SearchPill';
 import { ArtistBubble, TrackRow, TrackTableHeader } from '../components/catalog';
 import { TrackTable } from '../components/TrackTable';
-import { Empty, ErrorState, IconButton, PageBar, PageHeader, SectionTitle, SkeletonRows } from '../components/ui';
+import { buttonClass, Empty, ErrorState, IconButton, PageBar, PageHeader, SectionTitle, Sheet, SkeletonRows, cx } from '../components/ui';
 
 import { useDesktop } from '../lib/desktop';
-import { plural } from '../lib/format';
+import { fmtSize, plural, tracksWord } from '../lib/format';
 import { useDebounced } from '../lib/hooks';
+import { setLibraryFilter, useLibraryFilter, type LibraryFilter } from '../lib/libraryFilterStore';
 import { useSavedListSearch } from '../lib/listSearchStore';
 import { primeMobileSearchFocus } from '../lib/mobileSearch';
-import { offlineSupported } from '../lib/offline';
+import { offlineSupported, useKeptLists } from '../lib/offline';
 import { filteredListId } from '../lib/playbackModes';
 import { hasAnyPerm } from '../lib/permissions';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
-import { Link, goBack, navigate } from '../lib/router';
+import { useHubReachable } from '../lib/reach';
+import { useReleases } from '../lib/releases';
+import { enc, goBack, Link, navigate } from '../lib/router';
 import { useSession } from '../lib/session';
+import type { TagSelection } from '../lib/tags';
+import { useRegisterPullSearch } from '../lib/topPull';
 
 
 export function FavoriteAlbumsPage() {
@@ -44,18 +51,235 @@ export function FavoriteAlbumsPage() {
   </div>;
 }
 
+function LibraryArtistsFeed() {
+  const res = useReleases();
+  const following = res.data?.following ?? [];
+
+  if (res.loading && !res.data) return <SkeletonRows n={5} />;
+  if (res.error && !res.data) return <ErrorState text={res.error} onRetry={() => res.reload()} />;
+  if (!following.length) {
+    return (
+      <Empty
+        icon="mic"
+        title="Нет любимых исполнителей"
+        text="Подпишитесь на исполнителя, чтобы видеть его здесь и получать новые релизы."
+      >
+        <Link to="/artists" className={buttonClass('secondary', true)}>
+          Все исполнители медиатеки
+        </Link>
+      </Empty>
+    );
+  }
+  return (
+    <div className="space-y-2">
+      <div>
+        {following.map((f) => (
+          <ArtistRow
+            key={f.ref}
+            artist={{ name: f.name, to: `/artist/${enc(f.ref)}`, photo: f.picture_url }}
+            sub={f.new > 0 ? `Новых релизов: ${f.new}` : artistLine()}
+            className="px-3"
+          />
+        ))}
+      </div>
+      <div className="px-2 pt-2">
+        <Link to="/artists" className={buttonClass('secondary', true, 'w-full')}>
+          Все исполнители медиатеки
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+function LibraryDownloadedFeed({ kept }: { kept: ReturnType<typeof useKeptLists> }) {
+  if (!kept.lists.length) {
+    return (
+      <Empty
+        icon="download"
+        title="На устройстве пока пусто"
+        text="Откройте плейлист или «Любимое» и нажмите на значок загрузки, чтобы слушать без сети."
+      >
+        <Link to="/offline" className={buttonClass('secondary', true)}>
+          Офлайн-хранилище
+        </Link>
+      </Empty>
+    );
+  }
+  return (
+    <div className="space-y-2">
+      <div>
+        {kept.lists.map((list) => {
+          const st = kept.stateOf(list);
+          const bytes = kept.sizeOf(list);
+          const isLiked = list.key === 'liked';
+          const isAlbum = list.key.startsWith('album:') || list.key.startsWith('nd-album:');
+          return (
+            <Link
+              key={list.key}
+              to={list.to}
+              className="flex h-[60px] select-none items-center gap-3 rounded-lg px-3 text-sm transition-colors duration-150 hover:bg-fg/[0.06] active:bg-fg/[0.11]"
+            >
+              <span className={cx('grid size-11 shrink-0 place-items-center rounded-md', isLiked ? 'bg-accent/15 text-accent' : 'bg-raised text-fg')}>
+                <Icon name={isLiked ? 'heart' : isAlbum ? 'disc' : 'playlist'} size={20} filled={isLiked} />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-medium text-fg">{list.title}</span>
+                <span className="block truncate text-xs text-muted tabular-nums">
+                  {st.busy ? `Скачивается ${st.done} из ${st.total}` : `${tracksWord(st.done)} · ${fmtSize(bytes)}`}
+                </span>
+              </span>
+              <Icon name="chevron" size={16} className="shrink-0 text-dim" />
+            </Link>
+          );
+        })}
+      </div>
+      <div className="px-2 pt-2">
+        <Link to="/offline" className={buttonClass('secondary', true, 'w-full')}>
+          Офлайн-хранилище · {tracksWord(kept.tracks)} ({fmtSize(kept.bytes)})
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+function LibraryTagsFeed({ selections, lists }: { selections: TagSelection[]; lists?: PlaylistOut[] }) {
+  return (
+    <div className="space-y-2">
+      {selections.length > 0 ? (
+        <div>
+          {selections.map((x) => (
+            <SelectionRow key={x.id} selection={x} lists={lists} />
+          ))}
+        </div>
+      ) : (
+        <Empty icon="tag" title="Пока нет подборок по тегам" text="Отфильтруйте треки по тегам и сохраните подборку." />
+      )}
+      <div className="px-2 pt-2">
+        <Link to="/tags" className={buttonClass('secondary', true, 'w-full')}>
+          Все теги и подборки
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+function LibraryMoreSheet({
+  open,
+  canFiles,
+  onClose,
+}: {
+  open: boolean;
+  canFiles: boolean;
+  onClose: () => void;
+}) {
+  const sections: Array<{ to: string; icon: IconName; label: string }> = [
+    { to: '/lib/albums', icon: 'disc', label: 'Все альбомы медиатеки' },
+    { to: '/files', icon: 'folder', label: canFiles ? 'Все файлы' : 'Мои файлы' },
+    { to: '/tags', icon: 'tag', label: 'Все теги и подборки' },
+    { to: '/playlists', icon: 'link', label: 'Импорт плейлиста по ссылке' },
+    ...(offlineSupported() ? [{ to: '/offline', icon: 'hardDrive' as const, label: 'Офлайн-хранилище' }] : []),
+  ];
+  return (
+    <Sheet open={open} onClose={onClose} title="Разделы медиатеки">
+      <div className="flex flex-col gap-1">
+        {sections.map((item) => (
+          <button
+            key={item.to}
+            type="button"
+            onClick={() => {
+              onClose();
+              navigate(item.to);
+            }}
+            className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3 text-left text-sm font-medium text-fg transition-colors hover:bg-fg/[0.06] active:bg-fg/[0.11]"
+          >
+            <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-raised text-accent">
+              <Icon name={item.icon} size={18} />
+            </span>
+            <span className="min-w-0 flex-1 truncate">{item.label}</span>
+            <Icon name="chevron" size={16} className="shrink-0 text-dim" />
+          </button>
+        ))}
+      </div>
+    </Sheet>
+  );
+}
+
 export function LibraryPage() {
   const { me } = useSession();
   const canFiles = hasAnyPerm(me, 'manage_files', 'delete_files');
   const lists = useHubQuery({ queryKey: qk.library.playlists(), queryFn: (s) => api.playlists(s), keep: 'playlists' });
   const sels = useHubQuery({ queryKey: qk.library.selections(), queryFn: (s) => api.tagSelections(s), keep: 'selections' });
-  const albums = useAlbumLinks();
+  const kept = useKeptLists();
+  const online = useHubReachable();
+  const filter = useLibraryFilter();
+  const [moreOpen, setMoreOpen] = useState(false);
+  const autoOfflineChecked = useRef(false);
+
+  const selections = sels.data ?? [];
+  const hasOffline = offlineSupported();
+  const hasKept = kept.tracks > 0 || kept.lists.length > 0;
+  const showDownloadedChip = hasOffline && (hasKept || !online);
+  const showTagsChip = selections.length > 0;
+
+  useEffect(() => {
+    if (autoOfflineChecked.current) return;
+    if (online) {
+      autoOfflineChecked.current = true;
+      return;
+    }
+    if (hasOffline && hasKept) {
+      autoOfflineChecked.current = true;
+      if (filter === 'all') setLibraryFilter('downloaded');
+    }
+  }, [online, hasOffline, hasKept, filter]);
+
+  useRegisterPullSearch(
+    !moreOpen
+      ? () => {
+          primeMobileSearchFocus();
+          navigate('/library/search');
+        }
+      : null,
+  );
+
+  const selectFilter = (next: LibraryFilter) => {
+    autoOfflineChecked.current = true;
+    setLibraryFilter(next);
+  };
+
+  const effectiveFilter: LibraryFilter =
+    (filter === 'downloaded' && !showDownloadedChip) || (filter === 'tags' && !showTagsChip)
+      ? 'all'
+      : filter;
+
+  const chips: Array<{ id: LibraryFilter; label: string }> = [
+    { id: 'all', label: 'Все' },
+    { id: 'playlists', label: 'Плейлисты' },
+    { id: 'albums', label: 'Альбомы' },
+    { id: 'artists', label: 'Исполнители' },
+    ...(showDownloadedChip ? [{ id: 'downloaded' as const, label: 'На устройстве' }] : []),
+    ...(showTagsChip ? [{ id: 'tags' as const, label: 'Теги' }] : []),
+  ];
 
   return (
     <div className="hm-collection pt-safe pb-4">
-      <PageBar className="flex min-h-16 items-center py-2 @[44rem]:min-h-20">
-        <h1 className="hm-page-title flex-1">Библиотека</h1>
-        <CreatePlaylist />
+      <PageBar className="flex min-h-16 items-center gap-1 py-2 @[44rem]:min-h-20">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <h1 className="hm-page-title truncate">Библиотека</h1>
+          {effectiveFilter !== 'all' && (
+            <button
+              type="button"
+              onClick={() => selectFilter('all')}
+              aria-label="Сбросить фильтр библиотеки"
+              className="inline-flex min-h-11 shrink-0 items-center px-1.5"
+            >
+              <span className="inline-flex h-7 items-center rounded-full bg-fg/10 px-2.5 text-xs font-medium text-muted transition-colors hover:bg-fg/15 hover:text-fg">
+                Сброс ×
+              </span>
+            </button>
+          )}
+        </div>
+        <IconButton icon="history" size={22} label="История" onClick={() => navigate('/history')} />
         <IconButton
           icon="search"
           size={22}
@@ -65,37 +289,47 @@ export function LibraryPage() {
             navigate('/library/search');
           }}
         />
+        <CreatePlaylist />
+        <IconButton icon="more" size={22} label="Ещё разделы" onClick={() => setMoreOpen(true)} />
       </PageBar>
-      <div className="flex flex-col gap-(--section-gap)">
-        <nav aria-label="Каталог медиатеки" className="flex flex-wrap gap-2">
-          <Chip size="lg" icon="disc" to="/lib/albums">Все альбомы</Chip>
-          <Chip size="lg" icon="mic" to="/artists">Исполнители</Chip>
-          <Chip size="lg" icon="folder" to="/files">{canFiles ? 'Все файлы' : 'Мои файлы'}</Chip>
-          {offlineSupported() && <Chip size="lg" icon="hardDrive" to="/offline">Офлайн</Chip>}
-          <Chip size="lg" icon="history" to="/history">История</Chip>
-        </nav>
-        {!!albums.length && (
-          <MusicShelf title={<Link to="/liked/albums" className="inline-flex items-center gap-1">Любимые альбомы <Icon name="chevron" size={17} /></Link>} storageKey="library:favorites">
-            {albums.map((a) => <ShelfAlbum key={a.to} {...a} />)}
-          </MusicShelf>
-        )}
-        <section aria-label="Плейлисты">
-          <Link to="/playlists" className="hm-section-name flex min-h-11 items-center justify-between">Плейлисты <span className="text-sm font-medium text-muted">Все ›</span></Link>
-          <LibraryList kind="playlist" lists={lists.data} pinnedOnly />
-          {lists.error && !lists.data && <ErrorState text={lists.error} onRetry={() => lists.reload()} />}
-        </section>
 
-        <LibraryList kind="album" pinnedOnly />
-        <section aria-label="Подборки по тегам">
-          <h2 className="hm-section-name mb-3">Подборки по тегам</h2>
-          <div className="flex flex-wrap gap-2">
-            {(sels.data ?? []).map((x) => (
-              <Chip key={x.id} size="lg" icon="filter" iconClass="text-accent" to={'/selection/' + x.id} className="max-w-64">{x.name}</Chip>
-            ))}
-            <Chip size="lg" icon="tag" to="/tags">Все теги</Chip>
-          </div>
-        </section>
+      <div className="flex flex-col gap-3">
+        <nav aria-label="Фильтр библиотеки" className="no-scrollbar flex items-center gap-2 overflow-x-auto pb-1">
+          {chips.map((c) => {
+            const active = effectiveFilter === c.id;
+            return (
+              <Chip
+                key={c.id}
+                tone={active ? 'on' : 'plain'}
+                button={{ 'aria-pressed': active }}
+                onClick={() => selectFilter(c.id)}
+                className="min-h-10 px-3.5 text-sm font-medium pointer-coarse:min-h-11"
+              >
+                {c.label}
+              </Chip>
+            );
+          })}
+        </nav>
+
+        {effectiveFilter === 'all' && (
+          <>
+            <UnifiedLibraryList lists={lists.data} selections={selections} />
+            {lists.error && !lists.data && <ErrorState text={lists.error} onRetry={() => lists.reload()} />}
+          </>
+        )}
+        {effectiveFilter === 'playlists' && (
+          <>
+            <LibraryList kind="playlist" lists={lists.data} />
+            {lists.error && !lists.data && <ErrorState text={lists.error} onRetry={() => lists.reload()} />}
+          </>
+        )}
+        {effectiveFilter === 'albums' && <LibraryList kind="album" />}
+        {effectiveFilter === 'artists' && <LibraryArtistsFeed />}
+        {effectiveFilter === 'downloaded' && <LibraryDownloadedFeed kept={kept} />}
+        {effectiveFilter === 'tags' && <LibraryTagsFeed selections={selections} lists={lists.data} />}
       </div>
+
+      <LibraryMoreSheet open={moreOpen} canFiles={canFiles} onClose={() => setMoreOpen(false)} />
     </div>
   );
 }

@@ -1,7 +1,10 @@
 import asyncio
+from datetime import datetime
+from typing import Literal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from PIL import Image
+from pydantic import Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import (
@@ -58,8 +61,85 @@ from app.config import get_settings
 from app.db import get_session
 from app.models.accounts import ApiToken, User, UserPasskey
 from app.permissions import effective_permissions, effective_role
+from app.schema import Schema
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
+
+
+class SessionItemOut(Schema):
+    session_key: str
+    platform: str | None = None
+    device_name: str | None = None
+    client_label: str | None = None
+    location_label: str | None = None
+    created_at: datetime
+    last_seen_at: datetime
+    is_online: bool
+    is_current: bool
+
+
+class SessionsListOut(Schema):
+    idle_days: int
+    current: SessionItemOut | None = None
+    others: list[SessionItemOut]
+
+
+class SessionIdleTtlIn(Schema):
+    idle_days: Literal[7, 30, 90, 180, 365]
+
+
+class QrLoginStartOut(Schema):
+    poll_token: str
+    qr_code: str
+    qr_url: str
+    expires_in: int
+
+
+class QrLoginPollIn(Schema):
+    poll_token: str = Field(min_length=16, max_length=128)
+
+
+class QrLoginPollOut(Schema):
+    status: Literal["pending", "approved", "rejected", "expired"]
+    username: str | None = None
+
+
+class QrLoginInspectOut(Schema):
+    valid: bool
+    device_name: str | None = None
+    client_label: str | None = None
+    location_label: str | None = None
+    expires_at: datetime | None = None
+
+
+class QrLoginApproveIn(Schema):
+    code: str = Field(max_length=1024)
+    approve: bool = True
+
+
+class QrLoginApproveOut(Schema):
+    status: Literal["approved", "rejected"]
+
+
+def _sessions_out(snap: account_security.SessionsSnapshot) -> SessionsListOut:
+    def _item(item: account_security.SessionItem) -> SessionItemOut:
+        return SessionItemOut(
+            session_key=item.session_key,
+            platform=item.platform,
+            device_name=item.device_name,
+            client_label=item.client_label,
+            location_label=item.location_label,
+            created_at=item.created_at,
+            last_seen_at=item.last_seen_at,
+            is_online=item.is_online,
+            is_current=item.is_current,
+        )
+
+    return SessionsListOut(
+        idle_days=snap.idle_days,
+        current=_item(snap.current) if snap.current is not None else None,
+        others=[_item(item) for item in snap.others],
+    )
 
 
 async def me_out(user: User, s: AsyncSession | None = None) -> MeOut:
@@ -222,17 +302,113 @@ async def telegram_login_poll(
     response: Response,
     s: AsyncSession = Depends(get_session, scope="function"),
 ) -> TelegramLoginPollOut:
-    status, user, token = await account_security.poll_telegram_login(s, body.poll_token)
+    status, user, token = await account_security.poll_telegram_login(s, body.poll_token, request=request)
     if status == "approved" and user is not None and token is not None:
         auth.set_session_cookie(request, response, token)
         return TelegramLoginPollOut(status="approved", user=await me_out(user, s))
     return TelegramLoginPollOut(status=status)
 
 
+@router.get("/sessions", response_model=SessionsListOut)
+async def list_sessions(
+    request: Request,
+    user: User = Depends(auth.session_user),
+    s: AsyncSession = Depends(get_session, scope="function"),
+) -> SessionsListOut:
+    return _sessions_out(await account_security.list_user_sessions(s, user, request.cookies.get(auth.COOKIE)))
+
+
+@router.put("/sessions/ttl", response_model=SessionsListOut)
+async def set_sessions_idle_ttl(
+    body: SessionIdleTtlIn,
+    request: Request,
+    user: User = Depends(auth.session_user),
+    s: AsyncSession = Depends(get_session, scope="function"),
+) -> SessionsListOut:
+    snap = await account_security.update_session_idle_ttl(s, user, body.idle_days, request.cookies.get(auth.COOKIE))
+    return _sessions_out(snap)
+
+
+@router.delete("/sessions/{session_key}", response_model=SessionsListOut)
+async def revoke_session(
+    session_key: str,
+    request: Request,
+    user: User = Depends(auth.session_user),
+    s: AsyncSession = Depends(get_session, scope="function"),
+) -> SessionsListOut:
+    snap = await account_security.revoke_user_session(s, user, session_key, request.cookies.get(auth.COOKIE))
+    return _sessions_out(snap)
+
+
+@router.post("/qr/start", response_model=QrLoginStartOut)
+async def qr_login_start(
+    request: Request,
+    s: AsyncSession = Depends(get_session, scope="function"),
+) -> QrLoginStartOut:
+    address = request.client.host if request.client else None
+    res = await account_security.start_qr_login(s, request, address)
+    return QrLoginStartOut(
+        poll_token=res.poll_token,
+        qr_code=res.qr_code,
+        qr_url=res.qr_url,
+        expires_in=res.expires_in,
+    )
+
+
+@router.post("/qr/poll", response_model=QrLoginPollOut)
+async def qr_login_poll(
+    body: QrLoginPollIn,
+    request: Request,
+    response: Response,
+    s: AsyncSession = Depends(get_session, scope="function"),
+) -> QrLoginPollOut:
+    address = request.client.host if request.client else None
+    status, user, session_token = await account_security.poll_qr_login(
+        s,
+        body.poll_token,
+        request=request,
+        address=address,
+    )
+    if status == "approved" and user is not None and session_token is not None:
+        auth.set_session_cookie(request, response, session_token)
+        return QrLoginPollOut(status="approved", username=user.nd_username)
+    return QrLoginPollOut(status=status)
+
+
+@router.get("/qr/inspect", response_model=QrLoginInspectOut)
+async def qr_login_inspect(
+    request: Request,
+    code: str = Query(min_length=1, max_length=1024),
+    user: User = Depends(auth.session_user),
+    s: AsyncSession = Depends(get_session, scope="function"),
+) -> QrLoginInspectOut:
+    address = request.client.host if request.client else None
+    info = await account_security.inspect_qr_login(s, code, user_id=user.id, address=address)
+    return QrLoginInspectOut(
+        valid=info.valid,
+        device_name=info.device_name,
+        client_label=info.client_label,
+        location_label=info.location_label,
+        expires_at=info.expires_at,
+    )
+
+
+@router.post("/qr/approve", response_model=QrLoginApproveOut)
+async def qr_login_approve(
+    body: QrLoginApproveIn,
+    request: Request,
+    user: User = Depends(auth.session_user),
+    s: AsyncSession = Depends(get_session, scope="function"),
+) -> QrLoginApproveOut:
+    address = request.client.host if request.client else None
+    status = await account_security.approve_qr_login(s, user, body.code, body.approve, address=address)
+    return QrLoginApproveOut(status=status)
+
+
 @router.post("/sessions/revoke-others", response_model=RevokeSessionsOut)
 async def revoke_other_sessions(
     request: Request,
-    user: User = Depends(auth.current_user),
+    user: User = Depends(auth.session_user),
     s: AsyncSession = Depends(get_session, scope="function"),
 ) -> RevokeSessionsOut:
     revoked, count = await account_security.revoke_other_sessions(s, user.id, request.cookies.get(auth.COOKIE))
@@ -292,7 +468,7 @@ async def login(body: LoginIn, request: Request, response: Response, s: AsyncSes
     address = request.client.host if request.client else None
     guard.check(address, body.username)  # a guesser of passwords waits (app/guard.py)
     try:
-        user, token = await auth.login(s, await accounts.username_for_login(s, body.username), body.password)
+        user, token = await auth.login(s, await accounts.username_for_login(s, body.username), body.password, request=request)
     except HTTPException as e:
         if e.status_code == 401:
             guard.wrong(address, body.username)
@@ -486,7 +662,7 @@ async def passkey_login_verify(
     s: AsyncSession = Depends(get_session, scope="function"),
 ) -> MeOut:
     payload = body.model_dump(exclude_none=True)
-    user, token = await passkeys.complete_login(s, payload)
+    user, token = await passkeys.complete_login(s, payload, request=request)
     auth.set_session_cookie(request, response, token)
     return await me_out(user, s)
 
@@ -528,6 +704,6 @@ async def ios_exchange(
     response: Response,
     s: AsyncSession = Depends(get_session, scope="function"),
 ) -> MeOut:
-    user, token = await passkeys.exchange_ios_handoff(s, body.code)
+    user, token = await passkeys.exchange_ios_handoff(s, body.code, request=request)
     auth.set_session_cookie(request, response, token)
     return await me_out(user, s)

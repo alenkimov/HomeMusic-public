@@ -1574,7 +1574,7 @@ async def test_services_isolates_yt_reupload_semaphore(hub_env, monkeypatch):
         reup = s.providers["yt_reupload"].inner
         assert reup._youtube is yt._youtube
         assert reup._sem is not yt._sem
-        assert reup._sem.value == 2
+        assert reup._sem.value == 3
     finally:
         await s.stop()
 

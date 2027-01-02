@@ -16,6 +16,7 @@ import { useActiveDownloads } from '../lib/activeDownloads';
 import { useWideTable } from '../lib/desktop';
 import { fmtSize, tracksWord } from '../lib/format';
 import { imageUrl } from '../lib/img';
+import { primeMobileSearchFocus } from '../lib/mobileSearch';
 import { useOfflineBannerState } from '../lib/netNotice';
 import { offlineSupported, useKeptLists } from '../lib/offline';
 import { effectiveRole, hasAnyPerm, hasPerm, isStaff, ROLE_FULL_LABELS } from '../lib/permissions';
@@ -32,6 +33,7 @@ import {
   type SettingsTabId,
 } from '../lib/settingsCatalog';
 import { confirmDialog } from '../lib/ui';
+import { useRegisterPullSearch } from '../lib/topPull';
 import { useVersion, WEB_VERSION } from '../lib/version';
 import { OfflineContent } from './Offline';
 import { SecurityContent } from './Security';
@@ -607,6 +609,19 @@ export function SettingsPage({ forcedTab }: { forcedTab?: SettingsTabId }) {
   const queryTab = forcedTab ?? parseSettingsTab(route.query.get('tab'));
   const activeTab: SettingsTabId = queryTab ?? 'account';
   const searchHits = useMemo(() => searchSettingsItems(searchQuery, me), [searchQuery, me]);
+
+  useRegisterPullSearch(
+    !desktop && !queryTab
+      ? () => {
+          primeMobileSearchFocus();
+          const input = document.getElementById('settings-search-input');
+          if (input instanceof HTMLInputElement) {
+            input.focus({ preventScroll: true });
+            input.select();
+          }
+        }
+      : null,
+  );
 
   const doLogout = async () => {
     if (await confirmDialog({ title: 'Выйти из аккаунта?', okLabel: 'Выйти' })) await logout();

@@ -20,7 +20,7 @@ import warnings
 from collections.abc import Callable, Coroutine, Iterator
 from contextlib import contextmanager
 from copy import deepcopy
-from http.cookiejar import LoadError, MozillaCookieJar
+from http.cookiejar import Cookie, LoadError, MozillaCookieJar
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote_plus, urlsplit
@@ -90,6 +90,48 @@ MAX_AD_WAIT_S = 40
 
 
 METADATA_TTL_S = 10 * 60
+MEDIA_CACHE_TTL_S = 5 * 60  # reuse extracted downloadable info across enrich -> fetch without a 4th round-trip
+_cookie_cache_lock = threading.Lock()
+_cookie_cache: dict[tuple[str, int, int], list[Cookie]] = {}
+
+
+def _load_youtube_cookies(path: str) -> list[Cookie]:
+    """Parse `cookies.txt` once per `(path, mtime_ns, size)` and return private clones for one `YoutubeDL` session."""
+    try:
+        st = Path(path).stat()
+    except OSError:
+        raise ProviderError("Не удалось прочитать cookies YouTube. Владельцу сервера нужно проверить файл cookies.") from None
+    key = (path, st.st_mtime_ns, st.st_size)
+    with _cookie_cache_lock:
+        cached = _cookie_cache.get(key)
+    if cached is not None:
+        return [deepcopy(c) for c in cached]
+    jar = MozillaCookieJar()
+    try:
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", category=UserWarning, module="http.cookiejar")
+            jar.load(path, ignore_discard=True, ignore_expires=True)
+    except (OSError, LoadError, ValueError):
+        # Cookie parser exceptions may contain credentials from the offending line.
+        raise ProviderError("Не удалось прочитать cookies YouTube. Владельцу сервера нужно проверить файл cookies.") from None
+    templates: list[Cookie] = []
+    for cookie in jar:
+        if cookie.domain.lstrip(".") == "youtube.com" or cookie.domain.endswith(".youtube.com"):
+            # Netscape exports use 0 for session cookies; the stdlib treats it as already expired.
+            if cookie.expires == 0:
+                cookie.expires, cookie.discard = None, True
+            templates.append(deepcopy(cookie))
+    with _cookie_cache_lock:
+        for old_key in [k for k in _cookie_cache if k[0] == path and k != key]:
+            _cookie_cache.pop(old_key, None)
+        _cookie_cache[key] = templates
+    return [deepcopy(c) for c in templates]
+
+
+def _has_media_urls(info: dict) -> bool:
+    if info.get("url") or info.get("requested_formats"):
+        return True
+    return any(isinstance(f, dict) and f.get("url") for f in (info.get("formats") or []))
 
 
 BOT_MESSAGE = (
@@ -217,12 +259,13 @@ class YtdlpProvider:
         self.cfg = cfg
         self.use_music_search = use_music_search
         self._youtube = (access or YoutubeAccess(cfg, max_parallel=max_parallel)) if self.name != "soundcloud" else None
-        self._sem = self._youtube.sem if self._youtube else PrioritySemaphore(max_parallel or 2)
+        self._sem = self._youtube.sem if self._youtube else PrioritySemaphore(max_parallel or 3)
         self._js = detect_js_runtimes()
         self._remote_ejs = importlib.util.find_spec("yt_dlp_ejs") is None
         self._http: httpx.AsyncClient | None = None  # proxies listening streams
         self._api: httpx.AsyncClient | None = None  # YouTube Music search
         self._stream_urls: dict[str, tuple[float, dict]] = {}  # video id -> (monotonic time, format) for `stream`
+        self._media_cache: dict[str, tuple[float, dict]] = {}  # non-YouTube extracted info reused by `fetch`
         if not self._js:
             log.warning("no JS runtime (deno/node) on PATH: YouTube downloads may fail or be limited")
 
@@ -244,6 +287,11 @@ class YtdlpProvider:
         _, proxy = outbound.proxy_url("soundcloud" if self.name == "soundcloud" else "youtube")
         if proxy:
             opts["proxy"] = proxy
+        if self.name == "soundcloud":
+            opts.update({
+                "concurrent_fragment_downloads": 8,
+                "fragment_retries": 3,
+            })
         if self._youtube:
             opts.update({
                 # which clients YouTube is asked as is yt-dlp's to choose, unless the config pins them; PO tokens are
@@ -253,7 +301,9 @@ class YtdlpProvider:
                 "fragment_retries": 2,
                 "retry_sleep_functions": {"http": lambda n: min(2 ** n, 8), "fragment": lambda n: min(2 ** n, 8)},
                 "extractor_retries": 1,
-                "concurrent_fragment_downloads": 1,
+                "concurrent_fragment_downloads": 4,
+                "http_chunk_size": 10 * 1024 * 1024,
+                "throttledratelimit": 100 * 1024,
                 "sleep_interval_requests": self.cfg.sleep_requests_s,
                 "sleep_interval": self.cfg.sleep_downloads_s,
             })
@@ -278,25 +328,38 @@ class YtdlpProvider:
 
     @contextmanager
     def _youtube_dl(self, opts: dict[str, Any]) -> Iterator[yt_dlp.YoutubeDL]:
-        # Load a fresh, private jar for each worker. Never let yt-dlp rewrite the exported file:
+        # Load private cookie clones per worker. Never let yt-dlp rewrite the exported file:
         # simultaneous downloads would race, and a read-only secret mount must work too.
-        cookies = MozillaCookieJar()
-        if self.name != "soundcloud" and (path := os.environ.get("YTDLP_COOKIES_FILE")):
-            try:
-                with warnings.catch_warnings():
-                    warnings.filterwarnings("ignore", category=UserWarning, module="http.cookiejar")
-                    cookies.load(path, ignore_discard=True, ignore_expires=True)
-            except (OSError, LoadError, ValueError):
-                # Cookie parser exceptions may contain credentials from the offending line.
-                raise ProviderError("Не удалось прочитать cookies YouTube. Владельцу сервера нужно проверить файл cookies.") from None
+        cookies = (
+            _load_youtube_cookies(path)
+            if self.name != "soundcloud" and (path := os.environ.get("YTDLP_COOKIES_FILE"))
+            else []
+        )
         with yt_dlp.YoutubeDL({**self._base_opts(), **opts}) as ydl:
             for cookie in cookies:
-                if cookie.domain.lstrip(".") == "youtube.com" or cookie.domain.endswith(".youtube.com"):
-                    # Netscape exports use 0 for session cookies; the stdlib treats it as already expired.
-                    if cookie.expires == 0:
-                        cookie.expires, cookie.discard = None, True
-                    ydl.cookiejar.set_cookie(cookie)
+                ydl.cookiejar.set_cookie(cookie)
             yield ydl
+
+    def _cache_media_info(self, item_id: str, info: dict) -> None:
+        if not _has_media_urls(info):
+            return
+        now = time.monotonic()
+        self._media_cache = {k: v for k, v in self._media_cache.items() if now - v[0] < MEDIA_CACHE_TTL_S}
+        if len(self._media_cache) >= 128:
+            self._media_cache.pop(next(iter(self._media_cache)))
+        self._media_cache[item_id] = (now, deepcopy(info))
+
+    def _take_cached_media_info(self, item_id: str) -> dict | None:
+        if self._youtube is not None:
+            self._youtube.refresh()
+            cached = self._youtube.metadata.get(item_id)
+            if cached and self._youtube.clock() - cached[0] < MEDIA_CACHE_TTL_S and _has_media_urls(cached[1]):
+                return deepcopy(cached[1])
+            return None
+        cached = self._media_cache.pop(item_id, None)
+        if cached and time.monotonic() - cached[0] < MEDIA_CACHE_TTL_S and _has_media_urls(cached[1]):
+            return deepcopy(cached[1])
+        return None
 
     async def _run(self, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         if self._youtube:
@@ -538,7 +601,11 @@ class YtdlpProvider:
                 # video is asked about anew and the file taken from another of its servers
                 avoid: set[str] = set()
                 for again in (False, True):
-                    info = ydl.extract_info(self.media_url(c), download=False, process=False)
+                    cached_info = None if again else self._take_cached_media_info(c.provider_id)
+                    used_cache = cached_info is not None
+                    info = cached_info if cached_info is not None else ydl.extract_info(
+                        self.media_url(c), download=False, process=False
+                    )
                     info = on_answering_servers(info, avoid_hosts=avoid)
                     self._check_extracted_info(info, c)
                     try:
@@ -546,6 +613,11 @@ class YtdlpProvider:
                         break
                     except DownloadError as e:
                         said = str(e).lower()
+                        if self._youtube and _refusal_message(said):
+                            raise
+                        if used_cache and not again and not cancelled.is_set():
+                            log.info("%s: cached metadata failed (%s), extracting afresh", self.name, str(e)[:120])
+                            continue
                         if again or cancelled.is_set() or not any(x in said for x in TRANSIENT_ERRORS):
                             raise
                         avoid.update(h for h in re.findall(r"host=['\"]([^'\"]+)", str(e))

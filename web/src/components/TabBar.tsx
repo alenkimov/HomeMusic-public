@@ -1,6 +1,13 @@
 import { api } from '../api/client';
-import { Link } from '../lib/router';
+import { Link, useRoute } from '../lib/router';
 import { useActiveDownloads } from '../lib/activeDownloads';
+import {
+  LIBRARY_CYCLE_ORDER,
+  cycleLibraryFilterOnTabTap,
+  libraryFilterTabMeta,
+  useLibraryFilter,
+  type LibraryFilter,
+} from '../lib/libraryFilterStore';
 import { primeMobileSearchFocus } from '../lib/mobileSearch';
 import { getNativeAndroid } from '../lib/nativeAndroid';
 import { isIosUpdateAvailable } from '../lib/iosUpdate';
@@ -41,7 +48,22 @@ export function resolveMoreTabAppearance(showOffline: boolean, hasAnyUpdate: boo
   return { icon: 'settings' };
 }
 
+export function resolveLibraryTabAppearance(
+  onLibraryPage: boolean,
+  filter: LibraryFilter,
+): { label: string; icon: IconName; showCycleDots: boolean } {
+  if (!onLibraryPage || filter === 'all') {
+    return { label: 'Библиотека', icon: 'library', showCycleDots: false };
+  }
+  const meta = libraryFilterTabMeta(filter);
+  return { label: meta.label, icon: meta.icon, showCycleDots: true };
+}
+
 export function TabBar({ active: routeTab, last }: { active: Tab | null; last: Partial<Record<Tab, string>> }) {
+  const route = useRoute();
+  const libraryFilter = useLibraryFilter();
+  const onLibraryPage = route.path === '/library';
+  const libraryLook = resolveLibraryTabAppearance(onLibraryPage, libraryFilter);
   const activeDownloads = useActiveDownloads();
   const fresh = useVersion().fresh; // a release not opened yet: a dot on «Настройки»
   const { showOffline } = useOfflineBannerState();
@@ -81,6 +103,9 @@ export function TabBar({ active: routeTab, last }: { active: Tab | null; last: P
           const on = active === t.id;
           const target = on ? t.to : (last[t.id] ?? t.to);
           const focusSearch = shouldFocusSearchOnTabTap(t.id, on, target);
+          const repeatLibraryTap = t.id === 'library' && on && onLibraryPage;
+          const tabIcon = t.id === 'more' ? moreLook.icon : t.id === 'library' ? libraryLook.icon : t.icon;
+          const tabLabel = t.id === 'library' ? libraryLook.label : t.label;
           return (
             <li key={t.id} className="flex-1">
               <Link
@@ -92,13 +117,22 @@ export function TabBar({ active: routeTab, last }: { active: Tab | null; last: P
                         primeMobileSearchFocus();
                         window.dispatchEvent(new Event(FOCUS_SEARCH));
                       }
-                    : undefined
+                    : repeatLibraryTap
+                      ? (e) => {
+                          e.preventDefault();
+                          if (typeof window !== 'undefined' && window.scrollY > 24) {
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                          } else {
+                            cycleLibraryFilterOnTabTap();
+                          }
+                        }
+                      : undefined
                 }
                 className={cx('relative flex h-(--tabbar-h) flex-col items-center justify-center gap-1 text-[11px] transition-[color,transform,opacity] duration-150 active:scale-95 active:opacity-80', on ? 'text-fg' : 'text-muted hover:text-fg')}
               >
                 <span className="relative">
                   <Icon
-                    name={t.id === 'more' ? moreLook.icon : t.icon}
+                    name={tabIcon}
                     size={24}
                     stroke={on ? 2.4 : 2}
                   />
@@ -114,7 +148,17 @@ export function TabBar({ active: routeTab, last }: { active: Tab | null; last: P
                     />
                   )}
                 </span>
-                <span className={cx(on && 'font-semibold')}>{t.label}</span>
+                <span className={cx(on && 'font-semibold')}>{tabLabel}</span>
+                {t.id === 'library' && libraryLook.showCycleDots && (
+                  <span className="absolute bottom-1 flex items-center gap-1" aria-hidden="true">
+                    {LIBRARY_CYCLE_ORDER.map((step) => (
+                      <span
+                        key={step}
+                        className={cx('size-1 rounded-full transition-colors', step === libraryFilter ? 'bg-accent' : 'bg-fg/25')}
+                      />
+                    ))}
+                  </span>
+                )}
               </Link>
             </li>
           );

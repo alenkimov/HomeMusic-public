@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ipaddress
+import re
 import time
 from collections import OrderedDict
 from collections.abc import Callable
@@ -34,10 +36,70 @@ _PAT_ALLOWED_PREFIXES = ("/api/listen", "/api/search", "/api/song-facts", "/api/
 _PAT_BLOCKED_PREFIXES = ("/api/search/history",)
 
 
+DEFAULT_SESSION_IDLE_DAYS = 90
+MIN_SESSION_IDLE_DAYS = 7
+_COUNTRY_NAMES_RU: dict[str, str] = {
+    "RU": "Россия",
+    "AE": "ОАЭ",
+    "DE": "Германия",
+    "NL": "Нидерланды",
+    "US": "США",
+    "GB": "Великобритания",
+    "FR": "Франция",
+    "FI": "Финляндия",
+    "SE": "Швеция",
+    "NO": "Норвегия",
+    "DK": "Дания",
+    "PL": "Польша",
+    "BY": "Беларусь",
+    "KZ": "Казахстан",
+    "UA": "Украина",
+    "GE": "Грузия",
+    "AM": "Армения",
+    "AZ": "Азербайджан",
+    "UZ": "Узбекистан",
+    "KG": "Киргизия",
+    "MD": "Молдова",
+    "TR": "Турция",
+    "RS": "Сербия",
+    "EE": "Эстония",
+    "LV": "Латвия",
+    "LT": "Литва",
+    "CZ": "Чехия",
+    "AT": "Австрия",
+    "CH": "Швейцария",
+    "ES": "Испания",
+    "IT": "Италия",
+    "PT": "Португалия",
+    "CA": "Канада",
+    "JP": "Япония",
+    "KR": "Южная Корея",
+    "SG": "Сингапур",
+    "IL": "Израиль",
+    "CY": "Кипр",
+}
+_ISO_COUNTRY_RE = re.compile(r"^[A-Z]{2}$")
+_ANDROID_MODEL_RE = re.compile(r"android\s+[\d.]+;\s*([^;)]+?)(?:\s+build/|;|\))", re.IGNORECASE)
+_VERSION_TOKEN_RE = re.compile(r"([0-9]+(?:\.[0-9]+){0,2})")
+_NATIVE_IOS_RE = re.compile(r"homemusicios/([\w.\-]+)", re.IGNORECASE)
+_NATIVE_ANDROID_RE = re.compile(r"homemusicandroid/([\w.\-]+)", re.IGNORECASE)
+_NATIVE_DESKTOP_RE = re.compile(r"homemusicdesktop(?:/([\w.\-]+))?", re.IGNORECASE)
+
+
+@dataclass(frozen=True, slots=True)
+class SessionClientMeta:
+    platform: str | None = None
+    device_name: str | None = None
+    client_label: str | None = None
+    location_label: str | None = None
+
+
 @dataclass(slots=True)
 class _CachedSession:
     user_id: int
     session_expires_at: datetime
+    session_last_seen_at: datetime
+    has_device_meta: bool
     cached_at_mono: float
     user: UserSnapshot
 
@@ -45,7 +107,15 @@ class _CachedSession:
 _session_cache: OrderedDict[str, _CachedSession] = OrderedDict()
 
 
-def _store_cached_session(token_hash: str, sess_expires_at: datetime, user: User, now_mono: float) -> None:
+def _store_cached_session(
+    token_hash: str,
+    sess_expires_at: datetime,
+    user: User,
+    now_mono: float,
+    *,
+    sess_last_seen_at: datetime | None = None,
+    has_device_meta: bool = True,
+) -> None:
     if token_hash not in _session_cache and len(_session_cache) >= SESSION_CACHE_MAX:
         expired = [k for k, v in _session_cache.items() if now_mono - v.cached_at_mono >= SESSION_CACHE_TTL_S]
         for k in expired:
@@ -55,6 +125,8 @@ def _store_cached_session(token_hash: str, sess_expires_at: datetime, user: User
     _session_cache[token_hash] = _CachedSession(
         user_id=user.id,
         session_expires_at=sess_expires_at,
+        session_last_seen_at=sess_last_seen_at or utcnow(),
+        has_device_meta=has_device_meta,
         cached_at_mono=now_mono,
         user=snapshot_user(user),
     )
@@ -93,6 +165,9 @@ def _on_auth_invalidate(msg: dict[str, object]) -> None:
     invalidate_auth_cache(user_id=uid, token_hash=th, broadcast=False)
 
 
+relay.on_reconnect(clear_auth_cache)
+
+
 def is_https(request: Request) -> bool:
     if request.url.scheme == "https":
         return True
@@ -113,16 +188,202 @@ def build_session_cookie_header(token: str, *, secure: bool) -> bytes:
     return morsel.OutputString().encode("latin-1")
 
 
-async def create_session(s: AsyncSession, user_id: int) -> str:
+def session_idle_cutoff(now: datetime, idle_days: int | None) -> datetime:
+    days = max(MIN_SESSION_IDLE_DAYS, idle_days or DEFAULT_SESSION_IDLE_DAYS)
+    return now - timedelta(days=days)
+
+
+def _match_major_version(pattern: str, ua: str) -> str | None:
+    m = re.search(pattern, ua, re.IGNORECASE)
+    if not m:
+        return None
+    ver = _VERSION_TOKEN_RE.match(m.group(1))
+    return ver.group(1).split(".")[0] if ver else None
+
+
+def _extract_android_model(ua: str) -> str | None:
+    m = _ANDROID_MODEL_RE.search(ua)
+    if not m:
+        return None
+    model = re.sub(r"\s+", " ", m.group(1)).strip(" -_;")
+    if not model or model.lower() in {"k", "wv", "mobile", "linux", "u"}:
+        return None
+    return model[:100]
+
+
+def _detect_browser_label(ua: str) -> str:
+    checks: tuple[tuple[str, str], ...] = (
+        (r"yabrowser/([\d.]+)", "Яндекс Браузер"),
+        (r"(?:edg|edga|edgios)/([\d.]+)", "Edge"),
+        (r"(?:opr|opera)/([\d.]+)", "Opera"),
+        (r"(?:firefox|fxios)/([\d.]+)", "Firefox"),
+        (r"(?:chrome|crios)/([\d.]+)", "Chrome"),
+    )
+    for pattern, label in checks:
+        if (ver := _match_major_version(pattern, ua)) is not None:
+            return f"{label} {ver}"
+    if "safari/" in ua.lower():
+        if (ver := _match_major_version(r"version/([\d.]+)", ua)) is not None:
+            return f"Safari {ver}"
+        return "Safari"
+    return "Веб-браузер"
+
+
+def _detect_os(ua_l: str, ua: str) -> tuple[str, str]:
+    if "ipad" in ua_l:
+        return "ios", "iPad"
+    if "iphone" in ua_l:
+        return "ios", "iPhone"
+    if "android" in ua_l:
+        return "android", _extract_android_model(ua) or "Android"
+    if "windows" in ua_l:
+        return "windows", "Windows PC"
+    if "macintosh" in ua_l or "mac os" in ua_l:
+        return "macos", "Mac"
+    if "linux" in ua_l:
+        return "linux", "Linux PC"
+    return "web", "Браузер"
+
+
+_CLOUDFLARE_NETS = tuple(
+    ipaddress.ip_network(cidr)
+    for cidr in (
+        "173.245.48.0/20",
+        "103.21.244.0/22",
+        "103.22.200.0/22",
+        "103.31.4.0/22",
+        "141.101.64.0/18",
+        "108.162.192.0/18",
+        "190.93.240.0/20",
+        "188.114.96.0/20",
+        "197.234.240.0/22",
+        "198.41.128.0/17",
+        "162.158.0.0/15",
+        "104.16.0.0/13",
+        "104.24.0.0/14",
+        "172.64.0.0/13",
+        "131.0.72.0/22",
+        "2400:cb00::/32",
+        "2606:4700::/32",
+        "2803:f800::/32",
+        "2405:b500::/32",
+        "2405:8100::/32",
+        "2a06:98c0::/29",
+        "2c0f:f248::/32",
+    )
+)
+
+
+_LOCAL_NETS = tuple(
+    ipaddress.ip_network(cidr)
+    for cidr in (
+        "127.0.0.0/8",
+        "10.0.0.0/8",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "100.64.0.0/10",
+        "169.254.0.0/16",
+        "::1/128",
+        "fc00::/7",
+        "fe80::/10",
+    )
+)
+
+
+def _location_from_request(request: Request) -> str | None:
+    # Rely solely on `request.client.host` (already normalized by uvicorn's trusted `--forwarded-allow-ips`)
+    # so untrusted external callers cannot spoof `X-Forwarded-For` or `CF-IPCountry`.
+    raw_ip = (request.client.host if request.client else "").strip()
+    addr: ipaddress.IPv4Address | ipaddress.IPv6Address | None = None
+    if raw_ip:
+        try:
+            addr = ipaddress.ip_address(raw_ip)
+        except ValueError:
+            addr = None
+
+    is_local_peer = addr is not None and (addr.is_unspecified or any(addr in net for net in _LOCAL_NETS))
+    is_cf_edge = addr is not None and any(addr in net for net in _CLOUDFLARE_NETS)
+    is_cf_tunnel = is_local_peer and bool(request.headers.get("cf-ray"))
+
+    if is_cf_edge or is_cf_tunnel:
+        raw_country = (request.headers.get("cf-ipcountry") or "").strip().upper()
+        if raw_country and raw_country not in {"XX", "T1"} and _ISO_COUNTRY_RE.match(raw_country):
+            return _COUNTRY_NAMES_RU.get(raw_country, raw_country)[:64]
+        return None
+
+    if is_local_peer:
+        return "Локальная сеть"
+    return None
+
+
+def describe_client_request(request: Request | None) -> SessionClientMeta:
+    """Parse privacy-safe platform, device, client, and country/network labels from an HTTP request."""
+    if request is None:
+        return SessionClientMeta()
+    ua = (request.headers.get("user-agent") or "").strip()
+    ua_l = ua.lower()
+    location = _location_from_request(request)
+
+    if m := _NATIVE_IOS_RE.search(ua):
+        device = "iPad" if "ipad" in ua_l else "iPhone"
+        return SessionClientMeta(
+            platform="ios",
+            device_name=device,
+            client_label=f"HomeMusic iOS {m.group(1)}"[:120],
+            location_label=location,
+        )
+    if m := _NATIVE_ANDROID_RE.search(ua):
+        return SessionClientMeta(
+            platform="android",
+            device_name=_extract_android_model(ua) or "Android",
+            client_label=f"HomeMusic Android {m.group(1)}"[:120],
+            location_label=location,
+        )
+    if (m := _NATIVE_DESKTOP_RE.search(ua)) or "tauri" in ua_l:
+        platform, device = _detect_os(ua_l, ua)
+        if platform == "web":
+            platform, device = "windows", "Компьютер"
+        ver = m.group(1) if m and m.group(1) else ""
+        label = f"HomeMusic Desktop {ver}".strip()
+        return SessionClientMeta(
+            platform=platform,
+            device_name=device,
+            client_label=label[:120],
+            location_label=location,
+        )
+
+    platform, device = _detect_os(ua_l, ua)
+    browser = _detect_browser_label(ua)
+    return SessionClientMeta(
+        platform=platform[:24],
+        device_name=device[:120],
+        client_label=browser[:120],
+        location_label=location,
+    )
+
+
+async def create_session(s: AsyncSession, user_id: int, request: Request | None = None) -> str:
     """Issue a fresh 365-day persistent cookie session for `user_id` and prune expired rows."""
     now = utcnow()
     token, token_hash = new_token()
-    s.add(Session(id=token_hash, user_id=user_id, expires_at=now + timedelta(days=get_settings().session_days)))
+    meta = describe_client_request(request)
+    s.add(
+        Session(
+            id=token_hash,
+            user_id=user_id,
+            expires_at=now + timedelta(days=get_settings().session_days),
+            last_seen_at=now,
+            platform=meta.platform,
+            device_name=meta.device_name,
+            client_label=meta.client_label,
+            location_label=meta.location_label,
+        )
+    )
     await s.execute(delete(Session).where(Session.expires_at < now))
     return token
 
 
-async def login(s: AsyncSession, username: str, password: str) -> tuple[User, str]:
+async def login(s: AsyncSession, username: str, password: str, request: Request | None = None) -> tuple[User, str]:
     """Check the credentials against Navidrome (ping), upsert the user, create a session. Returns (user, token)."""
     nd = NavidromeClient(username, password)
     try:
@@ -155,8 +416,8 @@ async def login(s: AsyncSession, username: str, password: str) -> tuple[User, st
         },
     ).returning(User), execution_options={"populate_existing": True})).one()
 
-    invalidate_auth_cache(user_id=user.id, broadcast=False)
-    token = await create_session(s, user.id)
+    invalidate_auth_cache(user_id=user.id, broadcast=True)
+    token = await create_session(s, user.id, request=request)
     return user, token
 
 
@@ -237,9 +498,14 @@ async def _cookie_user(request: Request, s: AsyncSession) -> User:
         if entry is not None:
             fresh = now_mono - entry.cached_at_mono < SESSION_CACHE_TTL_S
             unexpired = entry.session_expires_at >= now
-            seen_fresh = entry.user.last_seen_at is not None and now - entry.user.last_seen_at <= SEEN_EVERY
+            idle_ok = entry.session_last_seen_at >= session_idle_cutoff(now, entry.user.session_idle_days)
+            seen_fresh = (
+                entry.user.last_seen_at is not None
+                and now - entry.user.last_seen_at <= SEEN_EVERY
+                and now - entry.session_last_seen_at <= SEEN_EVERY
+            )
             renew_not_due = entry.session_expires_at - now >= target_ttl - RENEW_EVERY
-            if fresh and unexpired and seen_fresh and renew_not_due:
+            if fresh and unexpired and idle_ok and seen_fresh and renew_not_due:
                 if expected is not None and expected != str(entry.user_id):
                     raise HTTPException(401, "Аккаунт изменился")
                 _session_cache.move_to_end(token_hash)
@@ -257,9 +523,22 @@ async def _cookie_user(request: Request, s: AsyncSession) -> User:
     if user is None:
         _session_cache.pop(token_hash, None)
         raise HTTPException(401, "Требуется вход")
+    idle_cutoff = session_idle_cutoff(now, user.session_idle_days)
+    if sess.last_seen_at < idle_cutoff and sess.created_at < idle_cutoff:
+        await s.execute(delete(Session).where(Session.id == token_hash))
+        await s.commit()
+        invalidate_auth_cache(token_hash=token_hash)
+        raise HTTPException(401, "Сессия завершена из-за длительного отсутствия активности")
     if user.last_seen_at is None or now - user.last_seen_at > SEEN_EVERY:
         user.last_seen_at = now
-    if sess.expires_at - now < target_ttl - RENEW_EVERY:
+    if (not is_safe_read and sess.device_name is None) or now - sess.last_seen_at > SEEN_EVERY:
+        meta = describe_client_request(request)
+        sess.last_seen_at = now
+        sess.platform = meta.platform
+        sess.device_name = meta.device_name
+        sess.client_label = meta.client_label
+        sess.location_label = meta.location_label
+    if sess.expires_at - now < target_ttl - RENEW_EVERY and request.headers.get("x-homemusic-accel") != "1":
         sess.expires_at = now + target_ttl
         request.state.renew_session_token = token
         request.state.renew_session_secure = is_https(request)
@@ -268,7 +547,14 @@ async def _cookie_user(request: Request, s: AsyncSession) -> User:
     # in the shared session (expire_on_commit=False) for subsequent account updates.
     await s.commit()
     if is_safe_read:
-        _store_cached_session(token_hash, sess.expires_at, user, now_mono)
+        _store_cached_session(
+            token_hash,
+            sess.expires_at,
+            user,
+            now_mono,
+            sess_last_seen_at=sess.last_seen_at,
+            has_device_meta=sess.device_name is not None,
+        )
     else:
         # Mutating endpoints may edit the attached User row directly; clear stale GET snapshots locally.
         invalidate_auth_cache(user_id=user.id, broadcast=False)
@@ -393,11 +679,13 @@ async def require_staff(
 __all__ = [
     "ACCOUNT_HEADER",
     "COOKIE",
+    "SessionClientMeta",
     "admin_user",
     "build_session_cookie_header",
     "clear_auth_cache",
     "create_session",
     "current_user",
+    "describe_client_request",
     "ensure_perm",
     "ext_audio_user",
     "ext_bot_user",
@@ -409,6 +697,7 @@ __all__ = [
     "logout",
     "require_perm",
     "require_staff",
+    "session_idle_cutoff",
     "session_user",
     "set_session_cookie",
     "user_navidrome",

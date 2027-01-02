@@ -174,6 +174,125 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/auth/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Sessions */
+        get: operations["list_sessions_api_auth_sessions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/sessions/ttl": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Sessions Idle Ttl */
+        put: operations["set_sessions_idle_ttl_api_auth_sessions_ttl_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/sessions/{session_key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revoke Session */
+        delete: operations["revoke_session_api_auth_sessions__session_key__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/qr/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Qr Login Start */
+        post: operations["qr_login_start_api_auth_qr_start_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/qr/poll": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Qr Login Poll */
+        post: operations["qr_login_poll_api_auth_qr_poll_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/qr/inspect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Qr Login Inspect */
+        get: operations["qr_login_inspect_api_auth_qr_inspect_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/qr/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Qr Login Approve */
+        post: operations["qr_login_approve_api_auth_qr_approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/sessions/revoke-others": {
         parameters: {
             query?: never;
@@ -5625,7 +5744,7 @@ export interface paths {
         put?: never;
         /**
          * Analyze Vocal Now
-         * @description Run GPU vocal analysis (Demucs + Whisper + alignment + audio censor detection) on one track right now.
+         * @description Run GPU vocal analysis (BS-RoFormer + MMS_FA + alignment + audio censor detection) on one track right now.
          */
         post: operations["analyze_vocal_now_api_lyrics_analyze_vocal_post"];
         delete?: never;
@@ -7410,7 +7529,7 @@ export interface paths {
         put?: never;
         /**
          * Create Report
-         * @description Any listener can flag a broken/censored file, wrong lyrics, or wrong metadata.
+         * @description Any listener can flag a broken/censored file, karaoke desync, wrong lyrics, or wrong metadata.
          */
         post: operations["create_report_api_reports_post"];
         delete?: never;
@@ -15233,6 +15352,8 @@ export interface components {
             track_id: number | null;
             /** Variant Id */
             variant_id: number | null;
+            /** Timing Id */
+            timing_id: number | null;
             /**
              * Kind
              * @default none
@@ -15375,6 +15496,11 @@ export interface components {
              * @default false
              */
             part: boolean;
+            /** Curve */
+            curve: [
+                number,
+                number
+            ][] | null;
         };
         /** ManualLyricsIn */
         ManualLyricsIn: {
@@ -17460,6 +17586,63 @@ export interface components {
             /** Source */
             source: string | null;
         };
+        /** QrLoginApproveIn */
+        QrLoginApproveIn: {
+            /** Code */
+            code: string;
+            /**
+             * Approve
+             * @default true
+             */
+            approve?: boolean;
+        };
+        /** QrLoginApproveOut */
+        QrLoginApproveOut: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "approved" | "rejected";
+        };
+        /** QrLoginInspectOut */
+        QrLoginInspectOut: {
+            /** Valid */
+            valid: boolean;
+            /** Device Name */
+            device_name: string | null;
+            /** Client Label */
+            client_label: string | null;
+            /** Location Label */
+            location_label: string | null;
+            /** Expires At */
+            expires_at: string | null;
+        };
+        /** QrLoginPollIn */
+        QrLoginPollIn: {
+            /** Poll Token */
+            poll_token: string;
+        };
+        /** QrLoginPollOut */
+        QrLoginPollOut: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "approved" | "rejected" | "expired";
+            /** Username */
+            username: string | null;
+        };
+        /** QrLoginStartOut */
+        QrLoginStartOut: {
+            /** Poll Token */
+            poll_token: string;
+            /** Qr Code */
+            qr_code: string;
+            /** Qr Url */
+            qr_url: string;
+            /** Expires In */
+            expires_in: number;
+        };
         /**
          * QualityIn
          * @description The tracks to look for a better file of (none: every weak file the asker looks after).
@@ -17920,6 +18103,29 @@ export interface components {
             /** Removed */
             removed: number;
         };
+        /** ReportContextIn */
+        ReportContextIn: {
+            /**
+             * Scope
+             * @default full
+             * @enum {string}
+             */
+            scope?: "line" | "full";
+            /** Line Index */
+            line_index?: number | null;
+            /** Line Text */
+            line_text?: string | null;
+            /** Line Ms */
+            line_ms?: number | null;
+            /** Audio Ms */
+            audio_ms?: number | null;
+            /** Source */
+            source?: string | null;
+            /** Timing Id */
+            timing_id?: number | null;
+            /** Offset Ms */
+            offset_ms?: number | null;
+        };
         /** ReportDecisionIn */
         ReportDecisionIn: {
             /** Note */
@@ -17933,9 +18139,10 @@ export interface components {
              * Reason
              * @enum {string}
              */
-            reason: "wrong_audio" | "bad_quality" | "bad_lyrics" | "bad_meta";
+            reason: "bad_file" | "censored" | "wrong_lyrics" | "lyrics_desync" | "wrong_meta" | "other" | "wrong_audio" | "bad_quality" | "bad_lyrics" | "bad_meta";
             /** Comment */
             comment?: string | null;
+            context?: components["schemas"]["ReportContextIn"] | null;
         };
         /** ReportOut */
         ReportOut: {
@@ -17947,11 +18154,15 @@ export interface components {
              * Reason
              * @enum {string}
              */
-            reason: "wrong_audio" | "bad_quality" | "bad_lyrics" | "bad_meta";
+            reason: "bad_file" | "censored" | "wrong_lyrics" | "lyrics_desync" | "wrong_meta" | "other" | "wrong_audio" | "bad_quality" | "bad_lyrics" | "bad_meta";
             /** Reason Label */
             reason_label: string;
             /** Comment */
             comment: string | null;
+            /** Context */
+            context: {
+                [key: string]: unknown;
+            } | null;
             /**
              * Status
              * @enum {string}
@@ -18481,6 +18692,49 @@ export interface components {
             nights: ("ok" | "flaky" | "broken" | "none")[];
             /** Checks */
             checks: components["schemas"]["ServiceCheckOut"][];
+        };
+        /** SessionIdleTtlIn */
+        SessionIdleTtlIn: {
+            /**
+             * Idle Days
+             * @enum {integer}
+             */
+            idle_days: 7 | 30 | 90 | 180 | 365;
+        };
+        /** SessionItemOut */
+        SessionItemOut: {
+            /** Session Key */
+            session_key: string;
+            /** Platform */
+            platform: string | null;
+            /** Device Name */
+            device_name: string | null;
+            /** Client Label */
+            client_label: string | null;
+            /** Location Label */
+            location_label: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Last Seen At
+             * Format: date-time
+             */
+            last_seen_at: string;
+            /** Is Online */
+            is_online: boolean;
+            /** Is Current */
+            is_current: boolean;
+        };
+        /** SessionsListOut */
+        SessionsListOut: {
+            /** Idle Days */
+            idle_days: number;
+            current: components["schemas"]["SessionItemOut"] | null;
+            /** Others */
+            others: components["schemas"]["SessionItemOut"][];
         };
         /** SettingsIn */
         SettingsIn: {
@@ -21924,6 +22178,207 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TelegramLoginPollOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_sessions_api_auth_sessions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionsListOut"];
+                };
+            };
+        };
+    };
+    set_sessions_idle_ttl_api_auth_sessions_ttl_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionIdleTtlIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionsListOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_session_api_auth_sessions__session_key__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionsListOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    qr_login_start_api_auth_qr_start_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QrLoginStartOut"];
+                };
+            };
+        };
+    };
+    qr_login_poll_api_auth_qr_poll_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QrLoginPollIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QrLoginPollOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    qr_login_inspect_api_auth_qr_inspect_get: {
+        parameters: {
+            query: {
+                code: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QrLoginInspectOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    qr_login_approve_api_auth_qr_approve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QrLoginApproveIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QrLoginApproveOut"];
                 };
             };
             /** @description Validation Error */

@@ -96,7 +96,8 @@ class ImportSpec(BaseModel):
     warnings: list[str] = []
     added_by: int | None = None
     force: bool = False  # explicit re-download: keep the old file, add a "[vN]" version next to it
-    chroma: bytes | None = None  # the picture of the file's sound, when it is drawn already (an upload)
+    chroma: bytes | None = None  # the picture of the file's sound, when it is drawn already (an upload / preview check)
+    loudness_info: loudness.LoudnessInfo | None = None  # precomputed EBU R128 + silence bounds on staging file
     # what brings the file, for the journal of the track's files (`library.files`): download / upload / picked /
     # upgrade; and the download it came by
     why: str = "download"
@@ -290,6 +291,46 @@ class TrackAlreadyFiled(ValueError):
     """The current file changed while a manual file selection was being prepared."""
 
 
+async def _read_embedded_tags(src: Path) -> tuple[str | None, bytes | None]:
+    try:
+        original = await asyncio.to_thread(tagger.read_tag_fields, src)
+        return original.get("album"), original.get("cover")
+    except (tagger.UnsupportedFormat, MutagenError, OSError, ValueError):
+        log.debug("unable to read original file artwork: %s", src.name, exc_info=True)
+        return None, None
+
+
+async def _prepare_cover_bytes(image: bytes | None, embedded: bytes | None) -> tuple[bytes | None, bytes | None]:
+    for candidate in (image, embedded):
+        if candidate:
+            try:
+                return await asyncio.to_thread(tagger.prepare_cover, candidate), candidate
+            except ValueError:
+                image = None
+    return None, image
+
+
+async def _prepare_staging_assets(
+    src: Path, spec: ImportSpec, *, read_embedded: bool
+) -> tuple[str | None, bytes | None, bytes | None, bytes | None, loudness.LoudnessInfo | None]:
+    """Run CPU/I/O-heavy cover preparation, fpcalc, and ffmpeg loudness on staging `src` before `lock_library`."""
+    original_album, embedded = await _read_embedded_tags(src) if read_embedded else (None, None)
+    cover, image = await _prepare_cover_bytes(spec.cover, embedded)
+    file_chroma = spec.chroma
+    if file_chroma is None:
+        got = await acoustic.of_file(src)
+        file_chroma = got[0] if got else None
+    file_loudness = spec.loudness_info
+    if file_loudness is None:
+        try:
+            file_loudness = await loudness.analyze(src, duration_s=float(spec.duration_s) if spec.duration_s else None)
+        except (probe.ProbeError, TimeoutError, OSError, ValueError):
+            # Loudness metadata is optional on import; broken/unreadable audio falls back to background backfill.
+            log.debug("importer: loudness analysis skipped for %s", src.name, exc_info=True)
+            file_loudness = None
+    return original_album, image, cover, file_chroma, file_loudness
+
+
 async def import_file(s: AsyncSession, src: Path, spec: ImportSpec, *, require_missing: bool = False,
                       fallback_cover: bytes | None = None) -> Track:
     """Tag `src` (a file in staging/), move it into the library and make its track and file rows (caller
@@ -299,9 +340,14 @@ async def import_file(s: AsyncSession, src: Path, spec: ImportSpec, *, require_m
     if guests:
         spec.artist, spec.artists = titles.with_guests(spec.artist, spec.artists, guests)
     spec.producer = spec.producer or (", ".join(producers) or None)
-    original_album = None
     ref = spec.ref or dz_ref(spec.deezer_track_id)
-    # Take the filesystem lock before acquiring database write locks for the import.
+    has_spec_release = bool(
+        spec.album_id or (spec.album and (spec.album_confirmed or spec.catalog_album_ref or spec.deezer_album_id))
+    )
+    original_album, image, cover, file_chroma, file_loudness = await _prepare_staging_assets(
+        src, spec, read_embedded=not has_spec_release
+    )
+    # Take the filesystem lock only after cover prep, fpcalc, and ffmpeg finished on fast staging storage.
     await lock_library(s)
     met = await by_ref(s, ref)
     if require_missing and spec.track_id is not None and await main_of(s, spec.track_id) is not None:
@@ -313,7 +359,7 @@ async def import_file(s: AsyncSession, src: Path, spec: ImportSpec, *, require_m
     theirs = artists.trusted_track_credits(
         known, (await artists.track_credits(s, [known.id])).get(known.id, []),
     ) if known else []
-    if theirs:
+    if theirs and known is not None:
         by = await artists.complete_track_credits(s, known, theirs)
         spec.artist = known.artist if by == theirs else ", ".join(a.name for a in by)
     else:
@@ -377,24 +423,14 @@ async def import_file(s: AsyncSession, src: Path, spec: ImportSpec, *, require_m
     album_dir_rel = track_reldir(track, album)
     album_dir = library_abs(album_dir_rel)
     own = await covers_kept.track_cover(s, track.id) if track.cover_key else None
-    image = spec.cover
-    embedded = None
-    if album is None:
-        try:
-            original = await asyncio.to_thread(tagger.read_tag_fields, src)
-            original_album = original.get("album")
-            embedded = original.get("cover")
-        except (tagger.UnsupportedFormat, MutagenError, OSError, ValueError):
-            log.debug("unable to read original file artwork: %s", src.name, exc_info=True)
-    cover = None
-    for candidate in (image, embedded):
-        if candidate:
-            try:
-                cover = await asyncio.to_thread(tagger.prepare_cover, candidate)
-                image = candidate
-                break
-            except ValueError:
-                image = None
+    if album is not None:
+        original_album = None
+        if spec.cover is None:
+            cover, image = None, None
+    elif has_spec_release:
+        original_album, embedded = await _read_embedded_tags(src)
+        if cover is None and embedded:
+            cover, image = await _prepare_cover_bytes(image, embedded)
     if cover is None and album and (album_dir / "cover.jpg").is_file():
         cover = await asyncio.to_thread((album_dir / "cover.jpg").read_bytes)
     cover = cover or fallback_cover
@@ -418,8 +454,15 @@ async def import_file(s: AsyncSession, src: Path, spec: ImportSpec, *, require_m
         locked=is_original(spec.source_upload_date, spec.explicit),
         warnings=list(spec.warnings),
         added_by=spec.added_by,
-        chroma=spec.chroma,
+        chroma=file_chroma,
     )
+
+    if file_loudness is not None:
+        file.loudness_lufs = file_loudness.loudness_lufs
+        file.sample_peak = file_loudness.sample_peak
+        file.music_start_ms = file_loudness.music_start_ms
+        file.music_end_ms = file_loudness.music_end_ms
+        file.loudness_checked_at = utcnow()
 
     await asyncio.to_thread(
         tagger.write_tags, src, tagdata_for(track, album, file, cover=own or cover, artists=spec.artists,
@@ -443,20 +486,6 @@ async def import_file(s: AsyncSession, src: Path, spec: ImportSpec, *, require_m
         file.size_bytes = dest.stat().st_size
     except OSError:
         file.size_bytes = None
-    if file.chroma is None:  # the picture of its sound: the next file that is this recording is known by it
-
-        got = await acoustic.of_file(dest)
-        file.chroma = got[0] if got else None
-    try:
-        lm = await loudness.analyze(dest, duration_s=float(spec.duration_s) if spec.duration_s else None)
-        file.loudness_lufs = lm.loudness_lufs
-        file.sample_peak = lm.sample_peak
-        file.music_start_ms = lm.music_start_ms
-        file.music_end_ms = lm.music_end_ms
-        file.loudness_checked_at = utcnow()
-    except (probe.ProbeError, TimeoutError, OSError, ValueError):
-        # Loudness metadata is optional on import; broken/unreadable audio falls back to background backfill.
-        log.debug("importer: loudness analysis skipped for %s", dest.name, exc_info=True)
     s.add(track)
     await s.flush()
     if known is None:

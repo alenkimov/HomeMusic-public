@@ -202,7 +202,7 @@ class SoundcloudProvider(YtdlpProvider):
     name = "soundcloud"
     streams = False
 
-    def __init__(self, cfg: YtdlpCfg, *, max_parallel: int = 2) -> None:
+    def __init__(self, cfg: YtdlpCfg, *, max_parallel: int = 3) -> None:
         super().__init__(cfg, use_music_search=False, max_parallel=max_parallel)
 
     async def search(self, q: TrackQuery, limit: int = 10) -> list[Candidate]:
@@ -226,8 +226,11 @@ class SoundcloudProvider(YtdlpProvider):
         info = await self._run(self._extract, c.page_url, check_formats=False)
         abrs = [f.get("abr") for f in info.get("formats") or [] if f.get("abr")]
         extra = {**c.extra, "isrc": info.get("isrc") or c.extra.get("isrc")}
-        if _is_soundcloud_preview(info, c):
+        preview_only = _is_soundcloud_preview(info, c)
+        if preview_only:
             extra["preview_only"] = True
+        else:
+            self._cache_media_info(str(info.get("id") or c.provider_id), info)
         return c.model_copy(update={
             "enriched": True,
             "provider_id": str(info.get("id") or c.provider_id),

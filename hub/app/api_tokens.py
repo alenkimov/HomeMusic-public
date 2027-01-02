@@ -53,6 +53,7 @@ class UserSnapshot:
     show_stats: bool
     show_playlists: bool
     show_online: bool
+    session_idle_days: int
 
 
 @dataclass(slots=True)
@@ -104,6 +105,7 @@ def snapshot_user(user: User) -> UserSnapshot:
         show_stats=user.show_stats,
         show_playlists=user.show_playlists,
         show_online=user.show_online,
+        session_idle_days=user.session_idle_days,
     )
 
 
@@ -130,6 +132,7 @@ def user_from_snapshot(snap: UserSnapshot) -> User:
         show_stats=snap.show_stats,
         show_playlists=snap.show_playlists,
         show_online=snap.show_online,
+        session_idle_days=snap.session_idle_days,
     )
 
 

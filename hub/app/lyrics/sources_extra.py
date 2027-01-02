@@ -12,6 +12,7 @@ import logging
 import re
 import time
 import uuid
+import xml.etree.ElementTree as ET
 import zlib
 from urllib.parse import quote
 
@@ -403,6 +404,46 @@ async def from_genius(q: Query) -> Found | None:
             return None
     text = _clean_genius_html(page.text)
     return make_found("genius", plain=text)
+
+
+# --- AMLL TTML DB (open-source community TTML karaoke) --------------------------------------------------
+
+_AMLL_SPOTIFY_URL = "https://raw.githubusercontent.com/amll-dev/amll-ttml-db/main/spotify-lyrics/{sid}.ttml"
+
+
+def _ttml_meta_isrc(xml_text: str) -> str | None:
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError:
+        return None
+    for el in root.iter():
+        tag = el.tag.rsplit("}", 1)[-1] if "}" in el.tag else el.tag
+        if tag == "meta" and (el.attrib.get("key") or "").strip().lower() == "isrc":
+            val = (el.attrib.get("value") or "").strip().upper()
+            if val:
+                return val
+    return None
+
+
+async def from_amll_ttml(q: Query) -> Found | None:
+    """Open-source `amll-dev/amll-ttml-db` raw GitHub lookup by confirmed Spotify track ID."""
+    if not q.spotify_id:
+        return None
+    url = _AMLL_SPOTIFY_URL.format(sid=quote(q.spotify_id.strip(), safe=""))
+    async with make_client(headers={"User-Agent": UA}, timeout=6.0) as c:
+        r = await c.get(url, timeout=httpx.Timeout(6.0, connect=4.0))
+    if r.status_code in (404, 204):
+        return None
+    r.raise_for_status()
+    xml_text = r.text
+    if not xml_text.strip():
+        return None
+    if q.isrc:
+        meta_isrc = _ttml_meta_isrc(xml_text)
+        if meta_isrc and meta_isrc != q.isrc.strip().upper():
+            return None
+    lines = parse.parse_ttml(xml_text)
+    return make_found("amll_ttml", lines=lines)
 
 
 async def source_unavailability() -> dict[str, str]:

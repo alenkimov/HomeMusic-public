@@ -12,6 +12,7 @@ import {
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
 import { useVersion } from '../lib/version';
+import { isNewerVersion } from '../lib/versionTuple';
 import {
   applyWindowsUpdateNow,
   dismissWindowsUpdate,
@@ -72,7 +73,11 @@ function WindowsUpdateSheetInner({ nativeWin }: { nativeWin: HomeMusicWindowsBri
   const currentCode = windowsNativeVersionCode();
   const currentName = windowsNativeVersionName() || nativeWin.versionName;
   const latestCode = latest?.version_code ?? 0;
-  const hasUpdate = Boolean(latest?.available && latestCode > currentCode);
+  const picked = useMemo(
+    () => pickReleases(versionData?.releases ?? [], currentName, latest?.version_name ?? null),
+    [versionData?.releases, currentName, latest?.version_name],
+  );
+  const hasUpdate = Boolean(latest?.available && isNewerVersion(currentName, currentCode, latest.version_name, latestCode));
 
   const refreshedForCode = useRef<number>(0);
   useEffect(() => {
@@ -101,11 +106,6 @@ function WindowsUpdateSheetInner({ nativeWin }: { nativeWin: HomeMusicWindowsBri
     if (!latest) return;
     void startWindowsUpdate(latest);
   }, [latest]);
-
-  const picked = useMemo(
-    () => pickReleases(versionData?.releases ?? [], currentName, latest?.version_name ?? null),
-    [versionData?.releases, currentName, latest?.version_name],
-  );
 
   if (!open || !latest) return null;
 

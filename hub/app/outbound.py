@@ -566,7 +566,8 @@ class RoutingTransport(httpx.AsyncBaseTransport):
         key = (url, use_h2)
         t = self._by_proxy.get(key)
         if t is None:
-            t = self._by_proxy[key] = httpx.AsyncHTTPTransport(proxy=url, http2=use_h2)
+            limits = httpx.Limits(max_connections=100, max_keepalive_connections=30, keepalive_expiry=60.0)
+            t = self._by_proxy[key] = httpx.AsyncHTTPTransport(proxy=url, http2=use_h2, limits=limits)
         return t
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
@@ -576,8 +577,8 @@ class RoutingTransport(httpx.AsyncBaseTransport):
         pid, url, slot_id = proxy_route(service)
         use_h2 = self.http2 and service not in _HTTP1_SERVICES
         t0 = time.monotonic()
-        common = {"service": service, "method": request.method, "host": request.url.host,
-                  "path": clean_path(str(request.url)), "proxy_id": pid, "auth": _keyed(request.headers, str(request.url))}
+        req_path = clean_path(str(request.url))
+        req_auth = _keyed(request.headers, str(request.url))
         # Hot-Swap keep-alive recovery: allow at most 1 automatic retry strictly for idempotent GET/HEAD requests
         # when proxy-manager cuts an active tunnel during a swap; mutating methods are never retried blindly.
         can_retry = slot_id is not None and request.method.upper() in _IDEMPOTENT_METHODS
@@ -592,7 +593,10 @@ class RoutingTransport(httpx.AsyncBaseTransport):
                 t = self._transport(url) if use_h2 == self.http2 else self._transport(url, http2=use_h2)
                 response = await t.handle_async_request(request)
         except (httpx.HTTPError, OSError, TimeoutError) as e:
-            record(**common, elapsed_s=time.monotonic() - t0, error=f"{type(e).__name__}: {e}")
+            record(
+                service=service, method=request.method, host=request.url.host, path=req_path,
+                proxy_id=pid, auth=req_auth, elapsed_s=time.monotonic() - t0, error=f"{type(e).__name__}: {e}",
+            )
             raise
         elapsed_s = time.monotonic() - t0
         if slot_id is not None and _pm_client is not None:
@@ -600,8 +604,11 @@ class RoutingTransport(httpx.AsyncBaseTransport):
                 slot_id=slot_id, domain=request.url.host, status_code=response.status_code, latency_ms=elapsed_s * 1000.0
             )
         size = response.headers.get("content-length")
-        record(**common, elapsed_s=elapsed_s, status=response.status_code,
-               size=int(size) if size and size.isdigit() else None)
+        record(
+            service=service, method=request.method, host=request.url.host, path=req_path,
+            proxy_id=pid, auth=req_auth, elapsed_s=elapsed_s, status=response.status_code,
+            size=int(size) if size and size.isdigit() else None,
+        )
         return response
 
     async def aclose(self) -> None:
@@ -633,8 +640,9 @@ def install_requests_hook() -> None:
         method = (req.method or "GET").upper()
         can_retry = slot_id is not None and method in _IDEMPOTENT_METHODS
         t0 = time.monotonic()
-        common = {"service": service, "method": method, "host": u.hostname or "",
-                  "path": clean_path(req.url), "proxy_id": pid, "auth": _keyed({k.lower() for k in req.headers}, req.url)}
+        req_host = u.hostname or ""
+        req_path = clean_path(req.url)
+        req_auth = _keyed({k.lower() for k in req.headers}, req.url)
         try:
             try:
                 response = send(session, req, **kwargs)
@@ -643,16 +651,22 @@ def install_requests_hook() -> None:
                     raise
                 response = send(session, req, **kwargs)
         except (requests.RequestException, OSError, TimeoutError) as e:
-            record(**common, elapsed_s=time.monotonic() - t0, error=f"{type(e).__name__}: {e}")
+            record(
+                service=service, method=method, host=req_host, path=req_path,
+                proxy_id=pid, auth=req_auth, elapsed_s=time.monotonic() - t0, error=f"{type(e).__name__}: {e}",
+            )
             raise
         elapsed_s = time.monotonic() - t0
         if slot_id is not None and _pm_client is not None:
             _pm_client.enqueue_telemetry(
-                slot_id=slot_id, domain=u.hostname or "", status_code=response.status_code, latency_ms=elapsed_s * 1000.0
+                slot_id=slot_id, domain=req_host, status_code=response.status_code, latency_ms=elapsed_s * 1000.0
             )
         size = response.headers.get("content-length")
-        record(**common, elapsed_s=elapsed_s, status=response.status_code,
-               size=int(size) if size and size.isdigit() else None)
+        record(
+            service=service, method=method, host=req_host, path=req_path,
+            proxy_id=pid, auth=req_auth, elapsed_s=elapsed_s, status=response.status_code,
+            size=int(size) if size and size.isdigit() else None,
+        )
         return response
 
     requests.Session.send = journaled

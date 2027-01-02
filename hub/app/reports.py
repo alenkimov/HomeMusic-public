@@ -6,12 +6,48 @@ from collections.abc import Iterable
 from datetime import datetime
 from typing import Literal
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.base import utcnow
 from app.models.library import Track
 from app.models.tidy import TidyAsked, TrackReport
+
+
+async def find_open_desync_report(s: AsyncSession, track_id: int, user_id: int) -> TrackReport | None:
+    return await s.scalar(
+        select(TrackReport).where(
+            TrackReport.track_id == track_id,
+            TrackReport.user_id == user_id,
+            TrackReport.reason == "lyrics_desync",
+            TrackReport.status == "open",
+        ).order_by(TrackReport.id.desc()).limit(1)
+    )
+
+
+async def resolve_open_desync_reports(
+    s: AsyncSession,
+    track_id: int,
+    *,
+    note: str | None = None,
+    at: datetime | None = None,
+) -> int:
+    ids = list((await s.scalars(
+        update(TrackReport)
+        .where(
+            TrackReport.track_id == track_id,
+            TrackReport.reason == "lyrics_desync",
+            TrackReport.status == "open",
+        )
+        .values(
+            status="resolved",
+            resolved_at=at or utcnow(),
+            resolution_note=(note or "").strip() or None,
+        )
+        .returning(TrackReport.id)
+    )).all())
+    return len(ids)
 
 
 async def has_open_report(s: AsyncSession, track_id: int, user_id: int) -> bool:

@@ -8,9 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import math
-import re
-from dataclasses import dataclass
 from pathlib import Path
 
 from sqlalchemy import select
@@ -20,97 +17,27 @@ from app import background_policy
 from app.db import session_scope
 from app.library import probe
 from app.library.layout import library_abs
+from app.library.probe import (
+    MAX_TRIM_SHARE as MAX_TRIM_SHARE,
+)
+from app.library.probe import (
+    SILENCE_MIN_S as SILENCE_MIN_S,
+)
+from app.library.probe import (
+    SILENCE_NOISE_DB as SILENCE_NOISE_DB,
+)
+from app.library.probe import (
+    LoudnessInfo as LoudnessInfo,
+)
+from app.library.probe import (
+    parse_loudness_stderr as parse_loudness_stderr,
+)
 from app.models.base import utcnow
 from app.models.library import TrackFile
 
 log = logging.getLogger(__name__)
 
 BATCH_SIZE = 10
-SILENCE_NOISE_DB = -60
-SILENCE_MIN_S = 0.25
-# Safety cap: never trim more than 35% of a track's duration as leading/trailing silence (ambient intros/outros).
-MAX_TRIM_SHARE = 0.35
-
-_INTEGRATED_RE = re.compile(r"Summary:\s*.*?^\s*I:\s*(-?[\d.]+)\s*LUFS", re.MULTILINE | re.DOTALL)
-_PEAK_RE = re.compile(r"^\s*Peak:\s*(-?[\d.]+)\s*dBFS", re.MULTILINE)
-_SILENCE_START_RE = re.compile(r"silence_start:\s*(-?[\d.]+)")
-_SILENCE_END_RE = re.compile(r"silence_end:\s*(-?[\d.]+)")
-_DURATION_RE = re.compile(r"Duration:\s*(\d+):(\d{2}):(\d{2}(?:\.\d+)?)")
-
-
-@dataclass(frozen=True, slots=True)
-class LoudnessInfo:
-    loudness_lufs: float | None = None
-    sample_peak: float | None = None
-    music_start_ms: int | None = None
-    music_end_ms: int | None = None
-
-
-def _parse_duration_s(stderr: str) -> float | None:
-    m = _DURATION_RE.search(stderr)
-    if not m:
-        return None
-    h, mn, sec = int(m.group(1)), int(m.group(2)), float(m.group(3))
-    val = h * 3600 + mn * 60 + sec
-    return val if math.isfinite(val) and val > 0 else None
-
-
-def parse_loudness_stderr(stderr: str, duration_s: float | None = None) -> LoudnessInfo:
-    """Parse ffmpeg `ebur128=peak=sample,silencedetect` stderr into normalized metrics."""
-    lufs: float | None = None
-    if m := _INTEGRATED_RE.search(stderr):
-        v = float(m.group(1))
-        if math.isfinite(v) and -70.0 <= v <= 6.0:
-            lufs = round(v, 2)
-
-    peak: float | None = None
-    # Take the last Peak: line (inside Summary block)
-    peak_matches = _PEAK_RE.findall(stderr)
-    if peak_matches:
-        v_db = float(peak_matches[-1])
-        if math.isfinite(v_db) and -90.0 <= v_db <= 12.0:
-            peak = round(max(0.0001, min(10.0, 10.0 ** (v_db / 20.0))), 4)
-
-    dur = duration_s if duration_s and duration_s > 0 else _parse_duration_s(stderr)
-
-    # Collect (start_s, end_s | None) silence intervals in chronological order
-    intervals: list[tuple[float, float | None]] = []
-    cur_start: float | None = None
-    for line in stderr.splitlines():
-        if ms := _SILENCE_START_RE.search(line):
-            cur_start = max(0.0, float(ms.group(1)))
-        elif me := _SILENCE_END_RE.search(line):
-            end_s = max(0.0, float(me.group(1)))
-            start_s = cur_start if cur_start is not None else 0.0
-            intervals.append((start_s, end_s))
-            cur_start = None
-    if cur_start is not None:
-        intervals.append((cur_start, None))
-
-    music_start_ms: int | None = None
-    music_end_ms: int | None = None
-    if dur and dur > 1.0:
-        max_trim_s = dur * MAX_TRIM_SHARE
-        start_s = 0.0
-        if intervals:
-            first_start, first_end = intervals[0]
-            if first_start <= 0.08 and first_end is not None and 0.0 < first_end <= max_trim_s:
-                start_s = first_end
-        end_s = dur
-        if intervals:
-            last_start, last_end = intervals[-1]
-            reaches_end = last_end is None or last_end >= dur - 0.15
-            if reaches_end and last_start > start_s + 1.0 and (dur - last_start) <= max_trim_s:
-                end_s = last_start
-        music_start_ms = round(start_s * 1000)
-        music_end_ms = round(end_s * 1000)
-
-    return LoudnessInfo(
-        loudness_lufs=lufs,
-        sample_peak=peak,
-        music_start_ms=music_start_ms,
-        music_end_ms=music_end_ms,
-    )
 
 
 async def analyze(path: Path | str, *, duration_s: float | None = None, timeout: float = 90.0) -> LoudnessInfo:
@@ -118,7 +45,7 @@ async def analyze(path: Path | str, *, duration_s: float | None = None, timeout:
     p = Path(path)
     if not p.is_file():
         return LoudnessInfo()
-    flt = f"ebur128=peak=sample,silencedetect=n={SILENCE_NOISE_DB}dB:d={SILENCE_MIN_S}"
+    flt = f"ebur128=peak=sample:framelog=quiet,silencedetect=n={SILENCE_NOISE_DB}dB:d={SILENCE_MIN_S}"
     code, _out, err = await probe._run(
         probe.ffmpeg_bin(),
         "-nostdin",
@@ -126,6 +53,8 @@ async def analyze(path: Path | str, *, duration_s: float | None = None, timeout:
         "-i",
         str(p),
         "-vn",
+        "-sn",
+        "-dn",
         "-af",
         flt,
         "-f",

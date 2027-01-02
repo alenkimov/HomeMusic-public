@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, errorMessage } from '../api/client';
 import type { SearchRecent } from '../api/types';
 import { useHubEvent } from '../lib/events';
-import { listen } from '../lib/listen';
+import { listen, useListen, useTrackListenPhase } from '../lib/listen';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
 import { playCatalogAlbum } from '../lib/quickPlay';
@@ -12,7 +12,7 @@ import { Icon } from './Icon';
 import { LikeButton } from './LikeButton';
 import { SaveButton } from './PlaylistsButton';
 import { TrackTitle } from './TrackTitle';
-import { Button, Cover, Empty, ErrorState, IconButton, Notice, SectionTitle, SkeletonRows, Spinner, cx } from './ui';
+import { Button, Cover, Empty, ErrorState, IconButton, Notice, PlayingBars, SectionTitle, SkeletonRows, Spinner, cx } from './ui';
 
 const RECENT_KIND: Record<SearchRecent['kind'], string> = {
   query: 'Запрос',
@@ -110,6 +110,11 @@ function RecentSearchItem({ item: r, onPick, onForget }: { item: SearchRecent; o
   const albumRef = r.kind === 'album' ? (r.ref || (r.link ? matchPath('/album/:ref', r.link)?.ref : null) || null) : null;
   const trackRef = r.kind === 'track' ? r.ref : null;
   const canPlay = !!(albumRef || trackRef);
+  const trackPhase = useTrackListenPhase(trackRef ?? '');
+  const activePhase = trackRef ? trackPhase : null;
+  const current = useListen((s) => Boolean(trackRef && s.track?.ref === trackRef));
+  const waiting = playBusy || activePhase === 'resolving' || activePhase === 'loading';
+  const playing = activePhase === 'playing';
 
   const handlePlay = async () => {
     if (playBusy) return;
@@ -127,9 +132,23 @@ function RecentSearchItem({ item: r, onPick, onForget }: { item: SearchRecent; o
     }
   };
 
+  const handleRowClick = () => {
+    if (trackRef) {
+      void handlePlay();
+      return;
+    }
+    if (r.link) navigate(r.link);
+    else onPick(r.title);
+  };
+
   return (
     <li className="group relative flex items-center rounded-lg pr-3 transition-colors duration-150 hover:bg-fg/[0.06] active:bg-fg/[0.11]">
-      <button type="button" className="flex min-h-16 min-w-0 flex-1 items-center gap-3 py-2 pl-4 text-left" onClick={() => (r.link ? navigate(r.link) : onPick(r.title))}>
+      <button
+        type="button"
+        aria-busy={waiting || undefined}
+        className="flex min-h-16 min-w-0 flex-1 items-center gap-3 py-2 pl-4 text-left transition-transform duration-150 active:scale-[0.99]"
+        onClick={handleRowClick}
+      >
         {r.kind === 'query' ? (
           <span className="flex h-12 w-12 shrink-0 items-center justify-center text-dim">
             <Icon name="search" size={18} />
@@ -138,7 +157,12 @@ function RecentSearchItem({ item: r, onPick, onForget }: { item: SearchRecent; o
           <Cover src={r.cover_url} size={48} round={r.kind === 'artist'} icon={r.kind === 'artist' ? 'user' : r.kind === 'album' ? 'disc' : 'note'} alt="" />
         )}
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[15px]"><TrackTitle title={r.title} track={r.kind === 'track' ? r : undefined} /></span>
+          <span className="flex min-w-0 items-center gap-1.5">
+            {current && <PlayingBars on={playing} />}
+            <span className={cx('min-w-0 flex-1 truncate text-[15px]', current && 'font-semibold text-accent', waiting && !current && 'text-accent')}>
+              <TrackTitle title={r.title} track={r.kind === 'track' ? r : undefined} />
+            </span>
+          </span>
           <span className="block truncate text-[13px] text-muted">{[RECENT_KIND[r.kind], r.subtitle].filter(Boolean).join(' · ')}</span>
         </span>
       </button>
@@ -147,14 +171,19 @@ function RecentSearchItem({ item: r, onPick, onForget }: { item: SearchRecent; o
           type="button"
           aria-label={`Слушать: ${r.title}`}
           title={`Слушать: ${r.title}`}
+          aria-busy={waiting || undefined}
           disabled={playBusy}
           onClick={(e) => { e.stopPropagation(); void handlePlay(); }}
           className={cx(
             'group/play absolute left-4 top-1/2 flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-md bg-black/60 text-white transition-[opacity,background-color] duration-150 hover:bg-black/75 focus-visible:opacity-100',
-            playBusy ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
+            waiting ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
           )}
         >
-          {playBusy ? <Spinner size={18} /> : <Icon name="play" size={20} filled className="transition-transform duration-150 group-active/play:scale-90" />}
+          {waiting ? (
+            <Spinner size={18} />
+          ) : (
+            <Icon name={current && playing ? 'pause' : 'play'} size={20} filled className="transition-transform duration-150 group-active/play:scale-90" />
+          )}
         </button>
       )}
       {albumRef && (

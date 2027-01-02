@@ -34,8 +34,15 @@ USER_AGENT = "VKAndroidApp/4.13.1-1206 (Android 4.4.3; SDK 19; armeabi; ; ru)"
 PAGE = 100  # what `audio.get` and `audio.getPlaylists` give at once
 MAX_TRACKS = 10000  # of one list
 MAX_PLAYLISTS = 500
+EMPTY_PAGE_LIMIT = 3  # tolerate isolated empty pages when VK filters deleted/blocked items inside `count`
 PAUSE_S = 0.35  # VK lets a user's token three calls a second
 MY_MUSIC = "ВКонтакте"
+
+
+def _page_done(items_len: int, offset: int, total: int, cap: int, empty_pages: int) -> bool:
+    if total > 0:
+        return offset >= min(total, cap) or empty_pages >= EMPTY_PAGE_LIMIT
+    return items_len == 0 or items_len < PAGE
 
 
 class NeedCode(Exception):
@@ -156,6 +163,7 @@ async def _tracks(c, token: str, owner: int, *, playlist: int | None = None, key
     out: list[SnapItem] = []
     seen: set[str] = set()
     offset = 0
+    empty_pages = 0
     while offset < MAX_TRACKS:
         params: dict[str, Any] = {"owner_id": owner, "count": PAGE, "offset": offset}
         if playlist is not None:
@@ -170,8 +178,10 @@ async def _tracks(c, token: str, owner: int, *, playlist: int | None = None, key
             if row and ext not in seen:
                 seen.add(ext)
                 out.append(SnapItem(external_id=ext, raw=row))
+        total = int(res.get("count") or 0)
+        empty_pages = 0 if items else empty_pages + 1
         offset += PAGE
-        if len(items) < PAGE or offset >= int(res.get("count") or 0):
+        if _page_done(len(items), offset, total, MAX_TRACKS, empty_pages):
             break
         await asyncio.sleep(PAUSE_S)
     return out
@@ -199,6 +209,7 @@ async def fetch(token: str) -> Snapshot:
 
         playlists: list[dict[str, Any]] = []
         offset = 0
+        empty_pages = 0
         while offset < MAX_PLAYLISTS:
             await asyncio.sleep(PAUSE_S)
             try:
@@ -207,8 +218,10 @@ async def fetch(token: str) -> Snapshot:
                 break
             items = [p for p in (res.get("items") or []) if isinstance(p, dict)]
             playlists += items
+            total = int(res.get("count") or 0)
+            empty_pages = 0 if items else empty_pages + 1
             offset += PAGE
-            if len(items) < PAGE or offset >= int(res.get("count") or 0):
+            if _page_done(len(items), offset, total, MAX_PLAYLISTS, empty_pages):
                 break
         seen: set[tuple[Any, Any]] = set()
         for p in playlists:

@@ -5,6 +5,7 @@ import { getNativeAndroid, type HomeMusicAndroidBridge } from '../lib/nativeAndr
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
 import { useVersion } from '../lib/version';
+import { isNewerVersion } from '../lib/versionTuple';
 import { NativeUpdateModal } from './NativeUpdateModal';
 import { fmtVersion, formatMegabytes, pickReleases } from './ReleaseNotesList';
 
@@ -27,7 +28,12 @@ function AndroidUpdateSheetInner({ nativeApp }: { nativeApp: HomeMusicAndroidBri
   const currentCode = nativeApp.getVersionCode();
   const currentName = nativeApp.getVersionName();
   const latestCode = latest?.version_code ?? 0;
-  const hasUpdate = Boolean(latest?.available && latestCode > currentCode);
+  const picked = useMemo(
+    () => pickReleases(versionData?.releases ?? [], currentName, latest?.version_name ?? null),
+    [versionData?.releases, currentName, latest?.version_name],
+  );
+  const hasUpdate = Boolean(latest?.available && isNewerVersion(currentName, currentCode, latest.version_name, latestCode));
+
   const autoOpen = hasUpdate && dismissedCode !== latestCode && skippedCode !== latestCode;
   const open = hasUpdate && (manualOpen || autoOpen);
 
@@ -44,11 +50,6 @@ function AndroidUpdateSheetInner({ nativeApp }: { nativeApp: HomeMusicAndroidBri
     nativeApp.installUpdate(latest.download_url ?? '/api/android/apk');
     if (latestCode > 0) dismissAndroidUpdate(latestCode);
   }, [nativeApp, latest, latestCode]);
-
-  const picked = useMemo(
-    () => pickReleases(versionData?.releases ?? [], currentName, latest?.version_name ?? null),
-    [versionData?.releases, currentName, latest?.version_name],
-  );
 
   if (!open || !latest) return null;
 

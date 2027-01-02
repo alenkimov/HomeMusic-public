@@ -20,6 +20,7 @@ import { cascadeProps, useCascadeOnce } from '../components/Skeletons';
 import { startDownload } from '../lib/actions';
 import { useDesktop } from '../lib/desktop';
 import { setGlobalSearchQuery, setGlobalSearchTab, syncGlobalSearchFromRoute, useGlobalSearch } from '../lib/globalSearchStore';
+import { primeMobileSearchFocus } from '../lib/mobileSearch';
 import { keptPlayableTracks } from '../lib/offline';
 import { qk } from '../lib/queryKeys';
 import { useHubReachable } from '../lib/reach';
@@ -31,6 +32,7 @@ import { attempt } from '../lib/ui';
 import { useLiveSearch } from '../lib/search';
 import { getTrackIndex, searchTrackIndex } from '../lib/trackSearch';
 import { spotifyURL } from '../lib/spotify';
+import { useRegisterPullSearch } from '../lib/topPull';
 import { FOCUS_SEARCH } from '../components/TabBar';
 
 type SearchTab = 'catalog' | 'files' | 'reuploads';
@@ -53,6 +55,42 @@ function useSettledQuery(query: string, immediateSeq: number, ms = 160): string 
     return () => window.clearTimeout(t);
   }, [query, settled, ms]);
   return settled;
+}
+
+function SearchFilterStrip({
+  desktop,
+  inFiles,
+  loading,
+  sources,
+  onSetTab,
+}: {
+  desktop: boolean;
+  inFiles: boolean;
+  loading: boolean;
+  sources: ReturnType<typeof useLiveSearch>['sources'];
+  onSetTab: (tab: 'catalog' | 'files') => void;
+}) {
+  return (
+    <div className={cx('relative flex min-h-11 flex-wrap items-center justify-between gap-x-2 hm-filter-bar', !desktop && 'mt-1')}>
+      <Segmented<'catalog' | 'files'>
+        label="Где искать"
+        value={inFiles ? 'files' : 'catalog'}
+        onChange={onSetTab}
+        options={[
+          { value: 'catalog', label: 'Музыка' },
+          { value: 'files', label: 'Файлы' },
+        ]}
+      />
+      {sources.length > 0 ? (
+        <SourceStatuses sources={sources} label="Статусы источников поиска" />
+      ) : loading ? (
+        <div className="flex h-11 shrink-0 items-center gap-1.5 px-1 text-xs text-muted" role="status" aria-label="Поиск в источниках">
+          <span className="hm-spin h-3 w-3 rounded-full border-[1.5px] border-info border-r-transparent motion-reduce:animate-none" />
+          <span className="hidden sm:inline">Источники…</span>
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
 export function SearchPage({ initialQuery, initialTab }: { initialQuery: string; initialTab: SearchTab }) {
@@ -153,26 +191,17 @@ export function SearchPage({ initialQuery, initialTab }: { initialQuery: string;
     return () => window.removeEventListener(FOCUS_SEARCH, focus);
   }, [desktop]);
 
+  useRegisterPullSearch(
+    !desktop
+      ? () => {
+          primeMobileSearchFocus();
+          window.dispatchEvent(new Event(FOCUS_SEARCH));
+        }
+      : null,
+  );
+
   const filterBar = query && !publicLink && (
-    <div className={cx('relative flex min-h-11 flex-wrap items-center justify-between gap-x-2 hm-filter-bar', !desktop && 'mt-1')}>
-      <Segmented<'catalog' | 'files'>
-        label="Где искать"
-        value={inFiles ? 'files' : 'catalog'}
-        onChange={(next) => setTab(next)}
-        options={[
-          { value: 'catalog', label: 'Музыка' },
-          { value: 'files', label: 'Файлы' },
-        ]}
-      />
-      {search.sources.length > 0 ? (
-        <SourceStatuses sources={search.sources} label="Статусы источников поиска" />
-      ) : search.loading ? (
-        <div className="flex h-11 shrink-0 items-center gap-1.5 px-1 text-xs text-muted" role="status" aria-label="Поиск в источниках">
-          <span className="hm-spin h-3 w-3 rounded-full border-[1.5px] border-info border-r-transparent motion-reduce:animate-none" />
-          <span className="hidden sm:inline">Источники…</span>
-        </div>
-      ) : null}
-    </div>
+    <SearchFilterStrip desktop={desktop} inFiles={inFiles} loading={search.loading} sources={search.sources} onSetTab={setTab} />
   );
 
   return (

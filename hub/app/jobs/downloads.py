@@ -11,6 +11,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import shutil
+from collections.abc import Awaitable, Callable, Sequence
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -73,6 +75,11 @@ from app.providers.base import Candidate, Provider, TrackQuery
 from app.services import svc
 
 log = logging.getLogger(__name__)
+
+FAST_PROVIDERS = frozenset({"yandex", "hitmoz", "hitmos_fm"})
+HEDGE_DELAY_S = 1.5
+PoolExtras = dict[Path, tuple[bytes | None, probe.LoudnessInfo | None]]
+PreviewGetter = Callable[[], Awaitable[verify.PreviewRef | None]]
 
 
 async def filed(s: AsyncSession, item: DownloadItem) -> bool:
@@ -198,7 +205,7 @@ async def _handle_download_item(job: Job, prepared: Path | None) -> None:
             )
             have = await main_of(s, existing.id) if existing else None
             existing_id = existing.id if existing and have else None
-            linked = bool(existing_id and existing.nd_song_id)
+            linked = bool(existing_id and existing is not None and existing.nd_song_id)
             other_file = bool(have and chosen and have.source_url != chosen.get("page_url"))
         if other_file:
             # the user picked another file of a song the library has (an uncensored re-upload of a censored copy):
@@ -240,20 +247,40 @@ async def _handle_download_item(job: Job, prepared: Path | None) -> None:
 
     guard = bool(meta) and not pick_only and not chosen and needs_uncensored(pq)
     verify_strict = bool(qj.get("verify_strict"))
+    # Explicit Russian tracks never trust Yandex during the primary guarded pass; defer it to fallback (`held`).
+    deferred = [p for p in providers if guard and p.name == "yandex"]
+    primary = [p for p in providers if not (guard and p.name == "yandex")]
     held: list[Candidate] = []
-    preview: verify.PreviewRef | None = None
+    preview_task: asyncio.Task[verify.PreviewRef | None] | None = None
     if bool(meta) and not pick_only and not chosen and not upgrade.of_meta(meta) and acoustic.available():
-        preview = await verify.fetch_preview_ref(
-            ref=meta.get("track_ref"),
-            deezer_track_id=meta.get("deezer_track_id"),
-            preview_url=meta.get("preview_url"),
-            isrc=q.isrc,
+        preview_task = asyncio.create_task(
+            verify.fetch_preview_ref(
+                ref=meta.get("track_ref"),
+                deezer_track_id=meta.get("deezer_track_id"),
+                preview_url=meta.get("preview_url"),
+                isrc=q.isrc,
+            )
         )
+    preview_ready = False
+    preview_val: verify.PreviewRef | None = None
+
+    async def get_preview() -> verify.PreviewRef | None:
+        nonlocal preview_ready, preview_val
+        if preview_ready:
+            return preview_val
+        if preview_task is not None:
+            preview_val = await preview_task
+        preview_ready = True
+        return preview_val
+
     # Multi-candidate acoustic consensus pool: used when strict verification has no preview reference
     # (grey-track autofill requires >= 2 agreeing providers when there is no catalog preview), or when
     # comparing multiple fallback `held` copies for censor-cut loudness gaps.
-    want_consensus = verify_strict and preview is None
+    want_consensus = False
     pool: list[tuple[Candidate, Path, probe.PostcheckResult, str | None]] = []
+    pool_extras: PoolExtras = {}
+    hedged: dict[str, asyncio.Task[tuple[list[Candidate], str | None]]] = {}
+    state_lock = asyncio.Lock()
     try:
         if chosen:
             await step(item_id, "info", "Файл выбран вручную", Candidate(**chosen))
@@ -270,12 +297,12 @@ async def _handle_download_item(job: Job, prepared: Path | None) -> None:
                 await step(item_id, "info", "Сначала файл, который вы слушали", heard)
                 ok, last_reason = await try_candidates(
                     item_id, user_id, q, meta, [heard], stage, force, match_query=pq,
-                    preview=preview, verify_strict=verify_strict,
+                    preview_getter=get_preview, verify_strict=verify_strict,
                 )
                 if ok:
                     return
-            for p in providers:
-                [(cands, err)] = await search_download_sources([p], pq, item_id, source_states)
+            for idx, p in enumerate(primary):
+                cands, err = await _search_with_hedge(primary, idx, pq, item_id, source_states, hedged, state_lock)
                 if err:
                     errors.append(err)
                     await step(item_id, "bad", f"Источник не ответил — {err}", failed_provider=p.name)
@@ -294,10 +321,12 @@ async def _handle_download_item(job: Job, prepared: Path | None) -> None:
                         await step(item_id, "warn", f"Отложено как возможно цензурное: {files_word(len(doubtful))} из {p.name}")
                     if not tries:
                         continue
+                if verify_strict:
+                    want_consensus = (await get_preview()) is None
                 ok, reason = await try_candidates(
                     item_id, user_id, q, meta, tries, stage, force, match_query=pq,
-                    preview=preview, verify_strict=verify_strict,
-                    collect_into=pool if want_consensus else None, collect_cap=3,
+                    preview_getter=get_preview, verify_strict=verify_strict,
+                    collect_into=pool if want_consensus else None, collect_cap=3, extras_map=pool_extras,
                 )
                 if ok:
                     return
@@ -305,26 +334,44 @@ async def _handle_download_item(job: Job, prepared: Path | None) -> None:
                 if want_consensus and len(pool) >= 3:
                     break
             if guard and len(pool) < 3:
-                if reups := await search_reuploads(pq, item_id, source_states, searched=providers):
+                if reups := await search_reuploads(pq, item_id, source_states, searched=primary):
                     shown = all_cands[:MAX_SHOWN - min(MAX_SHOWN_REUPLOADS, len(reups))] + reups[:MAX_SHOWN_REUPLOADS]
                     all_cands.extend(reups)
                     await update_item(item_id, candidates_json=[c.model_dump(mode="json") for c in shown])
                     await step(item_id, "info", f"Перезаливы без цензуры: {files_word(len(reups))}")
+                    if verify_strict:
+                        want_consensus = (await get_preview()) is None
                     ok, reason = await try_candidates(
                         item_id, user_id, q, meta, automatic(reups)[:MAX_TRIES_PER_PROVIDER],
-                        stage, force, match_query=pq, preview=preview, verify_strict=verify_strict,
-                        collect_into=pool if want_consensus else None, collect_cap=3,
+                        stage, force, match_query=pq, preview_getter=get_preview, verify_strict=verify_strict,
+                        collect_into=pool if want_consensus else None, collect_cap=3, extras_map=pool_extras,
                     )
                     if ok:
                         return
                     last_reason = reason or last_reason
+                if deferred and len(pool) < 3:
+                    for p, (cands, err) in zip(
+                        deferred,
+                        await search_download_sources(deferred, pq, item_id, source_states),
+                        strict=True,
+                    ):
+                        if err:
+                            errors.append(err)
+                            await step(item_id, "bad", f"Источник не ответил — {err}", failed_provider=p.name)
+                            continue
+                        await step(item_id, "info", f"Поиск в {p.name}: {files_word(len(cands))}")
+                        all_cands.extend(cands)
+                        await update_item(item_id, candidates_json=[c.model_dump(mode="json") for c in all_cands[:MAX_SHOWN]])
+                        held += automatic(cands)[:MAX_TRIES_PER_PROVIDER]
                 if held and len(pool) < 3:
                     await step(item_id, "warn", "Ничего надёжного не нашлось — беру отложенные файлы")
+                    if verify_strict:
+                        want_consensus = (await get_preview()) is None
                     held_consensus = want_consensus or (len({c.provider for c in held}) >= 2 and acoustic.available())
                     ok, reason = await try_candidates(
                         item_id, user_id, q, meta, held, stage, force,
-                        warning=MAYBE_CENSORED, match_query=pq, preview=preview, verify_strict=verify_strict,
-                        collect_into=pool if held_consensus else None, collect_cap=3,
+                        warning=MAYBE_CENSORED, match_query=pq, preview_getter=get_preview, verify_strict=verify_strict,
+                        collect_into=pool if held_consensus else None, collect_cap=3, extras_map=pool_extras,
                     )
                     if ok:
                         return
@@ -332,12 +379,21 @@ async def _handle_download_item(job: Job, prepared: Path | None) -> None:
             if pool:
                 picked, reason = await _pick_from_pool(
                     item_id, user_id, q, meta, pool, force,
-                    preview=preview, guard=guard, verify_strict=verify_strict,
+                    preview=await get_preview(), guard=guard, verify_strict=verify_strict, extras_map=pool_extras,
                 )
                 if picked:
                     return
                 last_reason = reason or last_reason
     finally:
+        pending_tasks: list[asyncio.Task[object]] = list(hedged.values())
+        if preview_task is not None:
+            pending_tasks.append(preview_task)
+        await _cancel_tasks(pending_tasks)
+        stale_keys = [k for k, v in source_states.items() if v == "searching"]
+        if stale_keys:
+            for k in stale_keys:
+                source_states.pop(k, None)
+            await update_item(item_id, search_sources_json=dict(source_states))
         cleanup_dir(stage)
 
     if verify_strict:
@@ -393,6 +449,72 @@ async def _fold_into(track_id: int, ref: str | None, user_id: int) -> None:
         bus.publish(user_id, "library", {"kind": "changed", "album_id": None})
 
 
+async def _cancel_tasks(tasks: Sequence[asyncio.Task[object]]) -> None:
+    pending = [t for t in tasks if not t.done()]
+    for t in pending:
+        t.cancel()
+    if pending:
+        with suppress(asyncio.CancelledError):
+            await asyncio.gather(*pending, return_exceptions=True)
+
+
+async def _search_one_source(
+    provider: Provider,
+    q: TrackQuery,
+    item_id: int,
+    states: dict[str, SourceState],
+    lock: asyncio.Lock,
+    *,
+    mark_searching: bool = True,
+) -> tuple[list[Candidate], str | None]:
+    if mark_searching:
+        async with lock:
+            states[provider.name] = "searching"
+            await update_item(item_id, status="searching", provider=None, progress=0, search_sources_json=dict(states))
+    try:
+        candidates, error = await search_provider(provider, q, item_id)
+    except asyncio.CancelledError:
+        if states.get(provider.name) == "searching":
+            states.pop(provider.name, None)
+        raise
+    async with lock:
+        states[provider.name] = "error" if error else "ready" if candidates else "empty"
+        await update_item(item_id, search_sources_json=dict(states))
+    return candidates, error
+
+
+async def _search_with_hedge(
+    providers: list[Provider],
+    idx: int,
+    q: TrackQuery,
+    item_id: int,
+    states: dict[str, SourceState],
+    hedged: dict[str, asyncio.Task[tuple[list[Candidate], str | None]]],
+    lock: asyncio.Lock,
+) -> tuple[list[Candidate], str | None]:
+    provider = providers[idx]
+    if existing := hedged.pop(provider.name, None):
+        return await existing
+    curr = asyncio.create_task(_search_one_source(provider, q, item_id, states, lock))
+    try:
+        next_p = providers[idx + 1] if idx + 1 < len(providers) else None
+        if (
+            next_p is not None
+            and provider.name in FAST_PROVIDERS
+            and next_p.name in FAST_PROVIDERS
+            and next_p.name not in hedged
+        ):
+            done, _ = await asyncio.wait({curr}, timeout=HEDGE_DELAY_S)
+            if not done:
+                hedged[next_p.name] = asyncio.create_task(_search_one_source(next_p, q, item_id, states, lock))
+        return await curr
+    finally:
+        if not curr.done():
+            curr.cancel()
+            with suppress(asyncio.CancelledError):
+                await curr
+
+
 async def search_download_sources(providers: list[Provider], q: TrackQuery, item_id: int,
                                   states: dict[str, SourceState]) -> list[tuple[list[Candidate], str | None]]:
     if not providers:
@@ -401,15 +523,9 @@ async def search_download_sources(providers: list[Provider], q: TrackQuery, item
         states[provider.name] = "searching"
     await update_item(item_id, status="searching", provider=None, progress=0, search_sources_json=dict(states))
     lock = asyncio.Lock()
-
-    async def search(provider: Provider) -> tuple[list[Candidate], str | None]:
-        candidates, error = await search_provider(provider, q, item_id)
-        async with lock:
-            states[provider.name] = "error" if error else "ready" if candidates else "empty"
-            await update_item(item_id, search_sources_json=dict(states))
-        return candidates, error
-
-    return await asyncio.gather(*(search(provider) for provider in providers))
+    return await asyncio.gather(
+        *(_search_one_source(provider, q, item_id, states, lock, mark_searching=False) for provider in providers)
+    )
 
 
 async def search_reuploads(q: TrackQuery, item_id: int, states: dict[str, SourceState], *,
@@ -436,6 +552,7 @@ async def _pick_from_pool(
     preview: verify.PreviewRef | None,
     guard: bool,
     verify_strict: bool,
+    extras_map: PoolExtras | None = None,
 ) -> tuple[bool, str]:
     """Choose the winning recording from a multi-source candidate pool via acoustic consensus & censor-gap checks."""
     mcfg = get_settings().cfg.matching
@@ -468,80 +585,111 @@ async def _pick_from_pool(
         warning = None
     note = f"; {winner.note}" if winner.note else ""
     await step(item_id, "ok", f"Выбран после сравнения {len(pool)} записей{note}", cand)
-    await import_downloaded(item_id, user_id, q, meta, cand, path, check, force, warning=warning)
+    chroma, loud = (extras_map or {}).get(path, (None, None))
+    await import_downloaded(
+        item_id, user_id, q, meta, cand, path, check, force, warning=warning, chroma=chroma, loudness_info=loud
+    )
     return True, ""
+
+
+async def _fetch_candidate_file(
+    item_id: int,
+    q: TrackQuery,
+    meta: dict[str, Any],
+    cand: Candidate,
+    stage: Path,
+    force: bool,
+    *,
+    prepared: Path | None,
+    upgrade_of: int | None,
+) -> tuple[Path | None, probe.PostcheckResult | None, probe.LoudnessInfo | None, str]:
+    """Acquire one candidate file (prepared upload, reusable playback copy, or provider fetch) and postcheck it."""
+    pcfg = get_settings().cfg
+    provider = svc.providers.get(cand.provider)
+    last_pub = [0.0]
+    loop = asyncio.get_running_loop()
+
+    def on_progress(frac: float, _last=last_pub, _loop=loop) -> None:
+        # may be called from a worker thread (yt-dlp)
+        if frac - _last[0] >= 0.05 or frac >= 1:
+            _last[0] = frac
+            _loop.call_soon_threadsafe(
+                lambda f=round(frac, 3): _loop.create_task(update_item(item_id, progress=f))
+            )
+
+    check: probe.PostcheckResult | None = None
+    loud: probe.LoudnessInfo | None = None
+    try:
+        if prepared is not None:
+            path = stage / prepared.name
+            await asyncio.to_thread(shutil.copyfile, prepared, path)
+        else:
+            path = None
+            if not force and not upgrade_of:
+                try:
+                    path = await copies.stage_playback_file(cand, stage, meta.get("track_ref"))
+                except state.ListenError as e:
+                    log.debug("downloads: playback copy unusable for item %s: %s", item_id, e)
+            if path is not None:
+                await update_item(item_id, status="tagging", progress=1)
+                check, loud = await probe.postcheck_and_loudness(
+                    path, expected_s=q.duration_s or cand.duration_s,
+                    tolerance_s=pcfg.matching.duration_tolerance_s,
+                    silence_warn_s=pcfg.postcheck.silence_warn_s,
+                )
+                if check.ok:
+                    await step(item_id, "info", "Использована временная копия плеера", cand)
+                else:
+                    await step(item_id, "warn", f"Временная копия плеера не подошла: {check.reason}", cand)
+                    path.unlink(missing_ok=True)
+                    path, check, loud = None, None, None
+                    await update_item(item_id, status="downloading", progress=0)
+            if path is None:
+                if provider is None:
+                    return None, None, None, ""
+                path = await provider.fetch(cand, stage, on_progress=on_progress)
+    except (*EXTERNAL_ERRORS, ValueError, RuntimeError) as e:
+        log.warning("fetch failed %s: %r", cand.page_url, e, extra={"item_id": item_id})
+        await step(item_id, "bad", f"Не скачался: {e}"[:300], cand)
+        return None, None, None, f"{cand.provider}: {e}"
+    if check is None:
+        await update_item(item_id, status="tagging", progress=1)
+        check, loud = await probe.postcheck_and_loudness(
+            path, expected_s=q.duration_s or cand.duration_s,
+            tolerance_s=pcfg.matching.duration_tolerance_s,
+            silence_warn_s=pcfg.postcheck.silence_warn_s,
+        )
+    if not check.ok:
+        path.unlink(missing_ok=True)
+        await step(item_id, "bad", f"Не подошёл: {check.reason}", cand)
+        return None, None, None, f"{cand.provider}: {check.reason}"
+    return path, check, loud, ""
 
 
 async def try_candidates(item_id: int, user_id: int, q: TrackQuery, meta: dict[str, Any], cands: list[Candidate],
                          stage: Path, force: bool, *, warning: str | None = None,
                          prepared: Path | None = None, match_query: TrackQuery | None = None,
-                         preview: verify.PreviewRef | None = None, verify_strict: bool = False,
+                         preview: verify.PreviewRef | None = None, preview_getter: PreviewGetter | None = None,
+                         verify_strict: bool = False,
                          collect_into: list[tuple[Candidate, Path, probe.PostcheckResult, str | None]] | None = None,
-                         collect_cap: int = 3) -> tuple[bool, str]:
+                         collect_cap: int = 3, extras_map: PoolExtras | None = None) -> tuple[bool, str]:
     """Download candidates one by one until one passes the post-download check and is imported. `warning` goes
     to the imported track's warnings. When `collect_into` is given, verified files are collected into the pool
     for cross-source acoustic consensus and censor-gap comparison instead of importing the first file immediately."""
     pcfg = get_settings().cfg
     last_reason = ""
     # a file that says more than it sounds like (made of a poorer one) waits: another may be the real thing
-    spare: tuple[Candidate, Path, Any] | None = None
+    spare: tuple[Candidate, Path, probe.PostcheckResult, bytes | None, probe.LoudnessInfo | None] | None = None
     upgrade_of = upgrade.of_meta(meta)
     collected_here = 0
     for cand in cands:
-        provider = svc.providers.get(cand.provider)
         await update_item(item_id, status="tagging" if prepared else "downloading", provider=cand.provider,
                           chosen_candidate_json=cand.model_dump(mode="json"), progress=1 if prepared else 0)
-        last_pub = [0.0]
-        loop = asyncio.get_running_loop()
-
-        def on_progress(frac: float, _last=last_pub, _loop=loop) -> None:
-            # may be called from a worker thread (yt-dlp)
-            if frac - _last[0] >= 0.05 or frac >= 1:
-                _last[0] = frac
-                _loop.call_soon_threadsafe(
-                    lambda f=round(frac, 3): _loop.create_task(update_item(item_id, progress=f))
-                )
-
-        check = None
-        try:
-            if prepared is not None:
-                path = stage / prepared.name
-                await asyncio.to_thread(shutil.copyfile, prepared, path)
-            else:
-                path = None
-                if not force and not upgrade_of:
-                    try:
-                        path = await copies.stage_playback_file(cand, stage, meta.get("track_ref"))
-                    except state.ListenError as e:
-                        log.debug("downloads: playback copy unusable for item %s: %s", item_id, e)  # the copy expired or could not be prepared; the source can still provide a file
-                if path is not None:
-                    await update_item(item_id, status="tagging", progress=1)
-                    check = await probe.postcheck(path, q.duration_s or cand.duration_s,
-                                                  pcfg.matching.duration_tolerance_s, pcfg.postcheck.silence_warn_s)
-                    if check.ok:
-                        await step(item_id, "info", "Использована временная копия плеера", cand)
-                    else:
-                        await step(item_id, "warn", f"Временная копия плеера не подошла: {check.reason}", cand)
-                        path.unlink(missing_ok=True)
-                        path, check = None, None
-                        await update_item(item_id, status="downloading", progress=0)
-                if path is None:
-                    if provider is None:
-                        continue
-                    path = await provider.fetch(cand, stage, on_progress=on_progress)
-        except (*EXTERNAL_ERRORS, ValueError, RuntimeError) as e:
-            last_reason = f"{cand.provider}: {e}"
-            log.warning("fetch failed %s: %r", cand.page_url, e, extra={"item_id": item_id})
-            await step(item_id, "bad", f"Не скачался: {e}"[:300], cand)
-            continue
-        if check is None:
-            await update_item(item_id, status="tagging", progress=1)
-            check = await probe.postcheck(path, q.duration_s or cand.duration_s, pcfg.matching.duration_tolerance_s,
-                                          pcfg.postcheck.silence_warn_s)
-        if not check.ok:
-            last_reason = f"{cand.provider}: {check.reason}"
-            path.unlink(missing_ok=True)
-            await step(item_id, "bad", f"Не подошёл: {check.reason}", cand)
+        path, check, loud, err_reason = await _fetch_candidate_file(
+            item_id, q, meta, cand, stage, force, prepared=prepared, upgrade_of=upgrade_of
+        )
+        if path is None or check is None:
+            last_reason = err_reason or last_reason
             continue
         if match_query is not None and check.info and check.info.tags:
             tags = check.info.tags
@@ -557,8 +705,12 @@ async def try_candidates(item_id: int, user_id: int, q: TrackQuery, meta: dict[s
                 await step(item_id, "warn", last_reason, cand)
                 continue
         psim: float | None = None
-        if preview is not None and not upgrade_of:
-            psim = await verify.preview_likeness(path, preview)
+        chroma: bytes | None = None
+        resolved_preview = preview
+        if resolved_preview is None and preview_getter is not None and not upgrade_of:
+            resolved_preview = await preview_getter()
+        if resolved_preview is not None and not upgrade_of:
+            psim, chroma = await verify.preview_likeness_with_chroma(path, resolved_preview)
             if psim is not None and psim < verify.PREVIEW_WRONG:
                 last_reason = f"Запись не совпадает с превью каталога ({round(psim * 100)}%)"
                 path.unlink(missing_ok=True)
@@ -581,7 +733,7 @@ async def try_candidates(item_id: int, user_id: int, q: TrackQuery, meta: dict[s
             said = check.info.bitrate_kbps if check.info else cand.bitrate_kbps
             await step(item_id, "warn", f"Отложен: заявлено {said} кбит/с, а по звуку около {check.blown_from_kbps}", cand)
             if spare is None:
-                spare = (cand, path, check)
+                spare = (cand, path, check, chroma, loud)
             else:
                 path.unlink(missing_ok=True)
             continue
@@ -605,6 +757,8 @@ async def try_candidates(item_id: int, user_id: int, q: TrackQuery, meta: dict[s
                 await asyncio.to_thread(path.rename, pooled)
                 path = pooled
             collect_into.append((cand, path, check, warning))
+            if extras_map is not None:
+                extras_map[path] = (chroma, loud)
             collected_here += 1
             extra = f", каталог {round(psim * 100)}%" if psim is not None else ""
             await step(item_id, "info", f"Добавлен в сравнение (#{len(collect_into)}{extra})", cand)
@@ -617,20 +771,27 @@ async def try_candidates(item_id: int, user_id: int, q: TrackQuery, meta: dict[s
         bitrate = f", {cand.bitrate_kbps} кбит/с" if cand.bitrate_kbps else ""
         ref_note = f", каталог {round(psim * 100)}%" if psim is not None else ""
         await step(item_id, "ok", f"Выбран: совпадение {cand.score:.2f}{bitrate}{ref_note}; проверка после скачивания пройдена", cand)
-        await import_downloaded(item_id, user_id, q, meta, cand, path, check, force, warning=warning)
+        await import_downloaded(
+            item_id, user_id, q, meta, cand, path, check, force, warning=warning, chroma=chroma, loudness_info=loud
+        )
         return True, ""
     if spare is not None and not upgrade_of:
-        cand, path, check = spare
+        cand, path, check, spare_chroma, spare_loud = spare
         said = check.info.bitrate_kbps if check.info else cand.bitrate_kbps
         check.warnings = [*check.warnings, f"Заявлено {said} кбит/с, по звуку около {check.blown_from_kbps}: файл сделан из худшего"]
         await step(item_id, "warn", "Выбран: лучше не нашлось — беру отложенный, с пометкой о качестве", cand)
-        await import_downloaded(item_id, user_id, q, meta, cand, path, check, force, warning=warning)
+        await import_downloaded(
+            item_id, user_id, q, meta, cand, path, check, force,
+            warning=warning, chroma=spare_chroma, loudness_info=spare_loud,
+        )
         return True, ""
     return False, last_reason
 
 
 async def import_downloaded(item_id: int, user_id: int, q: TrackQuery, meta: dict[str, Any], cand: Candidate,
-                            path: Path, check: Any, force: bool, *, warning: str | None = None) -> None:
+                            path: Path, check: probe.PostcheckResult, force: bool, *, warning: str | None = None,
+                            chroma: bytes | None = None,
+                            loudness_info: probe.LoudnessInfo | None = None) -> None:
     await update_item(item_id, status="tagging", progress=1)
     cover = await fetch_cover(meta.get("cover_url") or cand.cover_url)
     release_date = parse_date(meta.get("release_date"))
@@ -669,6 +830,8 @@ async def import_downloaded(item_id: int, user_id: int, q: TrackQuery, meta: dic
         warnings=list(check.warnings or []) + ([warning] if warning else []),
         added_by=user_id,
         force=force,
+        chroma=chroma,
+        loudness_info=loudness_info,
         why="download",
         download_item_id=item_id,
     )

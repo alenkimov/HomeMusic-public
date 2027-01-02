@@ -63,8 +63,19 @@ export type TrackArtistsOut = Schemas['TrackArtistsOut'];
 export type CoverVariantOut = Schemas['CoverVariantOut'];
 export type CoversOut = Schemas['CoversOut'];
 
-export type ReportReason = 'bad_file' | 'censored' | 'wrong_lyrics' | 'wrong_meta' | 'other';
+export type ReportReason = 'bad_file' | 'censored' | 'wrong_lyrics' | 'lyrics_desync' | 'wrong_meta' | 'other';
 export type ReportStatus = 'open' | 'resolved' | 'dismissed';
+
+export interface ReportContextIn {
+  scope: 'line' | 'full';
+  line_index?: number | null;
+  line_text?: string | null;
+  line_ms?: number | null;
+  audio_ms?: number | null;
+  source?: string | null;
+  timing_id?: number | null;
+  offset_ms?: number | null;
+}
 
 export interface ReportOut {
   id: number;
@@ -83,6 +94,7 @@ export interface ReportOut {
   codec: string | null;
   bitrate_kbps: number | null;
   source: string | null;
+  context?: ReportContextIn | null;
 }
 
 export interface PendingUploadOut {

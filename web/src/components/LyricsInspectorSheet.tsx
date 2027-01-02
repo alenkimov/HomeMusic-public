@@ -12,8 +12,11 @@ import {
   type LyricsTranslators,
   type TranslatePrefs,
 } from '../lib/lyrics';
+import { livePlaybackMs } from '../lib/karaokeClock';
+import { getListenState } from '../lib/listen';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
+import { useHubReachable } from '../lib/reach';
 import { navigate } from '../lib/router';
 import { useSession } from '../lib/session';
 import { attempt, confirmDialog, toast } from '../lib/ui';
@@ -156,8 +159,10 @@ export function LyricsInspectorSheet({
   initialManualText: string;
 }) {
   const { me } = useSession();
+  const online = useHubReachable();
   const isAdmin = Boolean(me.is_admin || me.role === 'admin');
   const trackId = data.track_id!;
+  const [desyncBusy, setDesyncBusy] = useState(false);
   const baseId = useId();
   const langSelectId = `${baseId}-lang`;
   const manualInputId = `${baseId}-manual`;
@@ -251,6 +256,33 @@ export function LyricsInspectorSheet({
       onLyricsChanged(r);
       onClose();
     }
+  };
+
+  const reportFullDesync = async () => {
+    if (!timed || data.track_id == null || desyncBusy) return;
+    setDesyncBusy(true);
+    const { position, phase } = getListenState();
+    const audioMs = Math.max(
+      0,
+      Math.round(livePlaybackMs({ pos: position, at: phase === 'playing' ? performance.now() : 0 }, performance.now())),
+    );
+    await attempt(
+      () =>
+        api.createReport({
+          track_id: trackId,
+          reason: 'lyrics_desync',
+          comment: null,
+          context: {
+            scope: 'full',
+            audio_ms: audioMs,
+            source: data.source,
+            timing_id: data.timing_id ?? null,
+            offset_ms: offsetMs,
+          },
+        }),
+      'Отметка о рассинхроне текста отправлена',
+    );
+    setDesyncBusy(false);
   };
 
   const skipNames = prefs.skip.filter((c) => c !== prefs.lang).map((c) => langName(c));
@@ -514,9 +546,16 @@ export function LyricsInspectorSheet({
                 <p className="text-muted">
                   Если в песне чужой текст, сбилось караоке или остались рекламные вставки — отправьте отметку администратору.
                 </p>
-                <Button small variant="primary" onClick={() => { onClose(); onReportWrongLyrics(); }}>
-                  Сообщить об ошибке в тексте
-                </Button>
+                <div className="flex flex-wrap gap-2">
+                  {timed && online && data.track_id != null && (
+                    <Button small variant="primary" icon="alert" busy={desyncBusy} disabled={desyncBusy} onClick={() => void reportFullDesync()}>
+                      Сообщить о рассинхроне текста
+                    </Button>
+                  )}
+                  <Button small variant={timed && online && data.track_id != null ? 'outline' : 'primary'} onClick={() => { onClose(); onReportWrongLyrics(); }}>
+                    Сообщить об ошибке в тексте
+                  </Button>
+                </div>
               </div>
             ) : (
               <>
@@ -611,6 +650,24 @@ export function LyricsInspectorSheet({
                           +
                         </button>
                       </div>
+                    </div>
+                  )}
+
+                  {timed && online && data.track_id != null && (
+                    <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3">
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold">Рассинхрон караоке</div>
+                        <div className="text-xs text-muted">Отправить песню на перепроверку синхронизации по голосу</div>
+                      </div>
+                      <Button
+                        small
+                        icon="alert"
+                        busy={desyncBusy}
+                        disabled={desyncBusy || editBusy !== null}
+                        onClick={() => void reportFullDesync()}
+                      >
+                        Сообщить о рассинхроне текста
+                      </Button>
                     </div>
                   )}
 

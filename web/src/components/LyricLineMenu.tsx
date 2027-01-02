@@ -15,6 +15,7 @@ export interface LyricLineRect {
 export interface LyricFocusAction {
   icon: IconName;
   label: string;
+  tone?: 'default' | 'warn';
   onSelect: () => void;
 }
 
@@ -333,7 +334,7 @@ export function LyricLineFocusMenu({
                     'hover:bg-white/10 focus-visible:bg-white/12 active:bg-white/16',
                   )}
                 >
-                  <Icon name={item.icon} size={19} className="shrink-0 text-white/70" />
+                  <Icon name={item.icon} size={19} className={cx('shrink-0', item.tone === 'warn' ? 'text-warn' : 'text-white/70')} />
                   <span className="min-w-0 flex-1 truncate">{item.label}</span>
                 </button>
               ),

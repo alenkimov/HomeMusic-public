@@ -10,7 +10,7 @@ import { NdArtistMenu } from '../components/EntityMenus';
 import { Icon } from '../components/Icon';
 import { ListBar } from '../components/ListBar';
 import { ListIndexRail } from '../components/ListIndexRail';
-import { useSearchField } from '../components/ListSearch';
+import { useListSearch, useSearchField } from '../components/ListSearch';
 import { TrackTable } from '../components/TrackTable';
 import { VirtualRows, type VirtualRowsHandle } from '../components/VirtualRows';
 import {
@@ -138,6 +138,16 @@ export function NdArtistPage({ id }: { id: string }) {
   const [namingAt, setNamingAt] = useState<MenuAt | null>(null);
   const cached = useMemo(() => findCachedArtist(id, 'nd'), [id]);
   const cascade = useCascadeOnce(Boolean(d && !d.hub_artist_id && !d.catalog_ref), id);
+  const ownTracks = useMemo(
+    () => (d && !d.hub_artist_id && !d.catalog_ref ? (d.tracks ?? []) : []),
+    [d],
+  );
+  const ls = useListSearch(ownTracks);
+  const matchedTracks = useMemo(
+    () => (ls.found ? ls.found.map((f) => ownTracks[f.index]).filter(Boolean) : null),
+    [ls.found, ownTracks],
+  );
+  const displayedTracks = matchedTracks ?? ownTracks;
   if (res.loading && !d) {
     return cached ? (
       <div>
@@ -172,9 +182,10 @@ export function NdArtistPage({ id }: { id: string }) {
         title={artist.name}
         kind="Артист"
         back="/artists"
-        tracks={tracks}
+        tracks={displayedTracks}
         context="artist"
         listId={ndArtistListId(id)}
+        search={ls}
         menu={
           names.card ? (
             <button type="button" onClick={(e) => {
@@ -200,7 +211,9 @@ export function NdArtistPage({ id }: { id: string }) {
         }
       />
       {artistMenu.shown && <NdArtistMenu artist={artist} at={artistMenu.at} onClose={artistMenu.close} />}
-      <div {...menuPressProps(artistMenu.openAt)}><ArtistBanner name={artist.name} photo={photo ?? null} sub={[tracks.length ? tracksWord(tracks.length) : null, albums.length ? albumsWord(albums.length) : null, 'только в медиатеке'].filter(Boolean).join(' · ')} /></div>
+      {!ls.alone && (
+        <div {...menuPressProps(artistMenu.openAt)}><ArtistBanner name={artist.name} photo={photo ?? null} sub={[tracks.length ? tracksWord(tracks.length) : null, albums.length ? albumsWord(albums.length) : null, 'только в медиатеке'].filter(Boolean).join(' · ')} /></div>
+      )}
       <div className="relative z-[1] min-h-[60dvh] bg-bg">
         <div className="flex items-center px-4 pb-3 pt-2.5 lg:px-6">
           <div className="no-scrollbar -ml-2 flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto pr-5 [mask-image:linear-gradient(to_right,#000_calc(100%-1.25rem),transparent)] [&>*]:shrink-0">
@@ -232,20 +245,7 @@ export function NdArtistPage({ id }: { id: string }) {
         {naming === 'looks' && names.card && <ArtistLooksWindow artistId={names.card.id} onChanged={() => res.reload()} onClose={() => setNaming(null)} />}
 
         {tracks.length > 0 && (
-          <section aria-label="Треки">
-            <SectionTitle page note="в медиатеке">Треки</SectionTitle>
-            <TrackTable tracks={tracks} numbered>
-              <TrackTableHeader numbered />
-              {tracks.map((t, i) => {
-                const cp = cascadeProps(i, cascade);
-                return (
-                  <div key={t.ref} className={cp.className} style={cp.style}>
-                    <TrackRow track={t} number={i + 1} queue={tracks} />
-                  </div>
-                );
-              })}
-            </TrackTable>
-          </section>
+          <NdArtistTracksSection tracks={displayedTracks} filtered={Boolean(matchedTracks)} cascade={cascade} />
         )}
         {albums.length > 0 && (
           <section aria-label="Альбомы" className="pb-4">
@@ -262,5 +262,36 @@ export function NdArtistPage({ id }: { id: string }) {
         {!tracks.length && !albums.length && <Empty icon="user" title="Здесь пока пусто" text="В медиатеке нет треков этого исполнителя." />}
       </div>
     </div>
+  );
+}
+
+function NdArtistTracksSection({
+  tracks,
+  filtered,
+  cascade,
+}: {
+  tracks: NonNullable<Awaited<ReturnType<typeof api.ndArtist>>['tracks']>;
+  filtered: boolean;
+  cascade: boolean;
+}) {
+  return (
+    <section aria-label="Треки">
+      <SectionTitle page note="в медиатеке">Треки</SectionTitle>
+      {filtered && !tracks.length ? (
+        <Empty icon="search" title="Ничего не нашлось" />
+      ) : (
+        <TrackTable tracks={tracks} numbered>
+          <TrackTableHeader numbered />
+          {tracks.map((t, i) => {
+            const cp = cascadeProps(i, cascade);
+            return (
+              <div key={t.ref} className={cp.className} style={cp.style}>
+                <TrackRow track={t} number={i + 1} queue={tracks} />
+              </div>
+            );
+          })}
+        </TrackTable>
+      )}
+    </section>
   );
 }

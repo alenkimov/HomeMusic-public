@@ -333,6 +333,7 @@ async def begin_login(s: AsyncSession, request: Request) -> dict[str, object]:
 async def complete_login(
     s: AsyncSession,
     credential: dict[str, object],
+    request: Request | None = None,
 ) -> tuple[User, str]:
     raw_challenge = _extract_client_challenge(credential)
     chal = await _consume_challenge(
@@ -380,7 +381,7 @@ async def complete_login(
     pk.last_used_at = now
     user.last_seen_at = now
 
-    token = await auth.create_session(s, user.id)
+    token = await auth.create_session(s, user.id, request=request)
     await s.commit()
     return user, token
 
@@ -421,7 +422,7 @@ async def create_ios_handoff(s: AsyncSession, user: User) -> tuple[str, str]:
     return code, f"homemusic://auth?code={code}"
 
 
-async def exchange_ios_handoff(s: AsyncSession, code: str) -> tuple[User, str]:
+async def exchange_ios_handoff(s: AsyncSession, code: str, request: Request | None = None) -> tuple[User, str]:
     """Atomically exchange a single-use iOS handoff code for a 365-day Hub session."""
     cleaned = code.strip()
     if not cleaned or len(cleaned) > 128:
@@ -439,6 +440,6 @@ async def exchange_ios_handoff(s: AsyncSession, code: str) -> tuple[User, str]:
         await s.commit()
         raise HTTPException(401, "Аккаунт не найден")
     user.last_seen_at = utcnow()
-    token = await auth.create_session(s, user.id)
+    token = await auth.create_session(s, user.id, request=request)
     await s.commit()
     return user, token

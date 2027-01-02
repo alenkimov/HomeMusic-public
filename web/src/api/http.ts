@@ -62,6 +62,8 @@ const UNAUTH_EXEMPT_PREFIXES = [
   '/api/auth/email/',
   '/api/auth/password/',
   '/api/auth/telegram/',
+  '/api/auth/qr/start',
+  '/api/auth/qr/poll',
 ] as const;
 
 export function onUnauthorized(path: string) {

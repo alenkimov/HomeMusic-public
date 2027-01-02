@@ -46,6 +46,7 @@ from app.library.cards import keep_fresh
 from app.library.loudness import loop as loudness_loop
 from app.library.tracks import fold_known
 from app.listenbrainz import loop as listenbrainz_loop
+from app.lyrics import lab as lyrics_lab
 from app.lyrics import service as lyrics_service
 from app.lyrics.bg_translate import loop as lyrics_translate_loop
 from app.microgenre_knn import loop as microgenre_knn_loop
@@ -86,6 +87,7 @@ def _loop_task(coro, name: str) -> asyncio.Task:
 
 
 async def _sync_tags() -> None:
+    _ = lyrics_lab.request_wake
     try:
         async with db.session_scope() as s:
             await track_tags.sync(s)

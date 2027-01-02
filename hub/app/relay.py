@@ -33,9 +33,15 @@ MAX_NOTIFY = 7000  # bytes of a payload sent as it is; longer ones go through `r
 RETRY_S = 2.0
 
 _handlers: dict[str, Callable[[dict[str, Any]], None]] = {}
+_reconnect_hooks: list[Callable[[], None]] = []
 _out: asyncio.Queue[dict[str, Any]] | None = None
 _tasks: list[asyncio.Task] = []
 listening = asyncio.Event()  # set while the LISTEN is in place
+
+
+def on_reconnect(fn: Callable[[], None]) -> Callable[[], None]:
+    _reconnect_hooks.append(fn)
+    return fn
 
 
 def role() -> str:
@@ -113,6 +119,8 @@ async def _listener() -> None:
         try:
             async with await psycopg.AsyncConnection.connect(_conninfo(), autocommit=True) as conn:
                 await conn.execute(f"LISTEN {CHANNEL}")
+                for hook in _reconnect_hooks:
+                    hook()
                 listening.set()
                 log.info("relay: listening as %s", role())
                 async for n in conn.notifies():

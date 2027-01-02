@@ -12,6 +12,7 @@ from app.config import get_settings
 from app.errors import EXTERNAL_ERRORS, explain
 from app.matching.normalize import clean_isrc
 from app.matching.select import (
+    needs_uncensored,
     rank_candidates,
     uploaded_in_time,
 )
@@ -66,9 +67,44 @@ async def search_provider(p, q: TrackQuery, item_id: int, *, limit: int = 15,
     ranked = rank_candidates(q, eligible, cfg)
     if ranked and n_enrich:
         top = ranked[:n_enrich]
-        enriched = await asyncio.gather(*(p.enrich(c) for c in top), return_exceptions=True)
-        top = [e if isinstance(e, Candidate) else c for c, e in zip(top, enriched, strict=True)]
-        top = await _annotate_known_censored([c for c in top if uploaded_in_time(c, cutoffs)])
-        # the track page may tell the upload date the search didn't
-        ranked = rank_candidates(q, top + ranked[n_enrich:], cfg)
+        guard = needs_uncensored(q)
+        pending = [
+            (
+                idx,
+                c.model_copy(update={"extra": {**c.extra, "need_explicit": True}})
+                if (
+                    p.name == "hitmoz"
+                    and guard
+                    and c.explicit is None
+                    and (c.upload_date is None or c.upload_date >= cfg.original_before)
+                )
+                else c,
+            )
+            for idx, c in enumerate(top)
+            if not c.enriched
+        ]
+        if pending:
+            enriched = await asyncio.gather(*(p.enrich(req_c) for _, req_c in pending), return_exceptions=True)
+            changed = False
+            for (idx, _), res in zip(pending, enriched, strict=True):
+                if isinstance(res, Candidate):
+                    prev = top[idx]
+                    top[idx] = res
+                    if (
+                        res.upload_date != prev.upload_date
+                        or res.explicit != prev.explicit
+                        or res.bitrate_kbps != prev.bitrate_kbps
+                        or res.duration_s != prev.duration_s
+                        or res.title != prev.title
+                        or res.artist != prev.artist
+                        or res.extra.get("isrc") != prev.extra.get("isrc")
+                        or res.extra.get("version") != prev.extra.get("version")
+                    ):
+                        changed = True
+            if changed:
+                top = await _annotate_known_censored([c for c in top if uploaded_in_time(c, cutoffs)])
+                # the track page may tell the upload date the search didn't
+                ranked = rank_candidates(q, top + ranked[n_enrich:], cfg)
+            else:
+                ranked = top + ranked[n_enrich:]
     return ranked, None

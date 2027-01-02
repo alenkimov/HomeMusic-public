@@ -176,7 +176,7 @@ export function ListBar({
           <div
             aria-hidden="true"
             className={cx(
-              'pointer-events-none absolute inset-x-0 top-0 -z-10 h-16 bg-gradient-to-b from-black/55 via-black/20 to-transparent transition-opacity duration-200',
+              'pointer-events-none absolute inset-x-0 top-0 -z-10 h-[calc(var(--hm-page-bar-height)+0.75rem)] bg-gradient-to-b from-black/55 via-black/20 to-transparent transition-opacity duration-200',
               floating ? 'opacity-100' : 'opacity-0',
             )}
           />

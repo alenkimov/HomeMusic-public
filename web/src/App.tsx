@@ -41,8 +41,9 @@ import { isDismissEntry } from './lib/backDismiss';
 import { getListenState } from './lib/listenState';
 import { isUpload } from './lib/listenTrack';
 import { initNativeAndroidBridge, isAndroidBrowser, isNativeAndroid, isNativeApp, pushNativeLiked } from './lib/nativeAndroid';
-import { clearIosAuthSession, isNativeIos } from './lib/nativeIos';
-import { isNativeWindows, windowsNativeVersionCode } from './lib/nativeWindows';
+import { clearIosAuthSession, isIosStandalonePwa, isNativeIos } from './lib/nativeIos';
+import { isNativeWindows, windowsNativeVersionCode, windowsNativeVersionName } from './lib/nativeWindows';
+import { isNewerVersion } from './lib/versionTuple';
 import { useAndroidUpdateState } from './lib/androidUpdate';
 import { useIosUpdateState } from './lib/iosUpdate';
 import { openWindowsUpdate, useWindowsUpdateState } from './lib/windowsUpdate';
@@ -220,6 +221,7 @@ const ROUTES: RouteDef[] = [
   ['/more', 'more', () => <MorePage />, 'wide'],
   ['/settings', 'more', () => <SettingsPage />, 'wide'],
   ['/settings/security', 'more', () => <SecurityPage />, 'text'],
+  ['/security', 'more', () => <SecurityPage />, 'text'],
   ['/users', 'more', () => <UsersPage />],
   ['/user/me', 'more', () => <UserProfilePage key="me" id="me" />],
   ['/user/:id', 'more', (p) => <UserProfilePage key={p.id} id={Number(p.id)} />],
@@ -291,8 +293,14 @@ export function App() {
   const route = useRoute();
   // a computer: the sections and the playlists in a panel on the left, the player in a bar along the bottom
   const desktop = useDesktop();
+  const iosStandalonePwa = isIosStandalonePwa();
   const accountRef = useRef<number | null>(null);
   const accountChannel = useRef<BroadcastChannel | null>(null);
+
+  useLayoutEffect(() => {
+    if (iosStandalonePwa) document.documentElement.dataset.iosPwa = '1';
+    else delete document.documentElement.dataset.iosPwa;
+  }, [iosStandalonePwa]);
 
   useEffect(() => {
     if (!isNativeApp()) return;
@@ -332,7 +340,7 @@ export function App() {
             queryFn: ({ signal }) => api.windowsLatest(signal),
             staleTime: 0,
           });
-          if (fresh.available && fresh.version_code > windowsNativeVersionCode()) {
+          if (fresh.available && isNewerVersion(windowsNativeVersionName(), windowsNativeVersionCode(), fresh.version_name, fresh.version_code)) {
             openWindowsUpdate();
           } else {
             toast('Установлена актуальная версия HomeMusic', 'success');
@@ -624,9 +632,12 @@ export function App() {
     );
   }
 
+  const statusShield = iosStandalonePwa ? <div aria-hidden="true" className="hm-ios-pwa-status-shield" /> : null;
+
   if (me === undefined) {
     return (
       <div className="flex min-h-dvh flex-col items-center justify-center gap-4">
+        {statusShield}
         <WindowsMinimalTitleBar />
         {bootError ? (
           <ErrorState text={`Не удалось связаться с сервером. ${bootError}`} onRetry={boot} />
@@ -644,6 +655,7 @@ export function App() {
   if (me === null) {
     return (
       <>
+        {statusShield}
         <WindowsMinimalTitleBar />
         <AppHandoffBanner variant="login" />
         <Suspense fallback={<div className="flex min-h-dvh items-center justify-center"><Spinner className="text-accent" /></div>}>
@@ -664,6 +676,7 @@ export function App() {
   const width = playerPage ? '' : !panel ? 'max-w-(--app-w)' : resolved?.width === 'text' ? 'max-w-(--text-w)' : resolved?.width === 'wide' ? 'max-w-6xl' : '';
   return (
     <SessionContext.Provider key={me.id} value={{ me, logout, refresh }}>
+      {statusShield}
       <LibraryVisits />
       <LibraryContextMenu />
       <RouteBackground.Provider value={background}>

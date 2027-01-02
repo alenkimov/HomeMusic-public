@@ -44,6 +44,7 @@ class LyricsWord(Schema):
     text: str
     end: int | None = None
     part: bool = False  # True when this syllable continues directly into the next without a space
+    curve: list[tuple[int, int]] | None = None  # optional RDP sub-word sweep points [(char_pct, time_pct), ...]
 
 
 class LyricsBg(Schema):
@@ -72,6 +73,7 @@ class SourceOut(Schema):
 class LyricsOut(Schema):
     track_id: int | None = None  # None: the track is not in the Hub's library (no lyrics for it)
     variant_id: int | None = None
+    timing_id: int | None = None
     kind: LyricsKind = "none"
     source: str | None = None
     source_title: str | None = None
@@ -164,7 +166,7 @@ async def _out(s: AsyncSession, row: Lyrics, *, auto_v2: bool = False) -> Lyrics
     text = translations.source_lines(row)
     srcs = await passport.text_sources_of(s, row)
     return LyricsOut(
-        track_id=row.track_id, variant_id=row.variant_id, kind=row.kind, source=row.source,
+        track_id=row.track_id, variant_id=row.variant_id, timing_id=row.timing_id, kind=row.kind, source=row.source,
         source_title=_source_title(row.source) if row.source else None,
         text_sources=[SourceOut(id=x.id, title=x.title) for x in srcs],
         lines=row.lines_json, plain=row.plain, offset_ms=row.offset_ms,
@@ -222,6 +224,8 @@ def _source_title(source: str | None) -> str:
         return "Распознано по аудио"
     if source == "aligned":
         return "Синхронизировано по аудио"
+    if source == "amll_ttml":
+        return "AMLL TTML"
     return TITLES.get(source or "") or LEGACY_TITLES.get(source or "") or "Сохранённый текст"
 
 
@@ -706,7 +710,7 @@ async def fuzzy_lyrics_search(q: str, limit: int = 20, user: User = Depends(curr
 
 @router.post("/analyze-vocal", response_model=VocalAnalysisOut)
 async def analyze_vocal_now(track_id: int, user: User = Depends(require_perm("edit_lyrics"))):
-    """Run GPU vocal analysis (Demucs + Whisper + alignment + audio censor detection) on one track right now."""
+    """Run GPU vocal analysis (BS-RoFormer + MMS_FA + alignment + audio censor detection) on one track right now."""
     if not embedder.configured():
         raise HTTPException(503, "Аудио-сервис (embedder) не настроен")
     async with session_scope() as s:

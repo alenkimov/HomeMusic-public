@@ -3,6 +3,7 @@ import { api, errorMessage } from '../api/client';
 import type { SecurityStatusOut } from '../api/types';
 import { ApiTokensCard } from '../components/ApiTokensCard';
 import { BrandIcon } from '../components/BrandIcon';
+import { DevicesCard } from '../components/DevicesCard';
 import { Icon } from '../components/Icon';
 import { PasskeysCard } from '../components/PasskeysCard';
 import { Badge, Button, Checkbox, ErrorState, Field, Notice, PageHeader, PasswordInput, SectionCard, buttonClass } from '../components/ui';
@@ -680,49 +681,6 @@ function PasswordSecuritySection({
   );
 }
 
-function SessionsSecuritySection({ sec, onUpdated }: { sec: SecurityStatusOut; onUpdated: (next: SecurityStatusOut) => void }) {
-  const [busy, setBusy] = useState(false);
-
-  const revokeOthers = async () => {
-    const ok = await confirmDialog({
-      title: 'Выйти на всех других устройствах?',
-      body: 'Все остальные браузеры и приложения потребуют повторного входа, текущее устройство останется в сети.',
-      okLabel: 'Выйти везде, кроме этого',
-      danger: true,
-    });
-    if (!ok) return;
-    setBusy(true);
-    const next = await attempt(() => api.revokeOtherSessions(), 'Остальные сессии завершены');
-    setBusy(false);
-    if (next) onUpdated(next);
-  };
-
-  if (sec.sessions_count <= 1) {
-    return (
-      <div className="flex items-center gap-2.5 rounded-2xl border border-line/60 bg-surface/60 px-4 py-3 text-xs text-muted">
-        <Icon name="lock" size={14} className="shrink-0 text-dim" />
-        <span>Сейчас открыта только текущая сессия на этом устройстве</span>
-      </div>
-    );
-  }
-
-  return (
-    <SectionCard title="Активные сессии" bodyClassName="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="text-sm text-fg">
-          Активных сессий: <span className="font-semibold tabular-nums">{sec.sessions_count}</span>
-        </div>
-        <Button type="button" variant="danger" small className="min-h-11" busy={busy} onClick={() => void revokeOthers()}>
-          Выйти на всех других устройствах
-        </Button>
-      </div>
-      <p className="text-xs text-muted">
-        Если вы входили на чужом устройстве или потеряли телефон, завершите все остальные сессии.
-      </p>
-    </SectionCard>
-  );
-}
-
 export function SecurityContent() {
   const { me, refresh } = useSession();
   const tgModalOpen = useTelegramSetup().open;
@@ -758,7 +716,7 @@ export function SecurityContent() {
           <CascadeItem index={3}><PasswordSecuritySection username={me.username} sec={sec} onUpdated={applyUpdated} onReload={() => query.reload()} onRefreshSession={refresh} /></CascadeItem>
           <CascadeItem index={4}><PasskeysCard /></CascadeItem>
           <CascadeItem index={5}><ApiTokensCard /></CascadeItem>
-          <CascadeItem index={6}><SessionsSecuritySection sec={sec} onUpdated={applyUpdated} /></CascadeItem>
+          <CascadeItem index={6}><DevicesCard onChanged={() => query.reload()} /></CascadeItem>
         </>
       )}
     </div>

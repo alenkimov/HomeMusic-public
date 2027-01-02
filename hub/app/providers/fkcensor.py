@@ -10,6 +10,7 @@ Only actually downloaded files/lyrics enter the library's normal `TrackFile` / `
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import logging
 import time
@@ -78,7 +79,7 @@ def _from_template(template: str | None, raw: Any) -> str | None:
 def _name_key(artist: str | None, title: str | None) -> tuple[str, str] | None:
     if not artist or not title:
         return None
-    na = normalize_artist(artist)
+    na = normalize_artist(artist).text
     nt = normalize_title(title).text
     return (na, nt) if na and nt else None
 
@@ -408,6 +409,10 @@ class FkCensorIndex:
 fkcensor_index = FkCensorIndex()
 
 
+def _open_wb(path: Path) -> io.BufferedWriter:
+    return path.open("wb")
+
+
 class FkCensorProvider:
     """Download/stream provider backed by `FkCensorData` uncensored audio replacements."""
 
@@ -470,23 +475,32 @@ class FkCensorProvider:
 
     async def fetch(self, c: Candidate, dest_dir: Path, on_progress: ProgressCb | None = None) -> Path:
         url = await self._download_url(c)
-        dest_dir.mkdir(parents=True, exist_ok=True)
+        await asyncio.to_thread(dest_dir.mkdir, parents=True, exist_ok=True)
+        tmp = dest_dir / f"fkcensor-{c.provider_id}.part"
         try:
             async with self._http().stream("GET", url) as resp:
                 resp.raise_for_status()
                 total = int(resp.headers.get("content-length") or 0)
                 ct = resp.headers.get("content-type")
-                tmp = dest_dir / f"fkcensor-{c.provider_id}.part"
                 head = bytearray()
                 got = 0
-                with tmp.open("wb") as fh:
+                buf = bytearray()
+                fh = await asyncio.to_thread(_open_wb, tmp)
+                try:
                     async for chunk in resp.aiter_bytes(65536):
                         if len(head) < 32:
                             head.extend(chunk[: 32 - len(head)])
-                        fh.write(chunk)
+                        buf += chunk
                         got += len(chunk)
+                        if len(buf) >= 512 * 1024:
+                            await asyncio.to_thread(fh.write, bytes(buf))
+                            buf.clear()
                         if on_progress and total > 0:
                             on_progress(min(1.0, got / total))
+                    if buf:
+                        await asyncio.to_thread(fh.write, bytes(buf))
+                finally:
+                    await asyncio.to_thread(fh.close)
                 if got == 0:
                     tmp.unlink(missing_ok=True)
                     raise ProviderError(f"fkcensor: empty file for {c.provider_id}")
@@ -497,6 +511,7 @@ class FkCensorProvider:
                     on_progress(1.0)
                 return final
         except EXTERNAL_ERRORS as exc:
+            tmp.unlink(missing_ok=True)
             raise ProviderError(f"fkcensor download failed: {exc}") from exc
 
     async def stream(self, c: Candidate) -> StreamSource:

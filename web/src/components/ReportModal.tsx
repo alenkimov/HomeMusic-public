@@ -9,6 +9,7 @@ const REASONS: { value: ReportReason; title: string; sub: string }[] = [
   { value: 'bad_file', title: 'Битый звук / не тот файл', sub: 'шум, обрыв, другая песня или плохое качество' },
   { value: 'censored', title: 'Цензура в аудио', sub: 'запиканные слова или вырезанные фрагменты' },
   { value: 'wrong_lyrics', title: 'Ошибка в тексте', sub: 'не тот текст, сбитые тайминги или перевод' },
+  { value: 'lyrics_desync', title: 'Рассинхрон караоке', sub: 'слова спешат или отстают от голоса' },
   { value: 'wrong_meta', title: 'Неверные теги / дубликат', sub: 'неправильный исполнитель, обложка или дубль' },
   { value: 'other', title: 'Другое', sub: 'опишите проблему в комментарии' },
 ];

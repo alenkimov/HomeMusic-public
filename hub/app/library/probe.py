@@ -9,6 +9,7 @@ import math
 import os
 import re
 import shutil
+from dataclasses import dataclass
 from pathlib import Path
 
 from pydantic import BaseModel
@@ -20,6 +21,25 @@ log = logging.getLogger(__name__)
 _SILENCE_START = re.compile(r"silence_start:\s*(-?[\d.]+)")
 _SILENCE_END = re.compile(r"silence_end:\s*(-?[\d.]+)")
 _DURATION = re.compile(r"Duration:\s*(\d+):(\d{2}):(\d{2}(?:\.\d+)?)")
+_INTEGRATED_RE = re.compile(r"Summary:\s*.*?^\s*I:\s*(-?[\d.]+)\s*LUFS", re.MULTILINE | re.DOTALL)
+_PEAK_RE = re.compile(r"^\s*Peak:\s*(-?[\d.]+)\s*dBFS", re.MULTILINE)
+_PARSED_SD_RE = re.compile(r"^\[Parsed_silencedetect_(\d+)\b")
+_SD_TAG_RE = re.compile(r"^\[((?:Parsed_silencedetect_\d+|silencedetect)[^\]]*)\]")
+_LAVFI_START_RE = re.compile(r"^lavfi\.silence_start=(-?[\d.]+)\s*$")
+_LAVFI_END_RE = re.compile(r"^lavfi\.silence_end=(-?[\d.]+)\s*$")
+
+SILENCE_NOISE_DB = -60
+SILENCE_MIN_S = 0.25
+# Safety cap: never trim more than 35% of a track's duration as leading/trailing silence (ambient intros/outros).
+MAX_TRIM_SHARE = 0.35
+
+
+@dataclass(frozen=True, slots=True)
+class LoudnessInfo:
+    loudness_lufs: float | None = None
+    sample_peak: float | None = None
+    music_start_ms: int | None = None
+    music_end_ms: int | None = None
 
 
 class ProbeError(Exception):
@@ -204,19 +224,195 @@ def parse_silencedetect(stderr: str) -> list[tuple[float, float]]:
     return silences
 
 
+def _parse_duration_s(stderr: str) -> float | None:
+    m = _DURATION.search(stderr)
+    if not m:
+        return None
+    h, mn, sec = int(m.group(1)), int(m.group(2)), float(m.group(3))
+    val = h * 3600 + mn * 60 + sec
+    return val if math.isfinite(val) and val > 0 else None
+
+
+def parse_loudness_stderr(stderr: str, duration_s: float | None = None) -> LoudnessInfo:
+    """Parse ffmpeg `ebur128=peak=sample,silencedetect` stderr into normalized metrics."""
+    lufs: float | None = None
+    if m := _INTEGRATED_RE.search(stderr):
+        v = float(m.group(1))
+        if math.isfinite(v) and -70.0 < v <= 6.0:
+            lufs = round(v, 2)
+
+    peak: float | None = None
+    peak_matches = _PEAK_RE.findall(stderr)
+    if peak_matches:
+        v_db = float(peak_matches[-1])
+        if math.isfinite(v_db) and -90.0 <= v_db <= 12.0:
+            peak = round(max(0.0001, min(10.0, 10.0 ** (v_db / 20.0))), 4)
+
+    dur = duration_s if duration_s and duration_s > 0 else _parse_duration_s(stderr)
+
+    intervals: list[tuple[float, float | None]] = []
+    cur_start: float | None = None
+    for line in stderr.splitlines():
+        if ms := _SILENCE_START.search(line):
+            cur_start = max(0.0, float(ms.group(1)))
+        elif me := _SILENCE_END.search(line):
+            end_s = max(0.0, float(me.group(1)))
+            start_s = cur_start if cur_start is not None else 0.0
+            intervals.append((start_s, end_s))
+            cur_start = None
+    if cur_start is not None:
+        intervals.append((cur_start, None))
+
+    music_start_ms: int | None = None
+    music_end_ms: int | None = None
+    if dur and dur > 1.0:
+        max_trim_s = dur * MAX_TRIM_SHARE
+        start_s = 0.0
+        if intervals:
+            first_start, first_end = intervals[0]
+            if first_start <= 0.08 and first_end is not None and 0.0 < first_end <= max_trim_s:
+                start_s = first_end
+        end_s = dur
+        if intervals:
+            last_start, last_end = intervals[-1]
+            reaches_end = last_end is None or last_end >= dur - 0.15
+            if reaches_end and last_start > start_s + 1.0 and (dur - last_start) <= max_trim_s:
+                end_s = last_start
+        music_start_ms = round(start_s * 1000)
+        music_end_ms = round(end_s * 1000)
+
+    return LoudnessInfo(
+        loudness_lufs=lufs,
+        sample_peak=peak,
+        music_start_ms=music_start_ms,
+        music_end_ms=music_end_ms,
+    )
+
+
+def split_combined_silences(stderr: str) -> tuple[str, str]:
+    """Split stderr from `[0:a]asplit=2[sd][ld];[sd]silencedetect...[osd];[ld]ebur128,silencedetect...[old]`."""
+    raw_lines = stderr.splitlines()
+    found_indices = {
+        int(m.group(1))
+        for line in raw_lines
+        if (m := _PARSED_SD_RE.match(line)) is not None
+    }
+    warn_idx = min(found_indices) if len(found_indices) >= 2 else 1
+    warn_lines: list[str] = []
+    loud_lines: list[str] = []
+    for line in raw_lines:
+        if m := _PARSED_SD_RE.match(line):
+            idx = int(m.group(1))
+            if idx == warn_idx:
+                warn_lines.append(line)
+            else:
+                loud_lines.append(line)
+        else:
+            if _DURATION.search(line):
+                warn_lines.append(line)
+            loud_lines.append(line)
+    return "\n".join(warn_lines), "\n".join(loud_lines)
+
+
 async def detect_silences(
     path: Path | str, min_s: float = 0.7, noise_db: float = -50, timeout: float = 300
 ) -> list[tuple[float, float]]:
     """(start_s, end_s) of every silence at least `min_s` long and quieter than `noise_db`."""
     code, _, err = await _run(
         ffmpeg_bin(), "-hide_banner", "-nostats", "-nostdin", "-i", str(path),
-        "-vn", "-af", f"silencedetect=noise={noise_db}dB:d={min_s}", "-f", "null", "-",
+        "-vn", "-sn", "-dn", "-af", f"silencedetect=noise={noise_db}dB:d={min_s}", "-f", "null", "-",
         timeout=timeout,
     )
     text = err.decode("utf-8", "replace")
     if code != 0:
         raise ProbeError(text.strip().splitlines()[-1] if text.strip() else f"ffmpeg exited with {code}")
     return parse_silencedetect(text)
+
+
+def _parse_ametadata_silences(stdout: str, duration_s: float | None = None) -> list[tuple[float, float]]:
+    silences: list[tuple[float, float]] = []
+    start: float | None = None
+    for line in stdout.splitlines():
+        if m := _LAVFI_START_RE.match(line):
+            start = max(0.0, float(m.group(1)))
+        elif (m := _LAVFI_END_RE.match(line)) and start is not None:
+            silences.append((start, max(0.0, float(m.group(1)))))
+            start = None
+    if start is not None and duration_s and duration_s > start:
+        silences.append((start, duration_s))
+    return silences
+
+
+def _silences_close(a: list[tuple[float, float]], b: list[tuple[float, float]]) -> bool:
+    if len(a) != len(b):
+        return False
+    return all(abs(x0 - y0) <= 0.02 and abs(x1 - y1) <= 0.02 for (x0, x1), (y0, y1) in zip(a, b, strict=True))
+
+
+def _extract_loudness_stderr_for_branch(
+    stderr: str, warn_silences: list[tuple[float, float]], duration_s: float | None
+) -> str:
+    raw_lines = stderr.splitlines()
+    by_tag: dict[str, list[str]] = {}
+    non_sd: list[str] = []
+    for line in raw_lines:
+        if m := _SD_TAG_RE.match(line):
+            by_tag.setdefault(m.group(1), []).append(line)
+        else:
+            non_sd.append(line)
+    if not by_tag:
+        return stderr
+    if not warn_silences:
+        sd_lines = [ln for lines in by_tag.values() for ln in lines]
+        return "\n".join([*non_sd, *sd_lines])
+    dur_hint = duration_s or _parse_duration_s(stderr)
+    parsed_by_tag: dict[str, list[tuple[float, float]]] = {}
+    for tag, lines in by_tag.items():
+        text_block = "\n".join(lines)
+        ivs = parse_silencedetect(text_block)
+        if dur_hint and lines and _SILENCE_START.search(lines[-1]) and not _SILENCE_END.search(lines[-1]):
+            ms = _SILENCE_START.search(lines[-1])
+            if ms and dur_hint > float(ms.group(1)):
+                ivs.append((max(0.0, float(ms.group(1))), dur_hint))
+        parsed_by_tag[tag] = ivs
+    if len(by_tag) == 1:
+        only_tag = next(iter(by_tag))
+        if _silences_close(parsed_by_tag[only_tag], warn_silences):
+            return "\n".join(non_sd)
+        return "\n".join([*non_sd, *by_tag[only_tag]])
+    warn_tag = next((t for t, ivs in parsed_by_tag.items() if _silences_close(ivs, warn_silences)), None)
+    loud_lines = [ln for t, lines in by_tag.items() if t != warn_tag for ln in lines]
+    return "\n".join([*non_sd, *loud_lines])
+
+
+async def analyze_silences_and_loudness(
+    path: Path | str,
+    *,
+    min_s: float = 0.7,
+    noise_db: float = -50,
+    duration_s: float | None = None,
+    limit_s: float = 300,
+) -> tuple[list[tuple[float, float]], LoudnessInfo]:
+    """Compute censor-gap `silencedetect` and EBU R128 + edge-trim `LoudnessInfo` in one ffmpeg decode pass."""
+    flt = (
+        "[0:a]asplit=2[sd][ld];"
+        f"[sd]silencedetect=noise={noise_db}dB:d={min_s},ametadata=mode=print:file=-[osd];"
+        f"[ld]ebur128=peak=sample:framelog=quiet,silencedetect=n={SILENCE_NOISE_DB}dB:d={SILENCE_MIN_S}[old]"
+    )
+    code, out, err = await _run(
+        ffmpeg_bin(), "-hide_banner", "-nostats", "-nostdin", "-i", str(path),
+        "-vn", "-sn", "-dn", "-filter_complex", flt,
+        "-map", "[osd]", "-f", "null", os.devnull,
+        "-map", "[old]", "-f", "null", os.devnull,
+        timeout=limit_s,
+    )
+    err_text = err.decode("utf-8", "replace")
+    if code != 0:
+        raise ProbeError(err_text.strip().splitlines()[-1] if err_text.strip() else f"ffmpeg exited with {code}")
+    dur = duration_s if duration_s and duration_s > 0 else _parse_duration_s(err_text)
+    warn_silences = _parse_ametadata_silences(out.decode("utf-8", "replace"), duration_s=dur)
+    loud_stderr = _extract_loudness_stderr_for_branch(err_text, warn_silences, dur)
+    return warn_silences, parse_loudness_stderr(loud_stderr, duration_s=dur)
 
 
 SPECTRUM_S = 45  # of the middle of the track are listened to
@@ -248,7 +444,7 @@ async def sounds_like(path: Path | str, info: ProbeInfo, timeout: float = 90) ->
     try:
         code, _, err = await _run(
             ffmpeg_bin(), "-hide_banner", "-nostats", "-nostdin", "-ss", f"{start:.1f}", "-t", str(SPECTRUM_S),
-            "-i", str(path), "-vn", "-filter_complex", graph,
+            "-i", str(path), "-vn", "-sn", "-dn", "-filter_complex", graph,
             "-map", "[oa]", "-f", "null", "-", "-map", "[ob]", "-f", "null", "-", "-map", "[oc]", "-f", "null", "-",
             timeout=timeout)
     except (ProbeError, TimeoutError) as e:
@@ -320,3 +516,66 @@ async def postcheck(
     like = await sounds_like(path, info)
     blown = like if like and (info.bitrate_kbps or 0) >= like + BLOWN_STEP else None
     return PostcheckResult(ok=True, warnings=warnings, info=info, silences=found, blown_from_kbps=blown)
+
+
+_DEFAULT_POSTCHECK = postcheck
+
+
+async def postcheck_and_loudness(
+    path: Path | str,
+    *,
+    expected_s: int | None = None,
+    tolerance_s: int = 3,
+    silence_warn_s: float = 0.7,
+    min_kbps: int | None = None,
+    check_blown: bool = True,
+) -> tuple[PostcheckResult, LoudnessInfo]:
+    """Post-download check combined with EBU R128 loudness and edge-trim analysis in one ffmpeg pass."""
+    empty = LoudnessInfo()
+    if postcheck is not _DEFAULT_POSTCHECK:
+        res = await postcheck(path, expected_s, tolerance_s, silence_warn_s)
+        if res.ok and min_kbps is not None and res.info and res.info.bitrate_kbps and res.info.bitrate_kbps < min_kbps:
+            return PostcheckResult(
+                ok=False,
+                reason=f"Низкий битрейт ({res.info.bitrate_kbps} кбит/с < {min_kbps} кбит/с)",
+                info=res.info,
+            ), empty
+        return res, empty
+    try:
+        info = await probe(path)
+    except ProbeError as e:
+        return PostcheckResult(ok=False, reason=f"Файл не открывается: {e}"), empty
+    if info.duration_s <= 0:
+        return PostcheckResult(ok=False, reason="Файл пустой (длительность 0)", info=info), empty
+    if expected_s and abs(info.duration_s - expected_s) > tolerance_s:
+        return PostcheckResult(
+            ok=False,
+            reason=(
+                f"Длительность {fmt_ts(info.duration_s)} не совпадает с ожидаемой "
+                f"{fmt_ts(expected_s)} (допуск ±{tolerance_s} с)"
+            ),
+            info=info,
+        ), empty
+    if min_kbps is not None and info.bitrate_kbps is not None and info.bitrate_kbps < min_kbps:
+        return PostcheckResult(
+            ok=False,
+            reason=f"Низкий битрейт ({info.bitrate_kbps} кбит/с < {min_kbps} кбит/с)",
+            info=info,
+        ), empty
+    warnings: list[str] = []
+    found: list[tuple[float, float]] = []
+    loud = empty
+    try:
+        raw_silences, loud = await analyze_silences_and_loudness(
+            path, min_s=silence_warn_s, duration_s=info.duration_s
+        )
+        found = middle_silences(raw_silences, info.duration_s)
+    except (ProbeError, TimeoutError) as e:
+        log.warning("combined silencedetect/ebur128 failed for %s: %s", path, e)
+    for start, end in found:
+        warnings.append(f"Возможно, запикано: тишина {_fmt_secs(end - start)} с на {fmt_ts(start)}")
+    blown: int | None = None
+    if check_blown:
+        like = await sounds_like(path, info)
+        blown = like if like and (info.bitrate_kbps or 0) >= like + BLOWN_STEP else None
+    return PostcheckResult(ok=True, warnings=warnings, info=info, silences=found, blown_from_kbps=blown), loud

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { resolveTopBarUpdate as ResolveTopBarUpdateFn, TopBarUpdateInput } from '../components/DesktopTopBar';
-import type { resolveMoreTabAppearance as ResolveMoreTabAppearanceFn } from '../components/TabBar';
+import type { resolveMoreTabAppearance as ResolveMoreTabAppearanceFn, resolveLibraryTabAppearance as ResolveLibraryTabAppearanceFn } from '../components/TabBar';
 
 function makeStorage(): Storage {
   const map = new Map<string, string>();
@@ -28,6 +28,7 @@ function makeStorage(): Storage {
 
 let resolveTopBarUpdate: typeof ResolveTopBarUpdateFn;
 let resolveMoreTabAppearance: typeof ResolveMoreTabAppearanceFn;
+let resolveLibraryTabAppearance: typeof ResolveLibraryTabAppearanceFn;
 
 beforeAll(async () => {
   vi.stubGlobal('__HM_BUILD__', 'dev');
@@ -59,6 +60,7 @@ beforeAll(async () => {
   const tabBarMod = await import('../components/TabBar');
   resolveTopBarUpdate = topBarMod.resolveTopBarUpdate;
   resolveMoreTabAppearance = tabBarMod.resolveMoreTabAppearance;
+  resolveLibraryTabAppearance = tabBarMod.resolveLibraryTabAppearance;
 });
 
 afterAll(() => {
@@ -202,5 +204,48 @@ describe('resolveMoreTabAppearance (stable settings icon + dot)', () => {
 
   it('shows default settings icon with no dotTone when online with no updates', () => {
     expect(resolveMoreTabAppearance(false, false)).toEqual({ icon: 'settings' });
+  });
+});
+
+describe('resolveLibraryTabAppearance (B2 morphing on /library)', () => {
+  it('shows standard Библиотека without cycle dots when off /library or on all filter', () => {
+    expect(resolveLibraryTabAppearance(false, 'playlists')).toEqual({
+      label: 'Библиотека',
+      icon: 'library',
+      showCycleDots: false,
+    });
+    expect(resolveLibraryTabAppearance(true, 'all')).toEqual({
+      label: 'Библиотека',
+      icon: 'library',
+      showCycleDots: false,
+    });
+  });
+
+  it('morphs label, icon, and shows cycle dots on /library for active sub-filters', () => {
+    expect(resolveLibraryTabAppearance(true, 'playlists')).toEqual({
+      label: 'Плейлисты',
+      icon: 'playlist',
+      showCycleDots: true,
+    });
+    expect(resolveLibraryTabAppearance(true, 'albums')).toEqual({
+      label: 'Альбомы',
+      icon: 'disc',
+      showCycleDots: true,
+    });
+    expect(resolveLibraryTabAppearance(true, 'artists')).toEqual({
+      label: 'Артисты',
+      icon: 'mic',
+      showCycleDots: true,
+    });
+    expect(resolveLibraryTabAppearance(true, 'downloaded')).toEqual({
+      label: 'Офлайн',
+      icon: 'download',
+      showCycleDots: true,
+    });
+    expect(resolveLibraryTabAppearance(true, 'tags')).toEqual({
+      label: 'Теги',
+      icon: 'tag',
+      showCycleDots: true,
+    });
   });
 });

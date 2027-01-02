@@ -27,6 +27,7 @@ const SERVICE_LABELS: Record<string, string> = {
   ollama: 'Ollama',
   caddy: 'Caddy',
   tunnel: 'SSH-туннель',
+  'proxy-bridge': 'Прокси-мост',
 };
 
 const GPU_SERVICES = new Set(['embedder', 'ollama']);
